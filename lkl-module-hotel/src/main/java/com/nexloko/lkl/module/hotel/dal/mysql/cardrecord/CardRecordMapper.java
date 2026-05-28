@@ -1,0 +1,492 @@
+package com.nexloko.lkl.module.hotel.dal.mysql.cardrecord;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.github.yulichang.wrapper.MPJLambdaWrapper;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.CardRecordCountByOrderRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import org.apache.ibatis.annotations.Mapper;
+import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.*;
+
+import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImpl.CARD_STATUS_EFFECTIVE;
+
+/**
+ * 酒店制卡记录 Mapper
+ *
+ * @author jack
+ */
+@Mapper
+public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
+
+
+    default CardRecordDO selectLatestEffectiveByStoreIdAndCardNumber(Long storeId, String cardNumber) {
+        if (storeId == null || StrUtil.isBlank(cardNumber)) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
+
+    default int updateStatusByIdAndStoreIdAndOldStatus(Long id,
+                                                       Long storeId,
+                                                       Integer oldStatus,
+                                                       Integer newStatus) {
+        if (id == null || storeId == null || oldStatus == null || newStatus == null) {
+            return 0;
+        }
+
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setStatus(newStatus);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        return update(updateObj, new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, id)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getStatus, oldStatus)
+                .eq(CardRecordDO::getDeleted, false));
+    }
+
+
+
+
+//    /**
+//     * 根据门店 ID + 卡号查询最新一条制卡记录
+//     *
+//     * 说明：
+//     * 1. 同一个卡号可能在不同门店出现；
+//     * 2. 所以不能只根据 cardNumber 查询；
+//     * 3. 必须加 storeId，防止误更新其它门店卡记录。
+//     */
+//    default CardRecordDO selectLatestByStoreIdAndCardNumber(Long storeId, String cardNumber) {
+//        if (storeId == null || StrUtil.isBlank(cardNumber)) {
+//            return null;
+//        }
+//
+//        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+//                .eq(CardRecordDO::getStoreId, storeId)
+//                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+//                .eq(CardRecordDO::getDeleted, false)
+//                .orderByDesc(CardRecordDO::getId)
+//                .last("LIMIT 1"));
+//    }
+//
+//    /**
+//     * 根据制卡记录 ID + 门店 ID 更新状态
+//     *
+//     * 说明：
+//     * 1. 更新旧卡记录不能只根据 id；
+//     * 2. 必须带 storeId；
+//     * 3. 防止跨门店误更新。
+//     */
+//    default int updateStatusByIdAndStoreId(Long id, Long storeId, Integer status) {
+//        if (id == null || storeId == null || status == null) {
+//            return 0;
+//        }
+//
+//        return update(null, new LambdaUpdateWrapper<CardRecordDO>()
+//                .eq(CardRecordDO::getId, id)
+//                .eq(CardRecordDO::getStoreId, storeId)
+//                .eq(CardRecordDO::getDeleted, false)
+//                .set(CardRecordDO::getStatus, status)
+//                .set(CardRecordDO::getUpdateTime, LocalDateTime.now()));
+//    }
+//
+
+
+
+    /**
+     * 根据门店 ID + 卡号查询最新一条制卡记录
+     *
+     * 重要：
+     * 不能只根据 cardNumber 查询。
+     */
+    default CardRecordDO selectLatestByStoreIdAndCardNumberCard(Long storeId, String cardNumber) {
+        if (storeId == null || StrUtil.isBlank(cardNumber)) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
+//    /**
+//     * 根据制卡记录 ID + 门店 ID 更新卡状态
+//     *
+//     * 重要：
+//     * 不能只根据 id 更新。
+//     */
+//    default int updateStatusByIdAndStoreId(Long id, Long storeId, Integer status) {
+//        if (id == null || storeId == null || status == null) {
+//            return 0;
+//        }
+//
+//        return update(null, new LambdaUpdateWrapper<CardRecordDO>()
+//                .eq(CardRecordDO::getId, id)
+//                .eq(CardRecordDO::getStoreId, storeId)
+//                .eq(CardRecordDO::getDeleted, false)
+//                .set(CardRecordDO::getStatus, status));
+//    }
+
+    /**
+     * 根据 id + storeId 更新卡记录状态
+     *
+     * 说明：
+     * 1. 必须带 storeId；
+     * 2. 不能只按 id 更新；
+     * 3. tenant_id 由多租户插件自动追加；
+     * 4. deleted = false 防止更新逻辑删除数据。
+     */
+    default int updateStatusByIdAndStoreId(Long id, Long storeId, Integer status) {
+        if (id == null || storeId == null || status == null) {
+            return 0;
+        }
+
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setStatus(status);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId != null) {
+            updateObj.setUpdater(String.valueOf(loginUserId));
+        }
+
+        return update(updateObj, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, id)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getDeleted, false));
+    }
+
+
+
+    /**
+     * 根据门店ID + 卡号 查询最新一条制卡记录
+     *
+     * 注意：
+     * 不能只根据 cardNumber 查询，否则不同门店存在相同卡号时，可能会误操作其它门店数据。
+     *
+     * @param storeId 门店ID
+     * @param cardNumber 卡号
+     * @return 最新一条制卡记录
+     */
+    default CardRecordDO selectLatestByStoreIdAndCardNumber(Long storeId, String cardNumber) {
+        return selectOne(new LambdaQueryWrapperX<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
+//    /**
+//     * 根据记录ID + 门店ID 更新卡状态
+//     *
+//     * 注意：
+//     * 更新不能只根据 id 更新。
+//     * 虽然 id 理论上唯一，但是酒店系统当前规范是所有业务更新都要带 storeId 防串门店。
+//     *
+//     * @param id 记录ID
+//     * @param storeId 门店ID
+//     * @param status 状态
+//     * @return 更新行数
+//     */
+//    default int updateStatusByIdAndStoreId(Long id, Long storeId, Integer status) {
+//        return update(null, new LambdaUpdateWrapper<CardRecordDO>()
+//                .eq(CardRecordDO::getId, id)
+//                .eq(CardRecordDO::getStoreId, storeId)
+//                .set(CardRecordDO::getStatus, status));
+//    }
+
+
+
+
+
+
+
+    /**
+     * 根据卡号 + 门店ID 查询最新制卡记录
+     *
+     * 核心点：
+     * 1. 必须带 storeId，防止不同门店相同卡号串数据；
+     * 2. 按 createTime 倒序；
+     * 3. 如果 createTime 一样，再按 id 倒序；
+     * 4. LIMIT 1 只取最新一条。
+     *
+     * @param cardNumber 卡号
+     * @param storeId 门店ID
+     * @return 最新制卡记录
+     */
+    default CardRecordDO selectLatestByCardNumberAndStoreId(String cardNumber, Long storeId) {
+        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .orderByDesc(CardRecordDO::getCreateTime)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
+
+    default PageResult<CardRecordDO> selectPage(CardRecordPageReqVO reqVO) {
+        return selectPage(reqVO, new LambdaQueryWrapperX<CardRecordDO>()
+                .eqIfPresent(CardRecordDO::getStoreId, reqVO.getStoreId())
+                .eqIfPresent(CardRecordDO::getOrderId, reqVO.getOrderId())
+                .eqIfPresent(CardRecordDO::getRoomId, reqVO.getRoomId())
+                .eqIfPresent(CardRecordDO::getCardNumber, reqVO.getCardNumber())
+                .eqIfPresent(CardRecordDO::getType, reqVO.getType())
+                .betweenIfPresent(CardRecordDO::getValidTime, reqVO.getValidTime())
+                .betweenIfPresent(CardRecordDO::getCreateTime, reqVO.getCreateTime())
+                .eqIfPresent(CardRecordDO::getBaseId, reqVO.getBaseId())
+                .eqIfPresent(CardRecordDO::getCmd, reqVO.getCmd())
+                .eqIfPresent(CardRecordDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(CardRecordDO::getUpdater, reqVO.getUpdater())
+                .eqIfPresent(CardRecordDO::getCardType, reqVO.getCardType())
+                .eqIfPresent(CardRecordDO::getCardContent, reqVO.getCardContent())
+                .eqIfPresent(CardRecordDO::getPermission, reqVO.getPermission())
+                .eqIfPresent(CardRecordDO::getFloorArr, reqVO.getFloorArr())
+                .eqIfPresent(CardRecordDO::getBuildArr, reqVO.getBuildArr())
+                .orderByDesc(CardRecordDO::getId));
+    }
+
+
+    default List<CardRecordDO> selectByOrderIdAndRoomIdAndStoreId(Long orderId,
+                                                                  Long roomId,
+                                                                  Long storeId) {
+        MPJLambdaWrapper<CardRecordDO> wrapper = new MPJLambdaWrapper<CardRecordDO>()
+                .selectAll(CardRecordDO.class)
+                .innerJoin(LiveOrderDO.class, LiveOrderDO::getId, CardRecordDO::getOrderId)
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .orderByDesc(CardRecordDO::getId);
+
+        return selectJoinList(CardRecordDO.class, wrapper);
+    }
+
+
+    default List<CardRecordDO> selectByOrderIdAndStoreId(Long orderId, Long storeId) {
+        return selectList(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .orderByDesc(CardRecordDO::getId)
+        );
+    }
+
+
+
+    /**
+     * 按订单ID批量统计发卡数量
+     *
+     * 返回：key = orderId, value = count
+     *
+     * 为什么这里要传 storeId？
+     * 因为 h_card_record 表通常是通过 orderId 关联入住单的，
+     * 如果 h_card_record 本身没有 store_id 字段，
+     * 就必须通过 h_live_order.store_id 来做门店隔离。
+     */
+    default Map<Long, Integer> selectCountMapByOrderIds(Long storeId, Collection<Long> orderIds) {
+        if (storeId == null) {
+            return Collections.emptyMap();
+        }
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        MPJLambdaWrapper<CardRecordDO> wrapper = new MPJLambdaWrapper<CardRecordDO>()
+                .selectAs(CardRecordDO::getOrderId, CardRecordCountByOrderRespVO::getOrderId)
+                .selectCount(CardRecordDO::getId, CardRecordCountByOrderRespVO::getCnt)
+
+                // ---------------------------
+                // 通过入住单限制当前门店
+                //
+                // h_card_record.orderId = h_live_order.id
+                // h_live_order.store_id = 当前 storeId
+                // ---------------------------
+                .innerJoin(LiveOrderDO.class, on -> on
+                        .eq(LiveOrderDO::getId, CardRecordDO::getOrderId)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getDeleted, false)
+                )
+
+                // ---------------------------
+                // 发卡记录自身条件
+                // ---------------------------
+                .in(CardRecordDO::getOrderId, orderIds)
+                .eq(CardRecordDO::getDeleted, false)
+
+                // ---------------------------
+                // 入住单兜底条件
+                //
+                // 虽然 join on 里面已经写了 storeId，
+                // 这里再写一次可以让语义更清晰，
+                // 也能避免某些 MPJ 版本对 on 条件处理差异。
+                // ---------------------------
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getDeleted, false)
+
+                .groupBy(CardRecordDO::getOrderId);
+
+        List<CardRecordCountByOrderRespVO> list =
+                this.selectJoinList(CardRecordCountByOrderRespVO.class, wrapper);
+
+        if (list == null || list.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        return list.stream()
+                .filter(item -> item.getOrderId() != null)
+                .collect(Collectors.toMap(
+                        CardRecordCountByOrderRespVO::getOrderId,
+                        item -> item.getCnt() == null ? 0 : item.getCnt().intValue(),
+                        (oldValue, newValue) -> newValue,
+                        HashMap::new
+                ));
+    }
+
+    /**
+     * 根据订单ID查询制卡记录列表
+     */
+    default List<CardRecordDO> selectByOrderId(Long orderId) {
+        if (orderId == null) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<CardRecordDO> wrapper = new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .orderByDesc(CardRecordDO::getId);
+
+        return this.selectList(wrapper);
+    }
+
+
+    default List<CardRecordDO> selectByOrderIdAndRoomId(Long orderId, Long roomId) {
+        return this.selectList(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getCreateTime)
+                .orderByDesc(CardRecordDO::getId));
+    }
+
+    default int updateStatusByIdAndTenant(Long id, Integer status) {
+        CardRecordDO updateDO = new CardRecordDO();
+        updateDO.setStatus(status);
+        return this.update(updateDO, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, id)
+                .eq(CardRecordDO::getDeleted, false));
+    }
+
+    /**
+     * 逻辑删除示例：按ID删除并带物业条件
+     */
+    default int deleteByIdAndTenant(Long id) {
+        return this.update(null, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, id)
+                .eq(CardRecordDO::getDeleted, false)
+                .set(CardRecordDO::getDeleted, true));
+    }
+
+    default Long selectCardRecordNumberCount(Long orderId,
+                                             Long roomId,
+                                             String cardNumber,
+                                             String validTime,
+                                             Integer status) {
+        LambdaQueryWrapper<CardRecordDO> wrapper = new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getStatus, status);
+
+        if (StrUtil.isNotBlank(validTime)) {
+            wrapper.apply("date_format(validTime, '%Y-%m-%d %H:%i:%s') = {0}", validTime);
+        }
+
+        return selectCount(wrapper);
+    }
+
+    default int updateCardStatus(Long id, Integer status) {
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setId(id);
+        updateObj.setStatus(status);
+        return updateById(updateObj);
+    }
+
+    /**
+     * 根据卡号查询最新一条制卡记录
+     */
+
+    default CardRecordDO selectLatestByCardNumber(String cardNumber) {
+        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getCreateTime)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 更新制卡记录状态
+     */
+    default int updateStatusById(Long id, Integer status) {
+        return update(null, new LambdaUpdateWrapper<CardRecordDO>()
+                .set(CardRecordDO::getStatus, status)
+                .eq(CardRecordDO::getId, id));
+    }
+
+    /**
+     * 查询是否存在相同卡号、订单、房间、有效期、状态的记录
+     *
+     * 旧逻辑使用 date_format(validTime,'%Y-%m-%d %H:%i:%s') 比较。
+     * 这里如果 validTime 是后台统一 parse 出来的 Date，一般直接 eq 即可。
+     */
+    default Long selectCountByUnique(Long orderId,
+                                     Long roomId,
+                                     String cardNumber,
+                                     Date validTime,
+                                     Integer status) {
+        return selectCount(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(orderId != null, CardRecordDO::getOrderId, orderId)
+                .eq(roomId != null, CardRecordDO::getRoomId, roomId)
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getValidTime, validTime)
+                .eq(CardRecordDO::getStatus, status));
+    }
+
+
+
+
+    default int invalidByOrderIdAndStoreId(Long orderId,
+                                           Long storeId,
+                                           String operator,
+                                           LocalDateTime now) {
+        return update(null, new LambdaUpdateWrapper<CardRecordDO>()
+                .set(CardRecordDO::getStatus, 0)
+                .set(CardRecordDO::getUpdateTime, now)
+                .set(CardRecordDO::getUpdater, operator)
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getDeleted, false));
+    }
+
+}

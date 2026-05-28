@@ -1,0 +1,2 @@
+com.nexloko.lkl.framework.quartz.config.LklQuartzAutoConfiguration
+com.nexloko.lkl.framework.quartz.config.LklAsyncAutoConfiguration

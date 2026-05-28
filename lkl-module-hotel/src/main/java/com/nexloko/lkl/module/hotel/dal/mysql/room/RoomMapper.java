@@ -1,0 +1,1174 @@
+package com.nexloko.lkl.module.hotel.dal.mysql.room;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.github.yulichang.wrapper.MPJLambdaWrapper;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
+import org.apache.ibatis.annotations.Mapper;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+/**
+ * 房间 Mapper
+ *
+ * @author
+ */
+@Mapper
+public interface RoomMapper extends BaseMapperX<RoomDO> {
+
+
+    default RoomDO selectByIdAndStoreIdCardForUpdate(Long roomId, Long storeId) {
+        if (roomId == null || storeId == null) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("FOR UPDATE"));
+    }
+
+
+
+    /**
+     * 根据房间 ID + 门店 ID 查询房间
+     *
+     * 重要：
+     * 制卡时必须校验房间属于当前门店。
+     */
+    default RoomDO selectByIdAndStoreIdCard(Long roomId, Long storeId) {
+        if (roomId == null || storeId == null) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+
+
+    default int markRoomDirty(Long roomId,
+                              Long storeId,
+                              LocalDateTime now,
+                              String operator) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getLiveStatus, 2)
+                .set(RoomDO::getCleanState, "脏房")
+                .set(RoomDO::getUpdater, operator)
+                .set(RoomDO::getUpdateTime, now)
+
+                /*
+                 * 关键点：
+                 * 房间更新必须 id + storeId。
+                 */
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+        );
+    }
+
+
+
+    default int updateAfterCheckOut(Long roomId,
+                                    Long storeId,
+                                    String updater,
+                                    LocalDateTime updateTime) {
+        RoomDO updateObj = new RoomDO();
+        updateObj.setCleanState("脏房");
+        updateObj.setLiveStatus(2);
+        updateObj.setUpdater(updater);
+        updateObj.setUpdateTime(updateTime);
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+
+    default boolean updateCleanState(Long roomId, Long storeId, String cleanState) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getCleanState, cleanState)
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)) > 0;
+    }
+
+
+    default RoomDO selectByIdAndStoreIdForUpdate(Long roomId, Long storeId) {
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("FOR UPDATE"));
+    }
+
+    default int updateOldRoomAfterChangeRoom(Long roomId,
+                                             Long storeId,
+                                             String operator,
+                                             LocalDateTime now) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getCleanState, "脏房")
+                .set(RoomDO::getLiveStatus, 2)
+                .set(RoomDO::getUpdateTime, now)
+                .set(RoomDO::getUpdater, operator)
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    default int updateNewRoomAfterChangeRoom(Long roomId,
+                                             Long storeId,
+                                             String operator,
+                                             LocalDateTime now) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getLiveStatus, 1)
+                .set(RoomDO::getUpdateTime, now)
+                .set(RoomDO::getUpdater, operator)
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    default String selectRoomNoByIdAndStoreId(Long roomId, Long storeId) {
+        RoomDO room = selectOne(new LambdaQueryWrapper<RoomDO>()
+                .select(RoomDO::getNum)
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+        return room == null ? null : room.getNum();
+    }
+
+
+    /**
+     * 原房间改为脏房。
+     */
+    default int updateCleanStateToDirtyByIdAndStoreId(Long roomId,
+                                                      Long storeId,
+                                                      String operator,
+                                                      LocalDateTime now) {
+        RoomDO updateObj = new RoomDO();
+        updateObj.setCleanState("脏房");
+        updateObj.setUpdater(operator);
+        updateObj.setUpdateTime(now);
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    /**
+     * 更新房间入住状态。
+     */
+    default int updateLiveStatusByIdAndStoreId(Long roomId,
+                                               Long storeId,
+                                               Integer liveStatus,
+                                               String operator,
+                                               LocalDateTime now) {
+        RoomDO updateObj = new RoomDO();
+        updateObj.setLiveStatus(liveStatus);
+        updateObj.setUpdater(operator);
+        updateObj.setUpdateTime(now);
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+
+
+    /**
+     * 根据房间 ID + 门店 ID 查询启用房间，并加数据库行锁。
+     */
+    default RoomDO selectEnabledByIdAndStoreIdForUpdate(Long roomId, Long storeId) {
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("FOR UPDATE"));
+    }
+
+
+
+    /**
+     * 根据房间 ID + 门店 ID 查询房间
+     */
+    default RoomDO selectByIdAndStoreId(Long roomId, Long storeId) {
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 将房间入住状态更新为已入住。
+     *
+     * 状态约定：
+     * 1. live_status = 1：入住中
+     * 2. live_status = 2：空房
+     * 3. live_status = 0：未知状态，兼容历史数据
+     * 4. live_status IS NULL：历史脏数据，兼容处理
+     *
+     * 只允许当前空房/历史空状态更新为入住中。
+     *
+     * 允许更新：
+     * 1. live_status = 2，正常空房
+     * 2. live_status = 0，历史未知状态
+     * 3. live_status IS NULL，历史脏数据
+     *
+     * 不允许更新：
+     * 1. live_status = 1，已入住
+     *
+     * @param roomId 房间ID
+     * @param storeId 门店ID
+     * @param updater 更新人
+     * @param now 更新时间
+     * @return 更新行数
+     */
+    default int updateLiveStatusToOccupied(Long roomId, Long storeId, String updater, LocalDateTime now) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getLiveStatus, 1)
+                .set(RoomDO::getUpdater, updater)
+                .set(RoomDO::getUpdateTime, now)
+
+                // 基础条件：必须是当前门店下的有效房间
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .eq(RoomDO::getStatus, "1")
+
+                // 关键修复：
+                // 允许 live_status = 2 / 0 / NULL 的房间办理入住
+                .and(wrapper -> wrapper
+                        .eq(RoomDO::getLiveStatus, 2)
+                        .or()
+                        .eq(RoomDO::getLiveStatus, 0)
+                        .or()
+                        .isNull(RoomDO::getLiveStatus)
+                ));
+    }
+
+    /**
+     * 根据设备ID全局查询已绑定房间
+     *
+     * 注意：
+     * 1. 这里不能加 storeId 条件
+     * 2. 用于判断设备是否已经被任意房间绑定
+     * 3. 如果开启了租户插件，tenant_id 会自动拼接
+     */
+    default RoomDO selectDeviceBindInfoByDeviceId(String deviceId) {
+        String trimDeviceId = StrUtil.trim(deviceId);
+
+        if (StrUtil.isBlank(trimDeviceId)) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getDeviceId, trimDeviceId)
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+
+    /**
+     * 根据 deviceId 查询未删除房间
+     *
+     * 注意：
+     * 1. 必须过滤 deleted = false，避免查到逻辑删除房间
+     * 2. deviceId 为空时不要查询，避免查出异常数据
+     * 3. tenant_id 一般由多租户插件自动追加
+     *
+     * @param deviceId 门锁ID / 设备ID
+     * @return 房间信息
+     */
+    default RoomDO selectByDeviceId(String deviceId) {
+        if (deviceId == null || deviceId.trim().isEmpty()) {
+            return null;
+        }
+
+        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(RoomDO::getDeviceId, deviceId.trim())
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1");
+
+        return this.selectOne(wrapper);
+    }
+
+
+
+    /**
+     * 根据房间 ID + 门店 ID 逻辑删除房间
+     *
+     * 只允许删除当前门店下未删除的房间。
+     */
+    default int logicDeleteByIdAndStoreId(Long roomId, Long storeId, String updater) {
+        if (roomId == null || storeId == null) {
+            return 0;
+        }
+
+        RoomDO updateObj = new RoomDO();
+        updateObj.setDeleted(true);
+        updateObj.setUpdateTime(LocalDateTime.now());
+        updateObj.setUpdater(updater);
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+
+    /**
+     * 根据房间ID获取房号（优先 nickNum，其次 num）
+     */
+    default String selectRoomNoById(Long roomId) {
+        RoomDO room = selectById(roomId);
+        if (room == null) {
+            return "";
+        }
+        if (room.getNickNum() != null && !room.getNickNum().trim().isEmpty()) {
+            return room.getNickNum();
+        }
+        return room.getNum() == null ? "" : room.getNum();
+    }
+
+    /**
+     * 将房间清洁状态更新为脏房
+     * <p>
+     * 这里假设：
+     * cleanState = "0" 表示脏房
+     * cleanState = "1" 表示净房
+     * <p>
+     * 你如果项目里定义相反，请把这里改掉
+     */
+    default int updateCleanStateToDirty(Long roomId) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .set(RoomDO::getCleanState, "0"));
+    }
+
+    /**
+     * 更新房间入住状态
+     *
+     * @param roomId     房间ID
+     * @param liveStatus 入住状态：1=在住，2=空房
+     * @return 更新行数
+     */
+    default int updateLiveStatusById(Long roomId, Integer liveStatus) {
+        LambdaUpdateWrapper<RoomDO> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(RoomDO::getId, roomId)
+                .set(RoomDO::getLiveStatus, liveStatus);
+
+        return this.update(null, wrapper);
+    }
+
+
+
+    /**
+     * 根据门店ID查询房态列表
+     *
+     * 核心要求：
+     * 1. 房间主表 h_room 必须携带 storeId
+     * 2. 房间主表 h_room 必须过滤 deleted = false
+     * 3. 楼栋、楼层、房型、入住单关联时，都要限制为当前门店数据
+     * 4. LiveOrder 只关联当前有效入住单：status = 1、deleted = false、storeId = 当前门店
+     */
+    default List<RoomStatusJoinRespVO> selectRoomStatusListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                // ---------------------------
+                // 房间字段
+                // ---------------------------
+                .selectAs(RoomDO::getId, RoomStatusJoinRespVO::getRoomId)
+                .selectAs(RoomDO::getStoreId, RoomStatusJoinRespVO::getStoreId)
+                .selectAs(RoomDO::getBuildId, RoomStatusJoinRespVO::getBuildId)
+                .selectAs(RoomDO::getFloorId, RoomStatusJoinRespVO::getFloorId)
+                .selectAs(RoomDO::getTypeId, RoomStatusJoinRespVO::getTypeId)
+                .selectAs(RoomDO::getNum, RoomStatusJoinRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomStatusJoinRespVO::getNickNum)
+                .selectAs(RoomDO::getStatus, RoomStatusJoinRespVO::getStatus)
+                .selectAs(RoomDO::getDeviceId, RoomStatusJoinRespVO::getDeviceId)
+                .selectAs(RoomDO::getCleanState, RoomStatusJoinRespVO::getCleanState)
+                .selectAs(RoomDO::getLiveStatus, RoomStatusJoinRespVO::getLiveStatus)
+                .selectAs(RoomDO::getPower, RoomStatusJoinRespVO::getPower)
+
+                // ---------------------------
+                // 门店
+                // ---------------------------
+                .selectAs(StoreDO::getName, RoomStatusJoinRespVO::getStoreName)
+
+                // ---------------------------
+                // 楼栋
+                // ---------------------------
+                .selectAs(BuildDO::getName, RoomStatusJoinRespVO::getBuildName)
+
+                // ---------------------------
+                // 楼层
+                // ---------------------------
+                .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
+
+                // ---------------------------
+                // 房型
+                // ---------------------------
+                .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
+                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+
+                // ---------------------------
+                // 入住单
+                // ---------------------------
+                .selectAs(LiveOrderDO::getId, RoomStatusJoinRespVO::getLiveOrderId)
+                .selectAs(LiveOrderDO::getCode, RoomStatusJoinRespVO::getLiveOrderCode)
+                .selectAs(LiveOrderDO::getStatus, RoomStatusJoinRespVO::getLiveOrderStatus)
+                .selectAs(LiveOrderDO::getLiveInAt, RoomStatusJoinRespVO::getLiveInAt)
+                .selectAs(LiveOrderDO::getLiveOutAt, RoomStatusJoinRespVO::getLiveOutAt)
+                .selectAs(LiveOrderDO::getOriginalOrderId, RoomStatusJoinRespVO::getOriginalOrderId)
+                .selectAs(LiveOrderDO::getIsReplaced, RoomStatusJoinRespVO::getIsReplaced)
+
+                // ---------------------------
+                // 关联门店
+                //
+                // h_store 本身就是门店表，它没有 store_id 字段，
+                // 所以这里用 StoreDO.id = 当前 storeId 进行约束。
+                // ---------------------------
+                .leftJoin(StoreDO.class, on -> on
+                        .eq(StoreDO::getId, RoomDO::getStoreId)
+                        .eq(StoreDO::getId, storeId)
+                )
+
+                // ---------------------------
+                // 关联楼栋
+                //
+                // 不能只按 build_id 关联，最好再限制楼栋属于当前房间门店。
+                // ---------------------------
+                .leftJoin(BuildDO.class, on -> on
+                        .eq(BuildDO::getId, RoomDO::getBuildId)
+                        .eq(BuildDO::getStoreId, RoomDO::getStoreId)
+                        .eq(BuildDO::getStoreId, storeId)
+                )
+
+                // ---------------------------
+                // 关联楼层
+                //
+                // 不能只按 floor_id 关联，最好再限制楼层属于当前房间门店。
+                // ---------------------------
+                .leftJoin(FloorDO.class, on -> on
+                        .eq(FloorDO::getId, RoomDO::getFloorId)
+                        .eq(FloorDO::getStoreId, RoomDO::getStoreId)
+                        .eq(FloorDO::getStoreId, storeId)
+                )
+
+                // ---------------------------
+                // 关联房型
+                //
+                // 不能只按 type_id 关联，最好再限制房型属于当前房间门店。
+                // ---------------------------
+                .leftJoin(RoomTypeDO.class, on -> on
+                        .eq(RoomTypeDO::getId, RoomDO::getTypeId)
+                        .eq(RoomTypeDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomTypeDO::getStoreId, storeId)
+                )
+
+                // ---------------------------
+                // 当前有效入住单
+                //
+                // 关键点：
+                // 1. 必须限制 live_order.room_id = room.id
+                // 2. 必须限制 live_order.store_id = room.store_id
+                // 3. 必须限制 live_order.store_id = 当前 storeId
+                // 4. 只关联入住中的订单 status = 1
+                // 5. 必须过滤 deleted = false
+                // ---------------------------
+                .leftJoin(LiveOrderDO.class, on -> on
+                        .eq(LiveOrderDO::getRoomId, RoomDO::getId)
+                        .eq(LiveOrderDO::getStoreId, RoomDO::getStoreId)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getStatus, 1)
+                        .eq(LiveOrderDO::getDeleted, false)
+                )
+
+                // ---------------------------
+                // 房间主表条件
+                //
+                // 这里是最核心的：
+                // h_room 必须携带当前 storeId，并且必须过滤逻辑删除。
+                // ---------------------------
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+
+                // 排序：旧 SQL 是 ORDER BY r.nickNum
+                .orderByAsc(RoomDO::getNickNum);
+
+        return this.selectJoinList(RoomStatusJoinRespVO.class, wrapper);
+    }
+
+
+    /**
+     * 退房后更新房间状态
+     * <p>
+     * 处理内容：
+     * 1. clean_state 改为“脏房”
+     * 2. live_status 改为“空房”（如果有该字段）
+     *
+     * @param roomId  房间ID
+     * @param updater 更新人
+     * @return 更新条数
+     */
+    default int updateAfterCheckOut(Long roomId, String updater) {
+        RoomDO updateDO = new RoomDO();
+        updateDO.setCleanState("脏房");
+        updateDO.setLiveStatus(2); // 如果你的表没有 live_status 字段，这行删掉
+        updateDO.setUpdater(updater);
+        updateDO.setUpdateTime(LocalDateTime.now());
+
+        return this.update(updateDO, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    /**
+     * 最后一位客人离店后，将房间改为脏房
+     * <p>
+     * 注意：
+     * 这里只更新 clean_state = 脏房
+     * 如果你的房态展示还依赖 liveStatus，请在这里顺手一并更新
+     */
+    default int markRoomDirty(Long roomId, LocalDateTime now, String operator) {
+        RoomDO update = new RoomDO();
+        update.setCleanState("脏房");
+        update.setUpdater(SecurityFrameworkUtils.getLoginUserDisplayName());
+        update.setUpdateTime(now);
+
+        // 如果你的 Room 实体里有 liveStatus，并且退房后要改为空房，可以在这里加：
+        // update.setLiveStatus(0);
+
+        return this.update(update, Wrappers.<RoomDO>lambdaUpdate()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    default String selectRoomNickNumByDeviceId(String deviceId) {
+        RoomDO room = selectOne(new LambdaQueryWrapper<RoomDO>()
+                .select(RoomDO::getNickNum)
+                .eq(RoomDO::getDeviceId, deviceId)
+                .last("LIMIT 1"));
+        return room == null ? null : room.getNickNum();
+    }
+
+    default Long selectRoomIdByDeviceId(String deviceId) {
+        RoomDO room = selectOne(new LambdaQueryWrapper<RoomDO>()
+                .select(RoomDO::getId)
+                .eq(RoomDO::getDeviceId, deviceId)
+                .last("LIMIT 1"));
+        return room == null ? null : room.getId();
+    }
+
+    default int updateRoomPowerByDeviceId(String power, String deviceId) {
+        RoomDO updateObj = new RoomDO();
+        updateObj.setPower(power);
+
+        return update(updateObj, new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getDeviceId, deviceId));
+    }
+
+
+    /**
+     * 更新门锁指令自增编号
+     */
+    default int updateRoomDeviceNumber(Long roomId, String deviceNumber) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getDeviceNumber, deviceNumber)
+                .eq(RoomDO::getId, roomId));
+    }
+
+
+    default int updateRoomDeviceNumber(Long roomId, Long storeId, String deviceNumber) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .set(RoomDO::getDeviceNumber, deviceNumber));
+    }
+
+
+    //===========================================================
+    /**
+     * 房间分页查询
+     *
+     * 注意：
+     * 1. storeId 必须由 Service 层提前校验非空
+     * 2. 这里必须使用 eq，不要使用 eqIfPresent，避免漏传 storeId 时查全量
+     * 3. 手动过滤 deleted = false，只保留一次，避免 SQL 出现 deleted = ? AND deleted = ?
+     */
+    default PageResult<RoomDO> selectPage(RoomPageReqVO reqVO) {
+        return selectPage(reqVO, new LambdaQueryWrapperX<RoomDO>()
+                // 当前门店，必须使用 eq
+                .eq(RoomDO::getStoreId, reqVO.getStoreId())
+
+                // 只保留这一处 deleted = false
+                .eq(RoomDO::getDeleted, false)
+
+                .likeIfPresent(RoomDO::getName, reqVO.getName())
+                .eqIfPresent(RoomDO::getBuildId, reqVO.getBuildId())
+                .eqIfPresent(RoomDO::getFloorId, reqVO.getFloorId())
+                .eqIfPresent(RoomDO::getTypeId, reqVO.getTypeId())
+                .eqIfPresent(RoomDO::getNum, reqVO.getNum())
+                .eqIfPresent(RoomDO::getNickNum, reqVO.getNickNum())
+                .eqIfPresent(RoomDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(RoomDO::getDeviceId, reqVO.getDeviceId())
+                .eqIfPresent(RoomDO::getCleanState, reqVO.getCleanState())
+                .eqIfPresent(RoomDO::getLiveStatus, reqVO.getLiveStatus())
+
+                // 这里不要再写 deleted 条件
+                // .eqIfPresent(RoomDO::getDeleted, false)
+
+                .betweenIfPresent(RoomDO::getCreateTime, reqVO.getCreateTime())
+                .eqIfPresent(RoomDO::getRemark, reqVO.getRemark())
+                .eqIfPresent(RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
+                .likeIfPresent(RoomDO::getWifiName, reqVO.getWifiName())
+                .eqIfPresent(RoomDO::getWifiPwd, reqVO.getWifiPwd())
+                .eqIfPresent(RoomDO::getType, reqVO.getType())
+                .eqIfPresent(RoomDO::getBaseId, reqVO.getBaseId())
+                .orderByAsc(RoomDO::getBuildId)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNum)
+                .orderByDesc(RoomDO::getId));
+    }
+
+
+    /**
+     * 根据门店 ID + deviceId 查询房间
+     *
+     * 必须过滤 deleted = false。
+     */
+    default RoomDO selectByStoreIdAndDeviceId(Long storeId, String deviceId) {
+        if (storeId == null || deviceId == null || deviceId.trim().isEmpty()) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeviceId, deviceId.trim())
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+
+
+    /**
+     * 根据门店 ID 查询房间列表
+     *
+     * 必须过滤 deleted = false。
+     */
+    default List<RoomDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        return selectList(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .orderByAsc(RoomDO::getBuildId)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNum)
+                .orderByAsc(RoomDO::getId));
+    }
+
+
+
+
+//    /**
+//     * 根据门店 ID + 房间 ID 获取房号
+//     */
+//    default String selectRoomNoByIdAndStoreId(Long roomId, Long storeId) {
+//        RoomDO room = selectByIdAndStoreId(roomId, storeId);
+//        if (room == null) {
+//            return "";
+//        }
+//
+//        if (room.getNickNum() != null && !room.getNickNum().trim().isEmpty()) {
+//            return room.getNickNum();
+//        }
+//
+//        return room.getNum() == null ? "" : room.getNum();
+//    }
+
+    /**
+     * 将房间清洁状态更新为脏房
+     *
+     * 必须加 storeId，不能只按 roomId 更新。
+     */
+    default int updateCleanStateToDirty(Long roomId, Long storeId) {
+        if (roomId == null || storeId == null) {
+            return 0;
+        }
+
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .set(RoomDO::getCleanState, "0"));
+    }
+
+    /**
+     * 更新房间入住状态
+     *
+     * 必须加 storeId，不能只按 roomId 更新。
+     */
+    default int updateLiveStatusById(Long roomId, Long storeId, Integer liveStatus) {
+        if (roomId == null || storeId == null) {
+            return 0;
+        }
+
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .set(RoomDO::getLiveStatus, liveStatus));
+    }
+
+    /**
+     * 更新房间启停状态
+     */
+    default int updateStatusByIdAndStoreId(Long roomId, Long storeId, String status) {
+        if (roomId == null || storeId == null) {
+            return 0;
+        }
+
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .set(RoomDO::getStatus, status));
+    }
+
+    /**
+     * 校验门锁 ID 是否已被其他房间绑定
+     *
+     * 当前按全系统唯一处理。
+     * 如果后续要改成门店内唯一，可以新增 storeId 参数。
+     *
+     * 必须过滤 deleted = false。
+     */
+    default boolean existsDeviceId(String deviceId, Long excludeRoomId) {
+        if (deviceId == null || deviceId.trim().isEmpty()) {
+            return false;
+        }
+
+        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(RoomDO::getDeviceId, deviceId.trim())
+                .eq(RoomDO::getDeleted, false);
+
+        if (excludeRoomId != null) {
+            wrapper.ne(RoomDO::getId, excludeRoomId);
+        }
+
+        Long count = selectCount(wrapper);
+        return count != null && count > 0;
+    }
+
+
+
+    /**
+     * 校验门店内楼层下房间号是否重复
+     *
+     * 必须过滤 deleted = false。
+     */
+    default RoomDO selectByStoreIdAndFloorIdAndNum(Long storeId, Long floorId, String num, Long excludeRoomId) {
+        if (storeId == null || floorId == null || num == null || num.trim().isEmpty()) {
+            return null;
+        }
+
+        LambdaQueryWrapperX<RoomDO> wrapper = new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getFloorId, floorId)
+                .eq(RoomDO::getNum, num.trim())
+                .eq(RoomDO::getDeleted, false);
+
+        if (excludeRoomId != null) {
+            wrapper.ne(RoomDO::getId, excludeRoomId);
+        }
+
+        return selectOne(wrapper.last("LIMIT 1"));
+    }
+
+
+    /**
+     * 校验门店内楼层下房间别名是否重复
+     *
+     * 必须过滤 deleted = false。
+     */
+    default RoomDO selectByStoreIdAndFloorIdAndNickNum(Long storeId, Long floorId, String nickNum, Long excludeRoomId) {
+        if (storeId == null || floorId == null || nickNum == null || nickNum.trim().isEmpty()) {
+            return null;
+        }
+
+        LambdaQueryWrapperX<RoomDO> wrapper = new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getFloorId, floorId)
+                .eq(RoomDO::getNickNum, nickNum.trim())
+                .eq(RoomDO::getDeleted, false);
+
+        if (excludeRoomId != null) {
+            wrapper.ne(RoomDO::getId, excludeRoomId);
+        }
+
+        return selectOne(wrapper.last("LIMIT 1"));
+    }
+
+
+    /**
+     * 房间导出查询
+     *
+     * 和分页查询使用同一套条件，但是不分页。
+     */
+    default List<RoomDO> selectExportList(RoomPageReqVO reqVO) {
+        if (reqVO == null || reqVO.getStoreId() == null) {
+            return Collections.emptyList();
+        }
+
+        return selectList(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, reqVO.getStoreId())
+                .eq(RoomDO::getDeleted, false)
+                .likeIfPresent(RoomDO::getName, reqVO.getName())
+                .eqIfPresent(RoomDO::getBuildId, reqVO.getBuildId())
+                .eqIfPresent(RoomDO::getFloorId, reqVO.getFloorId())
+                .eqIfPresent(RoomDO::getTypeId, reqVO.getTypeId())
+                .eqIfPresent(RoomDO::getNum, reqVO.getNum())
+                .eqIfPresent(RoomDO::getNickNum, reqVO.getNickNum())
+                .eqIfPresent(RoomDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(RoomDO::getDeviceId, reqVO.getDeviceId())
+                .eqIfPresent(RoomDO::getCleanState, reqVO.getCleanState())
+                .eqIfPresent(RoomDO::getLiveStatus, reqVO.getLiveStatus())
+                .eqIfPresent(RoomDO::getDeleted, false)
+                .betweenIfPresent(RoomDO::getCreateTime, reqVO.getCreateTime())
+                .eqIfPresent(RoomDO::getRemark, reqVO.getRemark())
+                .eqIfPresent(RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
+                .likeIfPresent(RoomDO::getWifiName, reqVO.getWifiName())
+                .eqIfPresent(RoomDO::getWifiPwd, reqVO.getWifiPwd())
+                .eqIfPresent(RoomDO::getType, reqVO.getType())
+                .eqIfPresent(RoomDO::getBaseId, reqVO.getBaseId())
+                .orderByAsc(RoomDO::getBuildId)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNum)
+                .orderByDesc(RoomDO::getId));
+    }
+
+
+    /**
+     /**
+     * 根据房间 ID + 门店 ID 逻辑删除房间
+     *
+     * 注意：
+     * 这里不能使用 delete(...)。
+     * delete(...) 会生成 DELETE FROM h_room，属于物理删除。
+     * 正确做法是 UPDATE h_room SET deleted = true。
+     */
+    default int deleteByIdAndStoreId(Long roomId, Long storeId) {
+        if (roomId == null || storeId == null) {
+            return 0;
+        }
+
+        RoomDO updateObj = new RoomDO();
+        updateObj.setDeleted(true);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId != null) {
+            updateObj.setUpdater(String.valueOf(loginUserId));
+        }
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    /**
+     * 根据房间 ID 集合 + 门店 ID 批量逻辑删除房间
+     */
+    default int deleteByIdsAndStoreId(Collection<Long> roomIds, Long storeId) {
+        if (storeId == null || CollUtil.isEmpty(roomIds)) {
+            return 0;
+        }
+
+        return delete(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .in(RoomDO::getId, roomIds)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+    /**
+     * 统计当前门店下未删除房间数量
+     */
+    default Long selectActiveCountByIdsAndStoreId(Collection<Long> roomIds, Long storeId) {
+        if (storeId == null || CollUtil.isEmpty(roomIds)) {
+            return 0L;
+        }
+
+        return selectCount(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .in(RoomDO::getId, roomIds)
+                .eq(RoomDO::getDeleted, false));
+    }
+
+
+
+    /**
+     * 根据门店 ID + 房型 ID 统计房间数量
+     *
+     * 注意：
+     * 1. 必须带 storeId；
+     * 2. 必须带 typeId；
+     * 3. deleted = 0 和 tenant_id 通常会由 MyBatis Plus / 租户插件自动追加；
+     * 4. 如果你的项目没有自动追加 deleted，需要手动加 deleted 条件。
+     *
+     * @param storeId 门店 ID
+     * @param typeId 房型 ID
+     * @return 房间数量
+     */
+    default Long selectCountByStoreIdAndTypeId(Long storeId, Long typeId) {
+        return selectCount(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getTypeId, typeId));
+    }
+
+
+    /**
+     * 根据房间 ID + 门店 ID 更新入住状态
+     *
+     * @param id 房间 ID
+     * @param storeId 门店 ID
+     * @param liveStatus 入住状态：0=空闲，1=入住中
+     * @return 更新行数
+     */
+    default int updateLiveStatusByIdAndStoreId(Long id, Long storeId, Integer liveStatus) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getLiveStatus, liveStatus)
+                .eq(RoomDO::getId, id)
+                .eq(RoomDO::getStoreId, storeId));
+    }
+
+
+
+    /**
+     * 查询当前门店 + 楼栋 + 楼层下，指定房间号/房间别名是否已存在。
+     *
+     * 重点：
+     * 1. 必须带 storeId
+     * 2. 必须带 buildId
+     * 3. 必须带 floorId
+     * 4. 房间号 num 或房间别名 nickNum 任意一个重复，都认为不能新增
+     */
+    default List<RoomDO> selectExistingBatchRooms(Long storeId,
+                                                  Long buildId,
+                                                  Long floorId,
+                                                  Collection<String> roomNums) {
+        if (storeId == null || buildId == null || floorId == null || CollUtil.isEmpty(roomNums)) {
+            return Collections.emptyList();
+        }
+
+        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(RoomDO::getStoreId, storeId);
+        wrapper.eq(RoomDO::getBuildId, buildId);
+        wrapper.eq(RoomDO::getFloorId, floorId);
+        wrapper.eq(RoomDO::getDeleted, false);
+        wrapper.and(item -> item
+                .in(RoomDO::getNum, roomNums)
+                .or()
+                .in(RoomDO::getNickNum, roomNums)
+        );
+
+        return selectList(wrapper);
+    }
+
+
+    /**
+     * 根据设备ID全局查询已绑定房间
+     *
+     * 注意：
+     * 1. 这里不能加 storeId 条件
+     * 2. 这里是判断设备是否被任意房间绑定
+     * 3. 查询范围是当前租户下所有门店
+     */
+    default RoomDO selectByDeviceIdGlobal(String deviceId) {
+        String trimDeviceId = StrUtil.trim(deviceId);
+
+        if (StrUtil.isBlank(trimDeviceId)) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getDeviceId, trimDeviceId)
+                .eq(RoomDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+
+
+    /**
+     * 查询全局已经绑定设备的房间列表
+     *
+     * 注意：
+     * 1. 这里不能加 storeId 条件
+     * 2. 用于前端过滤设备下拉
+     */
+    default List<RoomDO> selectGlobalBoundDeviceRoomList() {
+        return selectList(new LambdaQueryWrapper<RoomDO>()
+                .isNotNull(RoomDO::getDeviceId)
+                .ne(RoomDO::getDeviceId, "")
+                .eq(RoomDO::getDeleted, false)
+                .orderByDesc(RoomDO::getId));
+    }
+
+
+
+    /**
+     * 根据门店ID + 门锁设备ID / MAC 更新房间电量
+     *
+     * 注意：
+     * 1. 必须带 storeId；
+     * 2. deviceId 和 deviceMac 都兼容；
+     * 3. 防止相同门锁标识或者历史脏数据导致跨门店误更新。
+     *
+     * @param storeId 门店ID
+     * @param power 电量
+     * @param deviceId 门锁设备ID或门锁MAC
+     * @return 更新行数
+     */
+    default int updateRoomPowerByStoreIdAndDeviceId(Long storeId, String power, String deviceId) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getPower, power)
+                .eq(RoomDO::getStoreId, storeId)
+                .and(wrapper -> wrapper
+                        .eq(RoomDO::getDeviceId, deviceId)
+                        .or()
+                        .eq(RoomDO::getDeviceId, deviceId)
+                ));
+    }
+
+    /**
+     * 根据门店ID + 门锁设备ID 查询房间名称
+     *
+     * 说明：
+     * 1. 当前 h_room 表只有 device_id，没有 device_mac；
+     * 2. 所以这里只按 device_id 查询；
+     * 3. 必须带 storeId，防止跨门店串数据；
+     * 4. 优先返回 name；
+     * 5. name 为空时返回 num；
+     * 6. 都为空时返回 "/"。
+     *
+     * @param storeId 门店ID
+     * @param deviceId 门锁设备ID
+     * @return 房间名称
+     */
+    default String selectRoomNickNumByStoreIdAndDeviceId(Long storeId, String deviceId) {
+        if (storeId == null || StrUtil.isBlank(deviceId)) {
+            return "/";
+        }
+
+        List<RoomDO> rooms = selectList(new LambdaQueryWrapper<RoomDO>()
+                .select(RoomDO::getId, RoomDO::getName, RoomDO::getNum)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeviceId, deviceId)
+                .orderByDesc(RoomDO::getId)
+                .last("LIMIT 1"));
+
+        if (rooms == null || rooms.isEmpty()) {
+            return "/";
+        }
+
+        RoomDO room = rooms.get(0);
+        if (room == null) {
+            return "/";
+        }
+
+        if (StrUtil.isNotBlank(room.getName())) {
+            return room.getName();
+        }
+
+        if (StrUtil.isNotBlank(room.getNum())) {
+            return room.getNum();
+        }
+
+        return "/";
+    }
+
+    /**
+     * 查询房间分析上下文：房间 + 楼栋 + 楼层
+     *
+     * 对应原来的 SQL：
+     *
+     * SELECT
+     *   r.id AS roomId,
+     *   r.store_id AS storeId,
+     *   r.name AS roomName,
+     *   r.num AS roomNum,
+     *   r.build_id AS buildId,
+     *   b.name AS buildName,
+     *   b.code AS buildCode,
+     *   r.floor_id AS floorId,
+     *   f.floor_number AS floorNumber,
+     *   f.bit_number AS floorCode
+     * FROM h_room r
+     * LEFT JOIN h_build b ON b.id = r.build_id AND b.store_id = r.store_id
+     * LEFT JOIN h_floor f ON f.id = r.floor_id AND f.store_id = r.store_id
+     * WHERE r.id = ?
+     *   AND r.store_id = ?
+     *
+     * @param roomId 房间ID
+     * @param storeId 门店ID
+     * @return 房间分析上下文
+     */
+    default RoomAnalysisContextDTO selectRoomAnalysisContext(Long roomId, Long storeId) {
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAs(RoomDO::getId, RoomAnalysisContextDTO::getRoomId)
+                .selectAs(RoomDO::getStoreId, RoomAnalysisContextDTO::getStoreId)
+                .selectAs(RoomDO::getName, RoomAnalysisContextDTO::getRoomName)
+                .selectAs(RoomDO::getNum, RoomAnalysisContextDTO::getRoomNum)
+                .selectAs(RoomDO::getBuildId, RoomAnalysisContextDTO::getBuildId)
+                .selectAs(BuildDO::getName, RoomAnalysisContextDTO::getBuildName)
+                .selectAs(BuildDO::getCode, RoomAnalysisContextDTO::getBuildCode)
+                .selectAs(RoomDO::getFloorId, RoomAnalysisContextDTO::getFloorId)
+                .selectAs(FloorDO::getFloorNumber, RoomAnalysisContextDTO::getFloorNumber)
+                .selectAs(FloorDO::getBitNumber, RoomAnalysisContextDTO::getFloorCode)
+                .leftJoin(BuildDO.class, on -> on
+                        .eq(BuildDO::getId, RoomDO::getBuildId)
+                        .eq(BuildDO::getStoreId, RoomDO::getStoreId)
+                )
+                .leftJoin(FloorDO.class, on -> on
+                        .eq(FloorDO::getId, RoomDO::getFloorId)
+                        .eq(FloorDO::getStoreId, RoomDO::getStoreId)
+                )
+                .eq(RoomDO::getId, roomId)
+                .eq(RoomDO::getStoreId, storeId)
+                .last("LIMIT 1");
+
+        return selectJoinOne(RoomAnalysisContextDTO.class, wrapper);
+    }
+
+}

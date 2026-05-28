@@ -1,0 +1,7 @@
+com.nexloko.lkl.framework.apilog.config.LklApiLogAutoConfiguration
+com.nexloko.lkl.framework.jackson.config.LklJacksonAutoConfiguration
+com.nexloko.lkl.framework.swagger.config.LklSwaggerAutoConfiguration
+com.nexloko.lkl.framework.web.config.LklWebAutoConfiguration
+com.nexloko.lkl.framework.xss.config.LklXssAutoConfiguration
+com.nexloko.lkl.framework.banner.config.LklBannerAutoConfiguration
+com.nexloko.lkl.framework.encrypt.config.LklApiEncryptAutoConfiguration

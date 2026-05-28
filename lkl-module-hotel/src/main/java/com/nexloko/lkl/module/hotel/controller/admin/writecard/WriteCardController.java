@@ -1,0 +1,199 @@
+package com.nexloko.lkl.module.hotel.controller.admin.writecard;
+
+import cn.hutool.json.JSONObject;
+import io.swagger.v3.oas.annotations.Parameters;
+import org.springdoc.api.annotations.ParameterObject;
+import org.springframework.web.bind.annotation.*;
+
+import javax.annotation.Resource;
+
+import org.springframework.validation.annotation.Validated;
+import org.springframework.security.access.prepost.PreAuthorize;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Operation;
+
+import javax.validation.constraints.*;
+import javax.validation.*;
+import javax.servlet.http.*;
+import java.util.*;
+import java.io.IOException;
+
+import com.nexloko.lkl.framework.common.pojo.PageParam;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+
+import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+
+import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
+
+import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
+
+import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.writecard.WriteCardDO;
+import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
+
+@Tag(name = "管理后台 - 酒店写卡器")
+@RestController
+@RequestMapping("/hotel/write-card")
+@Validated
+public class WriteCardController {
+
+    @Resource
+    private WriteCardService writeCardService;
+
+        /**
+         * 添加写卡器
+         *
+         * storeId 从 WriteCardAddReqVO 中获取，不要再额外传 storeId，
+         * 避免出现 body 里的 storeId 和 requestParam 里的 storeId 不一致。
+         */
+        @PostMapping("/add/write/card")
+        @Operation(summary = "添加写卡器")
+        //@PreAuthorize("@ss.hasPermission('hotel:write-card:create')")
+        public CommonResult<Integer> addWriteCard(@Valid @RequestBody WriteCardAddReqVO reqVO) {
+            Integer result = writeCardService.addWriteCard(reqVO);
+            return success(result);
+        }
+
+        /**
+         * 修改写卡器
+         *
+         * storeId 从 WriteCardUpdateReqVO 中获取。
+         * 后端修改时必须按 id + store_id 更新，不能只按 id 更新。
+         */
+        @PutMapping("/update")
+        @Operation(summary = "修改写卡器")
+       // @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+        public CommonResult<Boolean> updateWriteCard(@Valid @RequestBody WriteCardUpdateReqVO reqVO) {
+            writeCardService.updateWriteCard(reqVO);
+            return success(true);
+        }
+
+        /**
+         * 删除写卡器
+         *
+         * 没有 VO，所以必须显式传 id + storeId。
+         */
+        @DeleteMapping("/delete")
+        @Operation(summary = "删除酒店写卡器")
+        @Parameters({
+                @Parameter(name = "id", description = "编号", required = true, example = "1024"),
+                @Parameter(name = "storeId", description = "门店 ID", required = true, example = "35")
+        })
+        //@PreAuthorize("@ss.hasPermission('hotel:write-card:delete')")
+        public CommonResult<Boolean> deleteWriteCard(@RequestParam("id") Long id,
+                                                     @RequestParam("storeId") Long storeId) {
+            writeCardService.deleteWriteCard(id, storeId);
+            return success(true);
+        }
+
+        /**
+         * 获取写卡器详情
+         *
+         * 没有 VO，所以必须显式传 id + storeId。
+         */
+        @GetMapping("/get")
+        @Operation(summary = "获得酒店写卡器")
+        @Parameters({
+                @Parameter(name = "id", description = "编号", required = true, example = "1024"),
+                @Parameter(name = "storeId", description = "门店 ID", required = true, example = "35")
+        })
+        //@PreAuthorize("@ss.hasPermission('hotel:write-card:query')")
+        public CommonResult<WriteCardRespVO> getWriteCard(@RequestParam("id") Long id,
+                                                          @RequestParam("storeId") Long storeId) {
+            WriteCardDO writeCard = writeCardService.getWriteCard(id, storeId);
+            return success(BeanUtils.toBean(writeCard, WriteCardRespVO.class));
+        }
+
+        /**
+         * 分页查询写卡器
+         *
+         * storeId 从 WriteCardPageReqVO 中获取。
+         * 前端请求示例：
+         * GET /admin-api/hotel/write-card/page?pageNo=1&pageSize=10&storeId=35
+         */
+        @GetMapping("/page")
+        @Operation(summary = "获得酒店写卡器分页")
+        //@PreAuthorize("@ss.hasPermission('hotel:write-card:query')")
+        public CommonResult<PageResult<WriteCardRespVO>> getWriteCardPage(
+                @Valid @ParameterObject WriteCardPageReqVO pageReqVO) {
+
+            PageResult<WriteCardDO> pageResult = writeCardService.getWriteCardPage(pageReqVO);
+            return success(BeanUtils.toBean(pageResult, WriteCardRespVO.class));
+        }
+
+
+
+    /**
+     * 卡片分析
+     *
+     */
+    @GetMapping("/analysis")
+    @Operation(summary = "卡片分析")
+    //@PreAuthorize("@ss.hasPermission('hotel:write-card:query')")
+    public CommonResult<CardAnalysisRespVO> analysisCard(@Valid CardAnalysisReqVO reqVO) {
+        return success(writeCardService.analysisCard(reqVO));
+    }
+
+    /**
+     * 制作通用卡
+     * <p>
+     * 兼容旧接口：
+     * GET /hotel/write-card/general
+     */
+    @GetMapping("/general")
+    @Operation(summary = "制作通用卡", description = "支持楼层卡、楼栋卡、全通卡")
+   //  @PreAuthorize("@ss.hasPermission('hotel:write-card:general')")
+    public CommonResult<JSONObject> generalCard(@Valid GeneralCardReqVO reqVO) {
+        return success(writeCardService.generalCard(reqVO));
+    }
+
+
+    /**
+     * 删卡
+     *
+     * @param reqVO 删卡请求参数
+     * @return 写卡器删卡指令
+     */
+    @GetMapping("/production/delete")
+    @Operation(summary = "删卡")
+     // @PreAuthorize("@ss.hasPermission('hotel:write-card:delete')")
+    public CommonResult<JSONObject> deleteProductionCard(@Valid HCardRecordDeleteReqVO reqVO) {
+        return success(writeCardService.deleteProductionCard(reqVO));
+    }
+
+    /**
+     * 删卡
+     * <p>
+     * 说明：
+     * 1. 保持旧接口语义：GET 请求；
+     * 2. 参数通过 query 传入；
+     * 3. Controller 不写业务逻辑；
+     * 4. 统一调用 Service；
+     * 5. 统一返回 CommonResult。
+     */
+    @GetMapping("/production/delete-room-card")
+    @Operation(summary = "删卡 - 生成写卡器清卡指令")
+    //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
+    public CommonResult<DeleteProductionCardRespVO> deleteProductionCard(
+            @Valid @ParameterObject DeleteProductionCardReqVO reqVO) {
+        return success(writeCardService.deleteProductionCard(reqVO));
+    }
+
+
+    /**
+     * 制卡 - 普通房卡、应急卡
+     *
+     */
+    @PostMapping("/production")
+    @Operation(summary = "制卡 - 普通房卡-应急卡")
+    //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
+    public CommonResult<JSONObject> productionCard(@Valid @RequestBody ProductionCardReqVO reqVO) {
+        return success(writeCardService.productionCard(reqVO));
+    }
+
+}

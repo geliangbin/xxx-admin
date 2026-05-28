@@ -1,0 +1,862 @@
+package com.nexloko.lkl.module.hotel.service.floor;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
+
+import javax.annotation.Resource;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
+
+/**
+ * 楼层 Service 实现类
+ *
+ * @author 耐克斯
+ */
+@Service
+@Validated
+@Slf4j
+public class FloorServiceImpl implements FloorService {
+
+
+    /**
+     * 批量添加最大数量
+     */
+    private static final int MAX_BATCH_ADD_COUNT = 200;
+
+    @Resource
+    private FloorMapper floorMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Override
+    public Long createFloor(FloorSaveReqVO createReqVO) {
+        // 1. 校验楼栋是否存在
+        validateBuildExists(createReqVO.getBuildId());
+
+        // 2. 校验同楼栋下楼层号是否重复
+        validateFloorNumberUnique(createReqVO.getBuildId(), createReqVO.getFloorNumber(), null);
+
+        // 3. 新增
+        FloorDO floor = BeanUtils.toBean(createReqVO, FloorDO.class);
+        int insertCount = floorMapper.insert(floor);
+        if (insertCount <= 0 || floor.getId() == null) {
+            throw exception(FLOOR_CREATE_FAILED);
+        }
+
+        return floor.getId();
+    }
+
+    /**
+     * 批量创建楼层
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Integer batchAddFloors(FloorBatchSaveReqVO batchReqVO) {
+        // 1. 校验楼栋是否存在
+        validateBuildExists(batchReqVO.getBuildId());
+
+        // 2. 校验起始楼层和结束楼层
+        if (batchReqVO.getStartFloor() > batchReqVO.getEndFloor()) {
+            throw exception(FLOOR_BATCH_START_GREATER_THAN_END);
+        }
+
+        // 3. 排除楼层集合
+        Set<Integer> excludeSet = new HashSet<>();
+        if (CollUtil.isNotEmpty(batchReqVO.getExcludeFloors())) {
+            excludeSet.addAll(batchReqVO.getExcludeFloors());
+        }
+
+        // 4. 生成待新增楼层号列表
+        List<Integer> floorNumbers = new ArrayList<>();
+        for (int i = batchReqVO.getStartFloor(); i <= batchReqVO.getEndFloor(); i++) {
+            if (excludeSet.contains(i)) {
+                continue;
+            }
+            floorNumbers.add(i);
+        }
+
+        if (CollUtil.isEmpty(floorNumbers)) {
+            throw exception(FLOOR_BATCH_EMPTY);
+        }
+
+        // 5. 查询当前楼栋下已存在的楼层号
+        List<FloorDO> existsList = floorMapper.selectList(
+                Wrappers.<FloorDO>lambdaQuery()
+                        .eq(FloorDO::getBuildId, batchReqVO.getBuildId())
+                        .in(FloorDO::getFloorNumber, floorNumbers)
+        );
+
+        if (CollUtil.isNotEmpty(existsList)) {
+            String existsFloorNumbers = existsList.stream()
+                    .map(FloorDO::getFloorNumber)
+                    .sorted()
+                    .map(String::valueOf)
+                    .collect(Collectors.joining("、"));
+
+            throw exception(
+                    FLOOR_BATCH_EXISTS.getCode(),
+                    "以下楼层已存在，不能重复添加：" + existsFloorNumbers
+            );
+        }
+
+        // 6. 处理楼层名称前后缀
+        String prefix = batchReqVO.getPrefix() == null ? "" : batchReqVO.getPrefix().trim();
+        String suffix = batchReqVO.getSuffix() == null ? "楼" : batchReqVO.getSuffix().trim();
+
+        // 7. 组装批量新增数据
+        List<FloorDO> floorList = new ArrayList<>();
+        for (Integer floorNumber : floorNumbers) {
+            FloorDO floor = new FloorDO();
+            floor.setBuildId(batchReqVO.getBuildId());
+            floor.setFloorNumber(floorNumber);
+            floor.setName(prefix + floorNumber + suffix);
+            floor.setDescription(batchReqVO.getDescription());
+            floor.setRemark(batchReqVO.getRemark());
+            floorList.add(floor);
+        }
+
+        // 8. 批量新增
+        boolean result = floorMapper.insertBatch(floorList, 200);
+        if (!result) {
+            throw exception(FLOOR_BATCH_ADD_FAILED);
+        }
+
+        return floorList.size();
+    }
+
+    @Override
+    public void updateFloor(FloorSaveReqVO updateReqVO) {
+        // 1. 校验楼层是否存在
+        validateFloorExists(updateReqVO.getId());
+
+        // 2. 校验楼栋是否存在
+        validateBuildExists(updateReqVO.getBuildId());
+
+        // 3. 校验同楼栋下楼层号是否重复（排除自己）
+        validateFloorNumberUnique(updateReqVO.getBuildId(), updateReqVO.getFloorNumber(), updateReqVO.getId());
+
+        // 4. 更新
+        FloorDO updateObj = BeanUtils.toBean(updateReqVO, FloorDO.class);
+        int updateCount = floorMapper.updateById(updateObj);
+        if (updateCount <= 0) {
+            throw exception(FLOOR_UPDATE_FAILED);
+        }
+    }
+
+
+    private void validateFloorExists(Long id) {
+        if (floorMapper.selectById(id) == null) {
+            throw exception(FLOOR_NOT_EXISTS);
+        }
+    }
+
+    private void validateBuildExists(Long buildId) {
+        BuildDO buildDO = buildMapper.selectById(buildId);
+        if (buildDO == null) {
+            throw exception(BUILD_NOT_EXISTS);
+        }
+    }
+
+    /**
+     * 校验同一楼栋下楼层号是否重复
+     *
+     * @param buildId     楼栋ID
+     * @param floorNumber 楼层号
+     * @param excludeId   排除的ID，新增传 null，修改传当前记录ID
+     */
+    private void validateFloorNumberUnique(Long buildId, Integer floorNumber, Long excludeId) {
+        FloorDO floorDO = floorMapper.selectOne(
+                Wrappers.<FloorDO>lambdaQuery()
+                        .eq(FloorDO::getBuildId, buildId)
+                        .eq(FloorDO::getFloorNumber, floorNumber)
+                        .ne(excludeId != null, FloorDO::getId, excludeId)
+                        .last("limit 1")
+        );
+        if (floorDO != null) {
+            throw exception(
+                    FLOOR_NUMBER_EXISTS.getCode(),
+                    "该楼栋下楼层号【" + floorNumber + "】已存在，请勿重复操作"
+            );
+        }
+    }
+
+
+
+    @Override
+    public List<FloorDO> getFloorListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        // 1. 先根据门店ID查询楼栋列表
+        List<BuildDO> buildList = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(buildList)) {
+            return Collections.emptyList();
+        }
+
+        // 2. 提取楼栋ID
+        List<Long> buildIds = buildList.stream()
+                .map(BuildDO::getId)
+                .collect(Collectors.toList());
+
+        // 3. 根据楼栋ID列表查询楼层列表
+        return floorMapper.selectListByBuildIds(buildIds);
+    }
+
+    //==========================================================================
+
+
+    /**
+     * 新增楼层
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createFloor(FloorCreateReqVO reqVO) {
+        validateStoreId(reqVO.getStoreId());
+        validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        validateFloorUniqueForCreate(reqVO.getStoreId(), reqVO.getBuildId(), reqVO.getFloorNumber());
+
+        FloorDO floor = BeanUtils.toBean(reqVO, FloorDO.class);
+        floor.setStoreId(reqVO.getStoreId());
+
+        if (StrUtil.isBlank(floor.getBitNumber())) {
+            floor.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
+        }
+
+        floorMapper.insert(floor);
+        return floor.getId();
+    }
+
+    /**
+     * 修改楼层
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateFloor(FloorUpdateReqVO reqVO) {
+        validateStoreId(reqVO.getStoreId());
+
+        FloorDO oldFloor = validateFloorBelongsToStore(reqVO.getId(), reqVO.getStoreId());
+
+        validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        validateFloorUniqueForUpdate(
+                reqVO.getStoreId(),
+                reqVO.getBuildId(),
+                reqVO.getFloorNumber(),
+                oldFloor.getId()
+        );
+
+        FloorDO updateObj = BeanUtils.toBean(reqVO, FloorDO.class);
+        updateObj.setStoreId(reqVO.getStoreId());
+
+        if (StrUtil.isBlank(updateObj.getBitNumber())) {
+            updateObj.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
+        }
+
+        LambdaUpdateWrapper<FloorDO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(FloorDO::getId, reqVO.getId())
+                .eq(FloorDO::getStoreId, reqVO.getStoreId())
+                .set(FloorDO::getBuildId, reqVO.getBuildId())
+                .set(FloorDO::getFloorNumber, reqVO.getFloorNumber())
+                .set(FloorDO::getBitNumber, reqVO.getBitNumber())
+                .set(FloorDO::getName, reqVO.getName())
+                .set(FloorDO::getDescription, reqVO.getDescription())
+                .set(FloorDO::getRemark, reqVO.getRemark());
+
+        int updateCount = floorMapper.update(null, updateWrapper);
+        if (updateCount <= 0) {
+            throw exception(FLOOR_NOT_EXISTS);
+        }
+
+    }
+
+    /**
+     * 删除楼层
+     *
+     * 规则：
+     * 1. storeId 必须不能为空
+     * 2. 楼层必须存在，并且必须属于当前门店
+     * 3. 如果楼层下已经有关联房间，不允许删除
+     * 4. 最终删除 SQL 必须带 id + storeId，防止误删其他门店数据
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteFloor(Long id, Long storeId) {
+        // 1. 校验门店 ID
+        validateStoreId(storeId);
+
+        // 2. 校验楼层是否存在，并且是否属于当前门店
+        FloorDO floor = validateFloorBelongsToStore(id, storeId);
+        if (floor == null) {
+            throw exception(FLOOR_NOT_EXISTS);
+        }
+
+        // 3. 校验楼层下是否已经存在房间
+        validateFloorCanDelete(id, storeId);
+
+        // 4. 按 id + storeId 执行逻辑删除
+        int updateCount = floorMapper.deleteByIdAndStoreId(id, storeId);
+
+        // 5. 删除失败处理
+        if (updateCount <= 0) {
+            throw exception(FLOOR_DELETE_FAILED);
+        }
+    }
+
+    /**
+     * 校验楼层是否允许删除
+     *
+     * 规则：
+     * 1. floorId 不能为空
+     * 2. storeId 不能为空
+     * 3. 只统计当前门店下、当前楼层下、未删除的房间
+     * 4. 只要存在有效房间，就不允许删除楼层
+     *
+     * @param floorId 楼层 ID
+     * @param storeId 门店 ID
+     */
+    private void validateFloorCanDelete(Long floorId, Long storeId) {
+        if (floorId == null) {
+            throw exception(FLOOR_NOT_EXISTS);
+        }
+
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        Long roomCount = roomMapper.selectCount(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getFloorId, floorId)
+                .eq(RoomDO::getDeleted, false));
+
+        log.info("[validateFloorCanDelete][floorId({}), storeId({}), roomCount({})]",
+                floorId, storeId, roomCount);
+
+        if (roomCount != null && roomCount > 0) {
+            throw exception(FLOOR_HAS_RELATED_ROOM);
+        }
+    }
+
+
+
+    /**
+     * 批量删除楼层
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteFloorList(Collection<Long> ids, Long storeId) {
+        validateStoreId(storeId);
+
+        if (CollUtil.isEmpty(ids)) {
+            return;
+        }
+
+        Long count = floorMapper.selectCountByIdsAndStoreId(ids, storeId);
+        if (!Objects.equals(count, Long.valueOf(ids.size()))) {
+            throw exception(FLOOR_NOT_BELONG_STORE);
+        }
+
+        floorMapper.deleteBatchIds(ids);
+    }
+
+    /**
+     * 获得楼层详情
+     */
+    @Override
+    public FloorDO getFloor(Long id, Long storeId) {
+        validateStoreId(storeId);
+        return validateFloorBelongsToStore(id, storeId);
+    }
+
+    /**
+     * 获得楼层分页
+     */
+    @Override
+    public PageResult<FloorDO> getFloorPage(FloorPageReqVO reqVO) {
+        validateStoreId(reqVO.getStoreId());
+
+        if (reqVO.getBuildId() != null) {
+            validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        }
+
+        return floorMapper.selectPage(reqVO);
+    }
+
+    /**
+     * 获得楼层导出列表
+     */
+    @Override
+    public List<FloorDO> getFloorList(FloorPageReqVO reqVO) {
+        validateStoreId(reqVO.getStoreId());
+
+        if (reqVO.getBuildId() != null) {
+            validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        }
+
+        return floorMapper.selectList(reqVO);
+    }
+
+
+
+
+    /**
+     * 批量添加楼层
+     */
+    /**
+     * 批量添加楼层
+     *
+     * 新逻辑：
+     * 1. 根据 startFloor、endFloor 生成完整楼层范围
+     * 2. 排除 excludeFloors 中的楼层
+     * 3. 查询数据库中已经存在的楼层
+     * 4. 已存在的楼层跳过
+     * 5. 剩余楼层正常新增
+     * 6. 如果最终一个都不能新增，则抛出异常
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public FloorBatchAddRespVO batchAddFloors(FloorBatchAddReqVO reqVO) {
+        // 1. 基础校验
+        validateStoreId(reqVO.getStoreId());
+        validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        validateBatchFloorRange(reqVO);
+
+        // 2. 构建完整楼层范围
+        List<Integer> allFloorNumbers = buildAllFloorNumbers(reqVO);
+
+        if (CollUtil.isEmpty(allFloorNumbers)) {
+            throw exception(FLOOR_BATCH_NOTHING_TO_ADD, "楼层范围为空");
+        }
+
+        // 3. 规范化排除楼层：去重、排序、只保留范围内的楼层
+        List<Integer> excludeFloors = normalizeExcludeFloors(reqVO.getExcludeFloors(), allFloorNumbers);
+
+        Set<Integer> excludeSet = new HashSet<>(excludeFloors);
+
+        // 4. 得到排除之后的候选楼层
+        List<Integer> candidateFloors = allFloorNumbers.stream()
+                .filter(floorNumber -> !excludeSet.contains(floorNumber))
+                .collect(Collectors.toList());
+
+        // 5. 如果排除之后一个都没有，直接失败
+        if (CollUtil.isEmpty(candidateFloors)) {
+            String message = "当前范围内的楼层已全部被排除，排除楼层：" + formatFloorNumbers(excludeFloors);
+            throw exception(FLOOR_BATCH_NOTHING_TO_ADD, message);
+        }
+
+        // 6. 查询数据库中已经存在的楼层
+        List<FloorDO> existingFloorList = floorMapper.selectExistingFloors(
+                reqVO.getStoreId(),
+                reqVO.getBuildId(),
+                candidateFloors
+        );
+
+        List<Integer> existingFloors = existingFloorList.stream()
+                .map(FloorDO::getFloorNumber)
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
+
+        Set<Integer> existingSet = new HashSet<>(existingFloors);
+
+        // 7. 最终可新增楼层 = 候选楼层 - 已存在楼层
+        List<Integer> addFloors = candidateFloors.stream()
+                .filter(floorNumber -> !existingSet.contains(floorNumber))
+                .collect(Collectors.toList());
+
+        // 8. 如果最终一个都无法新增，提示失败
+        if (CollUtil.isEmpty(addFloors)) {
+            StringBuilder message = new StringBuilder();
+
+            if (CollUtil.isNotEmpty(excludeFloors)) {
+                message.append("已排除楼层：")
+                        .append(formatFloorNumbers(excludeFloors))
+                        .append("；");
+            }
+
+            if (CollUtil.isNotEmpty(existingFloors)) {
+                message.append("已存在楼层：")
+                        .append(formatFloorNumbers(existingFloors))
+                        .append("；");
+            }
+
+            if (message.length() == 0) {
+                message.append("没有可添加的楼层");
+            }
+
+            throw exception(FLOOR_BATCH_NOTHING_TO_ADD, message.toString());
+        }
+
+        // 9. 插入可新增楼层
+        int count = 0;
+        List<Integer> realAddedFloors = new ArrayList<>();
+        List<Integer> duplicateDuringInsertFloors = new ArrayList<>();
+
+        for (Integer floorNumber : addFloors) {
+            FloorDO floor = FloorDO.builder()
+                    .storeId(reqVO.getStoreId())
+                    .buildId(reqVO.getBuildId())
+                    .floorNumber(floorNumber)
+                    .bitNumber(buildDefaultBitNumber(floorNumber))
+                    .name(buildFloorName(reqVO.getPrefix(), floorNumber, reqVO.getSuffix()))
+                    .description(reqVO.getDescription())
+                    .remark(reqVO.getRemark())
+                    .build();
+
+            try {
+                floorMapper.insert(floor);
+                count++;
+                realAddedFloors.add(floorNumber);
+            } catch (DuplicateKeyException ex) {
+                // 并发或者历史唯一索引导致的重复，这里跳过，不让整个批量添加直接系统异常
+                duplicateDuringInsertFloors.add(floorNumber);
+            }
+        }
+      // 把插入时发现的重复也合并到已存在列表
+        if (CollUtil.isNotEmpty(duplicateDuringInsertFloors)) {
+            existingFloors = new ArrayList<>(existingFloors);
+            existingFloors.addAll(duplicateDuringInsertFloors);
+            existingFloors = existingFloors.stream()
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .sorted()
+                    .collect(Collectors.toList());
+        }
+
+          // 如果最终一个都没有添加成功，则提示失败
+        if (count == 0) {
+            StringBuilder message = new StringBuilder();
+
+            if (CollUtil.isNotEmpty(excludeFloors)) {
+                message.append("已排除楼层：")
+                        .append(formatFloorNumbers(excludeFloors))
+                        .append("；");
+            }
+
+            if (CollUtil.isNotEmpty(existingFloors)) {
+                message.append("已存在楼层：")
+                        .append(formatFloorNumbers(existingFloors))
+                        .append("；");
+            }
+
+            if (message.length() == 0) {
+                message.append("没有可添加的楼层");
+            }
+
+            throw exception(FLOOR_BATCH_NOTHING_TO_ADD, message.toString());
+        }
+
+     // 10. 返回批量添加结果
+        FloorBatchAddRespVO respVO = new FloorBatchAddRespVO();
+        respVO.setStoreId(reqVO.getStoreId());
+        respVO.setBuildId(reqVO.getBuildId());
+        respVO.setStartFloor(reqVO.getStartFloor());
+        respVO.setEndFloor(reqVO.getEndFloor());
+        respVO.setTotalRangeCount(allFloorNumbers.size());
+        respVO.setExcludeCount(excludeFloors.size());
+        respVO.setExistingCount(existingFloors.size());
+        respVO.setAddCount(count);
+        respVO.setExcludeFloors(excludeFloors);
+        respVO.setExistingFloors(existingFloors);
+        respVO.setAddedFloors(realAddedFloors);
+        respVO.setMessage(buildBatchAddSuccessMessage(realAddedFloors, excludeFloors, existingFloors));
+
+        return respVO;
+    }
+
+
+    /**
+     * 构建完整楼层范围
+     *
+     * 示例：
+     * startFloor = 1
+     * endFloor = 5
+     * result = [1, 2, 3, 4, 5]
+     */
+    private List<Integer> buildAllFloorNumbers(FloorBatchAddReqVO reqVO) {
+        List<Integer> result = new ArrayList<>();
+
+        for (int floor = reqVO.getStartFloor(); floor <= reqVO.getEndFloor(); floor++) {
+            result.add(floor);
+        }
+
+        return result;
+    }
+
+
+    /**
+     * 格式化楼层号集合
+     */
+    private String formatFloorNumbers(Collection<Integer> floorNumbers) {
+        if (CollUtil.isEmpty(floorNumbers)) {
+            return "无";
+        }
+
+        return floorNumbers.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .map(this::formatFloorNumber)
+                .collect(Collectors.joining("、"));
+    }
+
+    /**
+     * 构建批量添加成功提示
+     */
+    private String buildBatchAddSuccessMessage(
+            List<Integer> addFloors,
+            List<Integer> excludeFloors,
+            List<Integer> existingFloors) {
+
+        StringBuilder message = new StringBuilder();
+
+        message.append("批量添加成功，新增 ")
+                .append(addFloors.size())
+                .append(" 个楼层");
+
+        if (CollUtil.isNotEmpty(addFloors)) {
+            message.append("，新增楼层：")
+                    .append(formatFloorNumbers(addFloors));
+        }
+
+        if (CollUtil.isNotEmpty(excludeFloors)) {
+            message.append("；已跳过排除楼层：")
+                    .append(formatFloorNumbers(excludeFloors));
+        }
+
+        if (CollUtil.isNotEmpty(existingFloors)) {
+            message.append("；已跳过已存在楼层：")
+                    .append(formatFloorNumbers(existingFloors));
+        }
+
+        return message.toString();
+    }
+
+
+
+    /**
+     * 格式化楼层号
+     *
+     * 1  -> 1
+     * 8  -> 8
+     * -1 -> B1
+     */
+    private String formatFloorNumber(Integer floorNumber) {
+        if (floorNumber == null) {
+            return "";
+        }
+
+        if (floorNumber < 0) {
+            return "B" + Math.abs(floorNumber);
+        }
+
+        return String.valueOf(floorNumber);
+    }
+
+
+    /**
+     * 校验门店 ID
+     */
+    private void validateStoreId(Long storeId) {
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+    }
+
+    /**
+     * 校验楼栋是否属于当前门店
+     */
+    private BuildDO validateBuildBelongsToStore(Long buildId, Long storeId) {
+        if (buildId == null) {
+            throw exception(FLOOR_BUILD_ID_REQUIRED);
+        }
+
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
+        if (build == null) {
+            throw exception(BUILD_NOT_BELONG_STORE);
+        }
+
+        return build;
+    }
+
+    /**
+     * 校验楼层是否属于当前门店
+     */
+    private FloorDO validateFloorBelongsToStore(Long floorId, Long storeId) {
+        if (floorId == null) {
+            throw exception(FLOOR_NOT_EXISTS);
+        }
+
+        FloorDO floor = floorMapper.selectByIdAndStoreId(floorId, storeId);
+        if (floor == null) {
+            throw exception(FLOOR_NOT_BELONG_STORE);
+        }
+
+        return floor;
+    }
+
+    /**
+     * 新增时校验楼层唯一
+     */
+    private void validateFloorUniqueForCreate(Long storeId, Long buildId, Integer floorNumber) {
+        FloorDO floor = floorMapper.selectByStoreIdAndBuildIdAndFloorNumber(storeId, buildId, floorNumber);
+        if (floor != null) {
+            throw exception(FLOOR_DUPLICATE);
+        }
+    }
+
+    /**
+     * 修改时校验楼层唯一
+     */
+    private void validateFloorUniqueForUpdate(Long storeId, Long buildId, Integer floorNumber, Long excludeId) {
+        FloorDO floor = floorMapper.selectDuplicateForUpdate(storeId, buildId, floorNumber, excludeId);
+        if (floor != null) {
+            throw exception(FLOOR_DUPLICATE);
+        }
+    }
+
+    /**
+     * 校验批量添加楼层范围
+     */
+    private void validateBatchFloorRange(FloorBatchAddReqVO reqVO) {
+        Integer startFloor = reqVO.getStartFloor();
+        Integer endFloor = reqVO.getEndFloor();
+
+        if (startFloor == null || endFloor == null || endFloor < startFloor) {
+            throw exception(FLOOR_BATCH_RANGE_ERROR);
+        }
+
+        int total = endFloor - startFloor + 1;
+        if (total > MAX_BATCH_ADD_COUNT) {
+            throw exception(FLOOR_BATCH_TOO_MANY);
+        }
+    }
+
+    /**
+     * 构建批量楼层号
+     */
+    private List<Integer> buildBatchFloorNumbers(FloorBatchAddReqVO reqVO) {
+        Set<Integer> excludeSet = reqVO.getExcludeFloors() == null
+                ? Collections.emptySet()
+                : new HashSet<>(reqVO.getExcludeFloors());
+
+        List<Integer> result = new ArrayList<>();
+
+        for (int floor = reqVO.getStartFloor(); floor <= reqVO.getEndFloor(); floor++) {
+            if (!excludeSet.contains(floor)) {
+                result.add(floor);
+            }
+        }
+
+        if (result.size() > MAX_BATCH_ADD_COUNT) {
+            throw exception(FLOOR_BATCH_TOO_MANY);
+        }
+
+        return result;
+    }
+
+    /**
+     * 构建默认楼层映射编号
+     *
+     * 1  -> 01
+     * 8  -> 08
+     * 10 -> 10
+     * -1 -> B01
+     */
+    private String buildDefaultBitNumber(Integer floorNumber) {
+        if (floorNumber == null) {
+            return "";
+        }
+
+        int abs = Math.abs(floorNumber);
+        String numberText = String.valueOf(abs);
+
+        if (abs < 10) {
+            numberText = "0" + abs;
+        }
+
+        if (floorNumber < 0) {
+            return "B" + numberText;
+        }
+
+        return numberText;
+    }
+
+    /**
+     * 构建楼层名称
+     *
+     * prefix = F
+     * suffix = 楼
+     * floor = 8
+     * result = F8楼
+     */
+    private String buildFloorName(String prefix, Integer floorNumber, String suffix) {
+        String realPrefix = StrUtil.blankToDefault(prefix, "");
+        String realSuffix = StrUtil.blankToDefault(suffix, "楼");
+
+        if (floorNumber == null) {
+            return realPrefix + realSuffix;
+        }
+
+        if (floorNumber < 0) {
+            return realPrefix + "B" + Math.abs(floorNumber) + realSuffix;
+        }
+
+        return realPrefix + floorNumber + realSuffix;
+    }
+
+
+    /**
+     * 规范化排除楼层
+     *
+     * 作用：
+     * 1. 去重
+     * 2. 排序
+     * 3. 只保留当前楼层范围内的数字
+     */
+    private List<Integer> normalizeExcludeFloors(List<Integer> excludeFloors, List<Integer> allFloorNumbers) {
+        if (CollUtil.isEmpty(excludeFloors)) {
+            return Collections.emptyList();
+        }
+
+        Set<Integer> rangeSet = new HashSet<>(allFloorNumbers);
+
+        return excludeFloors.stream()
+                .filter(Objects::nonNull)
+                .filter(rangeSet::contains)
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
+    }
+
+
+
+}

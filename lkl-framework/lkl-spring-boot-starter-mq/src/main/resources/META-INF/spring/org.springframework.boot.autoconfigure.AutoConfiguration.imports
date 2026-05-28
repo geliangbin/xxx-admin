@@ -1,0 +1,3 @@
+com.nexloko.lkl.framework.mq.redis.config.LklRedisMQProducerAutoConfiguration
+com.nexloko.lkl.framework.mq.redis.config.LklRedisMQConsumerAutoConfiguration
+com.nexloko.lkl.framework.mq.rabbitmq.config.LklRabbitMQAutoConfiguration

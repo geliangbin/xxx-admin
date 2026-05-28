@@ -1,0 +1,130 @@
+package com.nexloko.lkl.module.hotel.service.liveorder;
+
+import java.util.*;
+import javax.validation.*;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.pojo.PageParam;
+
+/**
+ * 入住单 Service 接口
+ *
+ * @author 耐克斯
+ */
+public interface LiveOrderService {
+
+    /**
+     * 创建入住单
+     *
+     * @param createReqVO 创建信息
+     * @return 编号
+     */
+    Long createLiveOrder(@Valid LiveOrderSaveReqVO createReqVO);
+
+
+
+    /**
+     * 换房
+     *
+     * @param reqVO 换房请求
+     * @return 新入住单ID
+     */
+    Long changeRoom(LiveOrderChangeRoomReqVO reqVO);
+
+
+
+    /**
+     * 更新入住单
+     *
+     * @param updateReqVO 更新信息
+     */
+    void updateLiveOrder(@Valid LiveOrderSaveReqVO updateReqVO);
+
+    /**
+     * 删除入住单
+     *
+     * @param id 编号
+     */
+    void deleteLiveOrder(Long id);
+
+    /**
+    * 批量删除入住单
+    *
+    * @param ids 编号
+    */
+    void deleteLiveOrderListByIds(List<Long> ids);
+
+    /**
+     * 获得入住单
+     *
+     * @param id 编号
+     * @return 入住单
+     */
+    LiveOrderDO getLiveOrder(Long id);
+
+    /**
+     * 获得入住单分页
+     *
+     * @param pageReqVO 分页查询
+     * @return 入住单分页
+     */
+    PageResult<LiveOrderDO> getLiveOrderPage(LiveOrderPageReqVO pageReqVO);
+
+
+
+    /**
+     * 获取入住单详情
+     *
+     * @param id 入住单ID
+     * @param storeId 门店ID
+     * @return 入住单详情
+     */
+    LiveOrderDetailVO getDetailInfo(Long id, Long storeId);
+
+
+    /**
+     * 根据入住单ID + 门店ID 查询房间详情、写卡记录、日志记录
+     *
+     * @param liveOrderId 入住单ID
+     * @param storeId 当前门店ID
+     * @return 房间详情
+     */
+    RoomDetailRespVO getRoomDetailByLiveOrderId(Long liveOrderId, Long storeId);
+
+
+    /**
+     * 退房
+     *
+     * @param orderId 入住单ID
+     */
+    void checkOut(Long orderId, Long storeId);
+
+
+
+    /**
+     * 新增入住人
+     */
+    Long addGuest(LiveOrderGuestAddReqVO reqVO);
+
+    /**
+     * 查询入住单下的入住人列表
+     */
+    List<LiveOrderGuestRespVO> getGuestList(Long orderId);
+
+
+
+    /**
+     * 续住
+     */
+    void continueStay(LiveOrderContinueStayReqVO reqVO);
+
+
+
+    /**
+     * 客人离店
+     *
+     * @param guestId 客人ID
+     */
+    void checkOutGuest(Long guestId, Long storeId);
+}
