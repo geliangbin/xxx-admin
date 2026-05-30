@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.yulichang.wrapper.MPJLambdaWrapper;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -20,10 +21,12 @@ import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatRecordSav
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatSendReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatSessionReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
@@ -33,23 +36,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_BATCH_PARAM_INVALID;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_HOTEL_ID_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_HOTEL_ID_RESOLVE_FAILED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_ID_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_IDS_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_NOT_EXISTS;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_PAGE_NO_INVALID;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_PAGE_SIZE_INVALID;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_PARAM_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_PHONE_OR_ORDER_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_PHONE_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CHAT_RECORD_TEXT_REQUIRED;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
+import static org.springframework.util.StringUtils.hasText;
 
 @Service
 @Slf4j
@@ -66,6 +60,12 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
     @Resource
     private RoomExtensionMapper roomExtensionMapper;
+
+
+    @Resource
+    private GuestsMapper guestsMapper;
+
+
 
     // ========================= 基础 CRUD =========================
 
@@ -179,8 +179,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         wrapper.eq(reqVO.getType() != null, ChatRecordDO::getType, reqVO.getType());
         wrapper.eq(reqVO.getStatus() != null, ChatRecordDO::getStatus, reqVO.getStatus());
         wrapper.eq(reqVO.getMessageType() != null, ChatRecordDO::getMessageType, reqVO.getMessageType());
-        wrapper.like(StringUtils.hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
-        wrapper.like(StringUtils.hasText(reqVO.getText()), ChatRecordDO::getText, reqVO.getText());
+        wrapper.like(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
+        wrapper.like(hasText(reqVO.getText()), ChatRecordDO::getText, reqVO.getText());
         wrapper.orderByDesc(ChatRecordDO::getCreateTime);
 
         Page<ChatRecordDO> result = chatRecordMapper.selectPage(page, wrapper);
@@ -397,7 +397,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                  * 旧 SQL：
                  * AND m.phone LIKE CONCAT('%', #{phone}, '%')
                  */
-                .like(StringUtils.hasText(reqVO.getPhone()),
+                .like(hasText(reqVO.getPhone()),
                         ChatRecordDO::getPhone,
                         reqVO.getPhone())
 
@@ -407,7 +407,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                  * 旧 SQL：
                  * AND o.code LIKE CONCAT('%', #{orderCode}, '%')
                  */
-                .like(StringUtils.hasText(reqVO.getOrderCode()),
+                .like(hasText(reqVO.getOrderCode()),
                         LiveOrderDO::getCode,
                         reqVO.getOrderCode())
 
@@ -427,7 +427,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                  * 旧 SQL：
                  * AND r.nickNum LIKE CONCAT('%', #{nickNum}, '%')
                  */
-                .like(StringUtils.hasText(reqVO.getNickNum()),
+                .like(hasText(reqVO.getNickNum()),
                         RoomDO::getNickNum,
                         reqVO.getNickNum())
 
@@ -639,7 +639,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         LambdaQueryWrapper<ChatRecordDO> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ChatRecordDO::getStoreId, storeId);
-        wrapper.eq(StringUtils.hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
+        wrapper.eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
         wrapper.eq(reqVO.getOrderId() != null, ChatRecordDO::getOrderId, reqVO.getOrderId());
         wrapper.eq(reqVO.getRequestId() != null, ChatRecordDO::getRequestId, reqVO.getRequestId());
         wrapper.orderByDesc(ChatRecordDO::getCreateTime);
@@ -658,7 +658,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         Long storeId = resolveStoreIdOrThrow(reqVO.getStoreId());
 
-        if (!StringUtils.hasText(reqVO.getPhone()) && reqVO.getOrderId() == null) {
+        if (!hasText(reqVO.getPhone()) && reqVO.getOrderId() == null) {
             throw exception(CHAT_RECORD_PHONE_OR_ORDER_REQUIRED);
         }
 
@@ -668,11 +668,12 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 .eq(ChatRecordDO::getStatus, 0)
                 .isNull(ChatRecordDO::getRequestId)
                 .eq(reqVO.getOrderId() != null, ChatRecordDO::getOrderId, reqVO.getOrderId())
-                .eq(StringUtils.hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone())
+                .eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone())
                 .set(ChatRecordDO::getStatus, 1);
 
         return chatRecordMapper.update(null, wrapper);
     }
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -681,9 +682,18 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         Long storeId = resolveStoreIdOrThrow(reqVO.getStoreId());
 
+        LiveOrderDO liveOrder = resolveLiveOrderOrThrow(storeId, reqVO);
+
+        Long orderId = liveOrder.getId();
+        Long roomId = liveOrder.getRoomId();
+
+        if (reqVO.getRoomId() != null && roomId != null && !reqVO.getRoomId().equals(roomId)) {
+            throw exception(CHAT_ROOM_NOT_MATCH);
+        }
+
         ChatRecordDO record = new ChatRecordDO();
         record.setStoreId(storeId);
-        record.setOrderId(reqVO.getOrderId());
+        record.setOrderId(orderId);
         record.setRequestId(reqVO.getRequestId());
         record.setPhone(reqVO.getPhone());
         record.setType(reqVO.getType() != null ? reqVO.getType() : 0);
@@ -691,15 +701,23 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         record.setText(reqVO.getText());
         record.setStatus(0);
         record.setArguments(reqVO.getArguments());
+        record.setCreateTime(LocalDateTime.now());
         record.setContentArr1(reqVO.getContentArr1());
 
         chatRecordMapper.insert(record);
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
-        HotelChatWebSocket.pushToGuest(reqVO.getPhone(), JSON.toJSONString(vo));
+
+        HotelChatWebSocket.pushToGuest(
+                storeId,
+                orderId,
+                record.getPhone(),
+                JSON.toJSONString(vo)
+        );
 
         return record.getId();
     }
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -760,11 +778,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         validateParam(reqVO);
         validateStoreId(reqVO.getStoreId());
 
-        if (!StringUtils.hasText(reqVO.getPhone())) {
+        if (!hasText(reqVO.getPhone())) {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
         }
 
-        if (!StringUtils.hasText(reqVO.getText())) {
+        if (!hasText(reqVO.getText())) {
             throw exception(CHAT_RECORD_TEXT_REQUIRED);
         }
     }
@@ -773,11 +791,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         validateParam(record);
         validateStoreId(storeId);
 
-        if (!StringUtils.hasText(record.getPhone())) {
+        if (!hasText(record.getPhone())) {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
         }
 
-        if (!StringUtils.hasText(record.getText())) {
+        if (!hasText(record.getText())) {
             throw exception(CHAT_RECORD_TEXT_REQUIRED);
         }
     }
@@ -999,6 +1017,109 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         return list.stream()
                 .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (a, b) -> a));
+    }
+
+
+    /**
+     * 解析当前聊天消息对应的入住订单。
+     *
+     * 规则：
+     * 1. 如果前端传了 orderId：优先使用 orderId，并校验订单是否属于当前门店和手机号；
+     * 2. 如果前端没传 orderId：根据 storeId + phone 查询当前入住订单；
+     * 3. 如果查不到：报错；
+     * 4. 如果查到多个：报错，让前端必须传 orderId，避免发错房间。
+     */
+    private LiveOrderDO resolveLiveOrderOrThrow(Long storeId, ChatSendReqVO reqVO) {
+        Long orderId = reqVO.getOrderId();
+        String phone = reqVO.getPhone();
+
+        if (!hasText(phone)) {
+            throw exception(CHAT_SEND_PHONE_EMPTY);
+        }
+
+        // 情况一：前端已经传了 orderId
+        if (orderId != null) {
+            LiveOrderDO liveOrder = liveOrderMapper.selectOne(
+                    new LambdaQueryWrapper<LiveOrderDO>()
+                            .eq(LiveOrderDO::getId, orderId)
+                            .eq(LiveOrderDO::getStoreId, storeId)
+                            .last("LIMIT 1")
+            );
+
+            if (liveOrder == null) {
+                throw exception(CHAT_ORDER_NOT_EXISTS);
+            }
+
+            // 校验这个手机号是否属于这个入住订单
+            Long guestCount = guestsMapper.selectCount(
+                    new LambdaQueryWrapper<GuestsDO>()
+                            .eq(GuestsDO::getOrderId, orderId)
+                            .eq(GuestsDO::getPhone, phone)
+            );
+
+            if (guestCount == null || guestCount <= 0) {
+                throw exception(CHAT_ORDER_PHONE_NOT_MATCH);
+            }
+
+            return liveOrder;
+        }
+
+        // 情况二：前端没传 orderId，后端根据 storeId + phone 自动查
+        return resolveCurrentLiveOrderByStoreIdAndPhone(storeId, phone);
+    }
+
+
+
+    /**
+     * 根据门店ID + 手机号查询当前入住中的订单。
+     *
+     * 第一步：从 h_guests 根据 phone 查询客人关联的 orderId；
+     * 第二步：从 h_live_order 根据 orderId + storeId + 入住状态查询当前有效订单。
+     */
+    private LiveOrderDO resolveCurrentLiveOrderByStoreIdAndPhone(Long storeId, String phone) {
+        // 1. 先查住客表，拿到这个手机号对应的订单ID
+        List<GuestsDO> guestsList = guestsMapper.selectList(
+                new LambdaQueryWrapper<GuestsDO>()
+                        .eq(GuestsDO::getPhone, phone)
+        );
+
+        if (guestsList == null || guestsList.isEmpty()) {
+            throw exception(CHAT_GUEST_NOT_FOUND);
+        }
+
+        // 2. 提取 orderId，去重，过滤空值
+        List<Long> orderIds = guestsList.stream()
+                .map(GuestsDO::getOrderId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        if (orderIds.isEmpty()) {
+            throw exception(CHAT_GUEST_ORDER_EMPTY);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // 3. 根据订单ID + 门店ID 查询当前入住中的订单
+        List<LiveOrderDO> liveOrders = liveOrderMapper.selectList(
+                new LambdaQueryWrapper<LiveOrderDO>()
+                        .in(LiveOrderDO::getId, orderIds)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getStatus, 1)
+                        .le(LiveOrderDO::getLiveInAt, now)
+                        .ge(LiveOrderDO::getLiveOutAt, now)
+                        .orderByDesc(LiveOrderDO::getCreateTime)
+        );
+
+        if (liveOrders == null || liveOrders.isEmpty()) {
+            throw exception(CHAT_LIVE_ORDER_NOT_FOUND);
+        }
+
+        if (liveOrders.size() > 1) {
+            throw exception(CHAT_LIVE_ORDER_NOT_UNIQUE);
+        }
+
+        return liveOrders.get(0);
     }
 
 }

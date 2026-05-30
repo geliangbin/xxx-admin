@@ -576,8 +576,6 @@ public interface ErrorCodeConstants {
     ErrorCode CHAT_RECORD_UPDATE_FAILED = new ErrorCode(1_002_024_017, "聊天记录更新失败");
 
 
-    // ==================== 酒店制卡记录模块 1_002_025_xxx ====================
-
     ErrorCode CARD_RECORD_ID_REQUIRED = new ErrorCode(1_002_025_002, "酒店制卡记录ID不能为空");
 
     ErrorCode CARD_RECORD_IDS_REQUIRED = new ErrorCode(1_002_025_003, "酒店制卡记录ID列表不能为空");
@@ -622,17 +620,10 @@ public interface ErrorCodeConstants {
 
     ErrorCode CARD_RECORD_SAVE_FAILED = new ErrorCode(1_002_025_023, "制卡记录保存失败");
 
-    ErrorCode CARD_RECORD_COMMAND_GENERATE_FAILED =
-            new ErrorCode(1_002_025_025, "制卡指令生成失败");
+    ErrorCode CARD_RECORD_COMMAND_GENERATE_FAILED = new ErrorCode(1_002_025_025, "制卡指令生成失败");
 
 
-    /**
-     * 写卡器信息不能为空
-     */
-    ErrorCode WRITE_CARD_REQ_REQUIRED =
-            new ErrorCode(1_002_025_002, "写卡器信息不能为空");
-
-    // ==================== 写卡器 1_002_026_xxx ====================
+    ErrorCode WRITE_CARD_REQ_REQUIRED = new ErrorCode(1_002_025_002, "写卡器信息不能为空");
 
     ErrorCode WRITE_CARD_ID_REQUIRED = new ErrorCode(1_002_026_001, "写卡器ID不能为空");
 
@@ -650,49 +641,33 @@ public interface ErrorCodeConstants {
     ErrorCode PRODUCTION_CARD_LIVE_OUT_TIME_EMPTY = new ErrorCode(1_002_028_011, "订单离店时间为空，不能制卡");
     ErrorCode PRODUCTION_CARD_CMD_BUILD_ERROR = new ErrorCode(1_002_028_012, "发卡指令生成失败");
 
-    /**
-     * 制卡有效期不能为空
-     */
-    ErrorCode WRITE_CARD_VALID_TIME_REQUIRED = new ErrorCode(1_002_026_001, "制卡有效期不能为空");
 
+    ErrorCode WRITE_CARD_VALID_TIME_REQUIRED = new ErrorCode(1_002_026_001, "制卡有效期不能为空");
 
     ErrorCode CARD_NUMBER_REQUIRED =
             new ErrorCode(1_002_014_001, "卡号不能为空");
 
 
-    // ========== 楼栋相关 ==========;
+
     ErrorCode BUILD_NOT_BELONG_STORE = new ErrorCode(1_020_002_002, "楼栋不属于当前门店");
 
-    // ========== 楼层相关 ==========
+
     ErrorCode FLOOR_NOT_BELONG_STORE = new ErrorCode(1_020_003_002, "楼层不属于当前门店");
     ErrorCode FLOOR_DUPLICATE = new ErrorCode(1_020_003_003, "当前楼栋下已存在相同楼层号");
     ErrorCode FLOOR_BATCH_RANGE_ERROR = new ErrorCode(1_020_003_004, "批量添加楼层范围不正确");
     ErrorCode FLOOR_BATCH_TOO_MANY = new ErrorCode(1_020_003_005, "一次最多批量添加 200 个楼层");
 
-    /**
-     * 原来这个是“有重复就失败”
-     * 现在建议保留，但只用于严格模式，不再用于跳过模式。
-     */
-    ErrorCode FLOOR_BATCH_DUPLICATE = new ErrorCode(
-            1_020_003_006,
-            "批量添加失败，部分楼层已存在：{}"
-    );
 
-    /**
-     * 新增：没有任何可添加楼层
-     */
-    ErrorCode FLOOR_BATCH_NOTHING_TO_ADD = new ErrorCode(
-            1_020_003_007,
-            "批量添加失败，没有可添加的楼层，{}"
-    );
+    ErrorCode FLOOR_BATCH_DUPLICATE = new ErrorCode(1_020_003_006, "批量添加失败，部分楼层已存在：{}");
+
+
+    ErrorCode FLOOR_BATCH_NOTHING_TO_ADD = new ErrorCode(1_020_003_007, "批量添加失败，没有可添加的楼层，{}");
 
     ErrorCode FLOOR_BUILD_ID_REQUIRED = new ErrorCode(1_020_003_007, "请选择所属楼栋");
 
 
     ErrorCode FLOOR_HAS_RELATED_ROOM = new ErrorCode(1_003_003_003, "当前楼层下已存在房间，不能删除");
 
-
-    // ==================== 房间模块 1_020_004_xxx ====================
 
     ErrorCode ROOM_SAVE_REQ_REQUIRED = new ErrorCode(1_020_004_001, "房间参数不能为空");
     ErrorCode ROOM_UPDATE_REQ_REQUIRED = new ErrorCode(1_020_004_002, "房间更新参数不能为空");
@@ -779,85 +754,29 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_DELETE_ID_OR_STORE_ID_REQUIRED = new ErrorCode(1_020_004_070, "房间ID或门店ID不能为空");
 
 
-    ErrorCode WRITE_CARD_STORE_ID_REQUIRED = new ErrorCode(
-            1_020_009_001,
-            "请选择门店"
+    ErrorCode WRITE_CARD_STORE_ID_REQUIRED = new ErrorCode(1_020_009_001, "请选择门店");
+
+
+    ErrorCode WRITE_CARD_DEVICE_MAC_BOUND_OTHER_STORE = new ErrorCode(1_020_009_010, "该写卡器已绑定其它门店，不能重复添加，deviceMac：{}，已绑定门店ID：{}");
+
+
+    ErrorCode WRITE_CARD_DEVICE_MAC_DUPLICATE_GLOBAL = new ErrorCode(1_020_009_011, "写卡器 MAC 存在全局重复脏数据，请先清理后再操作，deviceMac：{}");
+
+
+    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_BIND_OTHER_STORE = new ErrorCode(1_020_006_004, "当前写卡器已绑定其它门店，不能重复添加");
+
+    ErrorCode WRITE_CARD_DEVICE_MAC_DUPLICATE_DIRTY = new ErrorCode(1_020_006_005, "当前写卡器设备MAC存在多条重复数据，请先清理脏数据");
+
+    ErrorCode WRITE_CARD_STORE_ID_DIRTY = new ErrorCode(1_020_006_006, "当前写卡器门店数据异常，请先修复写卡器所属门店");
+
+    ErrorCode WRITE_CARD_NOT_BELONG_STORE = new ErrorCode(1_020_006_008, "当前写卡器不属于当前门店，禁止操作");
+
+    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_EXISTS = new ErrorCode(1_020_006_009, "当前写卡器设备MAC已存在，不能重复添加"
     );
 
+    ErrorCode OPERATION_LOG_PAGE_REQ_REQUIRED = new ErrorCode(1_020_010_001, "操作日志分页请求参数不能为空");
 
-    /**
-     * 写卡器 MAC 已被其它门店绑定
-     */
-    ErrorCode WRITE_CARD_DEVICE_MAC_BOUND_OTHER_STORE = new ErrorCode(
-            1_020_009_010,
-            "该写卡器已绑定其它门店，不能重复添加，deviceMac：{}，已绑定门店ID：{}"
-    );
-
-    /**
-     * 写卡器 MAC 存在全局重复脏数据
-     */
-    ErrorCode WRITE_CARD_DEVICE_MAC_DUPLICATE_GLOBAL = new ErrorCode(
-            1_020_009_011,
-            "写卡器 MAC 存在全局重复脏数据，请先清理后再操作，deviceMac：{}"
-    );
-
-
-    // ========== 写卡器 1_020_006_xxx ==========
-
-    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_BIND_OTHER_STORE = new ErrorCode(
-            1_020_006_004,
-            "当前写卡器已绑定其它门店，不能重复添加"
-    );
-
-    ErrorCode WRITE_CARD_DEVICE_MAC_DUPLICATE_DIRTY = new ErrorCode(
-            1_020_006_005,
-            "当前写卡器设备MAC存在多条重复数据，请先清理脏数据"
-    );
-
-    ErrorCode WRITE_CARD_STORE_ID_DIRTY = new ErrorCode(
-            1_020_006_006,
-            "当前写卡器门店数据异常，请先修复写卡器所属门店"
-    );
-
-
-    ErrorCode WRITE_CARD_NOT_BELONG_STORE = new ErrorCode(
-            1_020_006_008,
-            "当前写卡器不属于当前门店，禁止操作"
-    );
-
-    /**
-     * 写卡器设备 MAC 已存在
-     * <p>
-     * 使用场景：
-     * 1. 修改写卡器时，新的 deviceMac 已经被其它写卡器占用
-     * 2. deviceMac 全局唯一，不允许重复绑定
-     */
-    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_EXISTS = new ErrorCode(
-            1_020_006_009,
-            "当前写卡器设备MAC已存在，不能重复添加"
-    );
-
-
-    // ========== 入住订单操作日志 1_020_010_xxx ==========
-
-    /**
-     * 操作日志分页请求参数不能为空
-     */
-    ErrorCode OPERATION_LOG_PAGE_REQ_REQUIRED = new ErrorCode(
-            1_020_010_001,
-            "操作日志分页请求参数不能为空"
-    );
-
-    /**
-     * 查询操作日志时，门店ID不能为空
-     */
-    ErrorCode OPERATION_LOG_STORE_ID_REQUIRED = new ErrorCode(
-            1_020_010_002,
-            "请选择门店后再查询操作日志"
-    );
-
-    // ========== 房型管理 1-020-020-000 ==========
-
+    ErrorCode OPERATION_LOG_STORE_ID_REQUIRED = new ErrorCode(1_020_010_002, "请选择门店后再查询操作日志");
 
     ErrorCode ROOM_TYPE_REQ_REQUIRED = new ErrorCode(1_020_020_002, "房型请求参数不能为空");
 
@@ -869,14 +788,11 @@ public interface ErrorCodeConstants {
 
     ErrorCode ROOM_TYPE_CODE_DUPLICATE = new ErrorCode(1_020_020_007, "当前门店下已存在相同房型编码");
 
-    // ========== 房型管理 ==========
+
     ErrorCode ROOM_TYPE_HAS_RELATED_ROOM = new ErrorCode(1_020_020_011, "当前房型下已存在关联房间，不允许删除");
 
-    // ========== 房间模块 1-003-006-000 ==========
+
     ErrorCode ROOM_CREATE_REQ_REQUIRED = new ErrorCode(1_003_006_001, "创建房间参数不能为空");
-
-
-    // ========== 房间入住相关 1-004-006-000 ==========
 
 
     ErrorCode ROOM_CHECK_OUT_TIME_MUST_AFTER_CHECK_IN_TIME = new ErrorCode(1_004_006_006, "退房时间必须大于入住时间");
@@ -888,7 +804,6 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_CHECK_IN_ID_NUMBER_REQUIRED = new ErrorCode(1_004_006_009, "入住人身份证号不能为空");
 
 
-// ========== 操作日志相关 1-004-007-000 ==========
 
     ErrorCode OPERATION_LOG_REQ_REQUIRED = new ErrorCode(1_004_007_001, "操作日志请求参数不能为空");
 
@@ -920,189 +835,64 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_NICK_NUM_DUPLICATE = new ErrorCode(1_003_006_011, "房间别名已存在");
     ErrorCode ROOM_DEVICE_ID_DUPLICATE = new ErrorCode(1_003_001_014, "当前设备ID已被其它房间使用，请更换设备ID");
 
-    // ========== 房间批量创建相关 1-038-xxx-xxx ==========
 
-    ErrorCode ROOM_BATCH_NOTHING_TO_ADD =
-            new ErrorCode(1_038_001_005, "批量添加失败，没有可添加的房间");
+    ErrorCode ROOM_BATCH_NOTHING_TO_ADD = new ErrorCode(1_038_001_005, "批量添加失败，没有可添加的房间");
 
-    ErrorCode ROOM_BATCH_NUM_DUPLICATE =
-            new ErrorCode(1_038_001_006, "批量添加数据中房间号重复：{}");
+    ErrorCode ROOM_BATCH_NUM_DUPLICATE = new ErrorCode(1_038_001_006, "批量添加数据中房间号重复：{}");
+    ErrorCode ROOM_BATCH_NICK_NUM_DUPLICATE = new ErrorCode(1_038_001_007, "批量添加数据中房间别名重复：{}");
 
-    ErrorCode ROOM_BATCH_NICK_NUM_DUPLICATE =
-            new ErrorCode(1_038_001_007, "批量添加数据中房间别名重复：{}");
+    ErrorCode ROOM_BATCH_EXCLUDE_NUM_INVALID = new ErrorCode(1_038_001_008, "排除的房间号不合法，必须在开始房号和结束房号范围内");
 
-    ErrorCode ROOM_BATCH_EXCLUDE_NUM_INVALID =
-            new ErrorCode(1_038_001_008, "排除的房间号不合法，必须在开始房号和结束房号范围内");
-
-    // ========== 房间设备绑定相关 ==========
     ErrorCode ROOM_DEVICE_ID_REQUIRED = new ErrorCode(1_023_006_100, "设备ID不能为空");
     ErrorCode ROOM_DEVICE_ID_ALREADY_BIND = new ErrorCode(1_023_006_101, "该设备已经绑定到【{}】，不能重复绑定");
 
-    // ==================== 入住单 LiveOrder 1020000000 ~ 1020000999 ====================
+    ErrorCode LIVE_ORDER_REQ_REQUIRED = new ErrorCode(1020000001, "入住单请求参数不能为空");
 
-    /**
-     * 入住单请求参数不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_REQ_REQUIRED =
-            new ErrorCode(1020000001, "入住单请求参数不能为空");
+    ErrorCode LIVE_ORDER_STORE_ID_REQUIRED = new ErrorCode(1020000003, "请选择门店后再操作入住单");
 
+    ErrorCode LIVE_ORDER_STATUS_NOT_LIVING = new ErrorCode(1020000006, "当前入住单不是入住中状态，不能执行该操作");
 
+    ErrorCode LIVE_ORDER_ALREADY_CHECKOUT = new ErrorCode(1020000007, "入住单已退房，不能执行该操作");
+    ErrorCode LIVE_ORDER_CREATE_FAILED = new ErrorCode(1020000008, "入住单创建失败");
+    ErrorCode LIVE_ORDER_UPDATE_FAILED = new ErrorCode(1020000009, "入住单更新失败");
 
-    /**
-     * 门店ID不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_STORE_ID_REQUIRED =
-            new ErrorCode(1020000003, "请选择门店后再操作入住单");
+     ErrorCode LIVE_ORDER_DELETE_FAILED = new ErrorCode(1020000010, "入住单删除失败");
 
+     ErrorCode LIVE_ORDER_GUEST_REQ_REQUIRED = new ErrorCode(1020001001, "入住人请求参数不能为空");
+     ErrorCode LIVE_ORDER_GUEST_NAME_REQUIRED = new ErrorCode(1020001004, "入住人姓名不能为空");
 
+     ErrorCode LIVE_ORDER_GUEST_PHONE_REQUIRED = new ErrorCode(1020001005, "入住人手机号不能为空");
 
+     ErrorCode LIVE_ORDER_GUEST_PHONE_DUPLICATE = new ErrorCode(1020001006, "当前入住单下该手机号已存在，请勿重复添加");
 
-    /**
-     * 入住单不是入住中状态，不能执行当前操作
-     */
-    public static final ErrorCode LIVE_ORDER_STATUS_NOT_LIVING =
-            new ErrorCode(1020000006, "当前入住单不是入住中状态，不能执行该操作");
+      ErrorCode LIVE_ORDER_GUEST_ID_NUMBER_DUPLICATE = new ErrorCode(1020001007, "当前入住单下该身份证号已存在，请勿重复添加");
 
-    /**
-     * 入住单已退房，不能执行当前操作
-     */
-    public static final ErrorCode LIVE_ORDER_ALREADY_CHECKOUT =
-            new ErrorCode(1020000007, "入住单已退房，不能执行该操作");
+      ErrorCode LIVE_ORDER_GUEST_STORE_ID_REQUIRED = new ErrorCode(1020001008, "请选择门店后再操作入住人");
 
-    /**
-     * 入住单创建失败
-     */
-    public static final ErrorCode LIVE_ORDER_CREATE_FAILED =
-            new ErrorCode(1020000008, "入住单创建失败");
-
-    /**
-     * 入住单更新失败
-     */
-    public static final ErrorCode LIVE_ORDER_UPDATE_FAILED =
-            new ErrorCode(1020000009, "入住单更新失败");
-
-    /**
-     * 入住单删除失败
-     */
-    public static final ErrorCode LIVE_ORDER_DELETE_FAILED =
-            new ErrorCode(1020000010, "入住单删除失败");
+     ErrorCode LIVE_ORDER_GUEST_STORE_NOT_MATCH = new ErrorCode(1020001009, "入住人不属于当前门店");
 
 
-
-    /**
-     * 入住人请求参数不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_REQ_REQUIRED =
-            new ErrorCode(1020001001, "入住人请求参数不能为空");
+      ErrorCode LIVE_ORDER_MAIN_GUEST_DUPLICATE = new ErrorCode(1020001010, "当前入住单已存在主入住人，不能重复设置");
 
 
-    /**
-     * 入住人姓名不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_NAME_REQUIRED =
-            new ErrorCode(1020001004, "入住人姓名不能为空");
+      ErrorCode LIVE_ORDER_MAIN_GUEST_CANNOT_DELETE = new ErrorCode(1020001011, "主入住人不能直接删除");
 
-    /**
-     * 入住人手机号不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_PHONE_REQUIRED =
-            new ErrorCode(1020001005, "入住人手机号不能为空");
-
-    /**
-     * 同一入住单下手机号重复
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_PHONE_DUPLICATE =
-            new ErrorCode(1020001006, "当前入住单下该手机号已存在，请勿重复添加");
-
-    /**
-     * 同一入住单下身份证号重复
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_ID_NUMBER_DUPLICATE =
-            new ErrorCode(1020001007, "当前入住单下该身份证号已存在，请勿重复添加");
-
-    /**
-     * 入住人门店ID不能为空
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_STORE_ID_REQUIRED =
-            new ErrorCode(1020001008, "请选择门店后再操作入住人");
-
-    /**
-     * 入住人不属于当前门店
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_STORE_NOT_MATCH =
-            new ErrorCode(1020001009, "入住人不属于当前门店");
-
-    /**
-     * 主入住人不能重复
-     */
-    public static final ErrorCode LIVE_ORDER_MAIN_GUEST_DUPLICATE =
-            new ErrorCode(1020001010, "当前入住单已存在主入住人，不能重复设置");
-
-    /**
-     * 主入住人不能删除
-     */
-    public static final ErrorCode LIVE_ORDER_MAIN_GUEST_CANNOT_DELETE =
-            new ErrorCode(1020001011, "主入住人不能直接删除");
-
-    /**
-     * 入住人新增失败
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_CREATE_FAILED =
-            new ErrorCode(1020001012, "入住人新增失败");
-
-    /**
-     * 入住人更新失败
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_UPDATE_FAILED =
-            new ErrorCode(1020001013, "入住人更新失败");
-
-    /**
-     * 入住人删除失败
-     */
-    public static final ErrorCode LIVE_ORDER_GUEST_DELETE_FAILED =
-            new ErrorCode(1020001014, "入住人删除失败");
+      ErrorCode LIVE_ORDER_GUEST_CREATE_FAILED = new ErrorCode(1020001012, "入住人新增失败");
 
 
-// ==================== 入住单操作日志 OperationLog 1020010000 ~ 1020010999 ====================
+     ErrorCode LIVE_ORDER_GUEST_UPDATE_FAILED = new ErrorCode(1020001013, "入住人更新失败");
 
+      ErrorCode LIVE_ORDER_GUEST_DELETE_FAILED = new ErrorCode(1020001014, "入住人删除失败");
 
+     ErrorCode OPERATION_LOG_TYPE_REQUIRED = new ErrorCode(1020010004, "操作日志类型不能为空");
 
-    /**
-     * 操作日志类型不能为空
-     */
-    public static final ErrorCode OPERATION_LOG_TYPE_REQUIRED =
-            new ErrorCode(1020010004, "操作日志类型不能为空");
+     ErrorCode OPERATION_LOG_DESC_REQUIRED = new ErrorCode(1020010005, "操作日志描述不能为空");
+     ErrorCode OPERATION_LOG_STORE_NOT_MATCH = new ErrorCode(1020010007, "操作日志不属于当前门店");
 
-    /**
-     * 操作日志描述不能为空
-     */
-    public static final ErrorCode OPERATION_LOG_DESC_REQUIRED =
-            new ErrorCode(1020010005, "操作日志描述不能为空");
+    ErrorCode OPERATION_LOG_CREATE_FAILED = new ErrorCode(1020010008, "操作日志创建失败");
 
-    /**
-     * 操作日志不属于当前门店
-     */
-    public static final ErrorCode OPERATION_LOG_STORE_NOT_MATCH =
-            new ErrorCode(1020010007, "操作日志不属于当前门店");
+     ErrorCode OPERATION_LOG_QUERY_FAILED = new ErrorCode(1020010009, "操作日志查询失败");
 
-    /**
-     * 操作日志创建失败
-     */
-    public static final ErrorCode OPERATION_LOG_CREATE_FAILED =
-            new ErrorCode(1020010008, "操作日志创建失败");
-
-    /**
-     * 操作日志查询失败
-     */
-    public static final ErrorCode OPERATION_LOG_QUERY_FAILED =
-            new ErrorCode(1020010009, "操作日志查询失败");
-
-
-    // ==================== 入住单详情 ====================
-
-    /**
-     * 入住单不存在或不属于当前门店
-     */
     ErrorCode LIVE_ORDER_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_016_001_004, "入住单不存在或不属于当前门店");
 
 
@@ -1120,212 +910,143 @@ public interface ErrorCodeConstants {
     ErrorCode LIVE_ORDER_LIVE_OUT_TIME_EMPTY = new ErrorCode(1_020_000_008, "入住单原退房时间不能为空");
     ErrorCode LIVE_ORDER_STATUS_NOT_ALLOW_CONTINUE_STAY = new ErrorCode(1_020_000_009, "当前入住单状态不允许续住");
 
-    ErrorCode LIVE_ORDER_CHANGE_ROOM_REQ_REQUIRED =
-            new ErrorCode(1_030_300_501, "换房请求参数不能为空");
+    ErrorCode LIVE_ORDER_CHANGE_ROOM_REQ_REQUIRED = new ErrorCode(1_030_300_501, "换房请求参数不能为空");
 
-    ErrorCode GUEST_CREATE_FAILED =
-            new ErrorCode(1_030_301_001, "入住人创建失败");
+    ErrorCode GUEST_CREATE_FAILED = new ErrorCode(1_030_301_001, "入住人创建失败");
 
-    ErrorCode GUEST_UPDATE_FAILED =
-            new ErrorCode(1_030_301_002, "入住人更新失败");
+    ErrorCode GUEST_UPDATE_FAILED = new ErrorCode(1_030_301_002, "入住人更新失败");
 
 
-    ErrorCode LIVE_ORDER_STATUS_NOT_ALLOW_CHANGE_ROOM =
-            new ErrorCode(1_030_300_505, "当前入住单状态不允许换房");
+    ErrorCode LIVE_ORDER_STATUS_NOT_ALLOW_CHANGE_ROOM = new ErrorCode(1_030_300_505, "当前入住单状态不允许换房");
 
 
-     ErrorCode ROOM_STATUS_NOT_ALLOW_CHECK_IN =
-            new ErrorCode(1_030_200_501, "当前房间状态不允许入住");
+     ErrorCode ROOM_STATUS_NOT_ALLOW_CHECK_IN = new ErrorCode(1_030_200_501, "当前房间状态不允许入住");
 
-     ErrorCode ROOM_REQ_REQUIRED =
-            new ErrorCode(1_030_200_001, "房间请求参数不能为空");
+     ErrorCode ROOM_REQ_REQUIRED = new ErrorCode(1_030_200_001, "房间请求参数不能为空");
 
 
 
-    ErrorCode ROOM_CLEAN_STATE_REQUIRED =
-            new ErrorCode(1_030_200_005, "清洁状态不能为空");
-     ErrorCode ROOM_CLEAN_STATE_INVALID =
-            new ErrorCode(1_030_200_006, "清洁状态不正确");
+    ErrorCode ROOM_CLEAN_STATE_REQUIRED = new ErrorCode(1_030_200_005, "清洁状态不能为空");
+    ErrorCode ROOM_CLEAN_STATE_INVALID = new ErrorCode(1_030_200_006, "清洁状态不正确");
 
 
-   ErrorCode ROOM_NOT_CLEAN =
-            new ErrorCode(1_030_200_019, "房间不是干净房，无法办理入住");
+    ErrorCode ROOM_NOT_CLEAN = new ErrorCode(1_030_200_019, "房间不是干净房，无法办理入住");
 
 
-    ErrorCode ROOM_NOT_CLEAN_TARGET =
-            new ErrorCode(1_030_200_019, "目标房间尚未清洁，暂不能换入，请选择其他干净房间");
-
-    // ========== 卡片分析相关 1-030-300-000 ==========
-
-    ErrorCode CARD_ANALYSIS_REQ_REQUIRED =
-            new ErrorCode(1_030_300_001, "卡片分析请求不能为空");
+    ErrorCode ROOM_NOT_CLEAN_TARGET = new ErrorCode(1_030_200_019, "目标房间尚未清洁，暂不能换入，请选择其他干净房间");
 
 
-    ErrorCode CARD_RECORD_STORE_NOT_MATCH =
-            new ErrorCode(1_030_300_005, "该卡片不属于当前门店，无法进行卡片分析");
+    ErrorCode CARD_ANALYSIS_REQ_REQUIRED = new ErrorCode(1_030_300_001, "卡片分析请求不能为空");
 
 
-    // ======================== 制卡 / 删卡相关 1-030-xxx ========================
+    ErrorCode CARD_RECORD_STORE_NOT_MATCH = new ErrorCode(1_030_300_005, "该卡片不属于当前门店，无法进行卡片分析");
 
 
-    ErrorCode WRITE_CARD_CARD_NUMBER_REQUIRED =
-            new ErrorCode(1_030_300_002, "卡号不能为空");
 
-    ErrorCode CARD_RECORD_STORE_ID_REQUIRED =
-            new ErrorCode(1_030_300_001, "请选择门店");
+    ErrorCode WRITE_CARD_CARD_NUMBER_REQUIRED = new ErrorCode(1_030_300_002, "卡号不能为空");
 
-    ErrorCode CARD_RECORD_REQ_REQUIRED =
-            new ErrorCode(1_030_300_002, "制卡参数不能为空");
+    ErrorCode CARD_RECORD_STORE_ID_REQUIRED = new ErrorCode(1_030_300_001, "请选择门店");
 
+    ErrorCode CARD_RECORD_REQ_REQUIRED = new ErrorCode(1_030_300_002, "制卡参数不能为空");
 
-    ErrorCode CARD_RECORD_FLOOR_NOT_BELONG_BUILD =
-            new ErrorCode(1_030_300_006, "选择的楼层不属于当前楼栋，请重新选择");
+    ErrorCode CARD_RECORD_FLOOR_NOT_BELONG_BUILD = new ErrorCode(1_030_300_006, "选择的楼层不属于当前楼栋，请重新选择");
 
-    ErrorCode CARD_RECORD_BUILD_CODE_EMPTY =
-            new ErrorCode(1_030_300_007, "楼栋编码为空，请先完善楼栋编码");
+    ErrorCode CARD_RECORD_BUILD_CODE_EMPTY = new ErrorCode(1_030_300_007, "楼栋编码为空，请先完善楼栋编码");
 
-    ErrorCode CARD_RECORD_BUILD_CODE_FORMAT_ERROR =
-            new ErrorCode(1_030_300_008, "楼栋编码格式错误，请使用数字编码");
+    ErrorCode CARD_RECORD_BUILD_CODE_FORMAT_ERROR = new ErrorCode(1_030_300_008, "楼栋编码格式错误，请使用数字编码");
 
-    ErrorCode CARD_RECORD_FLOOR_NUMBER_EMPTY =
-            new ErrorCode(1_030_300_009, "楼层编号为空，请先完善楼层编号");
+    ErrorCode CARD_RECORD_FLOOR_NUMBER_EMPTY = new ErrorCode(1_030_300_009, "楼层编号为空，请先完善楼层编号");
 
-    ErrorCode CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR =
-            new ErrorCode(1_030_300_010, "楼层编号格式错误，请使用数字编号");
-
-    /**
-     * 普通房卡制卡 - 卡号不能为空
-     */
-     ErrorCode PRODUCTION_CARD_CARD_NUMBER_EMPTY =
-            new ErrorCode(1_020_006_001, "卡号不能为空");
-
-    /**
-     * 制房卡请求参数为空
-     */
-    ErrorCode PRODUCTION_CARD_REQ_EMPTY =
-            new ErrorCode(1_021_010_001, "制房卡请求参数不能为空");
-
-     ErrorCode PRODUCTION_CARD_UPDATE_ROOM_DEVICE_NUMBER_FAILED =
-            new ErrorCode(1_035_020_041, "制房卡失败，更新房间门锁消息号失败");
-
-    /**
-     * 制房卡失败：订单绑定房间与当前制卡房间不一致
-     */
-      ErrorCode PRODUCTION_CARD_ORDER_ROOM_NOT_MATCH =
-            new ErrorCode(1_031_006_025, "制卡失败，订单绑定房间与当前制卡房间不一致");
-
-    /**
-     * 制房卡失败：订单离店时间已过期
-     */
-     ErrorCode PRODUCTION_CARD_LIVE_OUT_TIME_EXPIRED =
-            new ErrorCode(1_031_006_026, "制卡失败，订单离店时间已过期，不能再制房卡");
-
-    /**
-     * 制房卡失败：房间门锁消息号格式不合法
-     */
-     ErrorCode PRODUCTION_CARD_DEVICE_NUMBER_INVALID =
-            new ErrorCode(1_031_006_027, "制卡失败，房间门锁消息号格式不合法");
+    ErrorCode CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR = new ErrorCode(1_030_300_010, "楼层编号格式错误，请使用数字编号");
 
 
-    // ==================================================
-    // 续房申请 / 客需消息相关错误码
-    // 错误码段示例：1_031_007_xxx
-    // ==================================================
-
-    /**
-     * 完结续房申请失败，请求参数不能为空
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_REQ_REQUIRED =
-            new ErrorCode(1_031_007_001, "完结续房申请失败，请求参数不能为空");
-
-    /**
-     * 完结续房申请失败，申请ID不能为空
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_ID_REQUIRED =
-            new ErrorCode(1_031_007_002, "完结续房申请失败，申请ID不能为空");
-
-    /**
-     * 完结续房申请失败，消息ID不能为空
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_ID_REQUIRED =
-            new ErrorCode(1_031_007_003, "完结续房申请失败，消息ID不能为空");
-
-    /**
-     * 完结续房申请失败，门店ID不能为空
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_STORE_ID_REQUIRED =
-            new ErrorCode(1_031_007_004, "完结续房申请失败，门店ID不能为空");
-
-    /**
-     * 完结续房申请失败，续房申请不存在或不属于当前门店
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_NOT_EXISTS_OR_STORE_NOT_MATCH =
-            new ErrorCode(1_031_007_005, "完结续房申请失败，续房申请不存在或不属于当前门店");
-
-    /**
-     * 完结续房申请失败，消息不存在或不属于当前门店
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH =
-            new ErrorCode(1_031_007_006, "完结续房申请失败，消息不存在或不属于当前门店");
-
-    /**
-     * 完结续房申请失败，更新续房申请状态失败
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_UPDATE_FAILED =
-            new ErrorCode(1_031_007_007, "完结续房申请失败，更新续房申请状态失败");
-
-    /**
-     * 完结续房申请失败，更新消息状态失败
-     */
-    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_UPDATE_FAILED =
-            new ErrorCode(1_031_007_008, "完结续房申请失败，更新消息状态失败");
+     ErrorCode PRODUCTION_CARD_CARD_NUMBER_EMPTY = new ErrorCode(1_020_006_001, "卡号不能为空");
 
 
-    // ==================================================
-// 续房申请 - 拒绝相关错误码
-// ==================================================
+    ErrorCode PRODUCTION_CARD_REQ_EMPTY = new ErrorCode(1_021_010_001, "制房卡请求参数不能为空");
 
-    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_ID_REQUIRED =
-            new ErrorCode(1_031_007_021, "拒绝续房申请失败，申请ID不能为空");
+     ErrorCode PRODUCTION_CARD_UPDATE_ROOM_DEVICE_NUMBER_FAILED = new ErrorCode(1_035_020_041, "制房卡失败，更新房间门锁消息号失败");
 
-    ErrorCode ROOM_EXTENSION_REJECT_CHAT_ID_REQUIRED =
-            new ErrorCode(1_031_007_022, "拒绝续房申请失败，消息ID不能为空");
+     ErrorCode PRODUCTION_CARD_ORDER_ROOM_NOT_MATCH = new ErrorCode(1_031_006_025, "制卡失败，订单绑定房间与当前制卡房间不一致");
 
-    ErrorCode ROOM_EXTENSION_REJECT_STORE_ID_REQUIRED =
-            new ErrorCode(1_031_007_023, "拒绝续房申请失败，门店ID不能为空");
 
-    ErrorCode ROOM_EXTENSION_REJECT_REASON_REQUIRED =
-            new ErrorCode(1_031_007_024, "拒绝续房申请失败，拒绝原因不能为空");
+     ErrorCode PRODUCTION_CARD_LIVE_OUT_TIME_EXPIRED = new ErrorCode(1_031_006_026, "制卡失败，订单离店时间已过期，不能再制房卡");
 
-    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_NOT_EXISTS_OR_STORE_NOT_MATCH =
-            new ErrorCode(1_031_007_025, "拒绝续房申请失败，续房申请不存在或不属于当前门店");
 
-    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_UPDATE_FAILED =
-            new ErrorCode(1_031_007_026, "拒绝续房申请失败，申请已处理或不存在");
+     ErrorCode PRODUCTION_CARD_DEVICE_NUMBER_INVALID = new ErrorCode(1_031_006_027, "制卡失败，房间门锁消息号格式不合法");
 
-    ErrorCode ROOM_EXTENSION_REJECT_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH =
-            new ErrorCode(1_031_007_027, "拒绝续房申请失败，消息不存在或不属于当前门店");
+    ErrorCode ROOM_EXTENSION_APPROVE_REQ_REQUIRED = new ErrorCode(1_031_007_001, "完结续房申请失败，请求参数不能为空");
 
-    ErrorCode ROOM_EXTENSION_REJECT_PARAMS_BUILD_FAILED =
-            new ErrorCode(1_031_007_028, "拒绝续房申请失败，拒绝记录参数生成失败");
 
-    ErrorCode ROOM_EXTENSION_REJECT_CHAT_INSERT_FAILED =
-            new ErrorCode(1_031_007_029, "拒绝续房申请失败，拒绝消息保存失败");
+    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_ID_REQUIRED = new ErrorCode(1_031_007_002, "完结续房申请失败，申请ID不能为空");
 
-    /**
-     * 用户门店授权：被授权用户ID不能为空
-     */
+
+    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_ID_REQUIRED = new ErrorCode(1_031_007_003, "完结续房申请失败，消息ID不能为空");
+
+
+    ErrorCode ROOM_EXTENSION_APPROVE_STORE_ID_REQUIRED = new ErrorCode(1_031_007_004, "完结续房申请失败，门店ID不能为空");
+
+
+    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_031_007_005, "完结续房申请失败，续房申请不存在或不属于当前门店");
+
+
+    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_031_007_006, "完结续房申请失败，消息不存在或不属于当前门店");
+
+
+    ErrorCode ROOM_EXTENSION_APPROVE_REQUEST_UPDATE_FAILED = new ErrorCode(1_031_007_007, "完结续房申请失败，更新续房申请状态失败");
+
+    ErrorCode ROOM_EXTENSION_APPROVE_CHAT_UPDATE_FAILED = new ErrorCode(1_031_007_008, "完结续房申请失败，更新消息状态失败");
+
+
+    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_ID_REQUIRED = new ErrorCode(1_031_007_021, "拒绝续房申请失败，申请ID不能为空");
+
+    ErrorCode ROOM_EXTENSION_REJECT_CHAT_ID_REQUIRED = new ErrorCode(1_031_007_022, "拒绝续房申请失败，消息ID不能为空");
+
+    ErrorCode ROOM_EXTENSION_REJECT_STORE_ID_REQUIRED = new ErrorCode(1_031_007_023, "拒绝续房申请失败，门店ID不能为空");
+
+    ErrorCode ROOM_EXTENSION_REJECT_REASON_REQUIRED = new ErrorCode(1_031_007_024, "拒绝续房申请失败，拒绝原因不能为空");
+
+    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_031_007_025, "拒绝续房申请失败，续房申请不存在或不属于当前门店");
+
+    ErrorCode ROOM_EXTENSION_REJECT_REQUEST_UPDATE_FAILED = new ErrorCode(1_031_007_026, "拒绝续房申请失败，申请已处理或不存在");
+
+    ErrorCode ROOM_EXTENSION_REJECT_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_031_007_027, "拒绝续房申请失败，消息不存在或不属于当前门店");
+
+    ErrorCode ROOM_EXTENSION_REJECT_PARAMS_BUILD_FAILED = new ErrorCode(1_031_007_028, "拒绝续房申请失败，拒绝记录参数生成失败");
+
+    ErrorCode ROOM_EXTENSION_REJECT_CHAT_INSERT_FAILED = new ErrorCode(1_031_007_029, "拒绝续房申请失败，拒绝消息保存失败");
+
     ErrorCode USER_STORE_ASSIGN_TARGET_USER_ID_EMPTY = new ErrorCode(1_022_001_001, "被授权用户ID不能为空");
 
-    /**
-     * 用户门店授权：当前账号没有门店授权权限
-     */
     ErrorCode USER_STORE_ASSIGN_FORBIDDEN = new ErrorCode(1_022_001_002, "当前账号没有门店授权权限");
 
-
-    /**
-     * 酒店发票相关错误码
-     */
    ErrorCode BILL_NOT_EXISTS = new ErrorCode(1_030_040_001, "发票记录不存在");
+
+   
+    ErrorCode CHAT_SEND_PARAM_EMPTY = new ErrorCode(1_008_010_000, "发送消息参数不能为空");
+
+    ErrorCode CHAT_SEND_STORE_ID_EMPTY = new ErrorCode(1_008_010_001, "门店ID不能为空");
+
+    ErrorCode CHAT_SEND_STORE_ID_INVALID = new ErrorCode(1_008_010_002, "门店ID不合法");
+
+    ErrorCode CHAT_SEND_PHONE_EMPTY = new ErrorCode(1_008_010_003, "客户手机号不能为空");
+
+    ErrorCode CHAT_SEND_TEXT_EMPTY = new ErrorCode(1_008_010_004, "消息内容不能为空");
+
+    ErrorCode CHAT_SEND_FILE_ARGUMENTS_EMPTY = new ErrorCode(1_008_010_005, "文件或图片参数不能为空");
+
+    ErrorCode CHAT_ORDER_NOT_EXISTS = new ErrorCode(1_008_010_006, "入住订单不存在或不属于当前门店");
+
+    ErrorCode CHAT_ORDER_PHONE_NOT_MATCH = new ErrorCode(1_008_010_007, "当前手机号不属于该入住订单");
+
+    ErrorCode CHAT_GUEST_NOT_FOUND = new ErrorCode(1_008_010_008, "未找到当前手机号对应的住客信息");
+
+    ErrorCode CHAT_GUEST_ORDER_EMPTY = new ErrorCode(1_008_010_009, "当前手机号没有关联入住订单");
+
+    ErrorCode CHAT_LIVE_ORDER_NOT_FOUND = new ErrorCode(1_008_010_010, "未找到当前手机号在当前门店的入住中订单");
+
+    ErrorCode CHAT_LIVE_ORDER_NOT_UNIQUE = new ErrorCode(1_008_010_011, "当前手机号存在多个入住中订单，请前端传入具体 orderId");
+
+    ErrorCode CHAT_ROOM_NOT_MATCH = new ErrorCode(1_008_010_012, "当前房间ID与入住订单不匹配");
 
 }

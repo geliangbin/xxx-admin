@@ -1,200 +1,237 @@
 package com.nexloko.lkl.module.hotel.commont;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import javax.json.Json;
-import javax.json.JsonObject;
-import javax.json.JsonReader;
-import javax.websocket.*;
+import javax.websocket.CloseReason;
+import javax.websocket.OnClose;
+import javax.websocket.OnError;
+import javax.websocket.OnMessage;
+import javax.websocket.OnOpen;
+import javax.websocket.Session;
 import javax.websocket.server.PathParam;
 import javax.websocket.server.ServerEndpoint;
 import java.io.IOException;
-import java.io.StringReader;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
+/**
+ * 酒店客需聊天 WebSocket。
+ *
+ * 新连接地址：
+ * 1. PC 管理后台：ws://host/ws/chat/hotel/{storeId}/0/0
+ * 2. 小程序客人端：ws://host/ws/chat/guest/{storeId}/{orderId}/{phone}
+ *
+ * 为什么不能只用 phone：
+ * 同一个手机号可能在不同门店、不同订单下存在聊天，如果只按 phone 推送，会出现串店、串订单问题。
+ */
 @Component
-@ServerEndpoint("/ws/chat/{role}/{id}")
+@ServerEndpoint("/ws/chat/{role}/{storeId}/{orderId}/{phone}")
 public class HotelChatWebSocket {
 
-    //            | 角色 | 连接 URL | 用途 |
-//            |------|--------|------|
-//            | 酒店前台（PC） | `ws://domain/ws/chat/hotel/123` | 接收客人发来的消息 |
-//            | 客人（小程序） | `ws://domain/ws/chat/guest/13800138000` | 接收前台回复的消息 |
-
-    //    // 客人发消息 → 推送给酒店
-//HotelChatWebSocket.pushToHotel(record.getHotelId(), json);
-//
-//// 前台发消息 → 推送给客人
-//HotelChatWebSocket.pushToGuest(dto.getPhone(), json);
     private static final Logger log = LoggerFactory.getLogger(HotelChatWebSocket.class);
 
-    // 所有连接：key = "hotel_123" 或 "guest_13800138000"
-    private static final ConcurrentHashMap<String, CopyOnWriteArraySet<HotelChatWebSocket>> sessions = new ConcurrentHashMap<>();
+    private static final String ROLE_HOTEL = "hotel";
+    private static final String ROLE_GUEST = "guest";
 
-    // 👇 心跳调度器（静态，全局共享）
-    private static final ScheduledExecutorService heartbeatScheduler = Executors.newScheduledThreadPool(5, r -> {
-        Thread t = new Thread(r, "websocket-heartbeat");
-        t.setDaemon(true); // 随 JVM 退出
-        return t;
-    });
+    /** key -> sessions */
+    private static final Map<String, CopyOnWriteArraySet<HotelChatWebSocket>> SESSION_MAP = new ConcurrentHashMap<>();
 
-    // 实例字段（每个连接一份）
-    private String currentKey; // 如 "hotel_123"
+    private static final ScheduledExecutorService HEARTBEAT_POOL = Executors.newScheduledThreadPool(2);
+
     private Session session;
-    private volatile long lastPongTime = System.currentTimeMillis(); // 最后收到 pong 的时间
-    private ScheduledFuture<?> pingFuture; // 定时发送 ping 的任务
-    private final AtomicBoolean closed = new AtomicBoolean(false); // 防止重复关闭
-
-    // 心跳配置（毫秒）
-    private static final long PING_INTERVAL = 30_000; // 每30秒发一次 ping
-    private static final long PONG_TIMEOUT = 45_000;  // 45秒内必须收到 pong
-
+    private String role;
+    private Long storeId;
+    private Long orderId;
+    private String phone;
+    private String sessionKey;
+    private volatile long lastPongTime = System.currentTimeMillis();
+    private ScheduledFuture<?> heartbeatFuture;
 
     @OnOpen
-    public void onOpen(Session session, @PathParam("role") String role, @PathParam("id") String id) {
+    public void onOpen(Session session,
+                       @PathParam("role") String role,
+                       @PathParam("storeId") Long storeId,
+                       @PathParam("orderId") Long orderId,
+                       @PathParam("phone") String phone) throws IOException {
         this.session = session;
-        this.currentKey = role + "_" + id;
+        this.role = safeTrim(role);
+        this.storeId = storeId;
+        this.orderId = orderId;
+        this.phone = safeTrim(phone);
+
+        if (!ROLE_HOTEL.equals(this.role) && !ROLE_GUEST.equals(this.role)) {
+            close(session, "role非法");
+            return;
+        }
+        if (storeId == null || storeId <= 0) {
+            close(session, "storeId不能为空");
+            return;
+        }
+        if (ROLE_GUEST.equals(this.role)) {
+            if (orderId == null || orderId <= 0) {
+                close(session, "orderId不能为空");
+                return;
+            }
+            if (this.phone.length() == 0 || "0".equals(this.phone)) {
+                close(session, "phone不能为空");
+                return;
+            }
+        }
+
+        this.sessionKey = ROLE_HOTEL.equals(this.role)
+                ? hotelKey(storeId)
+                : guestKey(storeId, orderId, this.phone);
+
+        SESSION_MAP.computeIfAbsent(this.sessionKey, key -> new CopyOnWriteArraySet<>()).add(this);
         this.lastPongTime = System.currentTimeMillis();
-
-        sessions.computeIfAbsent(currentKey, k -> new CopyOnWriteArraySet<>()).add(this);
-        log.info("WebSocket 连接建立: {}", currentKey);
-
-        // 启动心跳
         startHeartbeat();
-    }
 
-    private void startHeartbeat() {
-        // 取消已有任务（防止重复）
-        if (pingFuture != null && !pingFuture.isDone()) {
-            pingFuture.cancel(false);
-        }
-
-        // 每 PING_INTERVAL 毫秒执行一次 sendPing
-        this.pingFuture = heartbeatScheduler.scheduleAtFixedRate(this::sendPing, PING_INTERVAL, PING_INTERVAL, TimeUnit.MILLISECONDS);
-    }
-
-    private void sendPing() {
-        try {
-            if (closed.get() || session == null || !session.isOpen()) {
-                return;
-            }
-
-            // 检查是否超时未收到 pong
-            if (System.currentTimeMillis() - lastPongTime > PONG_TIMEOUT) {
-                log.warn("WebSocket 心跳超时，关闭连接: {}", currentKey);
-                closeConnection(CloseReason.CloseCodes.GOING_AWAY.getCode(), "Heartbeat timeout");
-                return;
-            }
-
-            // 发送 ping
-            String pingMessage = Json.createObjectBuilder()
-                    .add("type", "ping")
-                    .build()
-                    .toString();
-
-            session.getBasicRemote().sendText(pingMessage);
-//            log.debug("已发送 ping 到: {}", currentKey);
-            System.out.println("已发送 ping 到: "+currentKey);
-
-        } catch (Exception e) {
-            log.error("发送 ping 失败: {}", currentKey, e);
-            closeConnection(CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode(), "Send ping error");
-        }
+        log.info("【客需聊天WS】连接成功，key={}, sessionId={}, 当前key连接数={}",
+                this.sessionKey, session.getId(), SESSION_MAP.get(this.sessionKey).size());
     }
 
     @OnMessage
     public void onMessage(String message, Session session) {
         try {
-            // 尝试解析 JSON
-            JsonReader reader = Json.createReader(new StringReader(message));
-            JsonObject json = reader.readObject();
-            reader.close();
-
-            String type = json.getString("type", "");
-
-            if ("pong".equals(type)) {
-                // 👇 收到前端回复的 pong，刷新时间
-                this.lastPongTime = System.currentTimeMillis();
-//                log.debug("收到 pong，刷新心跳: {}", currentKey);
-                System.out.println("收到 pong，刷新心跳: "+currentKey);
+            if (message == null || message.trim().length() == 0) {
                 return;
             }
-
-            // TODO: 处理其他业务消息（聊天、工单等）
-            // 例如：handleBusinessMessage(json);
-
+            JSONObject json = JSON.parseObject(message);
+            String type = json.getString("type");
+            String event = json.getString("event");
+            if ("pong".equalsIgnoreCase(type) || "PONG".equalsIgnoreCase(event)) {
+                this.lastPongTime = System.currentTimeMillis();
+                return;
+            }
+            log.info("【客需聊天WS】收到客户端消息，key={}, message={}", this.sessionKey, message);
         } catch (Exception e) {
-            log.error("解析 WebSocket 消息失败: {}", message, e);
+            log.warn("【客需聊天WS】解析客户端消息失败，message={}", message, e);
         }
     }
 
     @OnClose
-    public void onClose() {
-        closeConnection(CloseReason.CloseCodes.NORMAL_CLOSURE.getCode(), "Client closed");
+    public void onClose(Session session, CloseReason reason) {
+        removeCurrentSession();
+        log.info("【客需聊天WS】连接关闭，key={}, sessionId={}, reason={}",
+                this.sessionKey, session == null ? null : session.getId(), reason);
     }
 
     @OnError
-    public void onError(Throwable error) {
-        log.error("WebSocket 错误: {}", currentKey, error);
-        closeConnection(CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode(), "Error: " + error.getMessage());
+    public void onError(Session session, Throwable error) {
+        log.warn("【客需聊天WS】连接异常，key={}, sessionId={}",
+                this.sessionKey, session == null ? null : session.getId(), error);
+        removeCurrentSession();
     }
-
-    /**
-     * 安全关闭连接并清理资源
-     */
-    private void closeConnection(int closeCode, String reason) {
-        if (!closed.compareAndSet(false, true)) {
-            return; // 已关闭
-        }
-
-        try {
-            if (session != null && session.isOpen()) {
-                session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(closeCode), reason));
-            }
-        } catch (IOException e) {
-            log.warn("关闭 WebSocket 连接时出错: {}", currentKey, e);
-        } finally {
-            // 清理注册
-            CopyOnWriteArraySet<HotelChatWebSocket> set = sessions.get(currentKey);
-            if (set != null) {
-                set.remove(this);
-                if (set.isEmpty()) {
-                    sessions.remove(currentKey);
-                }
-            }
-
-            // 取消心跳任务
-            if (pingFuture != null) {
-                pingFuture.cancel(false);
-            }
-        }
-    }
-
-    // ===== 推送方法（保持不变）=====
 
     public static void pushToHotel(Long storeId, String messageJson) {
-        sendMessage("hotel_" + storeId, messageJson);
+        if (storeId == null || storeId <= 0) {
+            log.warn("【客需聊天WS】pushToHotel失败，storeId为空，message={}", messageJson);
+            return;
+        }
+        push(hotelKey(storeId), messageJson);
     }
 
-    public static void pushToGuest(String phone, String messageJson) {
-        sendMessage("guest_" + phone, messageJson);
+    public static void pushToGuest(Long storeId, Long orderId, String phone, String messageJson) {
+        if (storeId == null || storeId <= 0 || orderId == null || orderId <= 0 || phone == null || phone.trim().length() == 0) {
+            log.warn("【客需聊天WS】pushToGuest失败，参数不完整，storeId={}, orderId={}, phone={}, message={}",
+                    storeId, orderId, phone, messageJson);
+            return;
+        }
+        push(guestKey(storeId, orderId, phone), messageJson);
     }
 
-    private static void sendMessage(String key, String messageJson) {
-        CopyOnWriteArraySet<HotelChatWebSocket> set = sessions.get(key);
-        if (set != null) {
-            for (HotelChatWebSocket item : set) {
-                try {
-                    if (item.session != null && item.session.isOpen()) {
-                        item.session.getBasicRemote().sendText(messageJson);
-                    }
-                } catch (IOException e) {
-                    log.error("WebSocket 推送失败 to {}: {}", key, e.getMessage());
+    private static void push(String key, String messageJson) {
+        Set<HotelChatWebSocket> sessions = SESSION_MAP.get(key);
+        if (sessions == null || sessions.isEmpty()) {
+            log.info("【客需聊天WS】当前无人在线，key={}, message={}", key, messageJson);
+            return;
+        }
+        for (HotelChatWebSocket socket : sessions) {
+            socket.sendText(messageJson);
+        }
+    }
+
+    private void sendText(String text) {
+        try {
+            if (session != null && session.isOpen()) {
+                session.getAsyncRemote().sendText(text);
+            }
+        } catch (Exception e) {
+            log.warn("【客需聊天WS】发送消息失败，key={}, text={}", this.sessionKey, text, e);
+            removeCurrentSession();
+        }
+    }
+
+    private void startHeartbeat() {
+        stopHeartbeat();
+        heartbeatFuture = HEARTBEAT_POOL.scheduleAtFixedRate(() -> {
+            try {
+                long now = System.currentTimeMillis();
+                if (now - lastPongTime > 70_000L) {
+                    log.warn("【客需聊天WS】心跳超时，关闭连接，key={}, sessionId={}", sessionKey, session == null ? null : session.getId());
+                    close(session, "心跳超时");
+                    removeCurrentSession();
+                    return;
                 }
+                JSONObject ping = new JSONObject();
+                ping.put("event", "PING");
+                ping.put("type", "ping");
+                ping.put("time", now);
+                sendText(ping.toJSONString());
+            } catch (Exception e) {
+                log.warn("【客需聊天WS】心跳发送异常，key={}", sessionKey, e);
+                removeCurrentSession();
+            }
+        }, 25, 25, TimeUnit.SECONDS);
+    }
+
+    private void stopHeartbeat() {
+        if (heartbeatFuture != null) {
+            heartbeatFuture.cancel(true);
+            heartbeatFuture = null;
+        }
+    }
+
+    private void removeCurrentSession() {
+        stopHeartbeat();
+        if (sessionKey == null) {
+            return;
+        }
+        CopyOnWriteArraySet<HotelChatWebSocket> set = SESSION_MAP.get(sessionKey);
+        if (set != null) {
+            set.remove(this);
+            if (set.isEmpty()) {
+                SESSION_MAP.remove(sessionKey);
             }
         }
+    }
+
+    private static void close(Session session, String reason) throws IOException {
+        if (session != null && session.isOpen()) {
+            session.close(new CloseReason(CloseReason.CloseCodes.CANNOT_ACCEPT, reason));
+        }
+    }
+
+    private static String hotelKey(Long storeId) {
+        return ROLE_HOTEL + ":" + storeId;
+    }
+
+    private static String guestKey(Long storeId, Long orderId, String phone) {
+        return ROLE_GUEST + ":" + storeId + ":" + orderId + ":" + phone;
+    }
+
+    private static String safeTrim(String value) {
+        return Objects.toString(value, "").trim();
     }
 }
