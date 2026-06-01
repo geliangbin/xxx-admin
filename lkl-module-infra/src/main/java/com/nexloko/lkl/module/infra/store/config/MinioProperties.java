@@ -7,6 +7,12 @@ public class MinioProperties {
 
     private String endpoint ;
 
+    /**
+     * 前端访问地址
+     * 例如：https://test-backend.nexloko.com/minio
+     */
+    private String publicEndpoint;
+
     private String key;
     private String secret;
 

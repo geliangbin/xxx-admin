@@ -1,15 +1,11 @@
 package com.nexloko.lkl.module.infra.store.minio;
 
-
 import com.nexloko.lkl.framework.common.exception.ServerException;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.module.infra.store.config.MinioProperties;
-
 import com.nexloko.lkl.module.infra.store.config.StorageConstant;
 import com.nexloko.lkl.module.infra.store.config.StorageProperties;
 import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
-
-
 import io.minio.MinioClient;
 import io.minio.PutObjectOptions;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +23,9 @@ import java.util.UUID;
 public class MinioService {
 
     private static final String PATH_SEPARATOR_CHAR = "/";
+
     private MinioClient minioClient;
+
     private MinioProperties minioProperties;
 
     @Resource
@@ -36,82 +34,175 @@ public class MinioService {
     public void init() {
         try {
             minioProperties = storageProperties.getMinio();
-            minioClient = new MinioClient(minioProperties.getEndpoint(),
+
+            if (minioProperties == null) {
+                throw new ServerException(500, "MinIO 配置不能为空");
+            }
+
+            if (StringUtils.isBlank(minioProperties.getEndpoint())) {
+                throw new ServerException(500, "minio.endpoint 不能为空");
+            }
+
+            if (StringUtils.isBlank(minioProperties.getKey())) {
+                throw new ServerException(500, "minio.key 不能为空");
+            }
+
+            if (StringUtils.isBlank(minioProperties.getSecret())) {
+                throw new ServerException(500, "minio.secret 不能为空");
+            }
+
+            if (StringUtils.isBlank(minioProperties.getBucketName())) {
+                throw new ServerException(500, "minio.bucketName 不能为空");
+            }
+
+            log.info("初始化 MinIO，endpoint={}, publicEndpoint={}, bucketName={}",
+                    minioProperties.getEndpoint(),
+                    minioProperties.getPublicEndpoint(),
+                    minioProperties.getBucketName());
+
+            minioClient = new MinioClient(
+                    minioProperties.getEndpoint(),
                     minioProperties.getKey(),
                     minioProperties.getSecret(),
-                    minioProperties.getRegion());
-            //判断存储桶是否存在  不存在则创建
+                    minioProperties.getRegion()
+            );
+
             if (!minioClient.bucketExists(minioProperties.getBucketName())) {
                 minioClient.makeBucket(minioProperties.getBucketName());
+                log.info("MinIO bucket 不存在，已自动创建：{}", minioProperties.getBucketName());
             }
+
         } catch (Exception e) {
-            e.printStackTrace();
-            throw new ServerException(500, "初始化MinioClient失败!");
+            log.error("初始化 MinioClient 失败", e);
+            throw new ServerException(500, "初始化 MinioClient 失败!");
         }
     }
 
     public UploadRetVo uploadFile(MultipartFile file, String fileName) {
-
-        //判断文件是否为空
-        if (null == file || 0 == file.getSize()) {
+        if (file == null || file.getSize() == 0) {
             throw new ServiceException(400, "文件为空!");
         }
 
         try {
-            if(minioClient == null){
+            if (minioClient == null || minioProperties == null) {
                 init();
             }
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
-            String dateStr = sdf.format(Calendar.getInstance().getTimeInMillis());
-            String suffix;
-            if (file.getOriginalFilename() != null && file.getOriginalFilename().lastIndexOf(".") > 0) {
-                suffix = file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf(".") + 1);
-            } else {
-                suffix = "temp";
-            }
-            if (StringUtils.isBlank(fileName) || file.getOriginalFilename() == null) {
+
+            String dateStr = new SimpleDateFormat("yyyy-MM-dd")
+                    .format(Calendar.getInstance().getTimeInMillis());
+
+            String originalFilename = file.getOriginalFilename();
+
+            String suffix = getFileSuffix(originalFilename);
+
+            if (StringUtils.isBlank(fileName) || StringUtils.isBlank(originalFilename)) {
                 fileName = UUID.randomUUID().toString().replace("-", "") + "." + suffix;
             }
-            String fileId = String.format("public/%s/%s/%s", storageProperties.getEnvName(), dateStr, fileName);
+
+            String envName = storageProperties.getEnvName();
+            if (StringUtils.isBlank(envName)) {
+                envName = "default";
+            }
+
+            String fileId = String.format(
+                    "public/%s/%s/%s",
+                    envName,
+                    dateStr,
+                    fileName
+            );
 
             PutObjectOptions putObjectOptions = new PutObjectOptions(file.getSize(), -1);
-            if (file.getContentType() != null) {
+
+            if (StringUtils.isNotBlank(file.getContentType())) {
                 putObjectOptions.setContentType(file.getContentType());
             }
-            minioClient.putObject(minioProperties.getBucketName(), fileId, file.getInputStream(), putObjectOptions);
 
-            String filePath;
-            if (minioProperties.getEndpoint().endsWith(PATH_SEPARATOR_CHAR)) {
-                filePath = minioProperties.getEndpoint() + minioProperties.getBucketName() + PATH_SEPARATOR_CHAR + fileId;
-            } else {
-                filePath = minioProperties.getEndpoint() + PATH_SEPARATOR_CHAR + minioProperties.getBucketName() + PATH_SEPARATOR_CHAR + fileId;
-            }
+            minioClient.putObject(
+                    minioProperties.getBucketName(),
+                    fileId,
+                    file.getInputStream(),
+                    putObjectOptions
+            );
+
+            String filePath = buildPublicFileUrl(fileId);
+
+            log.info("MinIO 文件上传成功，bucket={}, fileId={}, url={}",
+                    minioProperties.getBucketName(),
+                    fileId,
+                    filePath);
+
             return UploadRetVo.builder()
                     .url(filePath)
                     .fileId(fileId)
                     .provider(StorageConstant.PROVIDER_MINIO)
                     .build();
+
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("上传文件失败", e);
             throw new ServerException(500, "上传文件失败!");
-
         }
-
     }
 
+    private String getFileSuffix(String originalFilename) {
+        if (StringUtils.isNotBlank(originalFilename) && originalFilename.lastIndexOf(".") > 0) {
+            return originalFilename.substring(originalFilename.lastIndexOf(".") + 1);
+        }
+        return "temp";
+    }
+
+    private String buildPublicFileUrl(String fileId) {
+        String publicEndpoint = minioProperties.getPublicEndpoint();
+
+        /**
+         * 本地开发如果没配 publicEndpoint，就回退到 endpoint
+         */
+        if (StringUtils.isBlank(publicEndpoint)) {
+            publicEndpoint = minioProperties.getEndpoint();
+        }
+
+        publicEndpoint = removeEndSlash(publicEndpoint);
+
+        return publicEndpoint
+                + PATH_SEPARATOR_CHAR
+                + minioProperties.getBucketName()
+                + PATH_SEPARATOR_CHAR
+                + fileId;
+    }
+
+    private String removeEndSlash(String url) {
+        if (StringUtils.isBlank(url)) {
+            return url;
+        }
+
+        while (url.endsWith(PATH_SEPARATOR_CHAR)) {
+            url = url.substring(0, url.length() - 1);
+        }
+
+        return url;
+    }
 
     public boolean deleteFile(String fileId) {
-
         try {
-            if(minioClient == null){
+            if (minioClient == null || minioProperties == null) {
                 init();
             }
+
+            if (StringUtils.isBlank(fileId)) {
+                return false;
+            }
+
             minioClient.removeObject(minioProperties.getBucketName(), fileId);
+
+            log.info("MinIO 文件删除成功，bucket={}, fileId={}",
+                    minioProperties.getBucketName(),
+                    fileId);
+
             return true;
+
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("MinIO 文件删除失败，fileId={}", fileId, e);
         }
+
         return false;
     }
-
 }
