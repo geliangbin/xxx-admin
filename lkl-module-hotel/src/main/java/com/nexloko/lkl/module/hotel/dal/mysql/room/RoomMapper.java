@@ -1,30 +1,31 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.room;
 
-import java.time.LocalDateTime;
-import java.util.*;
-
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.github.yulichang.wrapper.MPJLambdaWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
 import org.apache.ibatis.annotations.Mapper;
-import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
-import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Select;
+
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * 房间 Mapper
@@ -272,51 +273,45 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                         .isNull(RoomDO::getLiveStatus)
                 ));
     }
-
     /**
-     * 根据设备ID全局查询已绑定房间
+     * 根据设备 MAC 全局查询已绑定房间。
      *
      * 注意：
-     * 1. 这里不能加 storeId 条件
-     * 2. 用于判断设备是否已经被任意房间绑定
-     * 3. 如果开启了租户插件，tenant_id 会自动拼接
+     * 1. 不再使用 注解查询；
+     * 2. 不再查询 h_room.device_id；
+     * 3. 真实关系来自 h_room_device_bind；
+     * 4. 关联查询统一使用 MPJLambdaWrapper。
      */
     default RoomDO selectDeviceBindInfoByDeviceId(String deviceId) {
-        String trimDeviceId = StrUtil.trim(deviceId);
-
-        if (StrUtil.isBlank(trimDeviceId)) {
+        if (StrUtil.isBlank(deviceId)) {
             return null;
         }
 
-        return selectOne(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getDeviceId, trimDeviceId)
+        String deviceMac = normalizeDeviceMac(deviceId);
+
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAll(RoomDO.class)
+                .innerJoin(RoomDeviceBindDO.class, on -> on
+                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomDeviceBindDO::getDeleted, false)
+                )
+                .eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
                 .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1"));
+                .last("LIMIT 1");
+
+        return selectJoinOne(RoomDO.class, wrapper);
     }
 
 
     /**
-     * 根据 deviceId 查询未删除房间
-     *
-     * 注意：
-     * 1. 必须过滤 deleted = false，避免查到逻辑删除房间
-     * 2. deviceId 为空时不要查询，避免查出异常数据
-     * 3. tenant_id 一般由多租户插件自动追加
-     *
-     * @param deviceId 门锁ID / 设备ID
-     * @return 房间信息
+     * 根据设备 MAC 查询房间。
      */
     default RoomDO selectByDeviceId(String deviceId) {
-        if (deviceId == null || deviceId.trim().isEmpty()) {
+        if (StrUtil.isBlank(deviceId)) {
             return null;
         }
-
-        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(RoomDO::getDeviceId, deviceId.trim())
-                .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1");
-
-        return this.selectOne(wrapper);
+        return selectDeviceBindInfoByDeviceId(normalizeDeviceMac(deviceId));
     }
 
 
@@ -415,7 +410,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .selectAs(RoomDO::getNum, RoomStatusJoinRespVO::getNum)
                 .selectAs(RoomDO::getNickNum, RoomStatusJoinRespVO::getNickNum)
                 .selectAs(RoomDO::getStatus, RoomStatusJoinRespVO::getStatus)
-                .selectAs(RoomDO::getDeviceId, RoomStatusJoinRespVO::getDeviceId)
                 .selectAs(RoomDO::getCleanState, RoomStatusJoinRespVO::getCleanState)
                 .selectAs(RoomDO::getLiveStatus, RoomStatusJoinRespVO::getLiveStatus)
                 .selectAs(RoomDO::getPower, RoomStatusJoinRespVO::getPower)
@@ -573,29 +567,44 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getId, roomId)
                 .eq(RoomDO::getDeleted, false));
     }
-
+    /**
+     * 根据设备 MAC 查询房间别名。
+     *
+     * 注意：
+     * 这里不再使用 注解查询，直接复用 MPJ 查询房间对象。
+     */
     default String selectRoomNickNumByDeviceId(String deviceId) {
-        RoomDO room = selectOne(new LambdaQueryWrapper<RoomDO>()
-                .select(RoomDO::getNickNum)
-                .eq(RoomDO::getDeviceId, deviceId)
-                .last("LIMIT 1"));
+        RoomDO room = selectDeviceBindInfoByDeviceId(deviceId);
         return room == null ? null : room.getNickNum();
     }
 
+    /**
+     * 根据设备 MAC 查询房间 ID。
+     */
     default Long selectRoomIdByDeviceId(String deviceId) {
-        RoomDO room = selectOne(new LambdaQueryWrapper<RoomDO>()
-                .select(RoomDO::getId)
-                .eq(RoomDO::getDeviceId, deviceId)
-                .last("LIMIT 1"));
+        RoomDO room = selectDeviceBindInfoByDeviceId(deviceId);
         return room == null ? null : room.getId();
     }
 
+    /**
+     * 根据设备 MAC 更新房间电量。
+     *
+     * MPJ 不建议做 join update。
+     * 这里采用更安全的两步方式：
+     * 1. 先通过 h_room_device_bind + h_room 查出房间；
+     * 2. 再用 MyBatis-Plus LambdaUpdateWrapper 更新 h_room。
+     */
     default int updateRoomPowerByDeviceId(String power, String deviceId) {
-        RoomDO updateObj = new RoomDO();
-        updateObj.setPower(power);
+        RoomDO room = selectDeviceBindInfoByDeviceId(deviceId);
+        if (room == null || room.getId() == null || room.getStoreId() == null) {
+            return 0;
+        }
 
-        return update(updateObj, new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getDeviceId, deviceId));
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getPower, power)
+                .eq(RoomDO::getId, room.getId())
+                .eq(RoomDO::getStoreId, room.getStoreId())
+                .eq(RoomDO::getDeleted, false));
     }
 
 
@@ -628,58 +637,74 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
      * 3. 手动过滤 deleted = false，只保留一次，避免 SQL 出现 deleted = ? AND deleted = ?
      */
     default PageResult<RoomDO> selectPage(RoomPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<RoomDO>()
-                // 当前门店，必须使用 eq
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAll(RoomDO.class)
                 .eq(RoomDO::getStoreId, reqVO.getStoreId())
-
-                // 只保留这一处 deleted = false
                 .eq(RoomDO::getDeleted, false)
-
-                .likeIfPresent(RoomDO::getName, reqVO.getName())
-                .eqIfPresent(RoomDO::getBuildId, reqVO.getBuildId())
-                .eqIfPresent(RoomDO::getFloorId, reqVO.getFloorId())
-                .eqIfPresent(RoomDO::getTypeId, reqVO.getTypeId())
-                .eqIfPresent(RoomDO::getNum, reqVO.getNum())
-                .eqIfPresent(RoomDO::getNickNum, reqVO.getNickNum())
-                .eqIfPresent(RoomDO::getStatus, reqVO.getStatus())
-                .eqIfPresent(RoomDO::getDeviceId, reqVO.getDeviceId())
-                .eqIfPresent(RoomDO::getCleanState, reqVO.getCleanState())
-                .eqIfPresent(RoomDO::getLiveStatus, reqVO.getLiveStatus())
-
-                // 这里不要再写 deleted 条件
-                // .eqIfPresent(RoomDO::getDeleted, false)
-
-                .betweenIfPresent(RoomDO::getCreateTime, reqVO.getCreateTime())
-                .eqIfPresent(RoomDO::getRemark, reqVO.getRemark())
-                .eqIfPresent(RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
-                .likeIfPresent(RoomDO::getWifiName, reqVO.getWifiName())
-                .eqIfPresent(RoomDO::getWifiPwd, reqVO.getWifiPwd())
-                .eqIfPresent(RoomDO::getType, reqVO.getType())
-                .eqIfPresent(RoomDO::getBaseId, reqVO.getBaseId())
+                .like(StrUtil.isNotBlank(reqVO.getName()), RoomDO::getName, reqVO.getName())
+                .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
+                .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
+                .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
+                .eq(StrUtil.isNotBlank(reqVO.getNum()), RoomDO::getNum, reqVO.getNum())
+                .eq(StrUtil.isNotBlank(reqVO.getNickNum()), RoomDO::getNickNum, reqVO.getNickNum())
+                .eq(reqVO.getStatus() != null, RoomDO::getStatus, reqVO.getStatus())
+                .eq(reqVO.getCleanState() != null, RoomDO::getCleanState, reqVO.getCleanState())
+                .eq(reqVO.getLiveStatus() != null, RoomDO::getLiveStatus, reqVO.getLiveStatus())
+                .between(reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2,
+                        RoomDO::getCreateTime,
+                        reqVO.getCreateTime() == null ? null : reqVO.getCreateTime()[0],
+                        reqVO.getCreateTime() == null ? null : reqVO.getCreateTime()[1])
+                .eq(StrUtil.isNotBlank(reqVO.getRemark()), RoomDO::getRemark, reqVO.getRemark())
+                .eq(StrUtil.isNotBlank(reqVO.getDeviceNumber()), RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
+                .like(StrUtil.isNotBlank(reqVO.getWifiName()), RoomDO::getWifiName, reqVO.getWifiName())
+                .eq(StrUtil.isNotBlank(reqVO.getWifiPwd()), RoomDO::getWifiPwd, reqVO.getWifiPwd())
+                .eq(reqVO.getType() != null, RoomDO::getType, reqVO.getType())
+                .eq(reqVO.getBaseId() != null, RoomDO::getBaseId, reqVO.getBaseId())
                 .orderByAsc(RoomDO::getBuildId)
                 .orderByAsc(RoomDO::getFloorId)
                 .orderByAsc(RoomDO::getNum)
-                .orderByDesc(RoomDO::getId));
+                .orderByDesc(RoomDO::getId);
+
+        if (StrUtil.isNotBlank(reqVO.getDeviceId())) {
+            wrapper.innerJoin(RoomDeviceBindDO.class, on -> on
+                            .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                            .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                            .eq(RoomDeviceBindDO::getDeleted, false)
+                    )
+                    .eq(RoomDeviceBindDO::getStoreId, reqVO.getStoreId())
+                    .eq(RoomDeviceBindDO::getDeviceMac, normalizeDeviceMac(reqVO.getDeviceId()));
+        }
+
+        return selectJoinPage(reqVO, RoomDO.class, wrapper);
     }
 
-
     /**
-     * 根据门店 ID + deviceId 查询房间
+     * 根据门店 ID + 设备 MAC 查询房间。
      *
-     * 必须过滤 deleted = false。
+     * 不再使用 注解查询，统一走 MPJ 关联 h_room_device_bind。
      */
     default RoomDO selectByStoreIdAndDeviceId(Long storeId, String deviceId) {
-        if (storeId == null || deviceId == null || deviceId.trim().isEmpty()) {
+        if (storeId == null || StrUtil.isBlank(deviceId)) {
             return null;
         }
 
-        return selectOne(new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeviceId, deviceId.trim())
-                .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1"));
-    }
+        String deviceMac = normalizeDeviceMac(deviceId);
 
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAll(RoomDO.class)
+                .innerJoin(RoomDeviceBindDO.class, on -> on
+                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomDeviceBindDO::getDeleted, false)
+                )
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
+                .last("LIMIT 1");
+
+        return selectJoinOne(RoomDO.class, wrapper);
+    }
 
 
     /**
@@ -767,30 +792,30 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
     /**
-     * 校验门锁 ID 是否已被其他房间绑定
-     *
-     * 当前按全系统唯一处理。
-     * 如果后续要改成门店内唯一，可以新增 storeId 参数。
-     *
-     * 必须过滤 deleted = false。
+     * 校验设备 MAC 是否已被其它房间绑定。
      */
     default boolean existsDeviceId(String deviceId, Long excludeRoomId) {
-        if (deviceId == null || deviceId.trim().isEmpty()) {
+        if (StrUtil.isBlank(deviceId)) {
             return false;
         }
 
-        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(RoomDO::getDeviceId, deviceId.trim())
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .select(RoomDO::getId)
+                .innerJoin(RoomDeviceBindDO.class, on -> on
+                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomDeviceBindDO::getDeleted, false)
+                )
+                .eq(RoomDeviceBindDO::getDeviceMac, normalizeDeviceMac(deviceId))
                 .eq(RoomDO::getDeleted, false);
 
         if (excludeRoomId != null) {
             wrapper.ne(RoomDO::getId, excludeRoomId);
         }
 
-        Long count = selectCount(wrapper);
+        Long count = selectJoinCount(wrapper);
         return count != null && count > 0;
     }
-
 
 
     /**
@@ -851,31 +876,45 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
             return Collections.emptyList();
         }
 
-        return selectList(new LambdaQueryWrapperX<RoomDO>()
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAll(RoomDO.class)
                 .eq(RoomDO::getStoreId, reqVO.getStoreId())
                 .eq(RoomDO::getDeleted, false)
-                .likeIfPresent(RoomDO::getName, reqVO.getName())
-                .eqIfPresent(RoomDO::getBuildId, reqVO.getBuildId())
-                .eqIfPresent(RoomDO::getFloorId, reqVO.getFloorId())
-                .eqIfPresent(RoomDO::getTypeId, reqVO.getTypeId())
-                .eqIfPresent(RoomDO::getNum, reqVO.getNum())
-                .eqIfPresent(RoomDO::getNickNum, reqVO.getNickNum())
-                .eqIfPresent(RoomDO::getStatus, reqVO.getStatus())
-                .eqIfPresent(RoomDO::getDeviceId, reqVO.getDeviceId())
-                .eqIfPresent(RoomDO::getCleanState, reqVO.getCleanState())
-                .eqIfPresent(RoomDO::getLiveStatus, reqVO.getLiveStatus())
-                .eqIfPresent(RoomDO::getDeleted, false)
-                .betweenIfPresent(RoomDO::getCreateTime, reqVO.getCreateTime())
-                .eqIfPresent(RoomDO::getRemark, reqVO.getRemark())
-                .eqIfPresent(RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
-                .likeIfPresent(RoomDO::getWifiName, reqVO.getWifiName())
-                .eqIfPresent(RoomDO::getWifiPwd, reqVO.getWifiPwd())
-                .eqIfPresent(RoomDO::getType, reqVO.getType())
-                .eqIfPresent(RoomDO::getBaseId, reqVO.getBaseId())
+                .like(StrUtil.isNotBlank(reqVO.getName()), RoomDO::getName, reqVO.getName())
+                .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
+                .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
+                .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
+                .eq(StrUtil.isNotBlank(reqVO.getNum()), RoomDO::getNum, reqVO.getNum())
+                .eq(StrUtil.isNotBlank(reqVO.getNickNum()), RoomDO::getNickNum, reqVO.getNickNum())
+                .eq(reqVO.getStatus() != null, RoomDO::getStatus, reqVO.getStatus())
+                .eq(reqVO.getCleanState() != null, RoomDO::getCleanState, reqVO.getCleanState())
+                .eq(reqVO.getLiveStatus() != null, RoomDO::getLiveStatus, reqVO.getLiveStatus())
+                .between(reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2,
+                        RoomDO::getCreateTime,
+                        reqVO.getCreateTime() == null ? null : reqVO.getCreateTime()[0],
+                        reqVO.getCreateTime() == null ? null : reqVO.getCreateTime()[1])
+                .eq(StrUtil.isNotBlank(reqVO.getRemark()), RoomDO::getRemark, reqVO.getRemark())
+                .eq(StrUtil.isNotBlank(reqVO.getDeviceNumber()), RoomDO::getDeviceNumber, reqVO.getDeviceNumber())
+                .like(StrUtil.isNotBlank(reqVO.getWifiName()), RoomDO::getWifiName, reqVO.getWifiName())
+                .eq(StrUtil.isNotBlank(reqVO.getWifiPwd()), RoomDO::getWifiPwd, reqVO.getWifiPwd())
+                .eq(reqVO.getType() != null, RoomDO::getType, reqVO.getType())
+                .eq(reqVO.getBaseId() != null, RoomDO::getBaseId, reqVO.getBaseId())
                 .orderByAsc(RoomDO::getBuildId)
                 .orderByAsc(RoomDO::getFloorId)
                 .orderByAsc(RoomDO::getNum)
-                .orderByDesc(RoomDO::getId));
+                .orderByDesc(RoomDO::getId);
+
+        if (StrUtil.isNotBlank(reqVO.getDeviceId())) {
+            wrapper.innerJoin(RoomDeviceBindDO.class, on -> on
+                            .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                            .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                            .eq(RoomDeviceBindDO::getDeleted, false)
+                    )
+                    .eq(RoomDeviceBindDO::getStoreId, reqVO.getStoreId())
+                    .eq(RoomDeviceBindDO::getDeviceMac, normalizeDeviceMac(reqVO.getDeviceId()));
+        }
+
+        return selectJoinList(RoomDO.class, wrapper);
     }
 
 
@@ -916,7 +955,16 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
             return 0;
         }
 
-        return delete(new LambdaQueryWrapperX<RoomDO>()
+        RoomDO updateObj = new RoomDO();
+        updateObj.setDeleted(true);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId != null) {
+            updateObj.setUpdater(String.valueOf(loginUserId));
+        }
+
+        return update(updateObj, new LambdaUpdateWrapper<RoomDO>()
                 .eq(RoomDO::getStoreId, storeId)
                 .in(RoomDO::getId, roomIds)
                 .eq(RoomDO::getDeleted, false));
@@ -1008,101 +1056,64 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
 
     /**
-     * 根据设备ID全局查询已绑定房间
-     *
-     * 注意：
-     * 1. 这里不能加 storeId 条件
-     * 2. 这里是判断设备是否被任意房间绑定
-     * 3. 查询范围是当前租户下所有门店
+     * 根据设备 MAC 全局查询已绑定房间。
      */
     default RoomDO selectByDeviceIdGlobal(String deviceId) {
-        String trimDeviceId = StrUtil.trim(deviceId);
-
-        if (StrUtil.isBlank(trimDeviceId)) {
+        if (StrUtil.isBlank(deviceId)) {
             return null;
         }
-
-        return selectOne(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getDeviceId, trimDeviceId)
-                .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1"));
+        return selectDeviceBindInfoByDeviceId(normalizeDeviceMac(deviceId));
     }
-
-
-
     /**
-     * 查询全局已经绑定设备的房间列表
+     * 查询全局已经绑定设备的房间列表。
      *
-     * 注意：
-     * 1. 这里不能加 storeId 条件
-     * 2. 用于前端过滤设备下拉
+     * 不再使用 注解查询，统一使用 MPJLambdaWrapper。
      */
     default List<RoomDO> selectGlobalBoundDeviceRoomList() {
-        return selectList(new LambdaQueryWrapper<RoomDO>()
-                .isNotNull(RoomDO::getDeviceId)
-                .ne(RoomDO::getDeviceId, "")
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                .selectAll(RoomDO.class)
+                .innerJoin(RoomDeviceBindDO.class, on -> on
+                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomDeviceBindDO::getDeleted, false)
+                )
                 .eq(RoomDO::getDeleted, false)
-                .orderByDesc(RoomDO::getId));
+                .orderByDesc(RoomDeviceBindDO::getId);
+
+        return selectJoinList(RoomDO.class, wrapper);
     }
 
 
-
     /**
-     * 根据门店ID + 门锁设备ID / MAC 更新房间电量
+     * 根据门店 ID + 门锁 MAC 更新房间电量。
      *
-     * 注意：
-     * 1. 必须带 storeId；
-     * 2. deviceId 和 deviceMac 都兼容；
-     * 3. 防止相同门锁标识或者历史脏数据导致跨门店误更新。
-     *
-     * @param storeId 门店ID
-     * @param power 电量
-     * @param deviceId 门锁设备ID或门锁MAC
-     * @return 更新行数
+     * 不再使用 注解更新 join。
+     * 先 MPJ 查绑定房间，再 MP 更新 h_room。
      */
-    default int updateRoomPowerByStoreIdAndDeviceId(Long storeId, String power, String deviceId) {
+    default int updateRoomPowerByStoreIdAndDeviceId(Long storeId,
+                                                    String power,
+                                                    String deviceId) {
+        RoomDO room = selectByStoreIdAndDeviceId(storeId, deviceId);
+        if (room == null || room.getId() == null) {
+            return 0;
+        }
+
         return update(null, new LambdaUpdateWrapper<RoomDO>()
                 .set(RoomDO::getPower, power)
+                .eq(RoomDO::getId, room.getId())
                 .eq(RoomDO::getStoreId, storeId)
-                .and(wrapper -> wrapper
-                        .eq(RoomDO::getDeviceId, deviceId)
-                        .or()
-                        .eq(RoomDO::getDeviceId, deviceId)
-                ));
+                .eq(RoomDO::getDeleted, false));
     }
 
+
     /**
-     * 根据门店ID + 门锁设备ID 查询房间名称
+     * 根据门店 ID + 门锁 MAC 查询房间展示名称。
      *
-     * 说明：
-     * 1. 当前 h_room 表只有 device_id，没有 device_mac；
-     * 2. 所以这里只按 device_id 查询；
-     * 3. 必须带 storeId，防止跨门店串数据；
-     * 4. 优先返回 name；
-     * 5. name 为空时返回 num；
-     * 6. 都为空时返回 "/"。
-     *
-     * @param storeId 门店ID
-     * @param deviceId 门锁设备ID
-     * @return 房间名称
+     * 原 SQL 使用 COALESCE(NULLIF(r.name,''), NULLIF(r.num,''), '/')。
+     * 现在改成 Java 侧兜底，避免写原生 SQL。
      */
     default String selectRoomNickNumByStoreIdAndDeviceId(Long storeId, String deviceId) {
-        if (storeId == null || StrUtil.isBlank(deviceId)) {
-            return "/";
-        }
-
-        List<RoomDO> rooms = selectList(new LambdaQueryWrapper<RoomDO>()
-                .select(RoomDO::getId, RoomDO::getName, RoomDO::getNum)
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeviceId, deviceId)
-                .orderByDesc(RoomDO::getId)
-                .last("LIMIT 1"));
-
-        if (rooms == null || rooms.isEmpty()) {
-            return "/";
-        }
-
-        RoomDO room = rooms.get(0);
+        RoomDO room = selectByStoreIdAndDeviceId(storeId, deviceId);
         if (room == null) {
             return "/";
         }
@@ -1110,13 +1121,12 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         if (StrUtil.isNotBlank(room.getName())) {
             return room.getName();
         }
-
         if (StrUtil.isNotBlank(room.getNum())) {
             return room.getNum();
         }
-
         return "/";
     }
+
 
     /**
      * 查询房间分析上下文：房间 + 楼栋 + 楼层
@@ -1170,5 +1180,22 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
         return selectJoinOne(RoomAnalysisContextDTO.class, wrapper);
     }
+
+
+    /**
+     * 规范化设备 MAC。
+     *
+     * 说明：
+     * 1. 前端或设备上报可能带空格；
+     * 2. 数据库存储建议统一大写；
+     * 3. 这里做统一入口，避免每个查询方法各写一遍 trim/toUpperCase。
+     */
+    static String normalizeDeviceMac(String deviceId) {
+        if (StrUtil.isBlank(deviceId)) {
+            return null;
+        }
+        return deviceId.trim().toUpperCase();
+    }
+
 
 }

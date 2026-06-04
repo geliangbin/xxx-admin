@@ -1,0 +1,126 @@
+package com.nexloko.lkl.module.hotel.controller.admin.device;
+
+import org.springframework.web.bind.annotation.*;
+import javax.annotation.Resource;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.security.access.prepost.PreAuthorize;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Operation;
+
+import javax.validation.*;
+import javax.servlet.http.*;
+import java.util.*;
+import java.io.IOException;
+
+import com.nexloko.lkl.framework.common.pojo.PageParam;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+
+import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+
+import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
+import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
+
+import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.service.device.DeviceService;
+
+@Tag(name = "管理后台 - 设备主")
+@RestController
+@RequestMapping("/hotel/device")
+@Validated
+public class DeviceController {
+
+    @Resource
+    private DeviceService deviceService;
+
+    @PostMapping("/create")
+    @Operation(summary = "创建设备主")
+    @PreAuthorize("@ss.hasPermission('hotel:device:create')")
+    public CommonResult<Long> createDevice(@Valid @RequestBody DeviceSaveReqVO createReqVO) {
+        return success(deviceService.createDevice(createReqVO));
+    }
+
+    @PutMapping("/update")
+    @Operation(summary = "更新设备主")
+    @PreAuthorize("@ss.hasPermission('hotel:device:update')")
+    public CommonResult<Boolean> updateDevice(@Valid @RequestBody DeviceSaveReqVO updateReqVO) {
+        deviceService.updateDevice(updateReqVO);
+        return success(true);
+    }
+
+    @DeleteMapping("/delete")
+    @Operation(summary = "删除设备主")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('hotel:device:delete')")
+    public CommonResult<Boolean> deleteDevice(@RequestParam("id") Long id) {
+        deviceService.deleteDevice(id);
+        return success(true);
+    }
+
+    @DeleteMapping("/delete-list")
+    @Parameter(name = "ids", description = "编号", required = true)
+    @Operation(summary = "批量删除设备主")
+                @PreAuthorize("@ss.hasPermission('hotel:device:delete')")
+    public CommonResult<Boolean> deleteDeviceList(@RequestParam("ids") List<Long> ids) {
+        deviceService.deleteDeviceListByIds(ids);
+        return success(true);
+    }
+
+    @GetMapping("/get")
+    @Operation(summary = "获得设备主")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    public CommonResult<DeviceRespVO> getDevice(@RequestParam("id") Long id) {
+        DeviceDO device = deviceService.getDevice(id);
+        return success(BeanUtils.toBean(device, DeviceRespVO.class));
+    }
+
+    @GetMapping("/page")
+    @Operation(summary = "获得设备主分页")
+    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    public CommonResult<PageResult<DeviceRespVO>> getDevicePage(@Valid DevicePageReqVO pageReqVO) {
+        PageResult<DeviceDO> pageResult = deviceService.getDevicePage(pageReqVO);
+        return success(BeanUtils.toBean(pageResult, DeviceRespVO.class));
+    }
+
+
+    @GetMapping("/option-list")
+    @Operation(summary = "查询设备下拉列表")
+    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    public CommonResult<List<DeviceRespVO>> getDeviceOptionList(@Valid DevicePageReqVO pageReqVO) {
+        pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
+        return success(BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+    @GetMapping("/available-list")
+    @Operation(summary = "查询可绑定设备下拉列表")
+    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    public CommonResult<List<DeviceRespVO>> getAvailableDeviceList(@Valid DevicePageReqVO pageReqVO) {
+        // 这里不能再简单设置 bindStatus = 0 后查 h_device。
+        // 真正是否可绑定，要以 h_room_device_bind 当前有效绑定关系为准；
+        // 否则 h_device.bind_status 为 NULL / 历史脏数据时，弹窗会查不到可绑定设备。
+        pageReqVO.setBindStatus(null);
+        pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<DeviceDO> list = deviceService.getAvailableDeviceList(pageReqVO);
+        return success(BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+    @GetMapping("/export-excel")
+    @Operation(summary = "导出设备主 Excel")
+    @PreAuthorize("@ss.hasPermission('hotel:device:export')")
+    @ApiAccessLog(operateType = EXPORT)
+    public void exportDeviceExcel(@Valid DevicePageReqVO pageReqVO,
+              HttpServletResponse response) throws IOException {
+        pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
+        // 导出 Excel
+        ExcelUtils.write(response, "设备主.xls", "数据", DeviceRespVO.class,
+                        BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+}

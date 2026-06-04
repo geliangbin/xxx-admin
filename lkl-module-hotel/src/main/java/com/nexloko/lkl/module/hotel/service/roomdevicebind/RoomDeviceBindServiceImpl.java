@@ -1,0 +1,404 @@
+package com.nexloko.lkl.module.hotel.service.roomdevicebind;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindInfoRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
+
+import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
+
+/**
+ * 房间设备当前绑定 Service 实现类。
+ *
+ * 新设计：
+ * 1. h_room 不再保存 device_id；
+ * 2. 当前绑定关系保存到 h_room_device_bind；
+ * 3. 绑定/解绑流水保存到 h_device_bind_record；
+ * 4. 一个房间可以绑定多个设备，一个设备当前只能绑定一个房间。
+ */
+@Service
+@Validated
+public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
+
+    private static final String MASTER_LOCK = "MASTER_LOCK";
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private DeviceMapper deviceMapper;
+
+    @Resource
+    private DeviceBindRecordMapper deviceBindRecordMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private StoreMapper storeMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private FloorMapper floorMapper;
+
+    @Override
+    public Long createRoomDeviceBind(RoomDeviceBindSaveReqVO createReqVO) {
+        RoomDeviceBindDO roomDeviceBind = BeanUtils.toBean(createReqVO, RoomDeviceBindDO.class);
+        roomDeviceBindMapper.insert(roomDeviceBind);
+        return roomDeviceBind.getId();
+    }
+
+    @Override
+    public void updateRoomDeviceBind(RoomDeviceBindSaveReqVO updateReqVO) {
+        validateRoomDeviceBindExists(updateReqVO.getId());
+        RoomDeviceBindDO updateObj = BeanUtils.toBean(updateReqVO, RoomDeviceBindDO.class);
+        roomDeviceBindMapper.updateById(updateObj);
+    }
+
+    @Override
+    public void deleteRoomDeviceBind(Long id) {
+        validateRoomDeviceBindExists(id);
+        roomDeviceBindMapper.logicDeleteById(id, getOperatorName());
+    }
+
+    @Override
+    public void deleteRoomDeviceBindListByIds(List<Long> ids) {
+        if (CollUtil.isEmpty(ids)) {
+            return;
+        }
+        for (Long id : ids) {
+            deleteRoomDeviceBind(id);
+        }
+    }
+
+    private void validateRoomDeviceBindExists(Long id) {
+        if (id == null || roomDeviceBindMapper.selectById(id) == null) {
+            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        }
+    }
+
+    @Override
+    public RoomDeviceBindDO getRoomDeviceBind(Long id) {
+        return roomDeviceBindMapper.selectById(id);
+    }
+
+    @Override
+    public PageResult<RoomDeviceBindDO> getRoomDeviceBindPage(RoomDeviceBindPageReqVO pageReqVO) {
+        return roomDeviceBindMapper.selectPage(pageReqVO);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindDevice(RoomBindDeviceReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(ROOM_PARAM_REQUIRED);
+        }
+
+        Long storeId = reqVO.getStoreId();
+        Long roomId = reqVO.getRoomId();
+        String deviceMac = normalizeMac(reqVO.getDeviceMac());
+        String bindRole = StrUtil.blankToDefault(StrUtil.trim(reqVO.getBindRole()), MASTER_LOCK);
+        Integer positionNo = reqVO.getPositionNo() == null ? 1 : reqVO.getPositionNo();
+        Integer primaryFlag = reqVO.getPrimaryFlag() == null ? 0 : reqVO.getPrimaryFlag();
+
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+        if (roomId == null) {
+            throw exception(ROOM_ID_REQUIRED);
+        }
+        if (StrUtil.isBlank(deviceMac)) {
+            throw exception(ROOM_DEVICE_ID_REQUIRED);
+        }
+        if (StrUtil.isBlank(bindRole)) {
+            throw exception(ROOM_DEVICE_BIND_ROLE_REQUIRED);
+        }
+
+        String operator = getOperatorName();
+        LocalDateTime now = LocalDateTime.now();
+
+        RoomDO room = roomMapper.selectByIdAndStoreIdForUpdate(roomId, storeId);
+        if (room == null) {
+            throw exception(ROOM_NOT_EXISTS);
+        }
+
+        DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
+        if (device == null) {
+            throw exception(DEVICE_NOT_EXISTS);
+        }
+
+        RoomDeviceBindDO existsDeviceBind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        if (existsDeviceBind != null) {
+            if (Objects.equals(existsDeviceBind.getRoomId(), roomId)
+                    && Objects.equals(existsDeviceBind.getStoreId(), storeId)
+                    && StrUtil.equals(existsDeviceBind.getBindRole(), bindRole)
+                    && Objects.equals(existsDeviceBind.getPositionNo(), positionNo)) {
+                return;
+            }
+            throw exception(ROOM_DEVICE_ID_ALREADY_BIND, buildBindLocation(existsDeviceBind));
+        }
+
+        RoomDeviceBindDO existsRoleBind = roomDeviceBindMapper.selectActiveByRoomRolePosition(
+                storeId, roomId, bindRole, positionNo);
+        if (existsRoleBind != null) {
+            throw exception(ROOM_ROLE_POSITION_ALREADY_BIND);
+        }
+
+        RoomDeviceBindDO bind = new RoomDeviceBindDO();
+        bind.setStoreId(storeId);
+        bind.setRoomId(roomId);
+        bind.setBuildId(room.getBuildId());
+        bind.setFloorId(room.getFloorId());
+        bind.setDeviceId(device.getId());
+        bind.setDeviceMac(device.getDeviceMac());
+        bind.setDeviceSn(device.getDeviceSn());
+        bind.setDeviceType(device.getDeviceType());
+        bind.setProductName(device.getProductName());
+        bind.setBindRole(bindRole);
+        bind.setPositionNo(positionNo);
+        bind.setPrimaryFlag(primaryFlag);
+        bind.setBindTime(now);
+        bind.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        bind.setOperatorName(operator);
+        bind.setOperatorPhone(null);
+        bind.setRemark(reqVO.getRemark());
+        bind.setCreator(operator);
+        bind.setUpdater(operator);
+        bind.setCreateTime(now);
+        bind.setUpdateTime(now);
+        bind.setDeleted(false);
+        roomDeviceBindMapper.insert(bind);
+
+        deviceMapper.updateBindStatus(device.getId(), 1, operator);
+
+        DeviceBindRecordDO record = new DeviceBindRecordDO();
+        record.setDeviceId(device.getId());
+        record.setDeviceMac(device.getDeviceMac());
+        record.setDeviceType(device.getDeviceType());
+        record.setProductName(device.getProductName());
+        record.setActionType(1);
+        record.setNewStoreId(storeId);
+        record.setNewRoomId(roomId);
+        record.setNewBuildId(room.getBuildId());
+        record.setNewFloorId(room.getFloorId());
+        record.setBindRole(bindRole);
+        record.setPositionNo(positionNo);
+        record.setPrimaryFlag(primaryFlag);
+        record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        record.setOperatorName(operator);
+        record.setOperatorPhone(null);
+        record.setRemark(reqVO.getRemark());
+        record.setCreator(operator);
+        record.setUpdater(operator);
+        record.setCreateTime(now);
+        record.setUpdateTime(now);
+        record.setDeleted(false);
+        deviceBindRecordMapper.insert(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unbindDevice(RoomUnbindDeviceReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(ROOM_PARAM_REQUIRED);
+        }
+        Long storeId = reqVO.getStoreId();
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        String operator = getOperatorName();
+        LocalDateTime now = LocalDateTime.now();
+
+        RoomDeviceBindDO bind;
+        if (reqVO.getBindId() != null) {
+            bind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getId, reqVO.getBindId())
+                    .eq(RoomDeviceBindDO::getStoreId, storeId)
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .last("LIMIT 1"));
+        } else {
+            if (reqVO.getRoomId() == null) {
+                throw exception(ROOM_ID_REQUIRED);
+            }
+            String bindRole = StrUtil.blankToDefault(StrUtil.trim(reqVO.getBindRole()), MASTER_LOCK);
+            Integer positionNo = reqVO.getPositionNo() == null ? 1 : reqVO.getPositionNo();
+            bind = roomDeviceBindMapper.selectActiveByRoomRolePosition(storeId, reqVO.getRoomId(), bindRole, positionNo);
+        }
+
+        if (bind == null) {
+            return;
+        }
+
+        int rows = roomDeviceBindMapper.logicDeleteById(bind.getId(), operator);
+        if (rows <= 0) {
+            throw exception(ROOM_UPDATE_FAILED);
+        }
+
+        deviceMapper.updateBindStatus(bind.getDeviceId(), 0, operator);
+
+        DeviceBindRecordDO record = new DeviceBindRecordDO();
+        record.setDeviceId(bind.getDeviceId());
+        record.setDeviceMac(bind.getDeviceMac());
+        record.setDeviceType(bind.getDeviceType());
+        record.setProductName(bind.getProductName());
+        record.setActionType(2);
+        record.setOldStoreId(bind.getStoreId());
+        record.setOldRoomId(bind.getRoomId());
+        record.setOldBuildId(bind.getBuildId());
+        record.setOldFloorId(bind.getFloorId());
+        record.setBindRole(bind.getBindRole());
+        record.setPositionNo(bind.getPositionNo());
+        record.setPrimaryFlag(bind.getPrimaryFlag());
+        record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        record.setOperatorName(operator);
+        record.setOperatorPhone(null);
+        record.setRemark(reqVO.getRemark());
+        record.setCreator(operator);
+        record.setUpdater(operator);
+        record.setCreateTime(now);
+        record.setUpdateTime(now);
+        record.setDeleted(false);
+        deviceBindRecordMapper.insert(record);
+    }
+
+    @Override
+    public List<RoomDeviceBindInfoRespVO> getRoomDeviceBindList(Long storeId, Long roomId) {
+        List<RoomDeviceBindDO> list = roomDeviceBindMapper.selectActiveListByRoomId(storeId, roomId);
+        if (CollUtil.isEmpty(list)) {
+            return Collections.emptyList();
+        }
+        return list.stream().map(this::buildInfoRespVO).collect(Collectors.toList());
+    }
+
+    public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceMac(String deviceMac) {
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeMac(deviceMac));
+        return bind == null ? null : buildInfoRespVO(bind);
+    }
+
+    public List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList() {
+        List<RoomDeviceBindDO> list = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByDesc(RoomDeviceBindDO::getId));
+        if (CollUtil.isEmpty(list)) {
+            return Collections.emptyList();
+        }
+        return list.stream().map(this::buildInfoRespVO).collect(Collectors.toList());
+    }
+
+    private RoomDeviceBindInfoRespVO buildInfoRespVO(RoomDeviceBindDO bind) {
+        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
+        respVO.setBindId(bind.getId());
+        respVO.setStoreId(bind.getStoreId());
+        respVO.setRoomId(bind.getRoomId());
+        respVO.setBuildId(bind.getBuildId());
+        respVO.setFloorId(bind.getFloorId());
+        respVO.setDeviceId(bind.getDeviceId());
+        respVO.setDeviceMac(bind.getDeviceMac());
+        respVO.setDeviceSn(bind.getDeviceSn());
+        respVO.setDeviceType(bind.getDeviceType());
+        respVO.setProductName(bind.getProductName());
+        respVO.setBindRole(bind.getBindRole());
+        respVO.setBindRoleName(resolveBindRoleName(bind.getBindRole()));
+        respVO.setPositionNo(bind.getPositionNo());
+        respVO.setPrimaryFlag(bind.getPrimaryFlag());
+        respVO.setBindTime(bind.getBindTime());
+
+        RoomDO room = bind.getRoomId() == null || bind.getStoreId() == null
+                ? null
+                : roomMapper.selectByIdAndStoreId(bind.getRoomId(), bind.getStoreId());
+        if (room != null) {
+            respVO.setRoomNum(room.getNum());
+            respVO.setRoomNickNum(room.getNickNum());
+            respVO.setBuildId(room.getBuildId());
+            respVO.setFloorId(room.getFloorId());
+        }
+
+        StoreDO store = bind.getStoreId() == null ? null : storeMapper.selectById(bind.getStoreId());
+        if (store != null) {
+            respVO.setStoreName(store.getName());
+        }
+        BuildDO build = respVO.getBuildId() == null ? null : buildMapper.selectById(respVO.getBuildId());
+        if (build != null) {
+            respVO.setBuildName(build.getName());
+        }
+        FloorDO floor = respVO.getFloorId() == null ? null : floorMapper.selectById(respVO.getFloorId());
+        if (floor != null) {
+            respVO.setFloorName(StrUtil.blankToDefault(floor.getName(), floor.getFloorNumber() == null ? null : floor.getFloorNumber() + "层"));
+        }
+
+        return respVO;
+    }
+
+    private String buildBindLocation(RoomDeviceBindDO bind) {
+        RoomDeviceBindInfoRespVO info = buildInfoRespVO(bind);
+        String storeText = StrUtil.blankToDefault(info.getStoreName(), info.getStoreId() == null ? "未知门店" : "门店ID：" + info.getStoreId());
+        String buildText = StrUtil.blankToDefault(info.getBuildName(), info.getBuildId() == null ? "未知楼栋" : "楼栋ID：" + info.getBuildId());
+        String floorText = StrUtil.blankToDefault(info.getFloorName(), info.getFloorId() == null ? "未知楼层" : "楼层ID：" + info.getFloorId());
+        String roomText = StrUtil.blankToDefault(info.getRoomNickNum(), StrUtil.blankToDefault(info.getRoomNum(), info.getRoomId() == null ? "未知房间" : "房间ID：" + info.getRoomId()));
+        return storeText + " / " + buildText + " / " + floorText + " / " + roomText;
+    }
+
+    private String resolveBindRoleName(String bindRole) {
+        if ("MASTER_LOCK".equals(bindRole)) return "主门锁";
+        if ("POWER_SWITCH".equals(bindRole)) return "取电开关";
+        if ("GATEWAY".equals(bindRole)) return "网关";
+        if ("ACCESS_CONTROL".equals(bindRole)) return "门禁";
+        if ("ELEVATOR".equals(bindRole)) return "梯禁";
+        if ("BLE_485".equals(bindRole)) return "蓝牙485模块";
+        if ("DRY_CONTACT".equals(bindRole)) return "干接点模块";
+        if ("DOOR_LOCK_MODULE".equals(bindRole)) return "门锁模块";
+        return "其他";
+    }
+
+    private String getOperatorName() {
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        String displayName = SecurityFrameworkUtils.getLoginUserDisplayName();
+        if (StrUtil.isNotBlank(displayName)) {
+            return displayName;
+        }
+        return loginUserId == null ? "system" : String.valueOf(loginUserId);
+    }
+
+    private String normalizeMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
+}

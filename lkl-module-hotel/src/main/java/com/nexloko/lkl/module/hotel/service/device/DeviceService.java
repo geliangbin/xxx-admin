@@ -1,0 +1,70 @@
+package com.nexloko.lkl.module.hotel.service.device;
+
+import java.util.*;
+import javax.validation.*;
+import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.pojo.PageParam;
+
+/**
+ * 设备主 Service 接口
+ *
+ * @author 耐克斯
+ */
+public interface DeviceService {
+
+    /**
+     * 创建设备主
+     *
+     * @param createReqVO 创建信息
+     * @return 编号
+     */
+    Long createDevice(@Valid DeviceSaveReqVO createReqVO);
+
+    /**
+     * 更新设备主
+     *
+     * @param updateReqVO 更新信息
+     */
+    void updateDevice(@Valid DeviceSaveReqVO updateReqVO);
+
+    /**
+     * 删除设备主
+     *
+     * @param id 编号
+     */
+    void deleteDevice(Long id);
+
+    /**
+    * 批量删除设备主
+    *
+    * @param ids 编号
+    */
+    void deleteDeviceListByIds(List<Long> ids);
+
+    /**
+     * 获得设备主
+     *
+     * @param id 编号
+     * @return 设备主
+     */
+    DeviceDO getDevice(Long id);
+
+    /**
+     * 获得设备主分页
+     *
+     * @param pageReqVO 分页查询
+     * @return 设备主分页
+     */
+    PageResult<DeviceDO> getDevicePage(DevicePageReqVO pageReqVO);
+
+    /**
+     * 查询当前真正可绑定的设备列表。
+     *
+     * 注意：是否可绑定以 h_room_device_bind 当前有效绑定关系为准，
+     * 不直接依赖 h_device.bind_status，避免冗余状态不一致导致弹窗无数据。
+     */
+    List<DeviceDO> getAvailableDeviceList(DevicePageReqVO pageReqVO);
+
+}

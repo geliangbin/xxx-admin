@@ -1049,4 +1049,15 @@ public interface ErrorCodeConstants {
 
     ErrorCode CHAT_ROOM_NOT_MATCH = new ErrorCode(1_008_010_012, "当前房间ID与入住订单不匹配");
 
+    ErrorCode DEVICE_MODEL_NOT_EXISTS = new ErrorCode(1_006_001_001, "设备型号不存在");
+
+    ErrorCode ROOM_DEVICE_BIND_NOT_EXISTS = new ErrorCode(1_006_002_001, "房间设备绑定记录不存在");
+
+    ErrorCode DEVICE_BIND_RECORD_NOT_EXISTS = new ErrorCode(1_006_003_001, "设备绑定记录不存在");
+
+    ErrorCode DEVICE_NOT_EXISTS = new ErrorCode(1_023_006_201, "设备不存在");
+    ErrorCode DEVICE_NOT_DOOR_LOCK = new ErrorCode(1_023_006_202, "当前设备不是门锁设备");
+    ErrorCode ROOM_MASTER_LOCK_NOT_BOUND = new ErrorCode(1_023_006_203, "当前房间未绑定门锁，不能办理入住");
+    ErrorCode ROOM_DEVICE_BIND_ROLE_REQUIRED = new ErrorCode(1_023_006_204, "设备绑定角色不能为空");
+    ErrorCode ROOM_ROLE_POSITION_ALREADY_BIND = new ErrorCode(1_023_006_205, "当前房间该设备角色位置已绑定其它设备");
 }

@@ -273,6 +273,16 @@ public class RoomController {
         return success(roomService.getDeviceBindInfoByDeviceId(deviceId));
     }
 
+
+    @GetMapping("/get-by-device-mac")
+    @Operation(summary = "根据设备MAC全局查询已绑定房间")
+    @Parameter(name = "deviceMac", description = "设备MAC / 门锁MAC", required = true, example = "C51EFC2C8902")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<RoomDeviceBindInfoRespVO> getByDeviceMac(
+            @RequestParam("deviceMac") @NotBlank(message = "设备MAC不能为空") String deviceMac) {
+        return success(roomService.getDeviceBindInfoByDeviceId(deviceMac));
+    }
+
     /**
      * 房间绑定设备
      */

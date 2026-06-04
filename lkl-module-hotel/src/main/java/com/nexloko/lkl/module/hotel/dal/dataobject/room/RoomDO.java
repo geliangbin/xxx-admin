@@ -75,11 +75,6 @@ public class RoomDO extends BaseDO {
     @TableField("status")
     private String status;
 
-    /**
-     * 门锁ID
-     */
-    @TableField("device_id")
-    private String deviceId;
 
     /**
      * 干净房，脏房
@@ -161,6 +156,31 @@ public class RoomDO extends BaseDO {
      */
     @TableField("power")
     private  String  power;
+
+    /**
+     * 兼容旧前端字段：主门锁 MAC。
+     *
+     * 注意：h_room.device_id 已删除，本字段不再映射数据库字段，
+     * 只用于接口返回和临时兼容旧代码。真实绑定关系请查 h_room_device_bind。
+     */
+    @TableField(exist = false)
+    private String deviceId;
+
+    /** 主门锁绑定关系 ID，对应 h_room_device_bind.id */
+    @TableField(exist = false)
+    private Long masterLockBindId;
+
+    /** 主门锁设备主表 ID，对应 h_device.id */
+    @TableField(exist = false)
+    private Long masterLockDeviceId;
+
+    /** 主门锁 MAC，对应 h_room_device_bind.device_mac */
+    @TableField(exist = false)
+    private String masterLockDeviceMac;
+
+    /** 是否已绑定主门锁 */
+    @TableField(exist = false)
+    private Boolean hasMasterLock;
 
 
 }

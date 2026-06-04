@@ -85,7 +85,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .selectAs(LiveOrderDO::getLiveOutAt, LiveOrderCheckoutBO::getLiveOutAt)
                 .selectAs(RoomDO::getLiveStatus, LiveOrderCheckoutBO::getLiveStatus)
                 .selectAs(RoomDO::getCleanState, LiveOrderCheckoutBO::getCleanState)
-                .selectAs(RoomDO::getDeviceId, LiveOrderCheckoutBO::getDeviceId)
                 .leftJoin(RoomDO.class, on -> on
                         .eq(RoomDO::getId, LiveOrderDO::getRoomId)
                         .eq(RoomDO::getStoreId, LiveOrderDO::getStoreId))
@@ -203,7 +202,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 // =========================
                 .selectAs(RoomDO::getNum, RoomDetailBaseVO::getRoomNum)
                 .selectAs(RoomDO::getNickNum, RoomDetailBaseVO::getRoomNickNum)
-                .selectAs(RoomDO::getDeviceId, RoomDetailBaseVO::getDeviceId)
                 .selectAs(RoomDO::getBuildId, RoomDetailBaseVO::getBuildId)
                 .selectAs(RoomDO::getFloorId, RoomDetailBaseVO::getFloorId)
                 .selectAs(RoomDO::getTypeId, RoomDetailBaseVO::getTypeId)
@@ -358,7 +356,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .selectAs(RoomDO::getNum, LiveOrderDetailBaseVO::getNum)
                 .selectAs(RoomDO::getNickNum, LiveOrderDetailBaseVO::getNickNum)
                 .selectAs(RoomDO::getStatus, LiveOrderDetailBaseVO::getRoomStatus)
-                .selectAs(RoomDO::getDeviceId, LiveOrderDetailBaseVO::getDeviceId)
                 .selectAs(RoomDO::getCleanState, LiveOrderDetailBaseVO::getCleanState)
 
                 // ================================
@@ -555,7 +552,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .selectAs(RoomDO::getNum, LiveOrderDetailBaseVO::getNum)
                 .selectAs(RoomDO::getNickNum, LiveOrderDetailBaseVO::getNickNum)
                 .selectAs(RoomDO::getStatus, LiveOrderDetailBaseVO::getRoomStatus)
-                .selectAs(RoomDO::getDeviceId, LiveOrderDetailBaseVO::getDeviceId)
                 .selectAs(RoomDO::getCleanState, LiveOrderDetailBaseVO::getCleanState)
 
                 // left join 房间表
@@ -593,7 +589,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .selectAs(RoomDO::getNum, RoomDetailRespVO::getNum)
                 .selectAs(RoomDO::getNickNum, RoomDetailRespVO::getNickNum)
                 .selectAs(RoomDO::getStatus, RoomDetailRespVO::getRoomStatus)
-                .selectAs(RoomDO::getDeviceId, RoomDetailRespVO::getDeviceId)
                 .selectAs(RoomDO::getCleanState, RoomDetailRespVO::getCleanState)
 
                 .leftJoin(RoomDO.class, RoomDO::getId, LiveOrderDO::getRoomId)
@@ -628,7 +623,6 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .selectAs(RoomDO::getStatus, LiveOrderCheckoutBO::getRoomStatus)
                 .selectAs(RoomDO::getCleanState, LiveOrderCheckoutBO::getCleanState)
                 .selectAs(RoomDO::getLiveStatus, LiveOrderCheckoutBO::getLiveStatus)
-                .selectAs(RoomDO::getDeviceId, LiveOrderCheckoutBO::getDeviceId)
 
                 .leftJoin(RoomDO.class, RoomDO::getId, LiveOrderDO::getRoomId)
 

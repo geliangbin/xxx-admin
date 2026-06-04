@@ -23,6 +23,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.operationlog.OperationLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
@@ -31,9 +32,11 @@ import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.log.LogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
+import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -109,6 +112,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     @Resource
     private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
 
     @Resource
     private CardRecordMapper hCardRecordMapper;
@@ -480,7 +486,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         roomVO.setNum(baseVO.getNum());
         roomVO.setNickNum(baseVO.getNickNum());
         roomVO.setStatus(baseVO.getRoomStatus());
-        roomVO.setDeviceId(baseVO.getDeviceId());
+        // h_room.device_id 已删除，详情里的门锁信息从当前绑定表查询。
+        roomVO.setDeviceId(queryMasterLockMac(baseVO.getStoreId(), baseVO.getRoomId()));
         roomVO.setCleanState(baseVO.getCleanState());
 
         detailVO.setRoomVO(roomVO);
@@ -521,6 +528,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
         // 兜底补充 storeId，避免 mapper 少 select storeId 时前端拿不到
         detail.setStoreId(storeId);
+        // h_room.device_id 已删除，入住详情里的门锁信息从当前绑定表查询。
+        detail.setDeviceId(queryMasterLockMac(storeId, detail.getRoomId()));
 
         // 3. 查询入住人
         // 核心：入住人也必须通过 orderId + storeId 查询
@@ -553,16 +562,19 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         return detail;
     }
 
+
     /**
-     * 根据房间详情查询门锁日志
-     *
-     * 核心逻辑：
-     * 1. storeId 必须携带
-     * 2. h_room.device_id 如果是 EF96482708A4 这种字符串，优先查 lock_log.deviceMac
-     * 3. h_room.device_id 如果是纯数字，再兼容查 lock_log.deviceId
-     * 4. 兜底查 lock_log.room = 房间号 / 昵称房号
-     * 5. 不再使用 roomId 去查 lock_log.deviceId
+     * 查询房间当前主门锁 MAC。
+     * h_room.device_id 已删除，所有门锁校验和展示都从 h_room_device_bind 获取。
      */
+    private String queryMasterLockMac(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return null;
+        }
+        RoomDeviceBindDO masterLock = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+        return masterLock == null ? null : masterLock.getDeviceMac();
+    }
+
     /**
      * 根据房间详情查询门锁日志
      *
@@ -2327,10 +2339,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(ErrorCodeConstants.ROOM_DISABLED);
         }
 
-        // 4. 新增：目标房间必须绑定门锁
-        // 如果你项目里绑定门锁字段不是 deviceId，而是 deviceMac / deviceNumber，
-        // 就把这里替换成对应字段即可
-        if (newRoom.getDeviceId() == null || !StringUtils.hasText(String.valueOf(newRoom.getDeviceId()))) {
+        // 4. 目标房间必须绑定主门锁。
+        // h_room.device_id 已删除，不能再从房间表判断，必须查询当前绑定表 h_room_device_bind。
+        RoomDeviceBindDO masterLock = roomDeviceBindMapper.selectMasterLockByRoomId(oldOrder.getStoreId(), newRoomId);
+        if (masterLock == null || StrUtil.isBlank(masterLock.getDeviceMac())) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_CHANGE_ROOM_TARGET_LOCK_NOT_BOUND);
         }
 

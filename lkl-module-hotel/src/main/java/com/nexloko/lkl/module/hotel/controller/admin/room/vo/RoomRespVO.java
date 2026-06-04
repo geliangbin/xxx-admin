@@ -48,9 +48,21 @@ public class RoomRespVO {
     @ExcelProperty("房间状态(启停状态: 0停用 1启用 )")
     private String status;
 
-    @Schema(description = "门锁ID", example = "26257")
-    @ExcelProperty("门锁ID")
+    @Schema(description = "兼容旧字段：主门锁MAC", example = "C51EFC2C8902")
+    @ExcelProperty("主门锁MAC")
     private String deviceId;
+
+    @Schema(description = "主门锁绑定关系ID")
+    private Long masterLockBindId;
+
+    @Schema(description = "主门锁设备主表ID")
+    private Long masterLockDeviceId;
+
+    @Schema(description = "主门锁MAC")
+    private String masterLockDeviceMac;
+
+    @Schema(description = "是否已绑定主门锁")
+    private Boolean hasMasterLock;
 
     @Schema(description = "干净房，脏房")
     @ExcelProperty("干净房，脏房")

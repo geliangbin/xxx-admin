@@ -18,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.writecard.WriteCardDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
@@ -25,10 +26,12 @@ import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.writecard.WriteCardMapper;
 import com.nexloko.lkl.module.hotel.enums.CardRecordStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
+import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.BuildFloorIndexDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
@@ -181,6 +184,9 @@ public class WriteCardServiceImpl implements WriteCardService {
 
     @Resource
     private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
 
     @Resource
     private BuildMapper buildMapper;
@@ -772,11 +778,15 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
 
         /*
-         * 5. 校验房间门锁设备
+         * 5. 校验房间主门锁设备。
+         * h_room.device_id 已删除，制卡必须从 h_room_device_bind 获取当前主门锁。
          */
-        if (StrUtil.isBlank(room.getDeviceId())) {
+        RoomDeviceBindDO masterLock = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+        if (masterLock == null || StrUtil.isBlank(masterLock.getDeviceMac())) {
             throw exception(PRODUCTION_CARD_ROOM_DEVICE_EMPTY);
         }
+        // 兼容后续 buildProductionCardCommand 里继续使用 room.getDeviceId() 构建门锁 MAC。
+        room.setDeviceId(masterLock.getDeviceMac());
 
         /*
          * 6. 校验门店编码

@@ -33,8 +33,11 @@ public class RoomStatusRespVO {
     @Schema(description = "房间状态")
     private String status;
 
-    @Schema(description = "门锁ID")
+    @Schema(description = "兼容旧字段：主门锁MAC")
     private String deviceId;
+
+    @Schema(description = "是否已绑定主门锁")
+    private Boolean hasMasterLock;
 
     @Schema(description = "清洁状态")
     private String cleanState;

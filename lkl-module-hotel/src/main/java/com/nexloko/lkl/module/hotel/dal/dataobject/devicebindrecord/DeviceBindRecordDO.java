@@ -1,0 +1,112 @@
+package com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord;
+
+import lombok.*;
+import java.util.*;
+import java.time.LocalDateTime;
+import java.time.LocalDateTime;
+import com.baomidou.mybatisplus.annotation.*;
+import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+
+/**
+ * 设备绑定历史记录 DO
+ *
+ * @author 耐克斯
+ */
+@TableName("h_device_bind_record")
+@KeySequence("h_device_bind_record_seq")
+@Data
+@EqualsAndHashCode(callSuper = true)
+@ToString(callSuper = true)
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class DeviceBindRecordDO extends BaseDO {
+
+    /**
+     * 主键ID
+     */
+    @TableId
+    private Long id;
+    /**
+     * 设备ID
+     */
+    private Long deviceId;
+    /**
+     * 设备MAC
+     */
+    private String deviceMac;
+    /**
+     * 设备类型
+     */
+    private Integer deviceType;
+    /**
+     * 产品名称
+     */
+    private String productName;
+    /**
+     * 操作类型：1绑定，2解绑，3换绑
+     */
+    private Integer actionType;
+    /**
+     * 原门店ID
+     */
+    private Long oldStoreId;
+    /**
+     * 原房间ID
+     */
+    private Long oldRoomId;
+    /**
+     * 原楼栋ID
+     */
+    private Long oldBuildId;
+    /**
+     * 原楼层ID
+     */
+    private Long oldFloorId;
+    /**
+     * 新门店ID
+     */
+    private Long newStoreId;
+    /**
+     * 新房间ID
+     */
+    private Long newRoomId;
+    /**
+     * 新楼栋ID
+     */
+    private Long newBuildId;
+    /**
+     * 新楼层ID
+     */
+    private Long newFloorId;
+    /**
+     * 绑定角色，例如：ROOM_LOCK、GATEWAY、WATER_METER、ELECTRIC_METER
+     */
+    private String bindRole;
+    /**
+     * 设备位置序号
+     */
+    private Integer positionNo;
+    /**
+     * 是否主设备：0否，1是
+     */
+    private Integer primaryFlag;
+    /**
+     * 操作人ID
+     */
+    private Long operatorId;
+    /**
+     * 操作人名称
+     */
+    private String operatorName;
+    /**
+     * 操作人手机号
+     */
+    private String operatorPhone;
+    /**
+     * 备注
+     */
+    private String remark;
+
+
+}

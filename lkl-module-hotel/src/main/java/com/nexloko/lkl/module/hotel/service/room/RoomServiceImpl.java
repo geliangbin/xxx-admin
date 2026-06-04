@@ -20,6 +20,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
@@ -28,6 +29,9 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.service.room.RoomService;
+import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
@@ -99,6 +103,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Resource
     private CardRecordMapper cardRecordMapper;
 
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private RoomDeviceBindService roomDeviceBindService;
+
     // ==================== 新增 ====================
 
     @Override
@@ -114,14 +124,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(STORE_ID_REQUIRED);
         }
 
-        log.info("[createRoom] 开始新增房间，请求参数：storeId={}, buildId={}, floorId={}, typeId={}, num={}, nickNum={}, deviceId={}",
+        log.info("[createRoom] 开始新增房间，请求参数：storeId={}, buildId={}, floorId={}, typeId={}, num={}, nickNum={}",
                 storeId,
                 createReqVO.getBuildId(),
                 createReqVO.getFloorId(),
                 createReqVO.getTypeId(),
                 createReqVO.getNum(),
-                createReqVO.getNickNum(),
-                createReqVO.getDeviceId());
+                createReqVO.getNickNum());
 
         // 1. 参数规整
         normalizeSaveReq(createReqVO);
@@ -1034,6 +1043,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ROOM_NOT_EXISTS);
         }
 
+        fillMasterLockInfo(room);
         log.info("[getRoom] 查询房间详情结束，roomId={}, storeId={}, exists=true", id, storeId);
         return room;
     }
@@ -1066,8 +1076,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 pageReqVO.getLiveStatus(),
                 pageReqVO.getCleanState());
 
-        // 3. 查询分页
+        // 3. 查询分页。deviceId 条件在 RoomMapper 里从 h_room_device_bind 子查询过滤。
         PageResult<RoomDO> pageResult = roomMapper.selectPage(pageReqVO);
+        fillMasterLockInfo(pageResult == null ? null : pageResult.getList());
 
         log.info("[getRoomPage] 分页查询房间完成，storeId={}, 总数={}, 当前页数量={}",
                 storeId,
@@ -1332,8 +1343,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         // 8. 同一门店 + 同一楼层下，房间别名不能重复
         validateRoomNickNumDuplicate(storeId, floorId, reqVO.getNickNum(), roomId);
 
-        // 9. 设备 ID 不为空时，当前门店下不能重复
-        validateRoomDeviceIdDuplicate(storeId, reqVO.getDeviceId(), roomId);
+        // 9. h_room.device_id 已删除；房间保存不再校验/写入设备字段。
+        //    设备绑定请单独调用 /hotel/room/bind-device，由 h_room_device_bind 维护。
 
         log.info("[validateSaveReq] 房间保存参数校验通过，storeId={}, buildId={}, floorId={}, typeId={}, roomId={}",
                 storeId, buildId, floorId, typeId, roomId);
@@ -1413,31 +1424,16 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     /**
-     * 校验当前门店下设备 ID 不能重复
+     * h_room.device_id 已删除。
      *
-     * 注意：
-     * 1. deviceId 允许为空
-     * 2. 修改时排除当前房间
-     * 3. 如果设备确实全平台唯一，可以去掉 storeId 条件，改成全局唯一
+     * 设备重复校验统一走 h_room_device_bind，房间新增/修改不再处理设备字段。
      */
     private void validateRoomDeviceIdDuplicate(Long storeId, String deviceId, Long roomId) {
-        if (storeId == null) {
-            throw exception(STORE_ID_REQUIRED);
-        }
-
         if (StrUtil.isBlank(deviceId)) {
             return;
         }
-
-        Long count = roomMapper.selectCount(new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeviceId, deviceId)
-                .eq(RoomDO::getDeleted, false)
-                .ne(roomId != null, RoomDO::getId, roomId));
-
-        if (count != null && count > 0) {
-            log.warn("[validateRoomDeviceIdDuplicate] 设备 ID 重复，storeId={}, roomId={}, deviceId={}",
-                    storeId, roomId, deviceId);
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeDeviceMac(deviceId));
+        if (bind != null && (roomId == null || !Objects.equals(bind.getRoomId(), roomId))) {
             throw exception(ROOM_DEVICE_ID_DUPLICATE);
         }
     }
@@ -1508,16 +1504,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             return;
         }
 
-        Long count = roomMapper.selectCount(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeviceId, deviceId)
-                .ne(roomId != null, RoomDO::getId, roomId));
-
-        if (count != null && count > 0) {
-            log.warn("[validateDeviceIdUnique] 门锁ID重复，roomId={}, storeId={}, deviceId={}",
-                    roomId, storeId, deviceId);
-            throw exception(ROOM_DEVICE_ID_DUPLICATE);
+        String deviceMac = normalizeDeviceMac(deviceId);
+        RoomDeviceBindDO exists = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        if (exists == null) {
+            return;
         }
+
+        if (roomId != null && Objects.equals(exists.getRoomId(), roomId)) {
+            return;
+        }
+
+        log.warn("[validateDeviceIdUnique] 门锁MAC已绑定其它房间，roomId={}, storeId={}, deviceMac={}, existsRoomId={}",
+                roomId, storeId, deviceMac, exists.getRoomId());
+        throw exception(ROOM_DEVICE_ID_DUPLICATE);
     }
 
 
@@ -1839,19 +1838,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             return;
         }
 
-        LambdaQueryWrapperX<RoomDO> queryWrapper = new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getDeviceId, deviceId);
-
-        if (roomId != null) {
-            queryWrapper.ne(RoomDO::getId, roomId);
+        String deviceMac = normalizeDeviceMac(deviceId);
+        RoomDeviceBindDO exists = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        if (exists == null) {
+            return;
         }
 
-        RoomDO exists = roomMapper.selectOne(queryWrapper);
-        if (exists != null) {
-            log.warn("[validateDeviceIdUnique] 门锁ID重复，roomId={}, deviceId={}, existsRoomId={}",
-                    roomId, deviceId, exists.getId());
-            throw exception(ROOM_DEVICE_ID_EXISTS);
+        if (roomId != null && Objects.equals(exists.getRoomId(), roomId)) {
+            return;
         }
+
+        log.warn("[validateDeviceIdUnique] 门锁MAC已绑定其它房间，roomId={}, deviceMac={}, existsRoomId={}",
+                roomId, deviceMac, exists.getRoomId());
+        throw exception(ROOM_DEVICE_ID_EXISTS);
     }
 
     private RoomDO findRoomByFloorIdAndNum(Long floorId, String num, Long excludeId) {
@@ -1929,6 +1928,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 log.info("[checkInRoom][房间未启用，storeId={}, roomId={}, status={}]",
                         storeId, roomId, room.getStatus());
                 throw exception(ErrorCodeConstants.ROOM_DISABLED);
+            }
+
+            // h_room.device_id 已删除，办理入住必须从当前绑定表校验主门锁。
+            RoomDeviceBindDO masterLock = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+            if (masterLock == null) {
+                log.info("[checkInRoom][房间未绑定主门锁，禁止入住，storeId={}, roomId={}]", storeId, roomId);
+                throw exception(ErrorCodeConstants.ROOM_MASTER_LOCK_NOT_BOUND);
             }
 
             if (!isRoomCanCheckIn(room.getLiveStatus())) {
@@ -2157,7 +2163,14 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 : guestsMapper.selectCountMapByOrderIds(storeId, orderIds);
 
         // ---------------------------
-        // 4. 组装返回结果
+        // 4. 当前门店下主门锁绑定关系，用于返回 deviceId / hasMasterLock。
+        // ---------------------------
+        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper.selectActiveListByStoreId(storeId).stream()
+                .filter(item -> "MASTER_LOCK".equals(item.getBindRole()))
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
+
+        // ---------------------------
+        // 5. 组装返回结果
         // ---------------------------
         List<RoomStatusRespVO> result = new ArrayList<>(joinList.size());
         for (RoomStatusJoinRespVO item : joinList) {
@@ -2175,7 +2188,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             respVO.setNum(item.getNum());
             respVO.setNickNum(item.getNickNum());
             respVO.setStatus(item.getStatus());
-            respVO.setDeviceId(item.getDeviceId());
+            RoomDeviceBindDO masterLock = masterLockMap.get(item.getRoomId());
+            if (masterLock != null) {
+                respVO.setDeviceId(masterLock.getDeviceMac());
+                respVO.setHasMasterLock(true);
+            } else {
+                respVO.setHasMasterLock(false);
+            }
             respVO.setCleanState(item.getCleanState());
 
             // power 为 null 或空字符串时返回 "0"
@@ -2480,7 +2499,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         // 2. 查询该门店下的房间列表
-        return roomMapper.selectListByStoreId(storeId);
+        List<RoomDO> list = roomMapper.selectListByStoreId(storeId);
+        fillMasterLockInfo(list);
+        return list;
     }
 
 
@@ -2663,43 +2684,26 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
 
     /**
-     * 根据设备ID全局查询绑定房间信息
-     *
-     * 注意：
-     * 1. 这里不能带 storeId
-     * 2. 查询范围是当前租户下全局门店
-     * 3. 先查 RoomDO，再组装门店 / 楼栋 / 楼层 / 房间信息
+     * 根据设备 MAC 全局查询绑定房间信息。
      */
     @Override
     public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceId(String deviceId) {
-        String trimDeviceId = StrUtil.trim(deviceId);
-
-        if (StrUtil.isBlank(trimDeviceId)) {
+        String deviceMac = normalizeDeviceMac(deviceId);
+        if (StrUtil.isBlank(deviceMac)) {
             throw exception(ROOM_DEVICE_ID_REQUIRED);
         }
 
-        // 重点：全局按 device_id 查，不加 storeId
-        RoomDO room = roomMapper.selectDeviceBindInfoByDeviceId(trimDeviceId);
-
-        if (room == null) {
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        if (bind == null) {
             return null;
         }
-
-        return buildDeviceBindInfoRespVO(room);
+        return buildRoomDeviceBindInfoRespVO(bind);
     }
 
-
-
-
     /**
-     * 房间绑定设备
+     * 房间绑定主门锁。
      *
-     * 核心规则：
-     * 1. 房间必须存在
-     * 2. 房间必须属于当前 storeId
-     * 3. 设备判断必须全局判断，不能只判断当前门店
-     * 4. 如果设备已绑定其它房间，提示：哪个门店 / 楼栋 / 楼层 / 房间
-     * 5. 绑定时更新 h_room.device_id
+     * 兼容旧接口：前端仍可传 id + deviceId，内部转换为新接口：roomId + deviceMac + MASTER_LOCK。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -2708,146 +2712,20 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ROOM_PARAM_REQUIRED);
         }
 
-        Long roomId = reqVO.getId();
-        Long storeId = reqVO.getStoreId();
-        String deviceId = StrUtil.trim(reqVO.getDeviceId());
-
-        if (roomId == null) {
-            throw exception(ROOM_ID_REQUIRED);
-        }
-
-        if (storeId == null) {
-            throw exception(STORE_ID_REQUIRED);
-        }
-
-        if (StrUtil.isBlank(deviceId)) {
-            throw exception(ROOM_DEVICE_ID_REQUIRED);
-        }
-
-        log.info("[bindDevice] 开始绑定设备，roomId={}, storeId={}, deviceId={}",
-                roomId, storeId, deviceId);
-
-        // 1. 校验当前房间存在，并且必须属于当前门店
-        RoomDO room = roomMapper.selectOne(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getId, roomId)
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1"));
-
-        if (room == null) {
-            throw exception(ROOM_NOT_EXISTS);
-        }
-
-        // 2. 全局查询设备是否已经被绑定
-        // 注意：这里不能带 storeId，不能只查当前门店
-        RoomDO bindRoom = roomMapper.selectDeviceBindInfoByDeviceId(deviceId);
-
-        // 3. 如果设备已经绑定其它房间，禁止绑定
-        if (bindRoom != null && bindRoom.getId() != null && !Objects.equals(bindRoom.getId(), roomId)) {
-            RoomDeviceBindInfoRespVO bindInfo = buildDeviceBindInfoRespVO(bindRoom);
-            String location = buildDeviceBindLocation(bindInfo);
-
-            log.warn("[bindDevice] 绑定失败，设备已被其它房间绑定，deviceId={}, location={}",
-                    deviceId, location);
-
-            throw exception(ROOM_DEVICE_ID_ALREADY_BIND, location);
-        }
-
-        // 4. 如果当前房间已经绑定同一个设备，直接返回
-        if (StrUtil.equals(deviceId, StrUtil.trim(room.getDeviceId()))) {
-            log.info("[bindDevice] 当前房间已经绑定该设备，无需重复更新，roomId={}, storeId={}, deviceId={}",
-                    roomId, storeId, deviceId);
-            return;
-        }
-
-        // 5. 强制更新 device_id
-        int rows = roomMapper.update(null, new LambdaUpdateWrapper<RoomDO>()
-                .set(RoomDO::getDeviceId, deviceId)
-                .eq(RoomDO::getId, roomId)
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted, false));
-
-        if (rows <= 0) {
-            throw exception(ROOM_UPDATE_FAILED);
-        }
-
-        log.info("[bindDevice] 绑定设备成功，roomId={}, storeId={}, deviceId={}",
-                roomId, storeId, deviceId);
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO newReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO();
+        newReqVO.setRoomId(reqVO.getId());
+        newReqVO.setStoreId(reqVO.getStoreId());
+        newReqVO.setDeviceMac(normalizeDeviceMac(reqVO.getDeviceId()));
+        newReqVO.setBindRole("MASTER_LOCK");
+        newReqVO.setPositionNo(1);
+        newReqVO.setPrimaryFlag(1);
+        newReqVO.setRemark("后台房间管理绑定主门锁");
+        roomDeviceBindService.bindDevice(newReqVO);
     }
 
-
     /**
-     * 组装设备绑定房间信息
-     *
-     * 用于前端提示：
-     * 该设备已绑定在哪个门店 / 哪个楼栋 / 哪个楼层 / 哪个房间
-     */
-    private RoomDeviceBindInfoRespVO buildDeviceBindInfoRespVO(RoomDO room) {
-        if (room == null) {
-            return null;
-        }
-
-        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
-
-        respVO.setId(room.getId());
-        respVO.setStoreId(room.getStoreId());
-        respVO.setBuildId(room.getBuildId());
-        respVO.setFloorId(room.getFloorId());
-        respVO.setNum(room.getNum());
-        respVO.setNickNum(room.getNickNum());
-        respVO.setDeviceId(room.getDeviceId());
-
-        // 1. 查询门店名称
-        if (room.getStoreId() != null) {
-            StoreDO store = storeMapper.selectById(room.getStoreId());
-            if (store != null) {
-                respVO.setStoreName(store.getName());
-            }
-        }
-
-        // 2. 查询楼栋名称
-        if (room.getBuildId() != null && room.getStoreId() != null) {
-            BuildDO build = buildMapper.selectOne(new LambdaQueryWrapper<BuildDO>()
-                    .eq(BuildDO::getId, room.getBuildId())
-                    .eq(BuildDO::getStoreId, room.getStoreId())
-                    .eq(BuildDO::getDeleted, false)
-                    .last("LIMIT 1"));
-
-            if (build != null) {
-                respVO.setBuildName(build.getName());
-            }
-        }
-
-        // 3. 查询楼层名称
-        if (room.getFloorId() != null && room.getStoreId() != null) {
-            FloorDO floor = floorMapper.selectOne(new LambdaQueryWrapper<FloorDO>()
-                    .eq(FloorDO::getId, room.getFloorId())
-                    .eq(FloorDO::getStoreId, room.getStoreId())
-                    .eq(FloorDO::getDeleted, false)
-                    .last("LIMIT 1"));
-
-            if (floor != null) {
-                respVO.setFloorName(
-                        StrUtil.isNotBlank(floor.getName())
-                                ? floor.getName()
-                                : floor.getFloorNumber() + "层"
-                );
-                respVO.setFloorNumber(floor.getFloorNumber());
-            }
-        }
-
-        return respVO;
-    }
-
-
-
-    /**
-     * 房间解绑设备
-     *
-     * 核心规则：
-     * 1. 房间必须存在
-     * 2. 房间必须属于当前 storeId
-     * 3. 解绑时 device_id 置空
+     * 房间解绑主门锁。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -2856,96 +2734,106 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ROOM_PARAM_REQUIRED);
         }
 
-        Long roomId = reqVO.getId();
-        Long storeId = reqVO.getStoreId();
-
-        if (roomId == null) {
-            throw exception(ROOM_ID_REQUIRED);
-        }
-
-        if (storeId == null) {
-            throw exception(STORE_ID_REQUIRED);
-        }
-
-        log.info("[unbindDevice] 开始解绑设备，roomId={}, storeId={}", roomId, storeId);
-
-        // 1. 校验房间存在，并且必须属于当前门店
-        RoomDO room = roomMapper.selectOne(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getId, roomId)
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted, false)
-                .last("LIMIT 1"));
-
-        if (room == null) {
-            throw exception(ROOM_NOT_EXISTS);
-        }
-
-        // 2. 如果本来就没有绑定设备，直接返回
-        if (StrUtil.isBlank(room.getDeviceId())) {
-            log.info("[unbindDevice] 当前房间未绑定设备，无需解绑，roomId={}, storeId={}", roomId, storeId);
-            return;
-        }
-
-        // 3. 解绑：强制把 device_id 置空
-        int rows = roomMapper.update(null, new LambdaUpdateWrapper<RoomDO>()
-                .set(RoomDO::getDeviceId, "")
-                .eq(RoomDO::getId, roomId)
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted, false));
-
-        if (rows <= 0) {
-            throw exception(ROOM_UPDATE_FAILED);
-        }
-
-        log.info("[unbindDevice] 解绑设备成功，roomId={}, storeId={}", roomId, storeId);
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO newReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
+        newReqVO.setStoreId(reqVO.getStoreId());
+        newReqVO.setRoomId(reqVO.getId());
+        newReqVO.setBindRole("MASTER_LOCK");
+        newReqVO.setPositionNo(1);
+        newReqVO.setRemark("后台房间管理解绑主门锁");
+        roomDeviceBindService.unbindDevice(newReqVO);
     }
 
-
-
-
-    /**
-     * 构建设备已绑定位置
-     *
-     * 格式：
-     * 门店 / 楼栋 / 楼层 / 房间
-     */
-    private String buildDeviceBindLocation(RoomDeviceBindInfoRespVO bindInfo) {
-        if (bindInfo == null) {
-            return "未知位置";
+    private RoomDeviceBindInfoRespVO buildRoomDeviceBindInfoRespVO(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return null;
         }
 
-        String storeText = StrUtil.blankToDefault(bindInfo.getStoreName(),
-                bindInfo.getStoreId() == null ? "未知门店" : "门店ID：" + bindInfo.getStoreId());
+        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
+        respVO.setId(bind.getRoomId());
+        respVO.setStoreId(bind.getStoreId());
+        respVO.setBuildId(bind.getBuildId());
+        respVO.setFloorId(bind.getFloorId());
+        respVO.setDeviceId(bind.getDeviceMac());
 
-        String buildText = StrUtil.blankToDefault(bindInfo.getBuildName(),
-                bindInfo.getBuildId() == null ? "未知楼栋" : "楼栋ID：" + bindInfo.getBuildId());
+        RoomDO room = roomMapper.selectByIdAndStoreId(bind.getRoomId(), bind.getStoreId());
+        if (room != null) {
+            respVO.setNum(room.getNum());
+            respVO.setNickNum(room.getNickNum());
+            respVO.setBuildId(room.getBuildId());
+            respVO.setFloorId(room.getFloorId());
+        }
 
-        String floorText = StrUtil.blankToDefault(bindInfo.getFloorName(),
-                bindInfo.getFloorId() == null ? "未知楼层" : "楼层ID：" + bindInfo.getFloorId());
+        StoreDO store = bind.getStoreId() == null ? null : storeMapper.selectById(bind.getStoreId());
+        if (store != null) {
+            respVO.setStoreName(store.getName());
+        }
 
-        String roomText = StrUtil.blankToDefault(bindInfo.getNickNum(),
-                StrUtil.blankToDefault(bindInfo.getNum(),
-                        bindInfo.getId() == null ? "未知房间" : "房间ID：" + bindInfo.getId()));
+        BuildDO build = respVO.getBuildId() == null ? null : buildMapper.selectById(respVO.getBuildId());
+        if (build != null) {
+            respVO.setBuildName(build.getName());
+        }
 
-        return storeText + " / " + buildText + " / " + floorText + " / " + roomText;
+        FloorDO floor = respVO.getFloorId() == null ? null : floorMapper.selectById(respVO.getFloorId());
+        if (floor != null) {
+            respVO.setFloorName(StrUtil.blankToDefault(floor.getName(), floor.getFloorNumber() == null ? null : floor.getFloorNumber() + "层"));
+            respVO.setFloorNumber(floor.getFloorNumber());
+        }
+        return respVO;
     }
-
 
     @Override
     public List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList() {
-        List<RoomDO> roomList = roomMapper.selectGlobalBoundDeviceRoomList();
-
-        if (CollUtil.isEmpty(roomList)) {
+        List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByDesc(RoomDeviceBindDO::getId));
+        if (CollUtil.isEmpty(bindList)) {
             return Collections.emptyList();
         }
-
-        return roomList.stream()
-                .map(this::buildDeviceBindInfoRespVO)
+        return bindList.stream()
+                .map(this::buildRoomDeviceBindInfoRespVO)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
 
 
+
+
+    private void fillMasterLockInfo(List<RoomDO> rooms) {
+        if (CollUtil.isEmpty(rooms)) {
+            return;
+        }
+        for (RoomDO room : rooms) {
+            fillMasterLockInfo(room);
+        }
+    }
+
+    private void fillMasterLockInfo(RoomDO room) {
+        if (room == null || room.getStoreId() == null || room.getId() == null) {
+            return;
+        }
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectMasterLockByRoomId(room.getStoreId(), room.getId());
+        if (bind == null) {
+            room.setHasMasterLock(false);
+            room.setDeviceId(null);
+            room.setMasterLockDeviceMac(null);
+            room.setMasterLockDeviceId(null);
+            room.setMasterLockBindId(null);
+            return;
+        }
+        room.setHasMasterLock(true);
+        room.setDeviceId(bind.getDeviceMac());
+        room.setMasterLockDeviceMac(bind.getDeviceMac());
+        room.setMasterLockDeviceId(bind.getDeviceId());
+        room.setMasterLockBindId(bind.getId());
+    }
+
+    private String normalizeDeviceMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
