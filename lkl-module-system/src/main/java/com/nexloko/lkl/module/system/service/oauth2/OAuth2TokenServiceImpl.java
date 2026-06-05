@@ -136,7 +136,39 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         if (DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
             throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "访问令牌已过期");
         }
+
+        // 兼容历史 token：旧 token 的 userInfo 里只有 nickname / deptId，没有 username。
+        // 这里在校验 token 时自动补齐，避免用户不重新登录时自动填充仍然拿不到 username。
+        fillAccessTokenUserInfoIfNecessary(accessTokenDO);
         return accessTokenDO;
+    }
+
+    /**
+     * 补齐访问令牌中的用户信息。
+     *
+     * <p>历史数据里 access_token.user_info 可能没有 username，导致
+     * {@link com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils#getLoginUsername()}
+     * 返回空，从而 creator / updater 无法按 username 自动填充。</p>
+     */
+    private void fillAccessTokenUserInfoIfNecessary(OAuth2AccessTokenDO accessTokenDO) {
+        if (accessTokenDO == null || accessTokenDO.getUserId() == null || accessTokenDO.getUserType() == null) {
+            return;
+        }
+        if (!accessTokenDO.getUserType().equals(UserTypeEnum.ADMIN.getValue())) {
+            return;
+        }
+        if (StrUtil.isNotBlank(MapUtil.getStr(accessTokenDO.getUserInfo(), LoginUser.INFO_KEY_USERNAME))) {
+            return;
+        }
+
+        Map<String, String> userInfo = buildUserInfo(accessTokenDO.getUserId(), accessTokenDO.getUserType());
+        if (MapUtil.isEmpty(userInfo)) {
+            return;
+        }
+
+        accessTokenDO.setUserInfo(userInfo);
+        oauth2AccessTokenMapper.updateById(accessTokenDO);
+        oauth2AccessTokenRedisDAO.set(accessTokenDO);
     }
 
     @Override
@@ -212,7 +244,7 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     }
 
     /**
-     * 加载用户信息，方便 {@link com.nexloko.lkl.framework.security.core.LoginUser} 获取到昵称、部门等信息
+     * 加载用户信息，方便 {@link LoginUser} 获取到昵称、部门等信息
      *
      * @param userId 用户编号
      * @param userType 用户类型
@@ -224,7 +256,11 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         }
         if (userType.equals(UserTypeEnum.ADMIN.getValue())) {
             AdminUserDO user = adminUserService.getUser(userId);
-            return MapUtil.builder(LoginUser.INFO_KEY_NICKNAME, user.getNickname())
+            if (user == null) {
+                return Collections.emptyMap();
+            }
+            return MapUtil.builder(LoginUser.INFO_KEY_USERNAME, user.getUsername())
+                    .put(LoginUser.INFO_KEY_NICKNAME, user.getNickname())
                     .put(LoginUser.INFO_KEY_DEPT_ID, StrUtil.toStringOrNull(user.getDeptId())).build();
         } else if (userType.equals(UserTypeEnum.MEMBER.getValue())) {
             // 注意：目前 Member 暂时不读取，可以按需实现

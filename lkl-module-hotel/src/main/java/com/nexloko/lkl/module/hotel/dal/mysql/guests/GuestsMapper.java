@@ -480,7 +480,7 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
         update.setStatus(2); // 已离店
         update.setLiveOutAt(now);
         update.setUpdateBy(operator);
-        update.setCreator(SecurityFrameworkUtils.getLoginUserDisplayName());
+        update.setCreator(SecurityFrameworkUtils.getLoginUsername());
         update.setUpdateTime(now);
 
         return this.update(update, Wrappers.<GuestsDO>lambdaUpdate()

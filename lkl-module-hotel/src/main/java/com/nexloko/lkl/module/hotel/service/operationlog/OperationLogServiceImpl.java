@@ -80,7 +80,7 @@ public class OperationLogServiceImpl
         OperationLogDO logDO = new OperationLogDO();
         logDO.setStoreId(storeId);
         logDO.setOrderId(orderId);
-        logDO.setCreator(SecurityFrameworkUtils.getLoginUserDisplayName());
+        logDO.setCreator(SecurityFrameworkUtils.getLoginUsername());
         logDO.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
         logDO.setOperationType(reqVO.getOperationType());
         logDO.setOperationDesc(reqVO.getOperationDesc());

@@ -999,8 +999,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setUpdateTime(now);
 
         String operatorName = getOperatorName();
-        newRecord.setCreator(operatorName);
-        newRecord.setUpdater(operatorName);
+//        newRecord.setCreator(operatorName);
+//        newRecord.setUpdater(operatorName);
 
         int insertCount = cardRecordMapper.insert(newRecord);
         if (insertCount != 1) {
@@ -1467,9 +1467,10 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 获取当前操作人
      */
     private String getOperatorName() {
-        String displayName = SecurityFrameworkUtils.getLoginUserDisplayName();
-        return StrUtil.blankToDefault(displayName, "system");
+        String username = SecurityFrameworkUtils.getLoginUsername();
+        return StrUtil.blankToDefault(username, "system");
     }
+
 
     /**
      * Date 格式化为 yyyy-MM-dd HH:mm:ss
@@ -1730,8 +1731,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         dto.setRoomCode(roomCode);
         dto.setSector(sector);
         dto.setRoomMac(roomMac);
-        dto.setCreator(SecurityFrameworkUtils.getLoginUserDisplayName());
-        dto.setUpdater(SecurityFrameworkUtils.getLoginUserDisplayName());
+        dto.setCreator(SecurityFrameworkUtils.getLoginUsername());
+        dto.setUpdater(SecurityFrameworkUtils.getLoginUsername());
         dto.setCardTypeCode(cardTypeCode);
 
         return dto;

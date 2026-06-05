@@ -557,7 +557,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     default int markRoomDirty(Long roomId, LocalDateTime now, String operator) {
         RoomDO update = new RoomDO();
         update.setCleanState("脏房");
-        update.setUpdater(SecurityFrameworkUtils.getLoginUserDisplayName());
+        update.setUpdater(SecurityFrameworkUtils.getLoginUsername());
         update.setUpdateTime(now);
 
         // 如果你的 Room 实体里有 liveStatus，并且退房后要改为空房，可以在这里加：

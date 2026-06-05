@@ -134,7 +134,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     public Long createLiveOrder(LiveOrderSaveReqVO createReqVO) {
         // 插入
         LiveOrderDO liveOrder = BeanUtils.toBean(createReqVO, LiveOrderDO.class);
-        liveOrder.setCreator(SecurityFrameworkUtils.getLoginUserDisplayName());
+        liveOrder.setCreator(SecurityFrameworkUtils.getLoginUsername());
         liveOrderMapper.insert(liveOrder);
 
         // 返回
@@ -1976,7 +1976,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         logReqVO.setStoreId(storeId);
         logReqVO.setOrderId(orderId);
         logReqVO.setOperationType(OPERATION_TYPE_EXTEND);
-        logReqVO.setCreator(SecurityFrameworkUtils.getLoginUserDisplayName());
+        logReqVO.setCreator(SecurityFrameworkUtils.getLoginUsername());
         logReqVO.setOperationDesc(
                 buildOperateLogDesc(oldLiveOutAt, reqVO.getExtendStayTime(), reqVO.getRemark())
         );

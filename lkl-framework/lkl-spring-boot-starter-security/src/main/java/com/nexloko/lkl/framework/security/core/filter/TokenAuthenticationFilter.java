@@ -1,5 +1,6 @@
 package com.nexloko.lkl.framework.security.core.filter;
 
+import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.biz.system.oauth2.OAuth2TokenCommonApi;
@@ -83,6 +84,7 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
             }
             // 构建登录用户
             return new LoginUser().setId(accessToken.getUserId()).setUserType(accessToken.getUserType())
+                    .setUsername(MapUtil.getStr(accessToken.getUserInfo(), LoginUser.INFO_KEY_USERNAME))
                     .setInfo(accessToken.getUserInfo()) // 额外的用户信息
                     .setTenantId(accessToken.getTenantId()).setScopes(accessToken.getScopes())
                     .setExpiresTime(accessToken.getExpiresTime());

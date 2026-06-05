@@ -48,6 +48,7 @@ public class SecurityFrameworkUtils {
         if (!StringUtils.hasText(token)) {
             return null;
         }
+
         // 2. 去除 Token 中带的 Bearer
         int index = token.indexOf(AUTHORIZATION_BEARER + " ");
         return index >= 0 ? token.substring(index + 7).trim() : token;
@@ -100,6 +101,35 @@ public class SecurityFrameworkUtils {
     public static String getLoginUserNickname() {
         LoginUser loginUser = getLoginUser();
         return loginUser != null ? MapUtil.getStr(loginUser.getInfo(), LoginUser.INFO_KEY_NICKNAME) : null;
+    }
+
+    /**
+     * 获得当前用户的真实用户名，从上下文中
+     *
+     * 注意：
+     * 1. 这里拿的是 system_users.username；
+     * 2. 不是 system_users.nickname；
+     * 3. 不是 system_users.id；
+     * 4. 未登录时返回 null；
+     * 5. 如果 LoginUser.username 为空，会兼容从 LoginUser.info["username"] 获取。
+     *
+     * @return 当前登录用户真实用户名
+     */
+    @Nullable
+    public static String getLoginUsername() {
+        LoginUser loginUser = getLoginUser();
+        if (loginUser == null) {
+            return null;
+        }
+
+        // 1. 优先从 LoginUser.username 获取
+        if (StrUtil.isNotBlank(loginUser.getUsername())) {
+            return loginUser.getUsername();
+        }
+
+        // 2. 兼容从 LoginUser.info 中获取 username
+        String username = MapUtil.getStr(loginUser.getInfo(), LoginUser.INFO_KEY_USERNAME);
+        return StrUtil.blankToDefault(username, null);
     }
 
     /**
@@ -156,7 +186,6 @@ public class SecurityFrameworkUtils {
         // 重点：跨物业访问时，无法进行权限校验
         return ObjUtil.notEqual(loginUser.getVisitTenantId(), loginUser.getTenantId());
     }
-
 
     /**
      * 获取当前登录用户的展示名称

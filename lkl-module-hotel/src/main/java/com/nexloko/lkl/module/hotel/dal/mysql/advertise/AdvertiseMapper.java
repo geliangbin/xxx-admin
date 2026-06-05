@@ -80,7 +80,7 @@ public interface AdvertiseMapper extends BaseMapperX<AdvertiseDO> {
         return update(null, new LambdaUpdateWrapper<AdvertiseDO>()
                 .set(AdvertiseDO::getDeleted, true)
                 .set(AdvertiseDO::getUpdateTime, LocalDateTime.now())
-                .set(AdvertiseDO::getUpdater, String.valueOf(SecurityFrameworkUtils.getLoginUserId()))
+                .set(AdvertiseDO::getUpdater, SecurityFrameworkUtils.getLoginUsername())
                 .eq(AdvertiseDO::getId, id)
                 .eq(AdvertiseDO::getStoreId, storeId));
     }
