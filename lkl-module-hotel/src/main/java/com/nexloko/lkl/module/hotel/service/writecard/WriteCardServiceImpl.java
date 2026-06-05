@@ -927,40 +927,28 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
 
         /*
-         * 1. 只查询当前门店下、同卡号、状态为生效中的旧卡。
+         * 1. 同一门店 + 同一张实体卡号，只允许存在一条“生效中”的房间绑定记录。
          *
-         * 注意：
-         * 不能把已删卡 status=3 查出来再改成 status=2。
-         */
-        CardRecordDO oldEffectiveRecord =
-                cardRecordMapper.selectLatestEffectiveByStoreIdAndCardNumber(storeId, cardNumber);
-
-        /*
-         * 2. 如果存在生效旧卡，则改为已重制。
+         * 原逻辑只查询最新一条旧卡再更新，存在两个问题：
+         * 1）如果历史上已经因为脏数据/并发出现多条 status = 1，只会处理最新一条；
+         * 2）重新制到其它房间后，旧房间仍可能展示为有有效房卡。
          *
-         * 更新条件必须带：
-         * id + storeId + oldStatus = 1
+         * 这里改成批量兜底：新卡插入前，先把当前卡号所有生效旧记录改成“已重制”。
          */
-        if (oldEffectiveRecord != null) {
-            int updateCount = cardRecordMapper.updateStatusByIdAndStoreIdAndOldStatus(
-                    oldEffectiveRecord.getId(),
-                    storeId,
-                    CARD_STATUS_EFFECTIVE,
-                    CARD_STATUS_REWRITE
-            );
+        int preRewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                storeId,
+                cardNumber,
+                CARD_STATUS_REWRITE,
+                null
+        );
 
-            if (updateCount != 1) {
-                log.warn("[旧生效卡改为已重制失败][storeId={}, oldRecordId={}, cardNumber={}, updateCount={}]",
-                        storeId, oldEffectiveRecord.getId(), cardNumber, updateCount);
-                throw exception(CARD_RECORD_SAVE_FAILED);
-            }
-
-            log.info("[旧生效卡改为已重制][storeId={}, oldRecordId={}, cardNumber={}]",
-                    storeId, oldEffectiveRecord.getId(), cardNumber);
+        if (preRewriteCount > 0) {
+            log.info("[同卡旧生效记录批量改为已重制][stage=beforeInsert, storeId={}, cardNumber={}, count={}]",
+                    storeId, cardNumber, preRewriteCount);
         }
 
         /*
-         * 3. 插入新的生效卡记录。
+         * 2. 插入新的生效卡记录。
          */
         LocalDateTime now = LocalDateTime.now();
 
@@ -1007,6 +995,22 @@ public class WriteCardServiceImpl implements WriteCardService {
             log.warn("[新增制卡记录失败][storeId={}, orderId={}, roomId={}, cardNumber={}, insertCount={}]",
                     storeId, orderId, roomId, cardNumber, insertCount);
             throw exception(CARD_RECORD_SAVE_FAILED);
+        }
+
+        /*
+         * 3. 再做一次兜底清理：只保留刚刚插入的新记录为“生效中”。
+         *
+         * 这样即使旧数据里已经存在多条有效记录，也能在本次制卡后被统一解除绑定。
+         */
+        int postRewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                storeId,
+                cardNumber,
+                CARD_STATUS_REWRITE,
+                newRecord.getId()
+        );
+        if (postRewriteCount > 0) {
+            log.info("[同卡其它生效记录批量改为已重制][stage=afterInsert, storeId={}, newRecordId={}, cardNumber={}, count={}]",
+                    storeId, newRecord.getId(), cardNumber, postRewriteCount);
         }
 
         log.info("[新增制卡记录成功][storeId={}, newRecordId={}, orderId={}, roomId={}, cardNumber={}, status={}]",
@@ -1421,12 +1425,18 @@ public class WriteCardServiceImpl implements WriteCardService {
                                 String baseId,
                                 String cmdStr,
                                 JSONObject writeCardJson) {
-        CardRecordDO oldRecord = cardRecordMapper.selectLatestByCardNumber(reqVO.getCardNumber());
-        if (oldRecord != null) {
-            cardRecordMapper.updateStatusById(oldRecord.getId(), CARD_STATUS_REWRITE);
+        String cardNumber = StrUtil.trim(reqVO.getCardNumber());
+        Long storeId = reqVO.getStoreId();
 
-            log.info("[旧卡记录改为已重制][oldRecordId={}, cardNumber={}]",
-                    oldRecord.getId(), reqVO.getCardNumber());
+        int preRewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                storeId,
+                cardNumber,
+                CARD_STATUS_REWRITE,
+                null
+        );
+        if (preRewriteCount > 0) {
+            log.info("[旧卡记录批量改为已重制][storeId={}, cardNumber={}, count={}]",
+                    storeId, cardNumber, preRewriteCount);
         }
 
         CardRecordDO newRecord = new CardRecordDO();
@@ -1434,7 +1444,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setStoreId(reqVO.getStoreId());
         newRecord.setOrderId(reqVO.getOrderId());
         newRecord.setRoomId(reqVO.getRoomId());
-        newRecord.setCardNumber(reqVO.getCardNumber());
+        newRecord.setCardNumber(cardNumber);
         newRecord.setType(reqVO.getType());
         newRecord.setCreateTime(LocalDateTime.now());
 
@@ -1457,6 +1467,13 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setBuildArr(reqVO.getBuildArr());
 
         cardRecordMapper.insert(newRecord);
+
+        cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                storeId,
+                cardNumber,
+                CARD_STATUS_REWRITE,
+                newRecord.getId()
+        );
 
         log.info("[新增制卡记录成功][newRecordId={}, orderId={}, roomId={}, cardNumber={}, status={}]",
                 newRecord.getId(), newRecord.getOrderId(), newRecord.getRoomId(),

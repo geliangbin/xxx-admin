@@ -66,6 +66,46 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .eq(CardRecordDO::getDeleted, false));
     }
 
+    /**
+     * 将同一门店、同一张卡号下所有仍然“生效中”的旧记录批量改为“已重制”。
+     *
+     * 适用场景：
+     * 1. 同一张实体卡重新制到其它房间；
+     * 2. 同卡号不允许同时绑定多个房间；
+     * 3. 只处理 status = 1 的当前有效绑定记录；
+     * 4. 可排除刚刚插入的新记录，避免把新卡也改掉。
+     */
+    default int rewriteEffectiveByStoreIdAndCardNumber(Long storeId,
+                                                        String cardNumber,
+                                                        Integer newStatus,
+                                                        Long excludeId) {
+        if (storeId == null || StrUtil.isBlank(cardNumber) || newStatus == null) {
+            return 0;
+        }
+
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setStatus(newStatus);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId != null) {
+            updateObj.setUpdater(String.valueOf(loginUserId));
+        }
+
+        LambdaUpdateWrapper<CardRecordDO> wrapper = new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getDeleted, false);
+
+        if (excludeId != null) {
+            wrapper.ne(CardRecordDO::getId, excludeId);
+        }
+
+        return update(updateObj, wrapper);
+    }
+
+
 
 
 
@@ -332,8 +372,13 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
                 // ---------------------------
                 // 发卡记录自身条件
+                //
+                // 首页房卡数量只统计仍然“生效中”的卡。
+                // 同一张卡重新制到其它房间后，旧记录会变成“已重制”，
+                // 不应该再作为当前房间的有效房卡绑定数量展示。
                 // ---------------------------
                 .in(CardRecordDO::getOrderId, orderIds)
+                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false)
 
                 // ---------------------------

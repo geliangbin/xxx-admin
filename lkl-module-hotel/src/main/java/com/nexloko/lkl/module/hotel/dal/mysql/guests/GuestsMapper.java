@@ -302,14 +302,14 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
             return Collections.emptyMap();
         }
 
-        MPJLambdaWrapper<GuestsDO> wrapper = new MPJLambdaWrapper<GuestsDO>()
+        MPJLambdaWrapper<GuestsDO> queryWrapper = new MPJLambdaWrapper<GuestsDO>()
                 .selectAs(GuestsDO::getOrderId, GuestCountByOrderRespVO::getOrderId)
                 .selectCount(GuestsDO::getId, GuestCountByOrderRespVO::getCnt)
 
                 // ---------------------------
                 // 通过入住单限制当前门店
                 //
-                // h_guests.orderId = h_live_order.id
+                // h_guests.order_id = h_live_order.id
                 // h_live_order.store_id = 当前 storeId
                 // ---------------------------
                 .innerJoin(LiveOrderDO.class, on -> on
@@ -324,6 +324,15 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
                 .in(GuestsDO::getOrderId, orderIds)
                 .eq(GuestsDO::getDeleted, false)
 
+                // 已离店的同住人不再计入首页小人图标数量。
+                // status = 2 表示已离店；
+                // status 为 NULL 的历史数据，按仍在住兜底处理。
+                .and(condition -> condition
+                        .ne(GuestsDO::getStatus, 2)
+                        .or()
+                        .isNull(GuestsDO::getStatus)
+                )
+
                 // ---------------------------
                 // 入住单兜底条件
                 // ---------------------------
@@ -333,7 +342,7 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
                 .groupBy(GuestsDO::getOrderId);
 
         List<GuestCountByOrderRespVO> list =
-                this.selectJoinList(GuestCountByOrderRespVO.class, wrapper);
+                this.selectJoinList(GuestCountByOrderRespVO.class, queryWrapper);
 
         if (list == null || list.isEmpty()) {
             return Collections.emptyMap();
@@ -341,7 +350,7 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
 
         Map<Long, Integer> result = new HashMap<>(list.size());
         for (GuestCountByOrderRespVO item : list) {
-            if (item.getOrderId() == null) {
+            if (item == null || item.getOrderId() == null) {
                 continue;
             }
             result.put(item.getOrderId(), item.getCnt() == null ? 0 : item.getCnt().intValue());
@@ -349,7 +358,6 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
 
         return result;
     }
-
 
 
     /**
