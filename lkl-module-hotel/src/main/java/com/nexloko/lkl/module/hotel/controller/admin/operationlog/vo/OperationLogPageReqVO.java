@@ -13,7 +13,7 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 @Schema(description = "管理后台 - 入住订单操作日志分页 Request VO")
 @Data
 @EqualsAndHashCode(callSuper = true)
-public class OperationLogPageReqVO extends PageParam {
+public class OperationLogPageReqVO extends PageParam  {
 
     @Schema(description = "订单ID", example = "1")
     private Long orderId;
@@ -60,5 +60,11 @@ public class OperationLogPageReqVO extends PageParam {
     @Schema(description = "结束时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime endTime;
+
+    @Schema(description = "创建者")
+    private String creator;
+
+    @Schema(description = "更新者")
+    private String updater;
 
 }

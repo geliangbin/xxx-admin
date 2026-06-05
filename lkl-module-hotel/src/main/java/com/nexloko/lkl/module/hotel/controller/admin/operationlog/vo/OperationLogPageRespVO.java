@@ -53,4 +53,11 @@ public class OperationLogPageRespVO {
 
     @Schema(description = "审批状态", example = "1")
     private Integer approvalStatus;
+
+    @Schema(description = "创建者")
+    private String creator;
+
+    @Schema(description = "更新者")
+    private String updater;
+
 }

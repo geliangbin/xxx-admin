@@ -328,6 +328,10 @@ public class OperationLogServiceImpl
                 .selectAs(OperationLogDO::getRequestId, OperationLogPageRespVO::getRequestId)
                 .selectAs(OperationLogDO::getApprovalStatus, OperationLogPageRespVO::getApprovalStatus)
 
+                // 补充：通用字段
+                .selectAs(OperationLogDO::getCreator, OperationLogPageRespVO::getCreator)
+                .selectAs(OperationLogDO::getUpdater, OperationLogPageRespVO::getUpdater)
+
                 // =========================
                 // 订单表字段：h_live_order t1
                 // =========================
