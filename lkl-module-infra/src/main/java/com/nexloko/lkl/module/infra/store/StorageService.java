@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.infra.store.local.LocalService;
 import com.nexloko.lkl.module.infra.store.minio.MinioService;
 import com.nexloko.lkl.module.infra.store.oss.OssService;
 import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
+import com.nexloko.lkl.module.infra.store.util.FileUploadUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -65,6 +66,8 @@ public class StorageService {
      * 指定业务目录上传
      */
     public UploadRetVo uploadFile(MultipartFile file, String fileName, String bizDir) {
+        FileUploadUtils.validateFile(file);
+
         String provider = storageProperties.getProvider();
         if (StringUtils.isBlank(provider)) {
             throw new ServerException(-1, "storage.provider 未配置");

@@ -34,8 +34,9 @@ import java.util.Set;
  *    - platform_admin
  *    - platform_staff
  *
- * 2. 门店管理端
+ * 2. 门锁 / 门店系统
  *    - store_admin
+ *    - hotel_manager
  *    - store_staff
  * </pre>
  *
@@ -123,9 +124,10 @@ public class LoginPlatformServiceImpl implements LoginPlatformService {
         /*
          * 二、再判断门店层角色。
          *
-         * 拥有以下任意角色，就进入门店管理端：
+         * 拥有以下任意角色，就进入门锁 / 门店系统：
          * 1. store_admin
-         * 2. store_staff
+         * 2. hotel_manager
+         * 3. store_staff
          */
         if (RoleCodeEnum.hasStoreLayerRole(roleCodes)) {
             log.info("[resolvePlatformType][用户({})角色({})识别为门店管理端]", userId, roleCodes);

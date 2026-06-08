@@ -18,9 +18,10 @@ import lombok.Getter;
  * 4. 平台管理员 platform_admin
  * 5. 平台员工 platform_staff
  *
- * 二、门店层角色：
+ * 二、门锁 / 门店系统角色：
  * 1. 门店管理员 store_admin
- * 2. 门店员工 store_staff
+ * 2. 酒店管理员 hotel_manager
+ * 3. 门店员工 store_staff
  * </pre>
  *
  * <p>
@@ -59,11 +60,12 @@ public enum LoginPlatformTypeEnum {
     ),
 
     /**
-     * 门店管理端。
+     * 门锁 / 门店系统。
      *
      * 适用角色：
      * 1. 门店管理员；
-     * 2. 门店员工。
+     * 2. 酒店管理员 hotel_manager；
+     * 3. 门店员工。
      *
      * 登录后进入：
      * 前端根据动态菜单自动进入第一个可访问业务页面

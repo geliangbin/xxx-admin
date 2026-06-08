@@ -6,6 +6,7 @@ import com.nexloko.lkl.module.infra.store.config.MinioProperties;
 import com.nexloko.lkl.module.infra.store.config.StorageConstant;
 import com.nexloko.lkl.module.infra.store.config.StorageProperties;
 import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
+import com.nexloko.lkl.module.infra.store.util.FileUploadUtils;
 import io.minio.MinioClient;
 import io.minio.PutObjectOptions;
 import lombok.extern.slf4j.Slf4j;
@@ -113,9 +114,7 @@ public class MinioService {
 
             PutObjectOptions putObjectOptions = new PutObjectOptions(file.getSize(), -1);
 
-            if (StringUtils.isNotBlank(file.getContentType())) {
-                putObjectOptions.setContentType(file.getContentType());
-            }
+            putObjectOptions.setContentType(FileUploadUtils.buildContentType(file, fileName));
 
             minioClient.putObject(
                     minioProperties.getBucketName(),

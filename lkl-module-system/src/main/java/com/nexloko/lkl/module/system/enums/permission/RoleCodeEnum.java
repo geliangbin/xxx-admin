@@ -25,11 +25,12 @@ import java.util.List;
  *    - platform_admin
  *    - platform_staff
  *    - store_admin
+ *    - hotel_manager
  *    - store_staff
  *
  * 3. 当前登录端区分：
  *    - 平台管理端：super_admin / tenant_admin / crm_admin / platform_admin / platform_staff
- *    - 门店管理端：store_admin / store_staff
+ *    - 门锁 / 门店系统：store_admin / hotel_manager / store_staff
  * </pre>
  */
 @Getter
@@ -121,6 +122,22 @@ public enum RoleCodeEnum {
     ),
 
     /**
+     * 酒店管理员。
+     *
+     * 兼容当前数据库/角色管理中的角色编码：hotel_manager。
+     * 该角色属于门锁 / 门店系统，登录后进入门锁 / 门店管理端。
+     *
+     * 注意：
+     * 这里按照现有角色编码使用 hotel_manager，保持和数据库一致。
+     */
+    HOTEL_MANAGER(
+            "hotel_manager",
+            "酒店管理员",
+            RoleLayerEnum.STORE,
+            RoleLevelEnum.ADMIN
+    ),
+
+    /**
      * 门店员工。
      *
      * 具体门店普通员工，属于门店层。
@@ -176,6 +193,7 @@ public enum RoleCodeEnum {
      */
     private static final List<String> STORE_LAYER_ROLE_CODES = Arrays.asList(
             STORE_ADMIN.getCode(),
+            HOTEL_MANAGER.getCode(),
             STORE_STAFF.getCode()
     );
 
@@ -228,6 +246,13 @@ public enum RoleCodeEnum {
     }
 
     /**
+     * 是否酒店管理员。
+     */
+    public static boolean isHotelManager(String code) {
+        return ObjectUtils.equalsAny(code, HOTEL_MANAGER.getCode());
+    }
+
+    /**
      * 是否门店员工。
      */
     public static boolean isStoreStaff(String code) {
@@ -253,7 +278,8 @@ public enum RoleCodeEnum {
      *
      * 门店层包括：
      * 1. 门店管理员；
-     * 2. 门店员工。
+     * 2. 酒店管理员 hotel_manager；
+     * 3. 门店员工。
      */
     public static boolean isStoreLayerRole(String code) {
         return code != null && STORE_LAYER_ROLE_CODES.contains(code);
@@ -350,6 +376,21 @@ public enum RoleCodeEnum {
     }
 
     /**
+     * 是否拥有酒店管理员角色。
+     */
+    public static boolean hasHotelManager(Collection<String> roleCodes) {
+        if (roleCodes == null || roleCodes.isEmpty()) {
+            return false;
+        }
+        for (String roleCode : roleCodes) {
+            if (isHotelManager(roleCode)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 是否拥有门店员工角色。
      */
     public static boolean hasStoreStaff(Collection<String> roleCodes) {
@@ -391,9 +432,10 @@ public enum RoleCodeEnum {
     /**
      * 是否拥有门店层角色。
      *
-     * 用户拥有以下任意角色，就进入门店管理端：
+     * 用户拥有以下任意角色，就进入门锁 / 门店系统：
      * 1. store_admin；
-     * 2. store_staff。
+     * 2. hotel_manager；
+     * 3. store_staff。
      */
     public static boolean hasStoreLayerRole(Collection<String> roleCodes) {
         if (roleCodes == null || roleCodes.isEmpty()) {
@@ -529,7 +571,8 @@ public enum RoleCodeEnum {
          *
          * 例如：
          * 1. 门店管理员；
-         * 2. 门店员工。
+         * 2. 酒店管理员 hotel_manager；
+         * 3. 门店员工。
          */
         STORE("STORE", "门店层");
 

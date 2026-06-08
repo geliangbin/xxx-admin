@@ -7,6 +7,7 @@ import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.module.infra.store.config.StorageConstant;
 import com.nexloko.lkl.module.infra.store.config.StorageProperties;
 import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
+import com.nexloko.lkl.module.infra.store.util.FileUploadUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -66,9 +67,7 @@ public class OssService {
             String  fileId  = String.format("public/%s/%s/%s",storageProperties.getEnvName(),dateStr,fileName);
 
             ObjectMetadata customHeaders = new ObjectMetadata();
-            if(file.getContentType() != null){
-                customHeaders.setContentType(file.getContentType());
-            }
+            customHeaders.setContentType(FileUploadUtils.buildContentType(file, fileName));
             ossClient.putObject(storageProperties.getOss().getBucketName(),fileId,file.getInputStream(), customHeaders);
 
             return UploadRetVo.builder()
