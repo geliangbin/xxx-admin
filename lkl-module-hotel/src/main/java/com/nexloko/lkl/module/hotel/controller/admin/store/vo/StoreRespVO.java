@@ -30,6 +30,9 @@ public class StoreRespVO {
     @ExcelProperty("门店名称")
     private String name;
 
+    @Schema(description = "关联系统部门ID", example = "100")
+    private Long deptId;
+
     @Schema(description = "标识")
     @ExcelProperty("标识")
     private String code;
@@ -68,7 +71,7 @@ public class StoreRespVO {
 
     @Schema(description = "状态（0=启用，1=停用）", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @ExcelProperty("状态（0=启用，1=停用）")
-    private Boolean status;
+    private Integer status;
 
     @Schema(description = "经度")
     @ExcelProperty("经度")
@@ -108,7 +111,7 @@ public class StoreRespVO {
 
     @Schema(description = "删除标志（0代表存在 2代表删除）", requiredMode = Schema.RequiredMode.REQUIRED)
     @ExcelProperty("删除标志（0代表存在 2代表删除）")
-    private Boolean delFlag;
+    private Integer delFlag;
 
     @Schema(description = "创建者")
     @ExcelProperty("创建者")

@@ -21,7 +21,12 @@ public class StoreSaveReqVO {
     private Integer brandId;
 
     @Schema(description = "门店名称", example = "耐客斯")
+    @NotBlank(message = "门店名称不能为空")
+    @Size(max = 30, message = "门店名称长度不能超过30个字符，因为需要同步到系统部门名称")
     private String name;
+
+    @Schema(description = "关联系统部门ID", example = "100")
+    private Long deptId;
 
 
     @Schema(description = "门店地址")
@@ -50,7 +55,7 @@ public class StoreSaveReqVO {
 
     @Schema(description = "状态（0=启用，1=停用）", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @NotNull(message = "状态（0=启用，1=停用）不能为空")
-    private Boolean status;
+    private Integer status;
 
     @Schema(description = "经度")
     private Double longitude;

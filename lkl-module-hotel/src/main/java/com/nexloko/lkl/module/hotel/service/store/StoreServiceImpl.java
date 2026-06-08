@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -17,9 +18,15 @@ import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
+import com.nexloko.lkl.module.system.controller.admin.dept.vo.dept.DeptSaveReqVO;
+import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
+import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
+import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import com.nexloko.lkl.module.system.service.dept.DeptService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -59,6 +66,32 @@ public class StoreServiceImpl implements StoreService {
     @Resource
     private UserStoreMapper userStoreMapper;
 
+    @Resource
+    private DeptService deptService;
+
+    @Resource
+    private AdminUserMapper adminUserMapper;
+
+    /**
+     * 门店同步到 system_dept 时的父部门 ID。
+     *
+     * 默认挂在根部门下面。如果后续希望把所有门店挂在“门店管理”这个部门下面，
+     * 可以在配置文件增加：
+     *
+     * hotel:
+     *   store-dept-parent-id: 123
+     */
+    @Value("${hotel.store-dept-parent-id:0}")
+    private Long storeDeptParentId;
+
+    /**
+     * system_dept.name 当前数据库长度是 varchar(30)。
+     *
+     * h_store.name 虽然是 varchar(50)，但是为了做到两个表 name 完全同步，
+     * 创建 / 修改门店时统一限制为 30 个字符。
+     */
+    private static final int SYSTEM_DEPT_NAME_MAX_LENGTH = 30;
+
     /**
      * 平台超级管理员用户 ID 列表。
      *
@@ -75,14 +108,16 @@ public class StoreServiceImpl implements StoreService {
     private String platformAdminUserIds;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long createStore(StoreSaveReqVO createReqVO) {
+        normalizeAndValidateStoreName(createReqVO);
         validateStoreNameUnique(createReqVO.getName(), null);
 
         buildStoreAddress(createReqVO);
 
         StoreDO store = BeanUtils.toBean(createReqVO, StoreDO.class);
 
-        //随机生成店标识
+        // 随机生成门店标识
         store.setCode(LockUtil2.getStoreId());
 
         int insertCount = storeMapper.insert(store);
@@ -90,13 +125,28 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_CREATE_FAILED);
         }
 
+        /*
+         * 创建门店后，同步创建 system_dept，并把部门 ID 回写到 h_store.dept_id。
+         *
+         * 这样可以做到：
+         * 1. h_store.name 与 system_dept.name 一一同步；
+         * 2. 用户管理页面选择部门时，实际选择的就是门店；
+         * 3. 后续可以按部门树实现分店铺用户管理。
+         */
+        Long deptId = createDeptForStore(store);
+        storeMapper.updateDeptId(store.getId(), deptId);
+
+        log.info("[createStore][门店创建成功并同步部门，storeId={}, storeName={}, deptId={}]",
+                store.getId(), store.getName(), deptId);
         return store.getId();
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateStore(StoreSaveReqVO updateReqVO) {
-        validateStoreExists(updateReqVO.getId());
+        StoreDO oldStore = validateStoreExists(updateReqVO.getId());
 
+        normalizeAndValidateStoreName(updateReqVO);
         validateStoreNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         buildStoreAddress(updateReqVO);
@@ -107,32 +157,59 @@ public class StoreServiceImpl implements StoreService {
         if (updateCount <= 0) {
             throw exception(STORE_UPDATE_FAILED);
         }
+
+        syncDeptForUpdatedStore(oldStore, updateObj);
+
+        log.info("[updateStore][门店修改成功并同步部门，storeId={}, storeName={}, oldDeptId={}]",
+                updateObj.getId(), updateObj.getName(), oldStore.getDeptId());
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteStore(Long id) {
         StoreDO store = validateStoreExists(id);
 
         validateStoreNotRelatedBuild(id, store.getName());
+        validateStoreDeptNotRelatedUser(store.getDeptId(), store.getName());
 
         int deleteCount = storeMapper.deleteById(id);
         if (deleteCount <= 0) {
             throw exception(STORE_DELETE_FAILED);
         }
+
+        userStoreMapper.deletePhysicalByStoreIds(Collections.singletonList(id));
+        deleteStoreDeptIfNecessary(store);
+
+        log.info("[deleteStore][门店删除成功并同步删除部门，storeId={}, storeName={}, deptId={}]",
+                store.getId(), store.getName(), store.getDeptId());
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteStoreListByIds(List<Long> ids) {
         if (CollUtil.isEmpty(ids)) {
             return;
         }
 
+        List<StoreDO> storeList = storeMapper.selectBatchIds(ids);
+        if (CollUtil.isEmpty(storeList)) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+
         validateStoreListNotRelatedBuild(ids);
+        validateStoreDeptListNotRelatedUser(storeList);
 
         int deleteCount = storeMapper.deleteByIds(ids);
         if (deleteCount <= 0) {
             throw exception(STORE_BATCH_DELETE_FAILED);
         }
+
+        userStoreMapper.deletePhysicalByStoreIds(ids);
+        for (StoreDO store : storeList) {
+            deleteStoreDeptIfNecessary(store);
+        }
+
+        log.info("[deleteStoreListByIds][批量删除门店成功并同步删除部门，storeIds={}]", ids);
     }
 
     @Override
@@ -395,6 +472,249 @@ public class StoreServiceImpl implements StoreService {
     }
 
     /**
+     * 统一处理门店名称。
+     *
+     * 重点说明：
+     * 1. h_store.name 数据库字段是 varchar(50)；
+     * 2. system_dept.name 数据库字段是 varchar(30)；
+     * 3. 现在要求创建门店时同步创建部门，并且两个 name 一一对应；
+     * 4. 所以后端统一把门店名称限制为 30 个字符，避免 h_store 能保存但 system_dept 保存失败。
+     */
+    private void normalizeAndValidateStoreName(StoreSaveReqVO reqVO) {
+        if (reqVO == null || StrUtil.isBlank(reqVO.getName())) {
+            return;
+        }
+
+        String storeName = StrUtil.trim(reqVO.getName());
+        reqVO.setName(storeName);
+
+        if (storeName.length() > SYSTEM_DEPT_NAME_MAX_LENGTH) {
+            throw exception(
+                    STORE_NAME_TOO_LONG_FOR_DEPT.getCode(),
+                    "门店名称【" + storeName + "】长度为 " + storeName.length()
+                            + " 个字符，不能超过 " + SYSTEM_DEPT_NAME_MAX_LENGTH
+                            + " 个字符，因为需要同步到系统部门名称"
+            );
+        }
+    }
+
+    /**
+     * 创建门店对应的系统部门。
+     *
+     * 一一对应规则：
+     * 1. 先创建 h_store，拿到 storeId；
+     * 2. 再创建 system_dept，拿到 deptId；
+     * 3. 最后把 deptId 回写到 h_store.dept_id；
+     * 4. 后续后台用户的 system_users.dept_id 指向这个部门，就可以按门店维度归属用户。
+     */
+    private Long createDeptForStore(StoreDO store) {
+        if (store == null || store.getId() == null) {
+            throw exception(STORE_DEPT_SYNC_FAILED);
+        }
+
+        DeptSaveReqVO deptSaveReqVO = buildDeptSaveReqVO(store, null);
+        try {
+            return deptService.createDept(deptSaveReqVO);
+        } catch (RuntimeException ex) {
+            log.error("[createDeptForStore][门店同步创建部门失败，storeId={}, storeName={}]",
+                    store.getId(), store.getName(), ex);
+            throw ex;
+        }
+    }
+
+    /**
+     * 修改门店时同步 system_dept。
+     *
+     * 兼容历史数据：
+     * 1. 如果旧门店已经有 deptId，则更新对应部门；
+     * 2. 如果旧门店没有 deptId，说明是历史数据或迁移前数据，则补建部门并回写 dept_id；
+     * 3. 如果 deptId 指向的部门不存在，也重新补建，避免脏数据导致用户无法归属门店。
+     */
+    private void syncDeptForUpdatedStore(StoreDO oldStore, StoreDO updateStore) {
+        if (oldStore == null || updateStore == null || oldStore.getId() == null) {
+            return;
+        }
+
+        StoreDO latestStore = storeMapper.selectById(oldStore.getId());
+        if (latestStore == null) {
+            return;
+        }
+
+        Long deptId = oldStore.getDeptId();
+        DeptDO oldDept = deptId == null ? null : deptService.getDept(deptId);
+
+        if (deptId == null || oldDept == null) {
+            Long newDeptId = createDeptForStore(latestStore);
+            storeMapper.updateDeptId(latestStore.getId(), newDeptId);
+            latestStore.setDeptId(newDeptId);
+            log.info("[syncDeptForUpdatedStore][历史门店补建部门成功，storeId={}, deptId={}]",
+                    latestStore.getId(), newDeptId);
+            return;
+        }
+
+        DeptSaveReqVO deptSaveReqVO = buildDeptSaveReqVO(latestStore, oldDept);
+        try {
+            deptService.updateDept(deptSaveReqVO);
+        } catch (RuntimeException ex) {
+            log.error("[syncDeptForUpdatedStore][门店同步更新部门失败，storeId={}, deptId={}, storeName={}]",
+                    latestStore.getId(), deptId, latestStore.getName(), ex);
+            throw ex;
+        }
+    }
+
+    /**
+     * 构建部门保存对象。
+     *
+     * 部门字段映射：
+     * - system_dept.name      = h_store.name
+     * - system_dept.parent_id = 配置 hotel.store-dept-parent-id，默认 0
+     * - system_dept.sort      = h_store.id，便于按照创建顺序展示
+     * - system_dept.status    = h_store.status，保持启用/停用一致
+     */
+    private DeptSaveReqVO buildDeptSaveReqVO(StoreDO store, DeptDO oldDept) {
+        DeptSaveReqVO deptSaveReqVO = new DeptSaveReqVO();
+
+        if (oldDept != null) {
+            deptSaveReqVO.setId(oldDept.getId());
+            deptSaveReqVO.setParentId(oldDept.getParentId());
+            deptSaveReqVO.setSort(oldDept.getSort());
+            deptSaveReqVO.setLeaderUserId(oldDept.getLeaderUserId());
+            deptSaveReqVO.setPhone(oldDept.getPhone());
+            deptSaveReqVO.setEmail(oldDept.getEmail());
+        } else {
+            deptSaveReqVO.setParentId(storeDeptParentId == null ? DeptDO.PARENT_ID_ROOT : storeDeptParentId);
+            deptSaveReqVO.setSort(buildDeptSort(store.getId()));
+            deptSaveReqVO.setPhone(store.getContactPhone());
+            deptSaveReqVO.setEmail(store.getEmail());
+        }
+
+        deptSaveReqVO.setName(store.getName());
+        deptSaveReqVO.setStatus(normalizeCommonStatus(store.getStatus()));
+
+        if (deptSaveReqVO.getParentId() == null) {
+            deptSaveReqVO.setParentId(DeptDO.PARENT_ID_ROOT);
+        }
+        if (deptSaveReqVO.getSort() == null) {
+            deptSaveReqVO.setSort(buildDeptSort(store.getId()));
+        }
+
+        return deptSaveReqVO;
+    }
+
+    /**
+     * 门店状态转换成部门状态。
+     *
+     * 当前项目 CommonStatusEnum：
+     * - 0 = 启用
+     * - 1 = 停用
+     */
+    private Integer normalizeCommonStatus(Integer status) {
+        if (CommonStatusEnum.DISABLE.getStatus().equals(status)) {
+            return CommonStatusEnum.DISABLE.getStatus();
+        }
+        return CommonStatusEnum.ENABLE.getStatus();
+    }
+
+    /**
+     * 部门排序字段是 Integer，门店 ID 是 Long，这里做安全转换。
+     */
+    private Integer buildDeptSort(Long storeId) {
+        if (storeId == null) {
+            return 0;
+        }
+        if (storeId > Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        return storeId.intValue();
+    }
+
+    /**
+     * 删除门店时同步删除对应部门。
+     */
+    private void deleteStoreDeptIfNecessary(StoreDO store) {
+        if (store == null || store.getDeptId() == null) {
+            return;
+        }
+
+        DeptDO dept = deptService.getDept(store.getDeptId());
+        if (dept == null) {
+            return;
+        }
+
+        deptService.deleteDept(store.getDeptId());
+    }
+
+    /**
+     * 删除单个门店前，校验该门店对应部门下是否还有用户。
+     *
+     * 规则：
+     * 如果 system_users.dept_id 还指向该门店部门，说明这个门店还在管理用户，不能直接删除。
+     */
+    private void validateStoreDeptNotRelatedUser(Long deptId, String storeName) {
+        if (deptId == null) {
+            return;
+        }
+
+        Long count = adminUserMapper.selectCount(new LambdaQueryWrapper<AdminUserDO>()
+                .eq(AdminUserDO::getDeptId, deptId));
+
+        if (count != null && count > 0) {
+            throw exception(
+                    STORE_HAS_RELATED_USER.getCode(),
+                    "门店【" + storeName + "】对应部门下已有 " + count
+                            + " 个后台用户，不能删除，请先把这些用户调整到其它门店部门或删除用户后再操作"
+            );
+        }
+    }
+
+    /**
+     * 批量删除门店前，校验这些门店对应部门下是否还有用户。
+     */
+    private void validateStoreDeptListNotRelatedUser(List<StoreDO> storeList) {
+        if (CollUtil.isEmpty(storeList)) {
+            return;
+        }
+
+        List<Long> deptIds = storeList.stream()
+                .map(StoreDO::getDeptId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        if (CollUtil.isEmpty(deptIds)) {
+            return;
+        }
+
+        List<AdminUserDO> userList = adminUserMapper.selectList(new LambdaQueryWrapper<AdminUserDO>()
+                .select(AdminUserDO::getDeptId)
+                .in(AdminUserDO::getDeptId, deptIds));
+
+        if (CollUtil.isEmpty(userList)) {
+            return;
+        }
+
+        Set<Long> relatedDeptIds = userList.stream()
+                .map(AdminUserDO::getDeptId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        if (CollUtil.isEmpty(relatedDeptIds)) {
+            return;
+        }
+
+        String storeNames = storeList.stream()
+                .filter(store -> relatedDeptIds.contains(store.getDeptId()))
+                .map(StoreDO::getName)
+                .filter(StrUtil::isNotBlank)
+                .collect(Collectors.joining("、"));
+
+        throw exception(
+                STORE_HAS_RELATED_USER.getCode(),
+                "门店【" + storeNames + "】对应部门下已有后台用户，不能删除，请先把这些用户调整到其它门店部门或删除用户后再操作"
+        );
+    }
+
+    /**
      * 校验门店名称是否唯一。
      *
      * 关闭多租户后：
@@ -488,6 +808,7 @@ public class StoreServiceImpl implements StoreService {
         respVO.setId(store.getId());
         respVO.setBrandId(store.getBrandId());
         respVO.setName(store.getName());
+        respVO.setDeptId(store.getDeptId());
         respVO.setCode(store.getCode());
         respVO.setAddress(store.getAddress());
         respVO.setProvince(store.getProvince());

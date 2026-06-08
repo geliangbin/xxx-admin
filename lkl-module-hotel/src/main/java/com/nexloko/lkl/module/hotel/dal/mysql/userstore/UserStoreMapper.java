@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -93,5 +94,21 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
      */
     @Delete("DELETE FROM system_user_store WHERE user_id = #{userId}")
     void deletePhysicalByUserId(@Param("userId") Long userId);
+
+    /**
+     * 物理删除指定门店的所有用户授权。
+     *
+     * 使用场景：
+     * 1. 删除门店时，需要同步清理 system_user_store 的门店授权关系；
+     * 2. 避免后续用户仍然拿到已经删除的门店 ID；
+     * 3. 授权关系表本身是中间表，删除门店后对应授权关系没有保留价值。
+     */
+    default void deletePhysicalByStoreIds(Collection<Long> storeIds) {
+        if (storeIds == null || storeIds.isEmpty()) {
+            return;
+        }
+        delete(new LambdaQueryWrapper<UserStoreDO>()
+                .in(UserStoreDO::getStoreId, storeIds));
+    }
 
 }

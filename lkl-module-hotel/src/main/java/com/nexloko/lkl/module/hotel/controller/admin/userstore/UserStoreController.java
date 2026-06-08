@@ -26,14 +26,14 @@ public class UserStoreController {
 
     @GetMapping("/store-simple-list")
     @Operation(summary = "获得所有门店简单列表", description = "用于用户门店授权页面 Transfer 数据源")
-    @PreAuthorize("@ss.hasPermission('hotel:user-store:query')")
+    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update')")
     public CommonResult<List<UserStoreSimpleRespVO>> getAllStoreSimpleList() {
         return success(userStoreService.getAllStoreSimpleList());
     }
 
     @GetMapping("/authorized-store-ids")
     @Operation(summary = "获得指定用户已授权的门店ID集合")
-    @PreAuthorize("@ss.hasPermission('hotel:user-store:query')")
+    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update')")
     public CommonResult<List<Long>> getAuthorizedStoreIds(
             @RequestParam("userId") @NotNull(message = "用户ID不能为空") Long userId) {
         return success(userStoreService.getAuthorizedStoreIds(userId));

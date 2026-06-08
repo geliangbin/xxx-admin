@@ -33,6 +33,32 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
                 .last("LIMIT 1"));
     }
 
+
+    /**
+     * 根据系统部门 ID 查询门店。
+     */
+    default StoreDO selectByDeptId(Long deptId) {
+        if (deptId == null) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<StoreDO>()
+                .eq(StoreDO::getDeptId, deptId)
+                .eq(StoreDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 回写门店关联系统部门 ID。
+     *
+     * 说明：创建门店时需要先插入 h_store 拿到门店 ID，
+     * 再创建 system_dept，最后把 dept_id 回写到 h_store。
+     */
+    default int updateDeptId(Long storeId, Long deptId) {
+        return update(null, new LambdaUpdateWrapper<StoreDO>()
+                .set(StoreDO::getDeptId, deptId)
+                .eq(StoreDO::getId, storeId));
+    }
+
     /**
      * 查询系统内最新门店。
      *
@@ -195,21 +221,17 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
 
 
     /**
-     * 查询当前租户 + 指定门店ID集合中的最新门店。
+     * 查询授权门店 ID 集合中的最新门店。
      *
-     * 用于普通员工没有传 storeId 时，默认取自己授权范围内最新的一家门店。
-     *
-     * @param tenantId 租户ID
-     * @param storeIds 授权门店ID集合
-     * @return 门店信息
+     * 说明：
+     * 当前门店体系已经不再依赖 h_store.tenant_id，tenantId 参数仅保留方法签名兼容旧代码。
      */
     default StoreDO selectLatestByTenantIdAndIds(Long tenantId, Collection<Long> storeIds) {
-        if (tenantId == null || storeIds == null || storeIds.isEmpty()) {
+        if (storeIds == null || storeIds.isEmpty()) {
             return null;
         }
 
         return selectOne(new LambdaQueryWrapperX<StoreDO>()
-                .eq(StoreDO::getTenantId, tenantId)
                 .eq(StoreDO::getDeleted, false)
                 .in(StoreDO::getId, storeIds)
                 .orderByDesc(StoreDO::getCreateTime)
@@ -233,21 +255,13 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
     }
 
     /**
-     * 查询当前物业最新的一条门店信息
+     * 查询最新的一条门店信息。
      *
-     * 规则：
-     * 1. 按 tenant_id 查询
-     * 2. 只查未删除数据
-     * 3. 按 createTime 倒序
-     * 4. createTime 相同时按 id 倒序
-     * 5. 只取一条
-     *
-     * @param tenantId 物业编号
-     * @return 门店信息
+     * 说明：
+     * 当前门店体系已经不再依赖 h_store.tenant_id，tenantId 参数仅保留方法签名兼容旧代码。
      */
     default StoreDO selectLatestByTenantId(Long tenantId) {
         return selectOne(new LambdaQueryWrapperX<StoreDO>()
-                .eq(StoreDO::getTenantId, tenantId)
                 .eq(StoreDO::getDeleted, false)
                 .orderByDesc(StoreDO::getCreateTime)
                 .orderByDesc(StoreDO::getId)
@@ -284,20 +298,14 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
     }
 
     /**
-     * 根据门店ID和租户ID查询门店
+     * 根据门店 ID 查询未删除门店。
      *
-     * 作用：
-     * 1. 防止用户传其它租户的 storeId 越权查询
-     * 2. 只查询未删除门店
-     *
-     * @param storeId 门店ID
-     * @param tenantId 租户ID
-     * @return 门店信息
+     * 说明：
+     * 当前门店体系已经不再依赖 h_store.tenant_id，tenantId 参数仅保留方法签名兼容旧代码。
      */
     default StoreDO selectByIdAndTenantId(Long storeId, Long tenantId) {
         return selectOne(new LambdaQueryWrapperX<StoreDO>()
                 .eq(StoreDO::getId, storeId)
-                .eq(StoreDO::getTenantId, tenantId)
                 .eq(StoreDO::getDeleted, false)
                 .last("LIMIT 1"));
     }

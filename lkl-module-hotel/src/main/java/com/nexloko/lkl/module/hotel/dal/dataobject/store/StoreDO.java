@@ -51,6 +51,17 @@ public class StoreDO extends BaseDO {
     private String name;
 
     /**
+     * 关联系统部门 ID
+     *
+     * 说明：
+     * 1. 每个门店在创建时都会同步创建一个 system_dept；
+     * 2. h_store.dept_id 保存该门店对应的部门 ID；
+     * 3. 后台用户 system_users.dept_id 选择该部门后，就可以按门店维度管理用户。
+     */
+    @TableField("dept_id")
+    private Long deptId;
+
+    /**
      * 标识
      */
     private String code;

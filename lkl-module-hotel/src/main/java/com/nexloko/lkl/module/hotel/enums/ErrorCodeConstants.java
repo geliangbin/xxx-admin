@@ -116,6 +116,12 @@ public interface ErrorCodeConstants {
 
     ErrorCode STORE_HAS_RELATED_BUILD = new ErrorCode(1_002_005_007, "门店已绑定楼栋，不能删除");
 
+    ErrorCode STORE_NAME_TOO_LONG_FOR_DEPT = new ErrorCode(1_002_005_008, "门店名称长度不能超过30个字符，因为需要同步到系统部门");
+
+    ErrorCode STORE_DEPT_SYNC_FAILED = new ErrorCode(1_002_005_009, "门店同步系统部门失败，请稍后重试");
+
+    ErrorCode STORE_HAS_RELATED_USER = new ErrorCode(1_002_005_010, "门店部门下已有用户，不能删除");
+
     ErrorCode STORE_ID_REQUIRED = new ErrorCode(1_020_000_001, "请选择门店");
 
     // ========== 楼栋 1-014-001-000 ==========

@@ -19,6 +19,9 @@ public class StoreBasicInfoRespVO {
     @Schema(description = "门店名称", example = "银杏大厦")
     private String name;
 
+    @Schema(description = "关联系统部门ID", example = "100")
+    private Long deptId;
+
     @Schema(description = "门店标识", example = "STORE001")
     private String code;
 
