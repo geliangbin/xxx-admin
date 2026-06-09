@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -138,64 +137,12 @@ public class LockUtil2 {
         return phone.substring(0, 3) + "****" + phone.substring(7);
     }
 
-    /**
-     * 门店标识字符池：26 个大写英文字母 + 10 个数字
-     */
-    private static final String STORE_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-
-    /**
-     * 默认门店标识长度
-     * 原来是：时间戳10位 + 随机2位 = 12位
-     * 这里保持 12 位随机码
-     */
-    private static final int DEFAULT_STORE_CODE_LENGTH = 12;
-
-    /**
-     * 安全随机数生成器
-     */
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
-
-    /**
-     * 随机生成门店标识
-     *
-     * 示例：
-     * 8K2P9XQ7M3AZ
-     * A9Z3KQ81LP0X
-     *
-     * 规则：
-     * 1. 只包含大写英文字母 A-Z
-     * 2. 只包含数字 0-9
-     * 3. 默认长度 12 位
-     *
-     * @return 门店标识
-     */
+    // 随机生成店标识
     public static String getStoreId() {
-        return getStoreId(DEFAULT_STORE_CODE_LENGTH);
+        long seconds = System.currentTimeMillis() / 1000;
+        int random = (int) (Math.random() * 100);
+        return seconds + String.format("%02d", random);
     }
-
-    /**
-     * 按指定长度随机生成门店标识
-     *
-     * @param length 门店标识长度
-     * @return 门店标识
-     */
-    public static String getStoreId(int length) {
-        if (length <= 0) {
-            throw new IllegalArgumentException("门店标识长度必须大于 0");
-        }
-
-        StringBuilder code = new StringBuilder(length);
-
-        for (int i = 0; i < length; i++) {
-            int index = SECURE_RANDOM.nextInt(STORE_CODE_CHARS.length());
-            code.append(STORE_CODE_CHARS.charAt(index));
-        }
-
-        return code.toString();
-    }
-
-
-
 
     public static String secret(String cmd) throws Exception {
         byte[] data = hexStringToBytes(cmd);
