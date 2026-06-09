@@ -1017,6 +1017,45 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         log.info("[deleteRoom] 删除房间成功，roomId={}, storeId={}, rows={}", id, storeId, rows);
     }
 
+    /**
+     * 批量删除房间
+     *
+     * 逻辑校验保持与单个删除一致：
+     * 1. 房间 ID 不能为空；
+     * 2. storeId 不能为空；
+     * 3. 房间必须属于当前门店；
+     * 4. 入住中的房间不允许删除；
+     * 5. 整个批量操作放在一个事务中，只要有一个房间校验失败，全部回滚。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteRoomListByIds(List<Long> ids, Long storeId) {
+        log.info("[deleteRoomListByIds] 开始批量删除房间，ids={}, storeId={}", ids, storeId);
+
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        if (CollUtil.isEmpty(ids)) {
+            throw exception(ROOM_ID_REQUIRED);
+        }
+
+        List<Long> roomIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        if (CollUtil.isEmpty(roomIds)) {
+            throw exception(ROOM_ID_REQUIRED);
+        }
+
+        for (Long roomId : roomIds) {
+            deleteRoom(roomId, storeId);
+        }
+
+        log.info("[deleteRoomListByIds] 批量删除房间成功，ids={}, storeId={}", roomIds, storeId);
+    }
+
     // ==================== 查询 ====================
     @Override
     public RoomDO getRoom(Long id, Long storeId) {
@@ -2714,13 +2753,17 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO newReqVO =
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO();
-        newReqVO.setRoomId(reqVO.getId());
+        newReqVO.setRoomId(reqVO.getRoomId() == null ? reqVO.getId() : reqVO.getRoomId());
         newReqVO.setStoreId(reqVO.getStoreId());
-        newReqVO.setDeviceMac(normalizeDeviceMac(reqVO.getDeviceId()));
+        newReqVO.setDeviceMac(normalizeDeviceMac(StrUtil.blankToDefault(reqVO.getDeviceMac(), reqVO.getDeviceId())));
         newReqVO.setBindRole("MASTER_LOCK");
         newReqVO.setPositionNo(1);
         newReqVO.setPrimaryFlag(1);
-        newReqVO.setRemark("后台房间管理绑定主门锁");
+        newReqVO.setForceRebind(Boolean.TRUE.equals(reqVO.getForceRebind()));
+        newReqVO.setRemark(StrUtil.blankToDefault(
+                reqVO.getRemark(),
+                Boolean.TRUE.equals(reqVO.getForceRebind()) ? "后台房间管理换绑主门锁" : "后台房间管理绑定主门锁"
+        ));
         roomDeviceBindService.bindDevice(newReqVO);
     }
 

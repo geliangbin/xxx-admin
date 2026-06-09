@@ -15,6 +15,9 @@ public class RoomBindDeviceReqVO {
     @NotNull(message = "房间ID不能为空")
     private Long id;
 
+    @Schema(description = "兼容新字段：房间ID", example = "1175")
+    private Long roomId;
+
     @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "35")
     @NotNull(message = "门店ID不能为空")
     private Long storeId;
@@ -22,4 +25,13 @@ public class RoomBindDeviceReqVO {
     @Schema(description = "设备ID / 门锁ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "LOCK001")
     @NotBlank(message = "设备ID不能为空")
     private String deviceId;
+
+    @Schema(description = "兼容新字段：设备MAC", example = "DDA5523641E3")
+    private String deviceMac;
+
+    @Schema(description = "是否允许换绑：true 时先解除原房间绑定，再绑定到当前房间", example = "true")
+    private Boolean forceRebind;
+
+    @Schema(description = "备注", example = "房间管理换绑主门锁")
+    private String remark;
 }

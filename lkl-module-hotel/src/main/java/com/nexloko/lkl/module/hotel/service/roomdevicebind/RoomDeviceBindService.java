@@ -68,4 +68,15 @@ public interface RoomDeviceBindService {
     void unbindDevice(@Valid RoomUnbindDeviceReqVO reqVO);
 
     List<RoomDeviceBindInfoRespVO> getRoomDeviceBindList(Long storeId, Long roomId);
+
+
+    /**
+     * 根据设备 MAC 全局查询当前绑定位置。
+     */
+    RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceMac(String deviceMac);
+
+    /**
+     * 查询全局当前已绑定设备列表。
+     */
+    List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList();
 }

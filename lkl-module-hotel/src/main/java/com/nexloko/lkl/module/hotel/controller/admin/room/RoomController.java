@@ -125,15 +125,18 @@ public class RoomController {
     }
 
 
-
-//    @DeleteMapping("/delete-list")
-//    @Parameter(name = "ids", description = "编号", required = true)
-//    @Operation(summary = "批量删除房间")
-//                @PreAuthorize("@ss.hasPermission('hotel:room:delete')")
-//    public CommonResult<Boolean> deleteRoomList(@RequestParam("ids") List<Long> ids) {
-//        roomService.deleteRoomListByIds(ids);
-//        return success(true);
-//    }
+    @DeleteMapping("/delete-list")
+    @Operation(summary = "批量删除房间")
+    @Parameters({
+            @Parameter(name = "ids", description = "房间编号，支持英文逗号分隔", required = true),
+            @Parameter(name = "storeId", description = "所属门店 ID", required = true, example = "35")
+    })
+    @PreAuthorize("@ss.hasPermission('hotel:room:delete')")
+    public CommonResult<Boolean> deleteRoomList(@RequestParam("ids") List<Long> ids,
+                                                @RequestParam("storeId") Long storeId) {
+        roomService.deleteRoomListByIds(ids, storeId);
+        return success(true);
+    }
 
 
     @GetMapping("/get")

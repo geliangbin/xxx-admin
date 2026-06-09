@@ -32,6 +32,9 @@ public class RoomBindDeviceReqVO {
     @Schema(description = "是否主设备：0否，1是")
     private Integer primaryFlag = 0;
 
+    @Schema(description = "是否允许换绑：true 时先解除原房间绑定，再绑定到当前房间")
+    private Boolean forceRebind;
+
     @Schema(description = "备注")
     private String remark;
 }

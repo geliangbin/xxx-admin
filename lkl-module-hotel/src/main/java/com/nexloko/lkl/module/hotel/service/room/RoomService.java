@@ -47,12 +47,13 @@ public interface RoomService {
      */
     void deleteRoom(Long id, Long storeId);
 
-//    /**
-//    * 批量删除房间
-//    *
-//    * @param ids 编号
-//    */
-//    void deleteRoomListByIds(List<Long> ids);
+    /**
+     * 批量删除房间
+     *
+     * @param ids 房间 ID 集合
+     * @param storeId 门店 ID
+     */
+    void deleteRoomListByIds(List<Long> ids, Long storeId);
 
     /**
      * 获得房间详情

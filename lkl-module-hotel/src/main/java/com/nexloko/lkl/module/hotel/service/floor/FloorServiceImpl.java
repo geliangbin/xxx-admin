@@ -364,6 +364,13 @@ public class FloorServiceImpl implements FloorService {
 
     /**
      * 批量删除楼层
+     *
+     * 逻辑校验：
+     * 1. storeId 必须有效；
+     * 2. 所有楼层必须属于当前门店；
+     * 3. 任意楼层下存在有效房间时，不允许批量删除；
+     * 4. 删除 SQL 必须带 id + storeId，避免跨门店误删；
+     * 5. 全部校验通过后再逐条删除，任意失败会事务回滚。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -374,12 +381,30 @@ public class FloorServiceImpl implements FloorService {
             return;
         }
 
-        Long count = floorMapper.selectCountByIdsAndStoreId(ids, storeId);
-        if (!Objects.equals(count, Long.valueOf(ids.size()))) {
+        List<Long> floorIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        if (CollUtil.isEmpty(floorIds)) {
+            return;
+        }
+
+        Long count = floorMapper.selectCountByIdsAndStoreId(floorIds, storeId);
+        if (!Objects.equals(count, Long.valueOf(floorIds.size()))) {
             throw exception(FLOOR_NOT_BELONG_STORE);
         }
 
-        floorMapper.deleteBatchIds(ids);
+        for (Long floorId : floorIds) {
+            validateFloorCanDelete(floorId, storeId);
+        }
+
+        for (Long floorId : floorIds) {
+            int updateCount = floorMapper.deleteByIdAndStoreId(floorId, storeId);
+            if (updateCount <= 0) {
+                throw exception(FLOOR_DELETE_FAILED);
+            }
+        }
     }
 
     /**

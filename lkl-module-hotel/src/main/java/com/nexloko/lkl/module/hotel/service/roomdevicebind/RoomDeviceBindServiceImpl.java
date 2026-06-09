@@ -135,6 +135,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         String bindRole = StrUtil.blankToDefault(StrUtil.trim(reqVO.getBindRole()), MASTER_LOCK);
         Integer positionNo = reqVO.getPositionNo() == null ? 1 : reqVO.getPositionNo();
         Integer primaryFlag = reqVO.getPrimaryFlag() == null ? 0 : reqVO.getPrimaryFlag();
+        boolean forceRebind = Boolean.TRUE.equals(reqVO.getForceRebind());
 
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
@@ -152,6 +153,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         String operator = getOperatorName();
         LocalDateTime now = LocalDateTime.now();
 
+        // 锁定目标房间，避免并发换绑时同一个房间被重复绑定。
         RoomDO room = roomMapper.selectByIdAndStoreIdForUpdate(roomId, storeId);
         if (room == null) {
             throw exception(ROOM_NOT_EXISTS);
@@ -162,21 +164,33 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(DEVICE_NOT_EXISTS);
         }
 
+        // 1. 查询该设备当前是否已经绑定到其它房间。
         RoomDeviceBindDO existsDeviceBind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
-        if (existsDeviceBind != null) {
-            if (Objects.equals(existsDeviceBind.getRoomId(), roomId)
-                    && Objects.equals(existsDeviceBind.getStoreId(), storeId)
-                    && StrUtil.equals(existsDeviceBind.getBindRole(), bindRole)
-                    && Objects.equals(existsDeviceBind.getPositionNo(), positionNo)) {
-                return;
-            }
-            throw exception(ROOM_DEVICE_ID_ALREADY_BIND, buildBindLocation(existsDeviceBind));
+        if (existsDeviceBind != null
+                && Objects.equals(existsDeviceBind.getRoomId(), roomId)
+                && Objects.equals(existsDeviceBind.getStoreId(), storeId)
+                && StrUtil.equals(existsDeviceBind.getBindRole(), bindRole)
+                && Objects.equals(existsDeviceBind.getPositionNo(), positionNo)) {
+            return;
         }
 
+        // 2. 目标房间同角色同位置已有设备时，不允许覆盖，避免一个房间出现两个主门锁。
         RoomDeviceBindDO existsRoleBind = roomDeviceBindMapper.selectActiveByRoomRolePosition(
                 storeId, roomId, bindRole, positionNo);
         if (existsRoleBind != null) {
             throw exception(ROOM_ROLE_POSITION_ALREADY_BIND);
+        }
+
+        // 3. 设备已绑定其它房间时，必须由前端确认换绑后传 forceRebind=true。
+        if (existsDeviceBind != null) {
+            if (!forceRebind) {
+                throw exception(ROOM_DEVICE_ID_ALREADY_BIND, buildBindLocation(existsDeviceBind));
+            }
+
+            int unbindRows = roomDeviceBindMapper.logicDeleteById(existsDeviceBind.getId(), operator);
+            if (unbindRows <= 0) {
+                throw exception(ROOM_UPDATE_FAILED);
+            }
         }
 
         RoomDeviceBindDO bind = new RoomDeviceBindDO();
@@ -204,6 +218,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         bind.setDeleted(false);
         roomDeviceBindMapper.insert(bind);
 
+        // 换绑后设备仍然是已绑定状态；新绑定也同样置为已绑定。
         deviceMapper.updateBindStatus(device.getId(), 1, operator);
 
         DeviceBindRecordDO record = new DeviceBindRecordDO();
@@ -211,7 +226,15 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setDeviceMac(device.getDeviceMac());
         record.setDeviceType(device.getDeviceType());
         record.setProductName(device.getProductName());
-        record.setActionType(1);
+        record.setActionType(existsDeviceBind == null ? 1 : 3);
+
+        if (existsDeviceBind != null) {
+            record.setOldStoreId(existsDeviceBind.getStoreId());
+            record.setOldRoomId(existsDeviceBind.getRoomId());
+            record.setOldBuildId(existsDeviceBind.getBuildId());
+            record.setOldFloorId(existsDeviceBind.getFloorId());
+        }
+
         record.setNewStoreId(storeId);
         record.setNewRoomId(roomId);
         record.setNewBuildId(room.getBuildId());
@@ -222,7 +245,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
         record.setOperatorName(operator);
         record.setOperatorPhone(null);
-        record.setRemark(reqVO.getRemark());
+        record.setRemark(StrUtil.blankToDefault(
+                reqVO.getRemark(),
+                existsDeviceBind == null ? "后台房间管理绑定主门锁" : "后台房间管理换绑主门锁"
+        ));
         record.setCreator(operator);
         record.setUpdater(operator);
         record.setCreateTime(now);
@@ -306,11 +332,13 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         return list.stream().map(this::buildInfoRespVO).collect(Collectors.toList());
     }
 
+    @Override
     public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceMac(String deviceMac) {
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeMac(deviceMac));
         return bind == null ? null : buildInfoRespVO(bind);
     }
 
+    @Override
     public List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList() {
         List<RoomDeviceBindDO> list = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getDeleted, false)
