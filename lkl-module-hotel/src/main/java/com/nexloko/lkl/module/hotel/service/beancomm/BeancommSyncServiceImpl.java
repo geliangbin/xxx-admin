@@ -1,0 +1,1201 @@
+package com.nexloko.lkl.module.hotel.service.beancomm;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
+import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommOpenResponse;
+import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
+
+import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/**
+ * 翼数开放平台数据同步服务实现。
+ *
+ * 当前落地规则：
+ * 1. 门店：我方 h_store 绑定翼数 hotel_id；
+ * 2. 房间：翼数没有楼栋，只有楼层，所以自动匹配用 store + floor + roomNo；
+ * 3. 多楼栋下如果出现同楼层同房号，自动同步会标记冲突，必须人工绑定；
+ * 4. 设备：现阶段只同步 gateway 网关、plug_card 插卡取电，其它设备隐藏；
+ * 5. 设备绑定：同步时自动在 h_room_device_bind 创建/更新 GATEWAY、POWER_SWITCH 绑定；
+ * 6. 控制：房间详情只通过我方 storeId + roomId 查映射，再请求翼数开放平台。
+ */
+@Slf4j
+@Service
+@Validated
+public class BeancommSyncServiceImpl implements BeancommSyncService {
+
+    private static final String BEANCOMM_DEVICE_TYPE_GATEWAY = "gateway";
+    private static final String BEANCOMM_DEVICE_TYPE_PLUG_CARD = "plug_card";
+
+    private static final String BIND_ROLE_GATEWAY = RoomDeviceBindRoleEnum.GATEWAY.getRole();
+    private static final String BIND_ROLE_POWER_SWITCH = RoomDeviceBindRoleEnum.POWER_SWITCH.getRole();
+
+    private static final Integer DEVICE_TYPE_GATEWAY = RoomDeviceBindRoleEnum.GATEWAY.getDeviceType();
+    private static final Integer DEVICE_TYPE_POWER_SWITCH = RoomDeviceBindRoleEnum.POWER_SWITCH.getDeviceType();
+
+    @Resource
+    private BeancommOpenClient beancommOpenClient;
+    @Resource
+    private StoreMapper storeMapper;
+    @Resource
+    private RoomMapper roomMapper;
+    @Resource
+    private BuildMapper buildMapper;
+    @Resource
+    private FloorMapper floorMapper;
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Override
+    public List<BeancommHotelSimpleRespVO> listRemoteHotels() {
+        BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/hotel/list", Collections.emptyMap(), JsonNode.class);
+        List<JsonNode> rows = extractArray(resp.getData());
+        List<BeancommHotelSimpleRespVO> list = new ArrayList<>();
+        for (JsonNode row : rows) {
+            Long hotelId = longValue(row, "hotel_id", "hotelId", "id");
+            String hotelName = textValue(row, "hotel_name", "hotelName", "name", "hotel");
+            if (hotelId == null) {
+                continue;
+            }
+            BeancommHotelSimpleRespVO vo = new BeancommHotelSimpleRespVO();
+            vo.setHotelId(hotelId);
+            vo.setHotelName(StrUtil.blankToDefault(hotelName, String.valueOf(hotelId)));
+            vo.setRawJson(row.toString());
+            list.add(vo);
+        }
+        return list;
+    }
+
+    @Override
+    public BeancommStoreBindingRespVO getStoreBinding(Long storeId) {
+        StoreDO store = checkStore(storeId);
+        BeancommStoreBindingRespVO vo = new BeancommStoreBindingRespVO();
+        vo.setStoreId(store.getId());
+        vo.setStoreName(store.getName());
+        vo.setBeancommHotelId(store.getBeancommHotelId());
+        vo.setBeancommHotelName(store.getBeancommHotelName());
+        vo.setBeancommSyncStatus(store.getBeancommSyncStatus());
+        vo.setBeancommSyncMsg(store.getBeancommSyncMsg());
+        vo.setBeancommSyncTime(store.getBeancommSyncTime());
+        vo.setBound(store.getBeancommHotelId() != null);
+        log.info("[BeancommSyncService][getStoreBinding][storeId={}, storeName={}, beancommHotelId={}, beancommHotelName={}]",
+                store.getId(), store.getName(), store.getBeancommHotelId(), store.getBeancommHotelName());
+        return vo;
+    }
+
+    @Override
+    public List<BeancommLocalRoomSimpleRespVO> listLocalRooms(Long storeId) {
+        checkStore(storeId);
+        List<RoomDO> rooms = selectLocalRooms(storeId);
+        Map<Long, FloorInfo> floorMap = buildFloorInfoMap(storeId);
+        Map<Long, BuildInfo> buildMap = buildBuildInfoMap(storeId);
+
+        List<BeancommLocalRoomSimpleRespVO> result = new ArrayList<>();
+        for (RoomDO room : rooms) {
+            FloorInfo floorInfo = floorMap.get(room.getFloorId());
+            BuildInfo buildInfo = buildMap.get(room.getBuildId());
+            BeancommLocalRoomSimpleRespVO vo = new BeancommLocalRoomSimpleRespVO();
+            vo.setId(room.getId());
+            vo.setStoreId(room.getStoreId());
+            vo.setBuildId(room.getBuildId());
+            vo.setBuildName(buildInfo == null ? null : buildInfo.getDisplayName());
+            vo.setFloorId(room.getFloorId());
+            vo.setFloorNo(floorInfo == null ? null : floorInfo.getFloorNo());
+            vo.setFloorName(floorInfo == null ? null : floorInfo.getDisplayName());
+            vo.setName(room.getName());
+            vo.setNum(room.getNum());
+            vo.setNickNum(room.getNickNum());
+            vo.setDisplayName(buildLocalRoomLabel(room, buildMap, floorMap));
+            result.add(vo);
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean bindHotel(BeancommHotelBindReqVO reqVO) {
+        StoreDO store = checkStore(reqVO.getStoreId());
+        String hotelName = reqVO.getBeancommHotelName();
+        if (StrUtil.isBlank(hotelName)) {
+            List<BeancommHotelSimpleRespVO> hotels = listRemoteHotels();
+            for (BeancommHotelSimpleRespVO hotel : hotels) {
+                if (Objects.equals(hotel.getHotelId(), reqVO.getBeancommHotelId())) {
+                    hotelName = hotel.getHotelName();
+                    break;
+                }
+            }
+        }
+
+        log.info("[BeancommSyncService][bindHotel][storeId={}, storeName={}, beancommHotelId={}, beancommHotelName={}]",
+                store.getId(), store.getName(), reqVO.getBeancommHotelId(), hotelName);
+
+        int updateCount = storeMapper.update(null, new UpdateWrapper<StoreDO>()
+                .set("beancomm_hotel_id", reqVO.getBeancommHotelId())
+                .set("beancomm_hotel_name", hotelName)
+                .set("beancomm_sync_status", 1)
+                .set("beancomm_sync_msg", "已绑定翼数酒店")
+                .set("beancomm_sync_time", LocalDateTime.now())
+                .eq("id", store.getId()));
+        return updateCount > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BeancommRoomSyncResultVO syncRooms(BeancommRoomSyncReqVO reqVO) {
+        StoreDO store = checkStoreWithHotel(reqVO.getStoreId());
+        boolean previewOnly = Boolean.TRUE.equals(reqVO.getPreviewOnly());
+        log.info("[BeancommSyncService][syncRooms][开始][storeId={}, storeName={}, beancommHotelId={}, previewOnly={}, page={}, limit={}]",
+                store.getId(), store.getName(), store.getBeancommHotelId(), previewOnly, reqVO.getPage(), reqVO.getLimit());
+
+        List<JsonNode> remoteRooms = listRemoteRooms(store.getBeancommHotelId(), reqVO.getPage(), reqVO.getLimit());
+        List<RoomDO> localRooms = selectLocalRooms(reqVO.getStoreId());
+        Map<Long, FloorInfo> floorMap = buildFloorInfoMap(reqVO.getStoreId());
+        Map<Long, BuildInfo> buildMap = buildBuildInfoMap(reqVO.getStoreId());
+
+        Map<String, List<RoomDO>> localFloorRoomMap = buildLocalFloorRoomMap(localRooms, floorMap);
+        Map<String, List<RoomDO>> localRoomNoMap = buildLocalRoomNoMap(localRooms);
+
+        BeancommRoomSyncResultVO result = new BeancommRoomSyncResultVO();
+        result.setPreviewOnly(previewOnly);
+        result.setStoreId(reqVO.getStoreId());
+        result.setBeancommHotelId(store.getBeancommHotelId());
+        result.setRemoteRoomCount(remoteRooms.size());
+
+        Set<Long> matchedLocalRoomIds = new HashSet<>();
+        for (JsonNode remoteRoom : remoteRooms) {
+            RemoteRoomInfo remote = parseRemoteRoom(remoteRoom);
+            BeancommRoomMatchItemRespVO item = new BeancommRoomMatchItemRespVO();
+            item.setBeancommRoomUuid(remote.getRoomUuid());
+            item.setBeancommFloorNo(remote.getFloorNo());
+            item.setBeancommFloorName(remote.getFloorName());
+            item.setBeancommRoomNo(remote.getRoomNo());
+            item.setBeancommRoomName(remote.getRoomName());
+            item.setRawJson(remoteRoom.toString());
+
+            RoomMatchResult matchResult = matchLocalRoom(localFloorRoomMap, localRoomNoMap, remote);
+            item.setMatchStatus(matchResult.getStatus());
+            item.setMessage(matchResult.getMessage());
+
+            if (!"MATCHED".equals(matchResult.getStatus())) {
+                if ("DUPLICATE".equals(matchResult.getStatus()) || "FLOOR_ROOM_DUPLICATE".equals(matchResult.getStatus())) {
+                    result.setConflictCount(result.getConflictCount() + 1);
+                } else {
+                    result.setUnmatchedCount(result.getUnmatchedCount() + 1);
+                }
+                result.getItems().add(item);
+                continue;
+            }
+
+            RoomDO localRoom = matchResult.getMatchedRoom();
+            FloorInfo localFloor = floorMap.get(localRoom.getFloorId());
+            BuildInfo localBuild = buildMap.get(localRoom.getBuildId());
+            item.setRoomId(localRoom.getId());
+            item.setBuildId(localRoom.getBuildId());
+            item.setLocalBuildName(localBuild == null ? null : localBuild.getDisplayName());
+            item.setFloorId(localRoom.getFloorId());
+            item.setLocalFloorNo(localFloor == null ? null : localFloor.getFloorNo());
+            item.setLocalFloorName(localFloor == null ? null : localFloor.getDisplayName());
+            item.setLocalRoomNo(firstNotBlank(localRoom.getNickNum(), localRoom.getNum(), localRoom.getName()));
+            item.setMessage(previewOnly ? "预览匹配成功，未落库；" + matchResult.getMessage() : "已匹配并回填翼数房间信息；" + matchResult.getMessage());
+
+            result.setMatchedCount(result.getMatchedCount() + 1);
+            matchedLocalRoomIds.add(localRoom.getId());
+            result.getItems().add(item);
+
+            if (!previewOnly) {
+                roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                        .set("beancomm_room_uuid", remote.getRoomUuid())
+                        .set("beancomm_room_no", remote.getRoomNo())
+                        .set("beancomm_room_name", remote.getRoomName())
+                        .set("beancomm_floor_no", remote.getFloorNo())
+                        .set("beancomm_floor_name", firstNotBlank(remote.getFloorName(), remote.getFloorNo()))
+                        .set("beancomm_match_status", 1)
+                        .set("beancomm_match_msg", matchResult.getMessage())
+                        .set("beancomm_sync_time", LocalDateTime.now())
+                        .eq("id", localRoom.getId())
+                        .eq("store_id", reqVO.getStoreId()));
+            }
+        }
+
+        if (!previewOnly) {
+            markUnmatchedLocalRooms(reqVO.getStoreId(), localRooms, matchedLocalRoomIds);
+            updateStoreSyncStatus(reqVO.getStoreId(), result.getConflictCount() > 0 || result.getUnmatchedCount() > 0 ? 3 : 1,
+                    "房间同步完成：成功" + result.getMatchedCount() + "，未匹配" + result.getUnmatchedCount() + "，冲突" + result.getConflictCount());
+        }
+        log.info("[BeancommSyncService][syncRooms][完成][storeId={}, previewOnly={}, remoteRoomCount={}, matched={}, unmatched={}, conflict={}]",
+                reqVO.getStoreId(), previewOnly, result.getRemoteRoomCount(), result.getMatchedCount(), result.getUnmatchedCount(), result.getConflictCount());
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean bindRoom(BeancommRoomManualBindReqVO reqVO) {
+        checkStoreWithHotel(reqVO.getStoreId());
+        RoomDO room = roomMapper.selectByIdAndStoreIdCard(reqVO.getRoomId(), reqVO.getStoreId());
+        if (room == null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_201, "房间不存在或不属于当前门店");
+        }
+        log.info("[BeancommSyncService][bindRoom][storeId={}, roomId={}, buildId={}, floorId={}, beancommFloor={}, beancommRoomNo={}, beancommRoomUuid={}]",
+                reqVO.getStoreId(), reqVO.getRoomId(), room.getBuildId(), room.getFloorId(), reqVO.getBeancommFloorNo(), reqVO.getBeancommRoomNo(), reqVO.getBeancommRoomUuid());
+        return roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                .set("beancomm_room_uuid", reqVO.getBeancommRoomUuid())
+                .set("beancomm_room_no", reqVO.getBeancommRoomNo())
+                .set("beancomm_room_name", reqVO.getBeancommRoomName())
+                .set("beancomm_floor_no", reqVO.getBeancommFloorNo())
+                .set("beancomm_floor_name", firstNotBlank(reqVO.getBeancommFloorName(), reqVO.getBeancommFloorNo()))
+                .set("beancomm_match_status", 1)
+                .set("beancomm_match_msg", "人工绑定翼数房间")
+                .set("beancomm_sync_time", LocalDateTime.now())
+                .eq("id", reqVO.getRoomId())
+                .eq("store_id", reqVO.getStoreId())) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BeancommDeviceSyncResultVO syncPlugCardDevices(BeancommRoomSyncReqVO reqVO) {
+        return syncRoomDevices(reqVO);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BeancommDeviceSyncResultVO syncRoomDevices(BeancommRoomSyncReqVO reqVO) {
+        StoreDO store = checkStoreWithHotel(reqVO.getStoreId());
+        boolean previewOnly = Boolean.TRUE.equals(reqVO.getPreviewOnly());
+        log.info("[BeancommSyncService][syncRoomDevices][开始][storeId={}, storeName={}, beancommHotelId={}, previewOnly={}]",
+                store.getId(), store.getName(), store.getBeancommHotelId(), previewOnly);
+
+        List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, reqVO.getStoreId())
+                .eq(RoomDO::getDeleted, false)
+                .isNotNull(RoomDO::getBeancommRoomUuid)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNum)
+                .orderByAsc(RoomDO::getId));
+        Map<Long, FloorInfo> floorMap = buildFloorInfoMap(reqVO.getStoreId());
+        Map<Long, BuildInfo> buildMap = buildBuildInfoMap(reqVO.getStoreId());
+
+        BeancommDeviceSyncResultVO result = new BeancommDeviceSyncResultVO();
+        result.setPreviewOnly(previewOnly);
+        result.setStoreId(reqVO.getStoreId());
+        result.setBeancommHotelId(store.getBeancommHotelId());
+        result.setRoomCount(rooms.size());
+
+        for (RoomDO room : rooms) {
+            JsonNode roomInfo = getRemoteRoomInfo(store.getBeancommHotelId(), room);
+            List<JsonNode> remoteDevices = filterSupportedDevices(extractDeviceArray(roomInfo));
+            Map<String, JsonNode> statusMap = loadRoomStatusMapQuietly(store.getBeancommHotelId(), room);
+
+            if (CollUtil.isEmpty(remoteDevices)) {
+                BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, null);
+                item.setSyncStatus("DEVICE_NOT_FOUND");
+                item.setMessage("翼数房间下未找到网关或插卡取电设备，其它设备已按需求隐藏");
+                result.setFailCount(result.getFailCount() + 1);
+                result.getItems().add(item);
+                continue;
+            }
+
+            Map<String, Integer> roleCounter = new HashMap<>();
+            for (JsonNode deviceNode : remoteDevices) {
+                RemoteDeviceInfo remoteDevice = parseRemoteDevice(deviceNode);
+                mergeStatus(remoteDevice, statusMap);
+
+                BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, remoteDevice);
+                String bindRole = resolveBindRole(remoteDevice.getType(), remoteDevice.getName());
+                Integer deviceType = resolveLocalDeviceType(bindRole);
+                Integer positionNo = null;
+
+                item.setBindRole(bindRole);
+                item.setBindRoleName(resolveBindRoleName(bindRole));
+                item.setPositionNo(positionNo);
+
+                if (StrUtil.isBlank(remoteDevice.getMac())) {
+                    item.setSyncStatus("DEVICE_NOT_FOUND");
+                    item.setMessage("找到了" + item.getBindRoleName() + "，但是翼数没有返回MAC，不能绑定控制");
+                    result.setFailCount(result.getFailCount() + 1);
+                    result.getItems().add(item);
+                    continue;
+                }
+
+                RoomDeviceBindDO existsOtherRoom = selectOtherRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
+                if (existsOtherRoom != null) {
+                    item.setSyncStatus("CONFLICT");
+                    item.setMessage("该翼数设备MAC已绑定到其它房间，不能自动换绑，请人工确认：bindId=" + existsOtherRoom.getId());
+                    result.setFailCount(result.getFailCount() + 1);
+                    result.getItems().add(item);
+                    continue;
+                }
+
+                RoomDeviceBindDO existsSameDevice = selectSameRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
+                RoomDeviceBindDO targetBind = existsSameDevice;
+                if (targetBind != null) {
+                    positionNo = targetBind.getPositionNo() == null ? positionNo : targetBind.getPositionNo();
+                    item.setPositionNo(positionNo);
+                } else {
+                    positionNo = nextAvailablePositionNo(reqVO.getStoreId(), room.getId(), bindRole, roleCounter);
+                    item.setPositionNo(positionNo);
+                }
+
+                item.setSyncStatus(targetBind == null ? "CREATED" : "UPDATED");
+                item.setMessage(previewOnly
+                        ? (targetBind == null ? "预览：该MAC是新设备，将新增我方设备绑定" : "预览：该MAC已同步过，将更新原绑定")
+                        : (targetBind == null ? "已新增我方设备绑定" : "已更新原有设备绑定"));
+                item.setBindId(targetBind == null ? null : targetBind.getId());
+                result.setSyncedCount(result.getSyncedCount() + 1);
+                result.getItems().add(item);
+
+                if (!previewOnly) {
+                    RoomDeviceBindDO saved = upsertRoomDeviceBind(reqVO.getStoreId(), room, targetBind,
+                            bindRole, positionNo, deviceType, remoteDevice);
+                    item.setBindId(saved.getId());
+                    item.setSyncStatus(targetBind == null ? "CREATED" : "UPDATED");
+                    log.info("[BeancommSyncService][syncRoomDevices][保存设备][storeId={}, roomId={}, bindId={}, role={}, positionNo={}, type={}, mac={}, action={}]",
+                            reqVO.getStoreId(), room.getId(), saved.getId(), bindRole, positionNo, remoteDevice.getType(), remoteDevice.getMac(), targetBind == null ? "CREATED" : "UPDATED");
+                }
+            }
+        }
+
+        if (!previewOnly) {
+            updateStoreSyncStatus(reqVO.getStoreId(), result.getFailCount() > 0 ? 3 : 1,
+                    "网关/插卡取电设备同步完成：成功" + result.getSyncedCount() + "，失败" + result.getFailCount());
+        }
+        log.info("[BeancommSyncService][syncRoomDevices][完成][storeId={}, previewOnly={}, roomCount={}, success={}, fail={}]",
+                reqVO.getStoreId(), previewOnly, result.getRoomCount(), result.getSyncedCount(), result.getFailCount());
+        return result;
+    }
+
+    @Override
+    public List<BeancommRoomDeviceRespVO> listRoomDevices(Long storeId, Long roomId, Boolean refreshStatus) {
+        StoreDO store = checkStoreWithHotel(storeId);
+        RoomDO room = roomMapper.selectByIdAndStoreIdCard(roomId, storeId);
+        if (room == null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_401, "房间不存在或不属于当前门店");
+        }
+
+        if (Boolean.TRUE.equals(refreshStatus)) {
+            refreshRoomDeviceStatusQuietly(store, room);
+        }
+
+        Map<Long, BuildInfo> buildMap = buildBuildInfoMap(storeId);
+        Map<Long, FloorInfo> floorMap = buildFloorInfoMap(storeId);
+        BuildInfo buildInfo = buildMap.get(room.getBuildId());
+        FloorInfo floorInfo = floorMap.get(room.getFloorId());
+
+        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .in(RoomDeviceBindDO::getBindRole, Arrays.asList(BIND_ROLE_GATEWAY, BIND_ROLE_POWER_SWITCH))
+                .orderByAsc(RoomDeviceBindDO::getBindRole)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo));
+
+        List<BeancommRoomDeviceRespVO> result = new ArrayList<>();
+        for (RoomDeviceBindDO bind : binds) {
+            BeancommRoomDeviceRespVO vo = new BeancommRoomDeviceRespVO();
+            vo.setBindId(bind.getId());
+            vo.setStoreId(bind.getStoreId());
+            vo.setRoomId(bind.getRoomId());
+            vo.setBuildId(room.getBuildId());
+            vo.setLocalBuildName(buildInfo == null ? null : buildInfo.getDisplayName());
+            vo.setFloorId(room.getFloorId());
+            vo.setLocalFloorName(floorInfo == null ? null : floorInfo.getDisplayName());
+            vo.setLocalRoomNo(firstNotBlank(room.getNickNum(), room.getNum(), room.getName()));
+            vo.setBeancommBuildName("--");
+            vo.setBeancommFloorNo(room.getBeancommFloorNo());
+            vo.setBeancommRoomNo(room.getBeancommRoomNo());
+            vo.setBindRole(bind.getBindRole());
+            vo.setBindRoleName(resolveBindRoleName(bind.getBindRole()));
+            vo.setPositionNo(bind.getPositionNo());
+            vo.setDeviceMac(bind.getDeviceMac());
+            vo.setProductName(bind.getProductName());
+            vo.setBeancommDeviceType(bind.getBeancommDeviceType());
+            vo.setBeancommDeviceName(bind.getBeancommDeviceName());
+            vo.setBeancommMac(bind.getBeancommMac());
+            vo.setBeancommDlocId(bind.getBeancommDlocId());
+            vo.setBeancommNaddr(bind.getBeancommNaddr());
+            vo.setBeancommSwitchNum(bind.getBeancommSwitchNum());
+            vo.setBeancommOnlineStatus(bind.getBeancommOnlineStatus());
+            vo.setBeancommLastStatus(parseJsonMapQuietly(bind.getBeancommLastStatus()));
+            vo.setBeancommSyncStatus(bind.getBeancommSyncStatus());
+            vo.setBeancommSyncMsg(bind.getBeancommSyncMsg());
+            vo.setBeancommSyncTime(bind.getBeancommSyncTime());
+            result.add(vo);
+        }
+        log.info("[BeancommSyncService][listRoomDevices][storeId={}, roomId={}, refreshStatus={}, count={}]", storeId, roomId, refreshStatus, result.size());
+        return result;
+    }
+
+    private StoreDO checkStore(Long storeId) {
+        if (storeId == null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_001, "门店ID不能为空");
+        }
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        if (store == null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_002, "门店不存在或已删除");
+        }
+        return store;
+    }
+
+    private StoreDO checkStoreWithHotel(Long storeId) {
+        StoreDO store = checkStore(storeId);
+        if (store.getBeancommHotelId() == null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_003, "当前门店未绑定翼数酒店，请先绑定 beancomm_hotel_id");
+        }
+        return store;
+    }
+
+    private List<RoomDO> selectLocalRooms(Long storeId) {
+        return roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .orderByAsc(RoomDO::getBuildId)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNum)
+                .orderByAsc(RoomDO::getId));
+    }
+
+    private List<JsonNode> listRemoteRooms(Long hotelId, Integer page, Integer limit) {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("hotel_id", hotelId);
+        req.put("page", page == null || page <= 0 ? 1 : page);
+        req.put("limit", limit == null || limit <= 0 ? 100 : limit);
+        BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/room/list", req, JsonNode.class);
+        return extractArray(resp.getData());
+    }
+
+    private JsonNode getRemoteRoomInfo(Long hotelId, RoomDO room) {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("hotel_id", hotelId);
+        req.put("room_uuid", room.getBeancommRoomUuid());
+        req.put("room_no", firstNotBlank(room.getBeancommRoomNo(), room.getNickNum(), room.getNum(), room.getName()));
+        BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/room/info", req, JsonNode.class);
+        return resp.getData();
+    }
+
+    private List<JsonNode> getRemoteRoomStatus(Long hotelId, RoomDO room) {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("hotel_id", hotelId);
+        req.put("room_uuid", room.getBeancommRoomUuid());
+        req.put("room_no", firstNotBlank(room.getBeancommRoomNo(), room.getNickNum(), room.getNum(), room.getName()));
+        BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/room/status", req, JsonNode.class);
+        return extractArray(resp.getData());
+    }
+
+    private RemoteRoomInfo parseRemoteRoom(JsonNode remoteRoom) {
+        RemoteRoomInfo remote = new RemoteRoomInfo();
+        remote.setRoomUuid(textValue(remoteRoom, "room_uuid", "roomUuid", "uuid", "id"));
+        remote.setRoomNo(textValue(remoteRoom, "room_no", "roomNo", "room_number", "roomNumber", "name", "room_name"));
+        remote.setRoomName(textValue(remoteRoom, "room_name", "roomName", "name"));
+        String floorNo = firstNotBlank(textValue(remoteRoom, "floor", "floor_no", "floorNo", "floor_number", "floorNumber"),
+                textValue(remoteRoom, "floor_name", "floorName"));
+        String floorName = firstNotBlank(textValue(remoteRoom, "floor_name", "floorName"), floorNo);
+        remote.setFloorNo(floorNo);
+        remote.setFloorName(floorName);
+        return remote;
+    }
+
+    private RemoteDeviceInfo parseRemoteDevice(JsonNode deviceNode) {
+        RemoteDeviceInfo remote = new RemoteDeviceInfo();
+        remote.setName(firstNotBlank(textValue(deviceNode, "device_name", "deviceName"),
+                textValue(deviceNode, "nick_name", "nickName", "name")));
+        remote.setNickName(textValue(deviceNode, "nick_name", "nickName"));
+        remote.setType(textValue(deviceNode, "type", "device_type", "deviceType"));
+        remote.setMac(normalizeMac(textValue(deviceNode, "mac", "device_mac", "deviceMac", "addr")));
+        remote.setDlocId(intValue(deviceNode, "dloc_id", "dlocId", "location_id", "locationId"));
+        remote.setNaddr(intValue(deviceNode, "naddr", "nAddr", "short_addr", "shortAddr"));
+        remote.setSwitchNum(intValue(deviceNode, "switch_num", "switchNum", "subtype"));
+        remote.setOnline(textValue(deviceNode, "online", "online_status", "onlineStatus", "status"));
+        remote.setRawJson(deviceNode.toString());
+        return remote;
+    }
+
+    private Map<Long, FloorInfo> buildFloorInfoMap(Long storeId) {
+        List<FloorDO> floors = floorMapper.selectList(new LambdaQueryWrapper<FloorDO>()
+                .eq(FloorDO::getStoreId, storeId)
+                .orderByAsc(FloorDO::getBuildId)
+                .orderByAsc(FloorDO::getFloorNumber)
+                .orderByAsc(FloorDO::getId));
+        Map<Long, FloorInfo> map = new HashMap<>();
+        for (FloorDO floor : floors) {
+            FloorInfo info = new FloorInfo();
+            info.setId(floor.getId());
+            info.setBuildId(floor.getBuildId());
+            info.setFloorNumber(floor.getFloorNumber());
+            info.setName(floor.getName());
+            info.setFloorNo(floor.getFloorNumber() == null ? normalizeFloorNo(floor.getName()) : String.valueOf(floor.getFloorNumber()));
+            info.setDisplayName(firstNotBlank(floor.getName(), info.getFloorNo()));
+            map.put(floor.getId(), info);
+        }
+        return map;
+    }
+
+    private Map<Long, BuildInfo> buildBuildInfoMap(Long storeId) {
+        List<BuildDO> builds = buildMapper.selectList(new LambdaQueryWrapper<BuildDO>()
+                .eq(BuildDO::getStoreId, storeId)
+                .orderByAsc(BuildDO::getCode)
+                .orderByAsc(BuildDO::getId));
+        Map<Long, BuildInfo> map = new HashMap<>();
+        for (BuildDO build : builds) {
+            BuildInfo info = new BuildInfo();
+            info.setId(build.getId());
+            info.setName(build.getName());
+            info.setCode(build.getCode());
+            info.setDisplayName(firstNotBlank(build.getName(), build.getCode(), String.valueOf(build.getId())));
+            map.put(build.getId(), info);
+        }
+        return map;
+    }
+
+    private Map<String, List<RoomDO>> buildLocalFloorRoomMap(List<RoomDO> localRooms, Map<Long, FloorInfo> floorMap) {
+        Map<String, List<RoomDO>> map = new HashMap<>();
+        for (RoomDO room : localRooms) {
+            FloorInfo floor = floorMap.get(room.getFloorId());
+            if (floor == null) {
+                continue;
+            }
+            addLocalFloorRoomKey(map, room, floor.getFloorNo(), room.getNickNum());
+            addLocalFloorRoomKey(map, room, floor.getFloorNo(), room.getNum());
+            addLocalFloorRoomKey(map, room, floor.getFloorNo(), room.getName());
+            addLocalFloorRoomKey(map, room, floor.getName(), room.getNickNum());
+            addLocalFloorRoomKey(map, room, floor.getName(), room.getNum());
+            addLocalFloorRoomKey(map, room, floor.getName(), room.getName());
+        }
+        return map;
+    }
+
+    private Map<String, List<RoomDO>> buildLocalRoomNoMap(List<RoomDO> localRooms) {
+        Map<String, List<RoomDO>> map = new HashMap<>();
+        for (RoomDO room : localRooms) {
+            addLocalRoomKey(map, room, room.getNickNum());
+            addLocalRoomKey(map, room, room.getNum());
+            addLocalRoomKey(map, room, room.getName());
+        }
+        return map;
+    }
+
+    private void addLocalFloorRoomKey(Map<String, List<RoomDO>> map, RoomDO room, String floorNo, String roomNo) {
+        String key = buildFloorRoomKey(floorNo, roomNo);
+        if (StrUtil.isBlank(key)) {
+            return;
+        }
+        addToIndex(map, key, room);
+    }
+
+    private void addLocalRoomKey(Map<String, List<RoomDO>> map, RoomDO room, String roomNo) {
+        String key = normalizeRoomNo(roomNo);
+        if (StrUtil.isBlank(key)) {
+            return;
+        }
+        addToIndex(map, key, room);
+    }
+
+    private void addToIndex(Map<String, List<RoomDO>> map, String key, RoomDO room) {
+        List<RoomDO> list = map.get(key);
+        if (list == null) {
+            list = new ArrayList<>();
+            map.put(key, list);
+        }
+        for (RoomDO item : list) {
+            if (Objects.equals(item.getId(), room.getId())) {
+                return;
+            }
+        }
+        list.add(room);
+    }
+
+    private RoomMatchResult matchLocalRoom(Map<String, List<RoomDO>> floorRoomMap,
+                                           Map<String, List<RoomDO>> roomNoMap,
+                                           RemoteRoomInfo remote) {
+        RoomMatchResult result = new RoomMatchResult();
+        String floorRoomKey = buildFloorRoomKey(remote.getFloorNo(), remote.getRoomNo());
+
+        if (StrUtil.isNotBlank(floorRoomKey)) {
+            List<RoomDO> floorRoomMatched = floorRoomMap.get(floorRoomKey);
+            if (CollUtil.isNotEmpty(floorRoomMatched) && floorRoomMatched.size() == 1) {
+                result.setStatus("MATCHED");
+                result.setMessage("按楼层 + 房号自动匹配成功");
+                result.setMatchedRoom(floorRoomMatched.get(0));
+                return result;
+            }
+            if (CollUtil.isNotEmpty(floorRoomMatched) && floorRoomMatched.size() > 1) {
+                result.setStatus("FLOOR_ROOM_DUPLICATE");
+                result.setMessage("我方存在多个相同楼层 + 房号。由于翼数没有楼栋，不能自动判断，请人工绑定");
+                result.setMatchedRooms(floorRoomMatched);
+                return result;
+            }
+        }
+
+        String roomKey = normalizeRoomNo(remote.getRoomNo());
+        if (StrUtil.isNotBlank(roomKey)) {
+            List<RoomDO> roomMatched = roomNoMap.get(roomKey);
+            if (CollUtil.isNotEmpty(roomMatched) && roomMatched.size() == 1) {
+                result.setStatus("MATCHED");
+                result.setMessage("翼数楼层未匹配成功，已按唯一房号兜底匹配成功");
+                result.setMatchedRoom(roomMatched.get(0));
+                return result;
+            }
+            if (CollUtil.isNotEmpty(roomMatched) && roomMatched.size() > 1) {
+                result.setStatus("DUPLICATE");
+                result.setMessage("我方存在多个相同房号。翼数没有楼栋，不能自动判断，请人工绑定");
+                result.setMatchedRooms(roomMatched);
+                return result;
+            }
+        }
+
+        result.setStatus("LOCAL_NOT_FOUND");
+        result.setMessage("我方门店下未找到相同楼层 + 房号，请人工绑定；翼数楼层="
+                + StrUtil.blankToDefault(remote.getFloorNo(), "空") + "，翼数房号=" + StrUtil.blankToDefault(remote.getRoomNo(), "空"));
+        return result;
+    }
+
+    private void markUnmatchedLocalRooms(Long storeId, List<RoomDO> localRooms, Set<Long> matchedLocalRoomIds) {
+        for (RoomDO localRoom : localRooms) {
+            if (matchedLocalRoomIds.contains(localRoom.getId())) {
+                continue;
+            }
+            roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                    .set("beancomm_match_status", 2)
+                    .set("beancomm_match_msg", "本次翼数房间列表未匹配到该我方房间")
+                    .set("beancomm_sync_time", LocalDateTime.now())
+                    .eq("id", localRoom.getId())
+                    .eq("store_id", storeId)
+                    .and(w -> w.isNull("beancomm_room_uuid").or().eq("beancomm_room_uuid", "")));
+        }
+    }
+
+    private List<JsonNode> filterSupportedDevices(List<JsonNode> devices) {
+        List<JsonNode> result = new ArrayList<>();
+        for (JsonNode device : devices) {
+            String type = textValue(device, "type", "device_type", "deviceType");
+            String name = firstNotBlank(textValue(device, "device_name", "deviceName"),
+                    textValue(device, "nick_name", "nickName", "name"));
+            if (isGatewayDevice(type, name) || isPlugCardDevice(type, name)) {
+                result.add(device);
+            }
+        }
+        return result;
+    }
+
+    private Map<String, JsonNode> loadRoomStatusMapQuietly(Long hotelId, RoomDO room) {
+        try {
+            List<JsonNode> statuses = getRemoteRoomStatus(hotelId, room);
+            Map<String, JsonNode> map = new HashMap<>();
+            for (JsonNode status : statuses) {
+                String mac = normalizeMac(textValue(status, "mac", "device_mac", "deviceMac"));
+                String type = textValue(status, "type", "device_type", "deviceType");
+                Integer dlocId = intValue(status, "dloc_id", "dlocId");
+                if (StrUtil.isNotBlank(mac)) {
+                    map.put("MAC#" + mac, status);
+                }
+                if (StrUtil.isNotBlank(type) && dlocId != null) {
+                    map.put("TYPE_DLOC#" + type.toLowerCase() + "#" + dlocId, status);
+                }
+            }
+            return map;
+        } catch (Exception e) {
+            log.warn("[loadRoomStatusMapQuietly][查询翼数房间设备状态失败 roomId={}]", room.getId(), e);
+            return Collections.emptyMap();
+        }
+    }
+
+    private void mergeStatus(RemoteDeviceInfo remoteDevice, Map<String, JsonNode> statusMap) {
+        if (remoteDevice == null || statusMap == null || statusMap.isEmpty()) {
+            return;
+        }
+        JsonNode status = null;
+        if (StrUtil.isNotBlank(remoteDevice.getMac())) {
+            status = statusMap.get("MAC#" + remoteDevice.getMac());
+        }
+        if (status == null && remoteDevice.getDlocId() != null && StrUtil.isNotBlank(remoteDevice.getType())) {
+            status = statusMap.get("TYPE_DLOC#" + remoteDevice.getType().toLowerCase() + "#" + remoteDevice.getDlocId());
+        }
+        if (status == null) {
+            return;
+        }
+        remoteDevice.setOnline(textValue(status, "online", "online_status", "onlineStatus"));
+        remoteDevice.setStatusJson(status.toString());
+    }
+
+    private void refreshRoomDeviceStatusQuietly(StoreDO store, RoomDO room) {
+        try {
+            Map<String, JsonNode> statusMap = loadRoomStatusMapQuietly(store.getBeancommHotelId(), room);
+            if (statusMap.isEmpty()) {
+                return;
+            }
+            List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getStoreId, store.getId())
+                    .eq(RoomDeviceBindDO::getRoomId, room.getId())
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .in(RoomDeviceBindDO::getBindRole, Arrays.asList(BIND_ROLE_GATEWAY, BIND_ROLE_POWER_SWITCH)));
+            for (RoomDeviceBindDO bind : binds) {
+                String mac = normalizeMac(StrUtil.blankToDefault(bind.getBeancommMac(), bind.getDeviceMac()));
+                JsonNode status = StrUtil.isBlank(mac) ? null : statusMap.get("MAC#" + mac);
+                if (status == null && bind.getBeancommDlocId() != null && StrUtil.isNotBlank(bind.getBeancommDeviceType())) {
+                    status = statusMap.get("TYPE_DLOC#" + bind.getBeancommDeviceType().toLowerCase() + "#" + bind.getBeancommDlocId());
+                }
+                if (status == null) {
+                    continue;
+                }
+                roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
+                        .set("beancomm_online_status", textValue(status, "online", "online_status", "onlineStatus"))
+                        .set("beancomm_last_status", status.toString())
+                        .set("beancomm_sync_time", LocalDateTime.now())
+                        .eq("id", bind.getId()));
+            }
+        } catch (Exception e) {
+            log.warn("[refreshRoomDeviceStatusQuietly][刷新翼数设备状态失败 storeId={} roomId={}]", store.getId(), room.getId(), e);
+        }
+    }
+
+    private BeancommDeviceSyncItemRespVO buildBaseDeviceItem(RoomDO room, Map<Long, BuildInfo> buildMap, Map<Long, FloorInfo> floorMap, RemoteDeviceInfo remoteDevice) {
+        BeancommDeviceSyncItemRespVO item = new BeancommDeviceSyncItemRespVO();
+        item.setRoomId(room.getId());
+        item.setLocalRoomNo(firstNotBlank(room.getNickNum(), room.getNum(), room.getName()));
+        BuildInfo buildInfo = buildMap.get(room.getBuildId());
+        FloorInfo floorInfo = floorMap.get(room.getFloorId());
+        item.setBuildId(room.getBuildId());
+        item.setLocalBuildName(buildInfo == null ? null : buildInfo.getDisplayName());
+        item.setFloorId(room.getFloorId());
+        item.setLocalFloorName(floorInfo == null ? null : floorInfo.getDisplayName());
+        item.setBeancommBuildName("--");
+        item.setBeancommFloorNo(room.getBeancommFloorNo());
+        item.setBeancommFloorName(room.getBeancommFloorName());
+        item.setBeancommRoomNo(room.getBeancommRoomNo());
+        item.setBeancommRoomName(room.getBeancommRoomName());
+        item.setBeancommRoomUuid(room.getBeancommRoomUuid());
+        if (remoteDevice != null) {
+            item.setBeancommDeviceType(remoteDevice.getType());
+            item.setBeancommDeviceName(remoteDevice.getName());
+            item.setBeancommMac(remoteDevice.getMac());
+            item.setBeancommDlocId(remoteDevice.getDlocId());
+            item.setBeancommNaddr(remoteDevice.getNaddr());
+            item.setBeancommSwitchNum(remoteDevice.getSwitchNum());
+            item.setBeancommOnlineStatus(remoteDevice.getOnline());
+            item.setRawJson(remoteDevice.getRawJson());
+        }
+        return item;
+    }
+
+    private RoomDeviceBindDO upsertRoomDeviceBind(Long storeId,
+                                                  RoomDO room,
+                                                  RoomDeviceBindDO exists,
+                                                  String bindRole,
+                                                  Integer positionNo,
+                                                  Integer deviceType,
+                                                  RemoteDeviceInfo remoteDevice) {
+        String operator = getOperatorName();
+        LocalDateTime now = LocalDateTime.now();
+        String productName = firstNotBlank(remoteDevice.getName(), resolveBindRoleName(bindRole));
+        String statusJson = firstNotBlank(remoteDevice.getStatusJson(), remoteDevice.getRawJson());
+
+        if (exists == null) {
+            RoomDeviceBindDO bind = new RoomDeviceBindDO();
+            bind.setStoreId(storeId);
+            bind.setRoomId(room.getId());
+            bind.setBuildId(room.getBuildId());
+            bind.setFloorId(room.getFloorId());
+            bind.setDeviceId(null);
+            bind.setDeviceMac(remoteDevice.getMac());
+            bind.setDeviceSn(null);
+            bind.setDeviceType(deviceType);
+            bind.setProductName(productName);
+            bind.setBindRole(bindRole);
+            bind.setPositionNo(positionNo);
+            bind.setPrimaryFlag(BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0);
+            bind.setBindTime(now);
+            bind.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+            bind.setOperatorName(operator);
+            bind.setOperatorPhone(null);
+            bind.setRemark("翼数同步自动绑定" + resolveBindRoleName(bindRole));
+            bind.setActiveDeviceId(null);
+            bind.setActiveDeviceMac(remoteDevice.getMac());
+            bind.setActiveRoomId(room.getId());
+            bind.setActiveBindRole(bindRole);
+            bind.setActivePositionNo(positionNo);
+            fillBeancommDeviceFields(bind, remoteDevice, statusJson);
+            bind.setCreator(operator);
+            bind.setUpdater(operator);
+            bind.setCreateTime(now);
+            bind.setUpdateTime(now);
+            bind.setDeleted(false);
+            roomDeviceBindMapper.insert(bind);
+            return bind;
+        }
+
+        roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
+                .set("build_id", room.getBuildId())
+                .set("floor_id", room.getFloorId())
+                .set("device_mac", remoteDevice.getMac())
+                .set("device_type", deviceType)
+                .set("product_name", productName)
+                .set("active_device_mac", remoteDevice.getMac())
+                .set("active_room_id", room.getId())
+                .set("active_bind_role", bindRole)
+                .set("active_position_no", positionNo)
+                .set("beancomm_mac", remoteDevice.getMac())
+                .set("beancomm_dloc_id", remoteDevice.getDlocId())
+                .set("beancomm_device_type", remoteDevice.getType())
+                .set("beancomm_device_name", productName)
+                .set("beancomm_naddr", remoteDevice.getNaddr())
+                .set("beancomm_switch_num", remoteDevice.getSwitchNum())
+                .set("beancomm_online_status", remoteDevice.getOnline())
+                .set("beancomm_last_status", statusJson)
+                .set("beancomm_raw_json", remoteDevice.getRawJson())
+                .set("beancomm_sync_status", 1)
+                .set("beancomm_sync_msg", "同步" + resolveBindRoleName(bindRole) + "成功")
+                .set("beancomm_sync_time", now)
+                .set("updater", operator)
+                .set("update_time", now)
+                .eq("id", exists.getId()));
+
+        exists.setBeancommMac(remoteDevice.getMac());
+        exists.setBeancommDlocId(remoteDevice.getDlocId());
+        exists.setBeancommDeviceType(remoteDevice.getType());
+        exists.setBeancommDeviceName(productName);
+        exists.setBeancommOnlineStatus(remoteDevice.getOnline());
+        return exists;
+    }
+
+    private void fillBeancommDeviceFields(RoomDeviceBindDO bind, RemoteDeviceInfo remoteDevice, String statusJson) {
+        bind.setBeancommMac(remoteDevice.getMac());
+        bind.setBeancommDlocId(remoteDevice.getDlocId());
+        bind.setBeancommDeviceType(remoteDevice.getType());
+        bind.setBeancommDeviceName(firstNotBlank(remoteDevice.getName(), remoteDevice.getType()));
+        bind.setBeancommNaddr(remoteDevice.getNaddr());
+        bind.setBeancommSwitchNum(remoteDevice.getSwitchNum());
+        bind.setBeancommOnlineStatus(remoteDevice.getOnline());
+        bind.setBeancommLastStatus(statusJson);
+        bind.setBeancommRawJson(remoteDevice.getRawJson());
+        bind.setBeancommSyncStatus(1);
+        bind.setBeancommSyncMsg("同步" + resolveBindRoleName(bind.getBindRole()) + "成功");
+        bind.setBeancommSyncTime(LocalDateTime.now());
+    }
+
+    private RoomDeviceBindDO selectSameRoomBindByMac(Long storeId, Long roomId, String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return null;
+        }
+        return roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, mac).or().eq(RoomDeviceBindDO::getBeancommMac, mac))
+                .last("LIMIT 1"));
+    }
+
+    private Integer nextAvailablePositionNo(Long storeId, Long roomId, String bindRole, Map<String, Integer> roleCounter) {
+        Integer start = roleCounter.get(bindRole);
+        if (start == null || start <= 0) {
+            List<RoomDeviceBindDO> existingList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getStoreId, storeId)
+                    .eq(RoomDeviceBindDO::getRoomId, roomId)
+                    .eq(RoomDeviceBindDO::getBindRole, bindRole)
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .orderByDesc(RoomDeviceBindDO::getPositionNo));
+            int max = 0;
+            for (RoomDeviceBindDO bind : existingList) {
+                if (bind.getPositionNo() != null && bind.getPositionNo() > max) {
+                    max = bind.getPositionNo();
+                }
+            }
+            start = max;
+        }
+        Integer next = start + 1;
+        roleCounter.put(bindRole, next);
+        return next;
+    }
+
+    private RoomDeviceBindDO selectOtherRoomBindByMac(Long storeId, Long currentRoomId, String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return null;
+        }
+        return roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .ne(RoomDeviceBindDO::getRoomId, currentRoomId)
+                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, mac).or().eq(RoomDeviceBindDO::getBeancommMac, mac))
+                .last("LIMIT 1"));
+    }
+
+    private String resolveBindRole(String type, String name) {
+        if (isGatewayDevice(type, name)) {
+            return BIND_ROLE_GATEWAY;
+        }
+        return BIND_ROLE_POWER_SWITCH;
+    }
+
+    private Integer resolveLocalDeviceType(String bindRole) {
+        if (BIND_ROLE_GATEWAY.equals(bindRole)) {
+            return DEVICE_TYPE_GATEWAY;
+        }
+        return DEVICE_TYPE_POWER_SWITCH;
+    }
+
+    private String resolveBindRoleName(String bindRole) {
+        RoomDeviceBindRoleEnum roleEnum = RoomDeviceBindRoleEnum.ofRole(bindRole);
+        return roleEnum == null ? bindRole : roleEnum.getName();
+    }
+
+    private Integer nextPositionNo(Map<String, Integer> counter, String bindRole) {
+        Integer current = counter.get(bindRole);
+        if (current == null) {
+            current = 0;
+        }
+        current = current + 1;
+        counter.put(bindRole, current);
+        return current;
+    }
+
+    private boolean isGatewayDevice(String type, String name) {
+        return BEANCOMM_DEVICE_TYPE_GATEWAY.equalsIgnoreCase(type)
+                || StrUtil.containsAnyIgnoreCase(name, "网关", "gateway");
+    }
+
+    private boolean isPlugCardDevice(String type, String name) {
+        return BEANCOMM_DEVICE_TYPE_PLUG_CARD.equalsIgnoreCase(type)
+                || StrUtil.containsAnyIgnoreCase(name, "插卡", "取电", "取电开关", "plug");
+    }
+
+    private void updateStoreSyncStatus(Long storeId, Integer status, String message) {
+        storeMapper.update(null, new UpdateWrapper<StoreDO>()
+                .set("beancomm_sync_status", status)
+                .set("beancomm_sync_msg", message)
+                .set("beancomm_sync_time", LocalDateTime.now())
+                .eq("id", storeId));
+    }
+
+    private List<JsonNode> extractArray(JsonNode data) {
+        List<JsonNode> list = new ArrayList<>();
+        if (data == null || data.isNull()) {
+            return list;
+        }
+        if (data.isArray()) {
+            data.forEach(list::add);
+            return list;
+        }
+        String[] arrayFields = {"list", "records", "rows", "items", "data"};
+        for (String field : arrayFields) {
+            JsonNode node = data.get(field);
+            if (node != null && node.isArray()) {
+                node.forEach(list::add);
+                return list;
+            }
+        }
+        return list;
+    }
+
+    private List<JsonNode> extractDeviceArray(JsonNode data) {
+        List<JsonNode> list = new ArrayList<>();
+        if (data == null || data.isNull()) {
+            return list;
+        }
+        String[] arrayFields = {"device_list", "deviceList", "devices", "list", "items"};
+        for (String field : arrayFields) {
+            JsonNode node = data.get(field);
+            if (node != null && node.isArray()) {
+                node.forEach(list::add);
+                return list;
+            }
+        }
+        if (data.isArray()) {
+            data.forEach(list::add);
+        }
+        return list;
+    }
+
+    private String textValue(JsonNode node, String... names) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        for (String name : names) {
+            JsonNode value = node.get(name);
+            if (value != null && !value.isNull()) {
+                String text = value.asText();
+                if (StrUtil.isNotBlank(text) && !"null".equalsIgnoreCase(text)) {
+                    return text.trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    private Long longValue(JsonNode node, String... names) {
+        String text = textValue(node, names);
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        try {
+            return Long.valueOf(text);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Integer intValue(JsonNode node, String... names) {
+        String text = textValue(node, names);
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(text);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String buildFloorRoomKey(String floorNo, String roomNo) {
+        String floorKey = normalizeFloorNo(floorNo);
+        String roomKey = normalizeRoomNo(roomNo);
+        if (StrUtil.isBlank(floorKey) || StrUtil.isBlank(roomKey)) {
+            return null;
+        }
+        return floorKey + "#" + roomKey;
+    }
+
+    private String normalizeRoomNo(String roomNo) {
+        if (roomNo == null) {
+            return null;
+        }
+        String text = roomNo.trim();
+        text = text.replace("房间", "");
+        text = text.replace("房号", "");
+        text = text.replace("房", "");
+        text = text.replace("号", "");
+        text = text.replace("-", "");
+        text = text.replace("_", "");
+        text = text.replace(" ", "");
+        text = text.replace("　", "");
+        return text.toUpperCase();
+    }
+
+    private String normalizeFloorNo(String floorNo) {
+        if (floorNo == null) {
+            return null;
+        }
+        String text = floorNo.trim();
+        text = text.replace("楼层", "");
+        text = text.replace("楼", "");
+        text = text.replace("层", "");
+        text = text.replace("第", "");
+        text = text.replace("F", "");
+        text = text.replace("f", "");
+        text = text.replace(" ", "");
+        text = text.replace("　", "");
+        return text.toUpperCase();
+    }
+
+    private String normalizeMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StrUtil.isNotBlank(value)) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String getOperatorName() {
+        return StrUtil.blankToDefault(SecurityFrameworkUtils.getLoginUsername(), "system");
+    }
+
+    private String buildLocalRoomLabel(RoomDO room, Map<Long, BuildInfo> buildMap, Map<Long, FloorInfo> floorMap) {
+        BuildInfo buildInfo = buildMap.get(room.getBuildId());
+        FloorInfo floorInfo = floorMap.get(room.getFloorId());
+        String buildText = buildInfo == null ? "未配置楼栋" : buildInfo.getDisplayName();
+        String floorText = floorInfo == null ? "未配置楼层" : floorInfo.getDisplayName();
+        String roomText = firstNotBlank(room.getNickNum(), room.getNum(), room.getName(), String.valueOf(room.getId()));
+        return buildText + " / " + floorText + " / " + roomText;
+    }
+
+    private Map<String, Object> parseJsonMapQuietly(String text) {
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        try {
+            return JsonUtils.parseObject(text, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Data
+    private static class RemoteRoomInfo {
+        private String roomUuid;
+        private String roomNo;
+        private String roomName;
+        private String floorNo;
+        private String floorName;
+    }
+
+    @Data
+    private static class RemoteDeviceInfo {
+        private String name;
+        private String nickName;
+        private String type;
+        private String mac;
+        private Integer dlocId;
+        private Integer naddr;
+        private Integer switchNum;
+        private String online;
+        private String statusJson;
+        private String rawJson;
+    }
+
+    @Data
+    private static class FloorInfo {
+        private Long id;
+        private Long buildId;
+        private Integer floorNumber;
+        private String floorNo;
+        private String name;
+        private String displayName;
+    }
+
+    @Data
+    private static class BuildInfo {
+        private Long id;
+        private String code;
+        private String name;
+        private String displayName;
+    }
+
+    @Data
+    private static class RoomMatchResult {
+        private String status;
+        private String message;
+        private RoomDO matchedRoom;
+        private List<RoomDO> matchedRooms;
+    }
+}

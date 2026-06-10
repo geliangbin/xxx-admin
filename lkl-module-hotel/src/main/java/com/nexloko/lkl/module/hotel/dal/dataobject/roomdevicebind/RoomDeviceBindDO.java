@@ -118,4 +118,77 @@ public class RoomDeviceBindDO extends BaseDO {
     private Integer activePositionNo;
 
 
-}
+
+    /**
+     * 翼数设备MAC。
+     */
+    @TableField("beancomm_mac")
+    private String beancommMac;
+
+    /**
+     * 翼数设备位置ID。
+     */
+    @TableField("beancomm_dloc_id")
+    private Integer beancommDlocId;
+
+    /**
+     * 翼数设备类型，例如 plug_card。
+     */
+    @TableField("beancomm_device_type")
+    private String beancommDeviceType;
+
+    /**
+     * 翼数设备名称。
+     */
+    @TableField("beancomm_device_name")
+    private String beancommDeviceName;
+
+    /**
+     * 翼数设备短地址 naddr。
+     */
+    @TableField("beancomm_naddr")
+    private Integer beancommNaddr;
+
+    /**
+     * 翼数开关路数，非开关设备通常为0。
+     */
+    @TableField("beancomm_switch_num")
+    private Integer beancommSwitchNum;
+
+    /**
+     * 翼数在线状态。
+     */
+    @TableField("beancomm_online_status")
+    private String beancommOnlineStatus;
+
+    /**
+     * 翼数最近状态JSON。
+     */
+    @TableField("beancomm_last_status")
+    private String beancommLastStatus;
+
+    /**
+     * 翼数设备同步状态：0未同步 1已同步 2未找到 3冲突。
+     */
+    @TableField("beancomm_sync_status")
+    private Integer beancommSyncStatus;
+
+    /**
+     * 翼数设备同步信息。
+     */
+    @TableField("beancomm_sync_msg")
+    private String beancommSyncMsg;
+
+    /**
+     * 翼数设备原始JSON，方便排查字段映射。
+     */
+    @TableField("beancomm_raw_json")
+    private String beancommRawJson;
+
+    /**
+     * 翼数设备最近同步时间。
+     */
+    @TableField("beancomm_sync_time")
+    private LocalDateTime beancommSyncTime;
+
+}

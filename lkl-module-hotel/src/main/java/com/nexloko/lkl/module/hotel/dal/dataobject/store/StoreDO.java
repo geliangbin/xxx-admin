@@ -267,4 +267,35 @@ public class StoreDO extends BaseDO {
 
     @TableField("full_address")
     private String fullAddress;
+
+    /**
+     * 翼数酒店ID，对应对方开放平台 hotel_id。
+     */
+    @TableField("beancomm_hotel_id")
+    private Long beancommHotelId;
+
+    /**
+     * 翼数酒店名称。
+     */
+    @TableField("beancomm_hotel_name")
+    private String beancommHotelName;
+
+    /**
+     * 翼数同步状态：0未绑定 1已绑定 2同步失败 3部分成功。
+     */
+    @TableField("beancomm_sync_status")
+    private Integer beancommSyncStatus;
+
+    /**
+     * 翼数同步信息/失败原因。
+     */
+    @TableField("beancomm_sync_msg")
+    private String beancommSyncMsg;
+
+    /**
+     * 翼数最近同步时间。
+     */
+    @TableField("beancomm_sync_time")
+    private java.time.LocalDateTime beancommSyncTime;
+
 }

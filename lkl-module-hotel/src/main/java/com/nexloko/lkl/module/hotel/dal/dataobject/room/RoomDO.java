@@ -183,4 +183,53 @@ public class RoomDO extends BaseDO {
     private Boolean hasMasterLock;
 
 
+
+    /**
+     * 翼数房间UUID，对应对方开放平台 room_uuid。
+     */
+    @TableField("beancomm_room_uuid")
+    private String beancommRoomUuid;
+
+    /**
+     * 翼数房号。
+     */
+    @TableField("beancomm_room_no")
+    private String beancommRoomNo;
+
+    /**
+     * 翼数房间名称。
+     */
+    @TableField("beancomm_room_name")
+    private String beancommRoomName;
+
+    /**
+     * 翼数楼层编号/楼层值。
+     */
+    @TableField("beancomm_floor_no")
+    private String beancommFloorNo;
+
+    /**
+     * 翼数楼层名称。
+     */
+    @TableField("beancomm_floor_name")
+    private String beancommFloorName;
+
+    /**
+     * 翼数房间匹配状态：0未匹配 1已匹配 2未找到 3冲突。
+     */
+    @TableField("beancomm_match_status")
+    private Integer beancommMatchStatus;
+
+    /**
+     * 翼数房间匹配信息。
+     */
+    @TableField("beancomm_match_msg")
+    private String beancommMatchMsg;
+
+    /**
+     * 翼数房间最近同步时间。
+     */
+    @TableField("beancomm_sync_time")
+    private LocalDateTime beancommSyncTime;
+
 }

@@ -1,0 +1,73 @@
+package com.nexloko.lkl.module.hotel.controller.admin.beancomm;
+
+import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRoomDeviceRespVO;
+import com.nexloko.lkl.module.hotel.service.beancomm.BeancommOpenService;
+import com.nexloko.lkl.module.hotel.service.beancomm.BeancommSyncService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import javax.annotation.Resource;
+import javax.validation.Valid;
+import java.util.List;
+
+import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.UPDATE;
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+
+@Tag(name = "管理后台 - 翼数开放平台设备控制")
+@RestController
+@RequestMapping("/hotel/beancomm")
+@Validated
+public class BeancommDeviceController {
+
+    @Resource
+    private BeancommOpenService beancommOpenService;
+    @Resource
+    private BeancommSyncService beancommSyncService;
+
+    @GetMapping("/room-devices")
+    @Operation(summary = "查询房间翼数设备", description = "只返回网关和插卡取电，其它翼数设备暂时隐藏")
+    @Parameters({
+            @Parameter(name = "storeId", description = "门店ID", required = true),
+            @Parameter(name = "roomId", description = "房间ID", required = true),
+            @Parameter(name = "refreshStatus", description = "是否实时刷新状态")
+    })
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<List<BeancommRoomDeviceRespVO>> listRoomDevices(@RequestParam("storeId") Long storeId,
+                                                                        @RequestParam("roomId") Long roomId,
+                                                                        @RequestParam(value = "refreshStatus", required = false) Boolean refreshStatus) {
+        return success(beancommSyncService.listRoomDevices(storeId, roomId, refreshStatus));
+    }
+
+    @PostMapping("/plug-card/control")
+    @Operation(summary = "远程控制插卡取电", description = "true=通电，false=断电。会先校验门店、房间、订单、取电开关绑定关系。")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    @ApiAccessLog(operateType = UPDATE)
+    public CommonResult<BeancommRemoteControlRespVO> controlPlugCard(@Valid @RequestBody BeancommPlugCardControlReqVO reqVO) {
+        return success(beancommOpenService.controlPlugCard(reqVO));
+    }
+
+    @GetMapping("/plug-card/status")
+    @Operation(summary = "查询插卡取电状态")
+    @Parameters({
+            @Parameter(name = "storeId", description = "门店ID", required = true),
+            @Parameter(name = "roomId", description = "房间ID", required = true),
+            @Parameter(name = "orderId", description = "入住单ID"),
+            @Parameter(name = "positionNo", description = "第几个取电开关，默认1")
+    })
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<BeancommRemoteControlRespVO> getPlugCardStatus(@RequestParam("storeId") Long storeId,
+                                                                       @RequestParam("roomId") Long roomId,
+                                                                       @RequestParam(value = "orderId", required = false) Long orderId,
+                                                                       @RequestParam(value = "positionNo", required = false) Integer positionNo) {
+        return success(beancommOpenService.getPlugCardStatus(storeId, roomId, orderId, positionNo));
+    }
+}

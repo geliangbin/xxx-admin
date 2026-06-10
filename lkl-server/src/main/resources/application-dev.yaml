@@ -263,3 +263,13 @@ justauth:
     prefix: 'social_auth_state:' # 缓存前缀，目前只对 Redis 缓存生效，默认 JUSTAUTH::STATE::
     timeout: 24h # 超时时长，目前只对 Redis 缓存生效，默认 3 分钟
 
+hotel:
+  beancomm:
+    open:
+      enabled: true
+      base-url: https://hotel.beancomm.net/hapi/open
+      app-id: b2f6dbf1
+      secret: 6e9c5e9aa30a36d5e4ec79aa52f0a8f3
+      connect-timeout-millis: 5000
+      read-timeout-millis: 10000
+      log-body: false
