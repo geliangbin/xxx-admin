@@ -97,24 +97,34 @@ public class RoomDeviceBindDO extends BaseDO {
      */
     private String remark;
     /**
-     * 未删除状态下的设备ID，用于唯一索引
+     * 未删除状态下的设备ID，用于唯一索引。
+     * MySQL 生成列，只读，禁止 MyBatis-Plus insert/update。
      */
+    @TableField(value = "active_device_id", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Long activeDeviceId;
     /**
-     * 未删除状态下的设备MAC，用于唯一索引
+     * 未删除状态下的设备MAC，用于唯一索引。
+     * MySQL 生成列，只读，禁止 MyBatis-Plus insert/update。
      */
+    @TableField(value = "active_device_mac", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private String activeDeviceMac;
     /**
-     * 未删除状态下的房间ID，用于唯一索引
+     * 未删除状态下的房间ID，用于唯一索引。
+     * MySQL 生成列，只读，禁止 MyBatis-Plus insert/update。
      */
+    @TableField(value = "active_room_id", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Long activeRoomId;
     /**
-     * 未删除状态下的绑定角色，用于唯一索引
+     * 未删除状态下的绑定角色，用于唯一索引。
+     * MySQL 生成列，只读，禁止 MyBatis-Plus insert/update。
      */
+    @TableField(value = "active_bind_role", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private String activeBindRole;
     /**
-     * 未删除状态下的角色序号，用于唯一索引
+     * 未删除状态下的角色序号，用于唯一索引。
+     * MySQL 生成列，只读，禁止 MyBatis-Plus insert/update。
      */
+    @TableField(value = "active_position_no", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Integer activePositionNo;
 
 

@@ -12,10 +12,12 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
@@ -69,6 +71,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     private FloorMapper floorMapper;
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource
+    private DeviceMapper deviceMapper;
 
     @Override
     public List<BeancommHotelSimpleRespVO> listRemoteHotels() {
@@ -523,7 +527,9 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 textValue(deviceNode, "nick_name", "nickName", "name")));
         remote.setNickName(textValue(deviceNode, "nick_name", "nickName"));
         remote.setType(textValue(deviceNode, "type", "device_type", "deviceType"));
-        remote.setMac(normalizeMac(textValue(deviceNode, "mac", "device_mac", "deviceMac", "addr")));
+        // 注意：翼数接口控制时可能按 MAC 字符串精确匹配，必须保存翼数原始格式（统一小写）。
+        // 我方 h_device / h_room_device_bind.device_mac 仍使用大写本地格式。
+        remote.setMac(normalizeBeancommMac(textValue(deviceNode, "mac", "device_mac", "deviceMac", "addr")));
         remote.setDlocId(intValue(deviceNode, "dloc_id", "dlocId", "location_id", "locationId"));
         remote.setNaddr(intValue(deviceNode, "naddr", "nAddr", "short_addr", "shortAddr"));
         remote.setSwitchNum(intValue(deviceNode, "switch_num", "switchNum", "subtype"));
@@ -704,7 +710,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             List<JsonNode> statuses = getRemoteRoomStatus(hotelId, room);
             Map<String, JsonNode> map = new HashMap<>();
             for (JsonNode status : statuses) {
-                String mac = normalizeMac(textValue(status, "mac", "device_mac", "deviceMac"));
+                String mac = normalizeBeancommMac(textValue(status, "mac", "device_mac", "deviceMac"));
                 String type = textValue(status, "type", "device_type", "deviceType");
                 Integer dlocId = intValue(status, "dloc_id", "dlocId");
                 if (StrUtil.isNotBlank(mac)) {
@@ -751,7 +757,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .eq(RoomDeviceBindDO::getDeleted, false)
                     .in(RoomDeviceBindDO::getBindRole, Arrays.asList(BIND_ROLE_GATEWAY, BIND_ROLE_POWER_SWITCH)));
             for (RoomDeviceBindDO bind : binds) {
-                String mac = normalizeMac(StrUtil.blankToDefault(bind.getBeancommMac(), bind.getDeviceMac()));
+                String mac = normalizeBeancommMac(StrUtil.blankToDefault(bind.getBeancommMac(), bind.getDeviceMac()));
                 JsonNode status = StrUtil.isBlank(mac) ? null : statusMap.get("MAC#" + mac);
                 if (status == null && bind.getBeancommDlocId() != null && StrUtil.isNotBlank(bind.getBeancommDeviceType())) {
                     status = statusMap.get("TYPE_DLOC#" + bind.getBeancommDeviceType().toLowerCase() + "#" + bind.getBeancommDlocId());
@@ -808,8 +814,22 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                                                   RemoteDeviceInfo remoteDevice) {
         String operator = getOperatorName();
         LocalDateTime now = LocalDateTime.now();
+
+        // localMac：我方本地设备主表/绑定表用，大写，方便和现有门锁 MAC 规则保持一致。
+        // beancommMac：翼数开放平台用，小写，控制接口必须优先使用它，避免对方按大小写精确匹配导致 34001 未找到设备。
+        String localMac = normalizeLocalMac(remoteDevice.getMac());
+        String beancommMac = normalizeBeancommMac(remoteDevice.getMac());
         String productName = firstNotBlank(remoteDevice.getName(), resolveBindRoleName(bindRole));
         String statusJson = firstNotBlank(remoteDevice.getStatusJson(), remoteDevice.getRawJson());
+
+        if (StrUtil.isBlank(beancommMac)) {
+            log.warn("[BeancommSyncService][upsertRoomDeviceBind][跳过无MAC设备][storeId={}, roomId={}, bindRole={}, deviceType={}, deviceName={}]",
+                    storeId, room == null ? null : room.getId(), bindRole, remoteDevice.getType(), remoteDevice.getName());
+            return null;
+        }
+
+        // h_room_device_bind.device_id 是 NOT NULL，翼数同步前必须先保证 h_device 有一条设备主记录。
+        Long deviceId = getOrCreateBeancommLocalDevice(localMac, deviceType, productName, bindRole, remoteDevice, operator, now);
 
         if (exists == null) {
             RoomDeviceBindDO bind = new RoomDeviceBindDO();
@@ -817,9 +837,9 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             bind.setRoomId(room.getId());
             bind.setBuildId(room.getBuildId());
             bind.setFloorId(room.getFloorId());
-            bind.setDeviceId(null);
-            bind.setDeviceMac(remoteDevice.getMac());
-            bind.setDeviceSn(null);
+            bind.setDeviceId(deviceId);
+            bind.setDeviceMac(localMac);
+            bind.setDeviceSn(localMac);
             bind.setDeviceType(deviceType);
             bind.setProductName(productName);
             bind.setBindRole(bindRole);
@@ -830,11 +850,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             bind.setOperatorName(operator);
             bind.setOperatorPhone(null);
             bind.setRemark("翼数同步自动绑定" + resolveBindRoleName(bindRole));
-            bind.setActiveDeviceId(null);
-            bind.setActiveDeviceMac(remoteDevice.getMac());
-            bind.setActiveRoomId(room.getId());
-            bind.setActiveBindRole(bindRole);
-            bind.setActivePositionNo(positionNo);
+            // active_xxx 是数据库生成列，禁止 Java 手动赋值。
             fillBeancommDeviceFields(bind, remoteDevice, statusJson);
             bind.setCreator(operator);
             bind.setUpdater(operator);
@@ -842,20 +858,20 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             bind.setUpdateTime(now);
             bind.setDeleted(false);
             roomDeviceBindMapper.insert(bind);
+            log.info("[BeancommSyncService][upsertRoomDeviceBind][新增绑定成功][storeId={}, roomId={}, bindId={}, deviceId={}, localMac={}, beancommMac={}, bindRole={}, positionNo={}]",
+                    storeId, room.getId(), bind.getId(), deviceId, localMac, beancommMac, bindRole, positionNo);
             return bind;
         }
 
         roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
                 .set("build_id", room.getBuildId())
                 .set("floor_id", room.getFloorId())
-                .set("device_mac", remoteDevice.getMac())
+                .set("device_id", deviceId)
+                .set("device_mac", localMac)
+                .set("device_sn", localMac)
                 .set("device_type", deviceType)
                 .set("product_name", productName)
-                .set("active_device_mac", remoteDevice.getMac())
-                .set("active_room_id", room.getId())
-                .set("active_bind_role", bindRole)
-                .set("active_position_no", positionNo)
-                .set("beancomm_mac", remoteDevice.getMac())
+                .set("beancomm_mac", beancommMac)
                 .set("beancomm_dloc_id", remoteDevice.getDlocId())
                 .set("beancomm_device_type", remoteDevice.getType())
                 .set("beancomm_device_name", productName)
@@ -871,16 +887,100 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .set("update_time", now)
                 .eq("id", exists.getId()));
 
-        exists.setBeancommMac(remoteDevice.getMac());
+        exists.setDeviceId(deviceId);
+        exists.setDeviceMac(localMac);
+        exists.setDeviceSn(localMac);
+        exists.setDeviceType(deviceType);
+        exists.setProductName(productName);
+        exists.setBeancommMac(beancommMac);
         exists.setBeancommDlocId(remoteDevice.getDlocId());
         exists.setBeancommDeviceType(remoteDevice.getType());
         exists.setBeancommDeviceName(productName);
         exists.setBeancommOnlineStatus(remoteDevice.getOnline());
+        log.info("[BeancommSyncService][upsertRoomDeviceBind][更新绑定成功][storeId={}, roomId={}, bindId={}, deviceId={}, localMac={}, beancommMac={}, bindRole={}, positionNo={}]",
+                storeId, room.getId(), exists.getId(), deviceId, localMac, beancommMac, bindRole, positionNo);
         return exists;
     }
 
+    /**
+     * 查找或创建翼数设备对应的我方 h_device 记录。
+     *
+     * 背景：h_room_device_bind.device_id 是 NOT NULL，不能只写 device_mac。
+     * 处理：同 MAC 已存在则复用；不存在则自动创建 h_device，再把 device_id 写入绑定表。
+     */
+    private Long getOrCreateBeancommLocalDevice(String mac,
+                                                Integer deviceType,
+                                                String productName,
+                                                String bindRole,
+                                                RemoteDeviceInfo remoteDevice,
+                                                String operator,
+                                                LocalDateTime now) {
+        String normalizedMac = normalizeMac(mac);
+        if (StrUtil.isBlank(normalizedMac)) {
+            throw ServiceExceptionUtil.exception0(1_002_091_501, "翼数设备 MAC 为空，不能创建我方设备主数据");
+        }
+
+        DeviceDO exists = deviceMapper.selectByDeviceMac(normalizedMac);
+        if (exists != null) {
+            // 被同步绑定成功后，把设备主表标记为已绑定，方便设备列表展示。
+            deviceMapper.updateBindStatus(exists.getId(), 1, operator);
+            log.info("[BeancommSyncService][getOrCreateBeancommLocalDevice][复用设备][deviceId={}, mac={}, deviceType={}, bindRole={}]",
+                    exists.getId(), normalizedMac, exists.getDeviceType(), bindRole);
+            return exists.getId();
+        }
+
+        DeviceDO device = new DeviceDO();
+        device.setDeviceMac(normalizedMac);
+        device.setDeviceSn(normalizedMac);
+        device.setDeviceName(productName);
+        device.setProductName(productName);
+        device.setDeviceType(deviceType == null ? 99 : deviceType);
+        // 4 在你们现有注释里是“历史迁移”，这里临时用作第三方翼数同步来源，避免新增字典导致编译/运行不兼容。
+        device.setDeviceSource(4);
+        device.setProtocolVersion(null);
+        device.setHardwareVersion(null);
+        device.setFirmwareVersion(null);
+        device.setHardwareConfig(remoteDevice == null ? null : remoteDevice.getRawJson());
+        device.setFunctionDesc("翼数同步自动创建，绑定角色：" + resolveBindRoleName(bindRole));
+        device.setActivationStatus(2);
+        device.setLockStatus(null);
+        device.setPower(null);
+        device.setReadCardRegion(null);
+        device.setLastBroadcast(remoteDevice == null ? null : remoteDevice.getRawJson());
+        device.setLastBroadcastTime(now);
+        device.setLatestLockTestRecordId(null);
+        device.setLatestFactoryTestRecordId(null);
+        device.setTestStatus(1);
+        device.setBindStatus(1);
+        device.setOnlineStatus(parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline()));
+        device.setStatus(1);
+        device.setTesterPhone(null);
+        device.setInstallerPhone(null);
+        device.setRemark("翼数同步自动创建设备主数据");
+        device.setCreator(operator);
+        device.setUpdater(operator);
+        device.setCreateTime(now);
+        device.setUpdateTime(now);
+        device.setDeleted(false);
+        deviceMapper.insert(device);
+
+        log.info("[BeancommSyncService][getOrCreateBeancommLocalDevice][创建设备][deviceId={}, mac={}, deviceType={}, bindRole={}, productName={}]",
+                device.getId(), normalizedMac, device.getDeviceType(), bindRole, productName);
+        return device.getId();
+    }
+
+    private Integer parseOnlineStatus(String online) {
+        if (StrUtil.isBlank(online)) {
+            return 0;
+        }
+        if ("1".equals(online) || "true".equalsIgnoreCase(online) || "online".equalsIgnoreCase(online) || "在线".equals(online)) {
+            return 1;
+        }
+        return 0;
+    }
+
     private void fillBeancommDeviceFields(RoomDeviceBindDO bind, RemoteDeviceInfo remoteDevice, String statusJson) {
-        bind.setBeancommMac(remoteDevice.getMac());
+        bind.setBeancommMac(normalizeBeancommMac(remoteDevice.getMac()));
         bind.setBeancommDlocId(remoteDevice.getDlocId());
         bind.setBeancommDeviceType(remoteDevice.getType());
         bind.setBeancommDeviceName(firstNotBlank(remoteDevice.getName(), remoteDevice.getType()));
@@ -898,11 +998,16 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         if (StrUtil.isBlank(mac)) {
             return null;
         }
+        String localMac = normalizeLocalMac(mac);
+        String beancommMac = normalizeBeancommMac(mac);
         return roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
-                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, mac).or().eq(RoomDeviceBindDO::getBeancommMac, mac))
+                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, localMac)
+                        .or().eq(RoomDeviceBindDO::getBeancommMac, beancommMac)
+                        .or().eq(RoomDeviceBindDO::getDeviceMac, beancommMac)
+                        .or().eq(RoomDeviceBindDO::getBeancommMac, localMac))
                 .last("LIMIT 1"));
     }
 
@@ -932,11 +1037,16 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         if (StrUtil.isBlank(mac)) {
             return null;
         }
+        String localMac = normalizeLocalMac(mac);
+        String beancommMac = normalizeBeancommMac(mac);
         return roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .ne(RoomDeviceBindDO::getRoomId, currentRoomId)
-                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, mac).or().eq(RoomDeviceBindDO::getBeancommMac, mac))
+                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, localMac)
+                        .or().eq(RoomDeviceBindDO::getBeancommMac, beancommMac)
+                        .or().eq(RoomDeviceBindDO::getDeviceMac, beancommMac)
+                        .or().eq(RoomDeviceBindDO::getBeancommMac, localMac))
                 .last("LIMIT 1"));
     }
 
@@ -1107,11 +1217,42 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         return text.toUpperCase();
     }
 
-    private String normalizeMac(String mac) {
+    /**
+     * 本地 MAC 标准化：用于 h_device.device_mac / h_room_device_bind.device_mac，本地统一大写。
+     */
+    private String normalizeLocalMac(String mac) {
         if (mac == null) {
             return null;
         }
-        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+        String text = mac.trim();
+        if (text.length() == 0) {
+            return null;
+        }
+        return text.replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
+
+    /**
+     * 翼数 MAC 标准化：用于 beancomm_mac 和请求翼数接口，统一小写。
+     *
+     * 说明：日志里 room/info 返回 mac=f421...，但控制时传 F421... 会返回 34001 未找到此设备，
+     * 所以对外调用必须优先使用小写 beancomm_mac。
+     */
+    private String normalizeBeancommMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        String text = mac.trim();
+        if (text.length() == 0) {
+            return null;
+        }
+        return text.replace(":", "").replace("-", "").replace(" ", "").toLowerCase();
+    }
+
+    /**
+     * 兼容旧代码：默认返回本地大写 MAC。
+     */
+    private String normalizeMac(String mac) {
+        return normalizeLocalMac(mac);
     }
 
     private String firstNotBlank(String... values) {

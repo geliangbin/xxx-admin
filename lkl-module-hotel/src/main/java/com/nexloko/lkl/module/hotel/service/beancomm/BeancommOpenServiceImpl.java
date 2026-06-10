@@ -28,6 +28,7 @@ import javax.annotation.Resource;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 翼数开放平台业务服务。
@@ -61,7 +62,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
         fillRoomLocate(request, ctx);
         request.setAction(action);
-        request.setMac(ctx.deviceMac);
+        request.setMac(ctx.deviceMac); // ctx.deviceMac 已统一为翼数小写 MAC
         request.setPayload(Collections.emptyMap());
 
         log.info("[BeancommOpenService][controlPlugCard][下发前][storeId={}, roomId={}, orderId={}, hotelId={}, roomUuid={}, roomNo={}, positionNo={}, mac={}, action={}]",
@@ -106,7 +107,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                     continue;
                 }
                 boolean typeMatch = BEANCOMM_TYPE_PLUG_CARD.equalsIgnoreCase(statusDTO.getType());
-                boolean macMatch = StrUtil.equalsIgnoreCase(normalizeMac(ctx.deviceMac), normalizeMac(statusDTO.getMac()));
+                boolean macMatch = StrUtil.equalsIgnoreCase(normalizeBeancommMac(ctx.deviceMac), normalizeBeancommMac(statusDTO.getMac()));
                 if (typeMatch && macMatch) {
                     target = statusDTO;
                     break;
@@ -150,38 +151,52 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             throw ServiceExceptionUtil.exception0(1_002_090_106, "当前房间未配置翼数房间UUID或翼数房号");
         }
 
+        // 订单只校验属于当前门店。因为现场可能存在“入住单关联的 roomId”和“翼数同步设备绑定的 roomId”不是同一条，
+        // 但双方房号相同，例如都显示 805。下面会按房号兜底找到真实设备绑定房间。
+        LiveOrderDO order = null;
         if (orderId != null) {
-            LiveOrderDO order = liveOrderMapper.selectOne(new LambdaQueryWrapper<LiveOrderDO>()
+            order = liveOrderMapper.selectOne(new LambdaQueryWrapper<LiveOrderDO>()
                     .eq(LiveOrderDO::getId, orderId)
                     .eq(LiveOrderDO::getStoreId, storeId)
-                    .eq(LiveOrderDO::getRoomId, roomId)
                     .eq(LiveOrderDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (order == null) {
-                throw ServiceExceptionUtil.exception0(1_002_090_107, "入住单不存在，或订单不属于当前门店/房间");
+                throw ServiceExceptionUtil.exception0(1_002_090_107, "入住单不存在，或订单不属于当前门店");
             }
         }
 
-        RoomDeviceBindDO powerBind = selectPowerSwitchBind(storeId, roomId, positionNo);
+        RoomDeviceBindDO powerBind = selectPowerSwitchBind(storeId, room.getId(), positionNo);
+        if (powerBind == null) {
+            RoomDO fallbackRoom = findRoomWithPowerSwitchBindByRoomNo(storeId, room, positionNo);
+            if (fallbackRoom != null) {
+                log.warn("[BeancommOpenService][buildAndCheckContext][使用房号兜底取电开关][storeId={}, requestRoomId={}, requestRoomNo={}, fallbackRoomId={}, fallbackRoomNo={}]",
+                        storeId, room.getId(), getRoomNoForMatch(room), fallbackRoom.getId(), getRoomNoForMatch(fallbackRoom));
+                room = fallbackRoom;
+                powerBind = selectPowerSwitchBind(storeId, room.getId(), positionNo);
+            }
+        }
         if (powerBind == null) {
             throw ServiceExceptionUtil.exception0(1_002_090_108, "当前房间未绑定取电开关设备");
         }
 
-        String deviceMac = StrUtil.blankToDefault(powerBind.getBeancommMac(), powerBind.getDeviceMac());
-        if (StrUtil.isBlank(deviceMac)) {
+        // 这里必须优先使用 beancomm_mac，并统一转小写。
+        // 现象：room/info 返回 mac=f421...，如果控制时传 F421...，翼数可能返回 34001 未找到此设备。
+        String deviceMac = firstNotBlank(powerBind.getBeancommMac(), powerBind.getDeviceMac(), powerBind.getActiveDeviceMac());
+        String beancommMac = normalizeBeancommMac(deviceMac);
+        if (StrUtil.isBlank(beancommMac)) {
             throw ServiceExceptionUtil.exception0(1_002_090_109, "当前取电开关未配置翼数设备MAC");
         }
 
-        log.info("[BeancommOpenService][buildAndCheckContext][通过][storeId={}, roomId={}, orderId={}, positionNo={}, hotelId={}, roomUuid={}, roomNo={}, bindId={}, mac={}]",
+        log.info("[BeancommOpenService][buildAndCheckContext][通过][storeId={}, roomId={}, orderId={}, positionNo={}, hotelId={}, roomUuid={}, roomNo={}, bindId={}, rawMac={}, beancommMac={}]",
                 storeId, roomId, orderId, positionNo, store.getBeancommHotelId(), room.getBeancommRoomUuid(),
-                StrUtil.blankToDefault(room.getBeancommRoomNo(), room.getNickNum()), powerBind.getId(), normalizeMac(deviceMac));
+                StrUtil.blankToDefault(room.getBeancommRoomNo(), room.getNickNum()), powerBind.getId(), deviceMac, beancommMac);
 
         RemoteControlContext ctx = new RemoteControlContext();
         ctx.store = store;
         ctx.room = room;
         ctx.orderId = orderId;
         ctx.powerBind = powerBind;
-        ctx.deviceMac = normalizeMac(deviceMac);
+        ctx.deviceMac = beancommMac;
         return ctx;
     }
 
@@ -197,6 +212,69 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             wrapper.eq(RoomDeviceBindDO::getPositionNo, positionNo);
         }
         return roomDeviceBindMapper.selectOne(wrapper);
+    }
+
+    /**
+     * 如果当前 roomId 查不到取电开关，则按同门店 + 同房号兜底查。
+     * 解决订单房间ID和翼数同步房间ID不一致，但房号一致时无法控制的问题。
+     */
+    private RoomDO findRoomWithPowerSwitchBindByRoomNo(Long storeId, RoomDO requestRoom, Integer positionNo) {
+        String roomKey = normalizeRoomNo(getRoomNoForMatch(requestRoom));
+        if (StrUtil.isBlank(roomKey)) {
+            return null;
+        }
+        List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .orderByAsc(RoomDO::getId));
+        for (RoomDO candidate : rooms) {
+            if (candidate == null || Objects.equals(candidate.getId(), requestRoom.getId())) {
+                continue;
+            }
+            if (!Objects.equals(roomKey, normalizeRoomNo(getRoomNoForMatch(candidate)))) {
+                continue;
+            }
+            RoomDeviceBindDO bind = selectPowerSwitchBind(storeId, candidate.getId(), positionNo);
+            if (bind != null && StrUtil.isNotBlank(firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private String getRoomNoForMatch(RoomDO room) {
+        if (room == null) {
+            return null;
+        }
+        return firstNotBlank(room.getBeancommRoomNo(), room.getNickNum(), room.getNum(), room.getName());
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StrUtil.isNotBlank(value)) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String normalizeRoomNo(String roomNo) {
+        if (roomNo == null) {
+            return null;
+        }
+        String text = roomNo.trim();
+        text = text.replace("房间", "");
+        text = text.replace("房号", "");
+        text = text.replace("房", "");
+        text = text.replace("号", "");
+        text = text.replace("-", "");
+        text = text.replace("_", "");
+        text = text.replace(" ", "");
+        text = text.replace("　", "");
+        return text.toUpperCase();
     }
 
     private void fillRoomLocate(BeancommRoomLocateReqDTO reqDTO, RemoteControlContext ctx) {
@@ -224,11 +302,25 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return respVO;
     }
 
-    private String normalizeMac(String mac) {
+    /**
+     * 请求翼数接口时使用的小写 MAC。
+     */
+    private String normalizeBeancommMac(String mac) {
         if (mac == null) {
             return null;
         }
-        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+        String text = mac.trim();
+        if (text.length() == 0) {
+            return null;
+        }
+        return text.replace(":", "").replace("-", "").replace(" ", "").toLowerCase();
+    }
+
+    /**
+     * 兼容旧调用，默认返回翼数小写 MAC。
+     */
+    private String normalizeMac(String mac) {
+        return normalizeBeancommMac(mac);
     }
 
     private static class RemoteControlContext {
