@@ -72,14 +72,14 @@ public class BeancommSyncController {
     }
 
     @PostMapping("/room-devices")
-    @Operation(summary = "同步房间网关与插卡取电设备", description = "只同步 gateway / plug_card，其它翼数设备暂时隐藏")
+    @Operation(summary = "同步房间全部翼数设备", description = "同步 room/info 返回的全部带有效 MAC 的翼数设备；无 MAC 设备不展示、不入库")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<BeancommDeviceSyncResultVO> syncRoomDevices(@Valid @RequestBody BeancommRoomSyncReqVO reqVO) {
         return success(beancommSyncService.syncRoomDevices(reqVO));
     }
 
     @PostMapping("/plug-card-devices")
-    @Operation(summary = "兼容旧入口：同步插卡取电设备", description = "实际会同步 gateway / plug_card，其它翼数设备暂时隐藏")
+    @Operation(summary = "兼容旧入口：同步全部翼数设备", description = "实际会同步全部带有效 MAC 的翼数设备")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<BeancommDeviceSyncResultVO> syncPlugCardDevices(@Valid @RequestBody BeancommRoomSyncReqVO reqVO) {
         return success(beancommSyncService.syncPlugCardDevices(reqVO));

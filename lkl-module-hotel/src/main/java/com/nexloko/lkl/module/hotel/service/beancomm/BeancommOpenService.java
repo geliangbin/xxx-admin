@@ -1,9 +1,20 @@
 package com.nexloko.lkl.module.hotel.service.beancomm;
 
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 
 public interface BeancommOpenService {
+
+    /**
+     * 通用翼数设备控制。
+     */
+    BeancommRemoteControlRespVO controlDevice(BeancommDeviceControlReqVO reqVO);
+
+    /**
+     * 查询指定翼数设备状态。
+     */
+    BeancommRemoteControlRespVO getDeviceStatus(Long storeId, Long roomId, Long bindId, Long orderId);
 
     /**
      * 远程控制插卡取电：true=通电，false=断电。

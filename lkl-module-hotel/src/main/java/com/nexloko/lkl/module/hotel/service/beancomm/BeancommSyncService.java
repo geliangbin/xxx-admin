@@ -9,7 +9,7 @@ import java.util.List;
  *
  * 同步边界：
  * 1. 我方 h_store / h_room / h_room_device_bind 仍然是主数据；
- * 2. 翼数平台只提供 hotel_id、room_uuid、gateway、plug_card 等外部控制映射；
+ * 2. 翼数平台提供 hotel_id、room_uuid、device_list 等外部控制映射；
  * 3. 同步失败不能删除我方数据，只更新匹配状态和错误信息。
  */
 public interface BeancommSyncService {
@@ -32,10 +32,10 @@ public interface BeancommSyncService {
     /** 手工绑定单个房间 */
     Boolean bindRoom(BeancommRoomManualBindReqVO reqVO);
 
-    /** 同步房间下的网关 + 插卡取电设备 */
+    /** 同步房间下的全部翼数设备 */
     BeancommDeviceSyncResultVO syncRoomDevices(BeancommRoomSyncReqVO reqVO);
 
-    /** 兼容旧入口：同步插卡取电设备。实际会同步网关 + 插卡取电，并隐藏其它设备。 */
+    /** 兼容旧入口：同步全部翼数设备。实际会同步全部带有效 MAC 的翼数设备。 */
     BeancommDeviceSyncResultVO syncPlugCardDevices(BeancommRoomSyncReqVO reqVO);
 
     /** 查询我方房间已同步的翼数设备 */

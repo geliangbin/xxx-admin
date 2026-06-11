@@ -41,8 +41,8 @@ import java.util.*;
  * 1. 门店：我方 h_store 绑定翼数 hotel_id；
  * 2. 房间：翼数没有楼栋，只有楼层，所以自动匹配用 store + floor + roomNo；
  * 3. 多楼栋下如果出现同楼层同房号，自动同步会标记冲突，必须人工绑定；
- * 4. 设备：现阶段只同步 gateway 网关、plug_card 插卡取电，其它设备隐藏；
- * 5. 设备绑定：同步时自动在 h_room_device_bind 创建/更新 GATEWAY、POWER_SWITCH 绑定；
+ * 4. 设备：同步 room/info 返回的全部带有效 MAC 的翼数设备；无 MAC 的设备不展示、不入库；
+ * 5. 设备绑定：网关映射 GATEWAY，插卡取电映射 POWER_SWITCH，其它设备映射 OTHER；同房同 MAC 更新，新 MAC 新增；
  * 6. 控制：房间详情只通过我方 storeId + roomId 查映射，再请求翼数开放平台。
  */
 @Slf4j
@@ -316,7 +316,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             if (CollUtil.isEmpty(remoteDevices)) {
                 BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, null);
                 item.setSyncStatus("DEVICE_NOT_FOUND");
-                item.setMessage("翼数房间下未找到网关或插卡取电设备，其它设备已按需求隐藏");
+                item.setMessage("翼数房间下未找到带有效 MAC 的可同步设备；无 MAC 设备已自动过滤");
                 result.setFailCount(result.getFailCount() + 1);
                 result.getItems().add(item);
                 continue;
@@ -384,7 +384,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
         if (!previewOnly) {
             updateStoreSyncStatus(reqVO.getStoreId(), result.getFailCount() > 0 ? 3 : 1,
-                    "网关/插卡取电设备同步完成：成功" + result.getSyncedCount() + "，失败" + result.getFailCount());
+                    "翼数全部设备同步完成：成功" + result.getSyncedCount() + "，失败" + result.getFailCount());
         }
         log.info("[BeancommSyncService][syncRoomDevices][完成][storeId={}, previewOnly={}, roomCount={}, success={}, fail={}]",
                 reqVO.getStoreId(), previewOnly, result.getRoomCount(), result.getSyncedCount(), result.getFailCount());
@@ -412,7 +412,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
-                .in(RoomDeviceBindDO::getBindRole, Arrays.asList(BIND_ROLE_GATEWAY, BIND_ROLE_POWER_SWITCH))
+                .isNotNull(RoomDeviceBindDO::getBeancommMac)
+                .ne(RoomDeviceBindDO::getBeancommMac, "")
                 .orderByAsc(RoomDeviceBindDO::getBindRole)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo));
 
@@ -698,9 +699,18 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             String type = textValue(device, "type", "device_type", "deviceType");
             String name = firstNotBlank(textValue(device, "device_name", "deviceName"),
                     textValue(device, "nick_name", "nickName", "name"));
-            if (isGatewayDevice(type, name) || isPlugCardDevice(type, name)) {
-                result.add(device);
+            String mac = normalizeBeancommMac(textValue(device, "mac", "device_mac", "deviceMac", "addr"));
+
+            // 按用户要求：没有有效 MAC 的设备不能控制，也不要展示/同步。
+            if (StrUtil.isBlank(mac)) {
+                log.warn("[BeancommSyncService][filterSupportedDevices][跳过无MAC设备][type={}, name={}, rawJson={}]", type, name, device);
+                continue;
             }
+            if (StrUtil.isBlank(type)) {
+                log.warn("[BeancommSyncService][filterSupportedDevices][跳过无类型设备][mac={}, name={}, rawJson={}]", mac, name, device);
+                continue;
+            }
+            result.add(device);
         }
         return result;
     }
@@ -755,7 +765,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .eq(RoomDeviceBindDO::getStoreId, store.getId())
                     .eq(RoomDeviceBindDO::getRoomId, room.getId())
                     .eq(RoomDeviceBindDO::getDeleted, false)
-                    .in(RoomDeviceBindDO::getBindRole, Arrays.asList(BIND_ROLE_GATEWAY, BIND_ROLE_POWER_SWITCH)));
+                    .isNotNull(RoomDeviceBindDO::getBeancommMac)
+                    .ne(RoomDeviceBindDO::getBeancommMac, ""));
             for (RoomDeviceBindDO bind : binds) {
                 String mac = normalizeBeancommMac(StrUtil.blankToDefault(bind.getBeancommMac(), bind.getDeviceMac()));
                 JsonNode status = StrUtil.isBlank(mac) ? null : statusMap.get("MAC#" + mac);
@@ -1054,14 +1065,22 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         if (isGatewayDevice(type, name)) {
             return BIND_ROLE_GATEWAY;
         }
-        return BIND_ROLE_POWER_SWITCH;
+        if (isPlugCardDevice(type, name)) {
+            return BIND_ROLE_POWER_SWITCH;
+        }
+        // 其它翼数设备：零火/单火开关、智能灯、窗帘、温控器、门磁等统一作为 OTHER 绑定。
+        // 具体控制能力通过 beancomm_device_type + 通用 control action 判断。
+        return RoomDeviceBindRoleEnum.OTHER.getRole();
     }
 
     private Integer resolveLocalDeviceType(String bindRole) {
         if (BIND_ROLE_GATEWAY.equals(bindRole)) {
             return DEVICE_TYPE_GATEWAY;
         }
-        return DEVICE_TYPE_POWER_SWITCH;
+        if (BIND_ROLE_POWER_SWITCH.equals(bindRole)) {
+            return DEVICE_TYPE_POWER_SWITCH;
+        }
+        return RoomDeviceBindRoleEnum.OTHER.getDeviceType();
     }
 
     private String resolveBindRoleName(String bindRole) {
