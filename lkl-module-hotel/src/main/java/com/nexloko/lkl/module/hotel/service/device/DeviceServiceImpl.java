@@ -21,7 +21,7 @@ import static com.nexloko.lkl.framework.common.util.collection.CollectionUtils.d
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
 /**
- * 设备主 Service 实现类
+ * 设备管理 Service 实现类
  *
  * @author 耐克斯
  */

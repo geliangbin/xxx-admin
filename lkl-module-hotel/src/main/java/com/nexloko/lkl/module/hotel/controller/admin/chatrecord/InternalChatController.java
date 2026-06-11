@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
 import com.nexloko.lkl.module.hotel.service.chatrecord.ChatRecordService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.validation.annotation.Validated;
@@ -32,6 +33,8 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
  * 调用链路：
  * 小程序后端 profileapi 保存客人消息 -> 调用本接口 -> PC 后台推送 WebSocket -> 管理端弹出待处理消息。
  */
+
+@Tag(name = "管理后台 - 客需服务")
 @PermitAll
 @Validated
 @RestController

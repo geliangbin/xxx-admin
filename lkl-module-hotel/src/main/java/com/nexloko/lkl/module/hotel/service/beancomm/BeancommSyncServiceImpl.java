@@ -826,7 +826,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         String operator = getOperatorName();
         LocalDateTime now = LocalDateTime.now();
 
-        // localMac：我方本地设备主表/绑定表用，大写，方便和现有门锁 MAC 规则保持一致。
+        // localMac：我方本地设备管理表/绑定表用，大写，方便和现有门锁 MAC 规则保持一致。
         // beancommMac：翼数开放平台用，小写，控制接口必须优先使用它，避免对方按大小写精确匹配导致 34001 未找到设备。
         String localMac = normalizeLocalMac(remoteDevice.getMac());
         String beancommMac = normalizeBeancommMac(remoteDevice.getMac());
@@ -839,7 +839,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             return null;
         }
 
-        // h_room_device_bind.device_id 是 NOT NULL，翼数同步前必须先保证 h_device 有一条设备主记录。
+        // h_room_device_bind.device_id 是 NOT NULL，翼数同步前必须先保证 h_device 有一条设备管理记录。
         Long deviceId = getOrCreateBeancommLocalDevice(localMac, deviceType, productName, bindRole, remoteDevice, operator, now);
 
         if (exists == null) {
@@ -928,12 +928,12 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                                                 LocalDateTime now) {
         String normalizedMac = normalizeMac(mac);
         if (StrUtil.isBlank(normalizedMac)) {
-            throw ServiceExceptionUtil.exception0(1_002_091_501, "翼数设备 MAC 为空，不能创建我方设备主数据");
+            throw ServiceExceptionUtil.exception0(1_002_091_501, "翼数设备 MAC 为空，不能创建我方设备管理数据");
         }
 
         DeviceDO exists = deviceMapper.selectByDeviceMac(normalizedMac);
         if (exists != null) {
-            // 被同步绑定成功后，把设备主表标记为已绑定，方便设备列表展示。
+            // 被同步绑定成功后，把设备管理表标记为已绑定，方便设备列表展示。
             deviceMapper.updateBindStatus(exists.getId(), 1, operator);
             log.info("[BeancommSyncService][getOrCreateBeancommLocalDevice][复用设备][deviceId={}, mac={}, deviceType={}, bindRole={}]",
                     exists.getId(), normalizedMac, exists.getDeviceType(), bindRole);
@@ -967,7 +967,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         device.setStatus(1);
         device.setTesterPhone(null);
         device.setInstallerPhone(null);
-        device.setRemark("翼数同步自动创建设备主数据");
+        device.setRemark("翼数同步自动创建设备管理数据");
         device.setCreator(operator);
         device.setUpdater(operator);
         device.setCreateTime(now);

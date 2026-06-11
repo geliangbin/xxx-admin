@@ -26,9 +26,11 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static com.nexloko.lkl.framework.web.core.util.WebFrameworkUtils.HEADER_TENANT_ID;
 
@@ -107,9 +109,13 @@ public class LklSwaggerAutoConfiguration {
     // ========== 分组 OpenAPI 配置 ==========
 
     /**
-     * 所有模块的 API 分组
+     * 所有模块的 API 分组。
+     *
+     * <p>默认关闭，避免 Knife4j 下拉切换时出现 all 分组，导致用户误以为某个模块下展示了全部接口。
+     * 如果后续确实需要总览，可以在配置文件中显式开启：lkl.swagger.all-group=true。</p>
      */
     @Bean
+    @ConditionalOnProperty(prefix = "lkl.swagger", name = "all-group", havingValue = "true")
     public GroupedOpenApi allGroupedOpenApi() {
         return buildGroupedOpenApi("all", "");
     }
@@ -118,15 +124,93 @@ public class LklSwaggerAutoConfiguration {
         return buildGroupedOpenApi(group, group);
     }
 
-    public static GroupedOpenApi buildGroupedOpenApi(String group, String path) {
+    /**
+     * 按 Java 包名构建模块 API 分组。
+     *
+     * <p>推荐各业务模块使用该方法，而不是只按 URL 前缀分组。原因是部分模块存在历史接口路径，
+     * 例如 hotel 模块既有 /hotel/**，也有 /h/**、/lock/**、/internal/**。
+     * 按 controller 包扫描可以保证：切换到 hotel 只展示 hotel 模块 controller，
+     * 切换到 system 只展示 system 模块 controller，互不串模块。</p>
+     *
+     * @param group 分组名称，例如 hotel、system、infra
+     * @param packagesToScan Controller 所在包，例如 com.nexloko.lkl.module.hotel.controller
+     */
+    public static GroupedOpenApi buildGroupedOpenApiByPackage(String group, String... packagesToScan) {
         return GroupedOpenApi.builder()
                 .group(group)
-                .pathsToMatch("/admin-api/" + path + "/**", "/app-api/" + path + "/**")
+                .packagesToScan(packagesToScan)
                 .addOperationCustomizer((operation, handlerMethod) -> operation
                         .addParametersItem(buildTenantHeaderParameter())
                         .addParametersItem(buildSecurityHeaderParameter()))
                 .addOperationCustomizer(buildOperationIdCustomizer())
                 .build();
+    }
+
+    public static GroupedOpenApi buildGroupedOpenApi(String group, String path) {
+        return buildGroupedOpenApi(group, new String[]{path});
+    }
+
+    /**
+     * 构建指定模块的 API 分组。
+     *
+     * <p>说明：常规模块一般只需要传入一个路径，例如 system -> /admin-api/system/**。
+     * 酒店模块存在历史接口路径，例如 /hotel/**、/h/**、/lock/**，因此这里支持多个路径，
+     * 避免 Swagger 下拉框虽然出现 hotel 分组，但部分酒店接口仍然没有被归到 hotel 分组。</p>
+     *
+     * @param group 分组名称
+     * @param paths 模块路径前缀，不需要写 /admin-api 或 /app-api，例如：hotel、h、lock；传空字符串表示所有模块
+     */
+    public static GroupedOpenApi buildGroupedOpenApi(String group, String... paths) {
+        return GroupedOpenApi.builder()
+                .group(group)
+                .pathsToMatch(buildPathsToMatch(paths))
+                .addOperationCustomizer((operation, handlerMethod) -> operation
+                        .addParametersItem(buildTenantHeaderParameter())
+                        .addParametersItem(buildSecurityHeaderParameter()))
+                .addOperationCustomizer(buildOperationIdCustomizer())
+                .build();
+    }
+
+    /**
+     * 把模块路径统一转换成 Springdoc 最终匹配的 API 路径。
+     *
+     * <p>例如 hotel -> /admin-api/hotel/**、/app-api/hotel/**。
+     * 特别注意：path 为空时，需要生成 /admin-api/**，不能生成 /admin-api//**，否则 all 分组可能匹配异常。</p>
+     */
+    private static String[] buildPathsToMatch(String... paths) {
+        Set<String> pathsToMatch = new LinkedHashSet<>();
+        if (paths == null || paths.length == 0) {
+            addApiPaths(pathsToMatch, "");
+        } else {
+            for (String path : paths) {
+                addApiPaths(pathsToMatch, normalizeApiPath(path));
+            }
+        }
+        return pathsToMatch.toArray(new String[0]);
+    }
+
+    private static void addApiPaths(Set<String> pathsToMatch, String path) {
+        if (path == null || path.length() == 0) {
+            pathsToMatch.add("/admin-api/**");
+            pathsToMatch.add("/app-api/**");
+            return;
+        }
+        pathsToMatch.add("/admin-api/" + path + "/**");
+        pathsToMatch.add("/app-api/" + path + "/**");
+    }
+
+    private static String normalizeApiPath(String path) {
+        if (path == null) {
+            return "";
+        }
+        String result = path.trim();
+        while (result.startsWith("/")) {
+            result = result.substring(1);
+        }
+        while (result.endsWith("/")) {
+            result = result.substring(0, result.length() - 1);
+        }
+        return result;
     }
 
     /**

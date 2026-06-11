@@ -25,7 +25,7 @@ public class RoomDeviceBindPageReqVO extends PageParam {
     @Schema(description = "楼层ID", example = "31574")
     private Long floorId;
 
-    @Schema(description = "设备主表ID，对应 h_device.id", example = "18504")
+    @Schema(description = "设备管理表ID，对应 h_device.id", example = "18504")
     private Long deviceId;
 
     @Schema(description = "设备MAC")

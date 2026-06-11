@@ -170,7 +170,7 @@ public class RoomDO extends BaseDO {
     @TableField(exist = false)
     private Long masterLockBindId;
 
-    /** 主门锁设备主表 ID，对应 h_device.id */
+    /** 主门锁设备管理表 ID，对应 h_device.id */
     @TableField(exist = false)
     private Long masterLockDeviceId;
 

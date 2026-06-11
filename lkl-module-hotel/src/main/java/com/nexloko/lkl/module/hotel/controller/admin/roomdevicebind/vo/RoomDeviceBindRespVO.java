@@ -32,8 +32,8 @@ public class RoomDeviceBindRespVO {
     @ExcelProperty("楼层ID")
     private Long floorId;
 
-    @Schema(description = "设备主表ID，对应 h_device.id", requiredMode = Schema.RequiredMode.REQUIRED, example = "18504")
-    @ExcelProperty("设备主表ID，对应 h_device.id")
+    @Schema(description = "设备管理表ID，对应 h_device.id", requiredMode = Schema.RequiredMode.REQUIRED, example = "18504")
+    @ExcelProperty("设备管理表ID，对应 h_device.id")
     private Long deviceId;
 
     @Schema(description = "设备MAC", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -108,4 +108,4 @@ public class RoomDeviceBindRespVO {
     @ExcelProperty("未删除状态下的角色序号，用于唯一索引")
     private Integer activePositionNo;
 
-}
+}

@@ -18,7 +18,8 @@ public class SystemWebConfiguration {
      */
     @Bean
     public GroupedOpenApi systemGroupedOpenApi() {
-        return LklSwaggerAutoConfiguration.buildGroupedOpenApi("system");
+        return LklSwaggerAutoConfiguration.buildGroupedOpenApiByPackage("system",
+                "com.nexloko.lkl.module.system.controller");
     }
 
 }

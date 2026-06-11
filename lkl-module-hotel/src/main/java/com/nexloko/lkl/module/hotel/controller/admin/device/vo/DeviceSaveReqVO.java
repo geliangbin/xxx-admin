@@ -6,7 +6,7 @@ import lombok.*;
 import javax.validation.constraints.*;
 import java.time.LocalDateTime;
 
-@Schema(description = "管理后台 - 设备主新增/修改 Request VO")
+@Schema(description = "管理后台 - 设备管理新增/修改 Request VO")
 @Data
 public class DeviceSaveReqVO {
 

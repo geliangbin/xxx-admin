@@ -28,7 +28,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
 
-@Tag(name = "管理后台 - 设备主")
+@Tag(name = "管理后台 - 设备管理")
 @RestController
 @RequestMapping("/hotel/device")
 @Validated
@@ -38,14 +38,14 @@ public class DeviceController {
     private DeviceService deviceService;
 
     @PostMapping("/create")
-    @Operation(summary = "创建设备主")
+    @Operation(summary = "创建设备管理")
     @PreAuthorize("@ss.hasPermission('hotel:device:create')")
     public CommonResult<Long> createDevice(@Valid @RequestBody DeviceSaveReqVO createReqVO) {
         return success(deviceService.createDevice(createReqVO));
     }
 
     @PutMapping("/update")
-    @Operation(summary = "更新设备主")
+    @Operation(summary = "更新设备管理")
     @PreAuthorize("@ss.hasPermission('hotel:device:update')")
     public CommonResult<Boolean> updateDevice(@Valid @RequestBody DeviceSaveReqVO updateReqVO) {
         deviceService.updateDevice(updateReqVO);
@@ -53,7 +53,7 @@ public class DeviceController {
     }
 
     @DeleteMapping("/delete")
-    @Operation(summary = "删除设备主")
+    @Operation(summary = "删除设备管理")
     @Parameter(name = "id", description = "编号", required = true)
     @PreAuthorize("@ss.hasPermission('hotel:device:delete')")
     public CommonResult<Boolean> deleteDevice(@RequestParam("id") Long id) {
@@ -63,7 +63,7 @@ public class DeviceController {
 
     @DeleteMapping("/delete-list")
     @Parameter(name = "ids", description = "编号", required = true)
-    @Operation(summary = "批量删除设备主")
+    @Operation(summary = "批量删除设备管理")
                 @PreAuthorize("@ss.hasPermission('hotel:device:delete')")
     public CommonResult<Boolean> deleteDeviceList(@RequestParam("ids") List<Long> ids) {
         deviceService.deleteDeviceListByIds(ids);
@@ -71,7 +71,7 @@ public class DeviceController {
     }
 
     @GetMapping("/get")
-    @Operation(summary = "获得设备主")
+    @Operation(summary = "获得设备管理")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('hotel:device:query')")
     public CommonResult<DeviceRespVO> getDevice(@RequestParam("id") Long id) {
@@ -80,7 +80,7 @@ public class DeviceController {
     }
 
     @GetMapping("/page")
-    @Operation(summary = "获得设备主分页")
+    @Operation(summary = "获得设备管理分页")
     @PreAuthorize("@ss.hasPermission('hotel:device:query')")
     public CommonResult<PageResult<DeviceRespVO>> getDevicePage(@Valid DevicePageReqVO pageReqVO) {
         PageResult<DeviceDO> pageResult = deviceService.getDevicePage(pageReqVO);
@@ -90,7 +90,9 @@ public class DeviceController {
 
     @GetMapping("/option-list")
     @Operation(summary = "查询设备下拉列表")
-    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    // 房号管理页需要读取门锁 MAC 下拉；只给房间管理权限的普通用户不一定拥有设备管理菜单权限。
+    // 因此设备管理查询、房间查询/新增/修改任意一个权限满足即可读取下拉数据。
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<List<DeviceRespVO>> getDeviceOptionList(@Valid DevicePageReqVO pageReqVO) {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
@@ -99,7 +101,8 @@ public class DeviceController {
 
     @GetMapping("/available-list")
     @Operation(summary = "查询可绑定设备下拉列表")
-    @PreAuthorize("@ss.hasPermission('hotel:device:query')")
+    // 房号管理页绑定/换绑门锁时需要读取可绑定设备；不能强制要求用户拥有设备管理菜单权限。
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<List<DeviceRespVO>> getAvailableDeviceList(@Valid DevicePageReqVO pageReqVO) {
         // 这里不能再简单设置 bindStatus = 0 后查 h_device。
         // 真正是否可绑定，要以 h_room_device_bind 当前有效绑定关系为准；
@@ -111,7 +114,7 @@ public class DeviceController {
     }
 
     @GetMapping("/export-excel")
-    @Operation(summary = "导出设备主 Excel")
+    @Operation(summary = "导出设备管理 Excel")
     @PreAuthorize("@ss.hasPermission('hotel:device:export')")
     @ApiAccessLog(operateType = EXPORT)
     public void exportDeviceExcel(@Valid DevicePageReqVO pageReqVO,
@@ -119,7 +122,7 @@ public class DeviceController {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
         // 导出 Excel
-        ExcelUtils.write(response, "设备主.xls", "数据", DeviceRespVO.class,
+        ExcelUtils.write(response, "设备管理.xls", "数据", DeviceRespVO.class,
                         BeanUtils.toBean(list, DeviceRespVO.class));
     }
 

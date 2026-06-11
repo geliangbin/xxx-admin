@@ -18,7 +18,8 @@ public class InfraWebConfiguration {
      */
     @Bean
     public GroupedOpenApi infraGroupedOpenApi() {
-        return LklSwaggerAutoConfiguration.buildGroupedOpenApi("infra");
+        return LklSwaggerAutoConfiguration.buildGroupedOpenApiByPackage("infra",
+                "com.nexloko.lkl.module.infra.controller");
     }
 
 }

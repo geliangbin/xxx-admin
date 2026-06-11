@@ -28,8 +28,8 @@ public class RoomDeviceBindSaveReqVO {
     @Schema(description = "楼层ID", example = "31574")
     private Long floorId;
 
-    @Schema(description = "设备主表ID，对应 h_device.id", requiredMode = Schema.RequiredMode.REQUIRED, example = "18504")
-    @NotNull(message = "设备主表ID，对应 h_device.id不能为空")
+    @Schema(description = "设备管理表ID，对应 h_device.id", requiredMode = Schema.RequiredMode.REQUIRED, example = "18504")
+    @NotNull(message = "设备管理表ID，对应 h_device.id不能为空")
     private Long deviceId;
 
     @Schema(description = "设备MAC", requiredMode = Schema.RequiredMode.REQUIRED)

@@ -55,7 +55,7 @@ public class RoomRespVO {
     @Schema(description = "主门锁绑定关系ID")
     private Long masterLockBindId;
 
-    @Schema(description = "主门锁设备主表ID")
+    @Schema(description = "主门锁设备管理表ID")
     private Long masterLockDeviceId;
 
     @Schema(description = "主门锁MAC")

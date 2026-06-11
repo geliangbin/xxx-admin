@@ -45,7 +45,7 @@ public class RoomDeviceBindDO extends BaseDO {
      */
     private Long floorId;
     /**
-     * 设备主表ID，对应 h_device.id
+     * 设备管理表ID，对应 h_device.id
      */
     private Long deviceId;
     /**

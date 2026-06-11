@@ -6,7 +6,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 import cn.idev.excel.annotation.*;
 
-@Schema(description = "管理后台 - 设备主 Response VO")
+@Schema(description = "管理后台 - 设备管理 Response VO")
 @Data
 @ExcelIgnoreUnannotated
 public class DeviceRespVO {
