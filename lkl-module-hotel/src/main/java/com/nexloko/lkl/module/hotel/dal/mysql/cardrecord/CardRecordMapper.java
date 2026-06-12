@@ -289,10 +289,12 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
 
     default PageResult<CardRecordDO> selectPage(CardRecordPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<CardRecordDO>()
+        LambdaQueryWrapperX<CardRecordDO> wrapper = new LambdaQueryWrapperX<CardRecordDO>()
                 .eqIfPresent(CardRecordDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(CardRecordDO::getOrderId, reqVO.getOrderId())
+                .inIfPresent(CardRecordDO::getOrderId, reqVO.getOrderIds())
                 .eqIfPresent(CardRecordDO::getRoomId, reqVO.getRoomId())
+                .inIfPresent(CardRecordDO::getRoomId, reqVO.getRoomIds())
                 .eqIfPresent(CardRecordDO::getCardNumber, reqVO.getCardNumber())
                 .eqIfPresent(CardRecordDO::getType, reqVO.getType())
                 .betweenIfPresent(CardRecordDO::getValidTime, reqVO.getValidTime())
@@ -305,8 +307,17 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .eqIfPresent(CardRecordDO::getCardContent, reqVO.getCardContent())
                 .eqIfPresent(CardRecordDO::getPermission, reqVO.getPermission())
                 .eqIfPresent(CardRecordDO::getFloorArr, reqVO.getFloorArr())
-                .eqIfPresent(CardRecordDO::getBuildArr, reqVO.getBuildArr())
-                .orderByDesc(CardRecordDO::getId));
+                .eqIfPresent(CardRecordDO::getBuildArr, reqVO.getBuildArr());
+
+        String operator = StrUtil.trimToNull(reqVO.getOperator());
+        if (StrUtil.isNotBlank(operator)) {
+            wrapper.and(q -> q.like(CardRecordDO::getCreator, operator)
+                    .or()
+                    .like(CardRecordDO::getUpdater, operator));
+        }
+
+        wrapper.orderByDesc(CardRecordDO::getId);
+        return selectPage(reqVO, wrapper);
     }
 
 

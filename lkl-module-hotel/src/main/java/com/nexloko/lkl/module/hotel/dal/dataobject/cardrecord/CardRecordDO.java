@@ -105,4 +105,29 @@ public class CardRecordDO extends BaseDO {
     private String buildArr;
 
 
+
+    /**
+     * 订单号，来自 h_live_order.code，仅用于列表展示，不映射数据库字段。
+     */
+    @TableField(exist = false)
+    private String orderCode;
+
+    /**
+     * 房间号，优先取 h_room.nickNum，其次取 num/name，仅用于列表展示。
+     */
+    @TableField(exist = false)
+    private String roomNo;
+
+    /**
+     * 房间名称，仅用于列表展示。
+     */
+    @TableField(exist = false)
+    private String roomName;
+
+    /**
+     * 操作人，优先取 updater，没有更新人时取 creator，仅用于列表展示。
+     */
+    @TableField(exist = false)
+    private String operator;
+
 }

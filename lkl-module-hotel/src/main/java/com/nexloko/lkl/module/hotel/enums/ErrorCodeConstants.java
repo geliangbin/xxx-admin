@@ -204,6 +204,10 @@ public interface ErrorCodeConstants {
 
     ErrorCode CARD_RECORD_STATUS_UPDATE_FAILED = new ErrorCode(1_002_009_007, "更新卡片状态失败，请稍后重试");
 
+    ErrorCode CARD_RECORD_NOT_ALLOW_UPDATE = new ErrorCode(1_002_009_008, "发卡记录属于业务流水，不允许手工修改");
+
+    ErrorCode CARD_RECORD_NOT_ALLOW_DELETE = new ErrorCode(1_002_009_009, "发卡记录属于业务流水，不允许手工删除");
+
     // ---------- 卡片分析参数校验 ----------
 
     ErrorCode CARD_ANALYSIS_CARD_NUMBER_REQUIRED = new ErrorCode(1_002_009_020, "卡号不能为空");

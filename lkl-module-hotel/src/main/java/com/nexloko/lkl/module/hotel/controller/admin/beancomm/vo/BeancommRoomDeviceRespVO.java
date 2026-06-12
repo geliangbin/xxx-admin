@@ -82,6 +82,9 @@ public class BeancommRoomDeviceRespVO {
     @Schema(description = "翼数最近状态JSON")
     private Map<String, Object> beancommLastStatus;
 
+    @Schema(description = "翼数原始设备JSON")
+    private Map<String, Object> beancommRawJson;
+
     @Schema(description = "翼数同步状态")
     private Integer beancommSyncStatus;
 

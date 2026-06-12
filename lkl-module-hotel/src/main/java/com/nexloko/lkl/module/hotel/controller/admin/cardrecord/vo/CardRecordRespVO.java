@@ -1,11 +1,12 @@
 package com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo;
 
+import cn.idev.excel.annotation.ExcelIgnoreUnannotated;
+import cn.idev.excel.annotation.ExcelProperty;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
-import lombok.*;
-import java.util.*;
-import org.springframework.format.annotation.DateTimeFormat;
+import lombok.Data;
+
 import java.time.LocalDateTime;
-import cn.idev.excel.annotation.*;
 
 @Schema(description = "管理后台 - 酒店制卡记录 Response VO")
 @Data
@@ -20,28 +21,41 @@ public class CardRecordRespVO {
     @ExcelProperty("酒店id")
     private Long storeId;
 
-    @Schema(description = "订单id", example = "16955")
-    @ExcelProperty("订单id")
+    @Schema(description = "入住单ID", example = "16955")
+    @ExcelProperty("入住单ID")
     private Long orderId;
 
-    @Schema(description = "房间id", example = "23340")
-    @ExcelProperty("房间id")
+    @Schema(description = "订单号")
+    @ExcelProperty("订单号")
+    private String orderCode;
+
+    @Schema(description = "房间ID", example = "23340")
+    @ExcelProperty("房间ID")
     private Long roomId;
+
+    @Schema(description = "房间号")
+    @ExcelProperty("房间号")
+    private String roomNo;
+
+    @Schema(description = "房间名称")
+    private String roomName;
 
     @Schema(description = "卡号")
     @ExcelProperty("卡号")
     private String cardNumber;
 
-    @Schema(description = "类型（nfc/写卡器）", example = "2")
-    @ExcelProperty("类型（nfc/写卡器）")
+    @Schema(description = "类型（nfc/写卡器）", example = "写卡器发卡")
+    @ExcelProperty("发卡来源")
     private String type;
 
-    @Schema(description = "截止时间/有效时间")
-    @ExcelProperty("截止时间/有效时间")
+    @Schema(description = "有效截止时间：房卡可使用的截止时间，不是操作时间")
+    @ExcelProperty("有效截止时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime validTime;
 
-    @Schema(description = "操作时间")
+    @Schema(description = "操作时间/发卡记录创建时间")
     @ExcelProperty("操作时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime createTime;
 
     @Schema(description = "基ID", example = "12927")
@@ -56,28 +70,30 @@ public class CardRecordRespVO {
     @ExcelProperty("状态（0=已过期，1=生效中，2=已重制，3=待生效）")
     private Integer status;
 
-    @Schema(description = "操作人")
-    @ExcelProperty("操作人")
-    private String updateBy;
+    @Schema(description = "创建人")
+    private String creator;
 
-    @Schema(description = "卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）", example = "2")
-    @ExcelProperty("卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）")
+    @Schema(description = "更新人")
+    private String updater;
+
+    @Schema(description = "卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）", example = "房卡")
+    @ExcelProperty("卡类型")
     private String cardType;
 
-    @Schema(description = "卡内容（json格式）")
-    @ExcelProperty("卡内容（json格式）")
+    @Schema(description = "卡内容（json格式），列表页面不展示")
     private String cardContent;
 
     @Schema(description = "权限（应急开门/普通开门）")
-    @ExcelProperty("权限（应急开门/普通开门）")
     private String permission;
 
     @Schema(description = "楼层数组")
-    @ExcelProperty("楼层数组")
     private String floorArr;
 
     @Schema(description = "楼栋数组")
-    @ExcelProperty("楼栋数组")
     private String buildArr;
+
+    @Schema(description = "操作人，优先取更新人，没有更新人时取创建人")
+    @ExcelProperty("操作人")
+    private String operator;
 
 }

@@ -34,6 +34,9 @@ public class LogPageReqVO extends PageParam {
     @Schema(description = "下发指令头")
     private String sendCmd;
 
+    @Schema(description = "下发指令查询关键字，匹配命令头、下发指令、内容、日志信息")
+    private String commandKeyword;
+
     @Schema(description = "消息id", example = "12270")
     private String messageId;
 

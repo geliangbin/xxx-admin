@@ -23,15 +23,13 @@ import java.util.List;
 public interface LogMapper extends BaseMapperX<LogDO> {
 
     default PageResult<LogDO> selectPage(LogPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<LogDO>()
+        LambdaQueryWrapperX<LogDO> wrapper = new LambdaQueryWrapperX<LogDO>()
                 // 精确匹配：酒店、类型
                 .eqIfPresent(LogDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(LogDO::getType, reqVO.getType())
 
                 // 如果 deviceId 是数值型，继续精确匹配
                 .eqIfPresent(LogDO::getDeviceId, reqVO.getDeviceId())
-                // 如果 deviceId 实际是字符串字段，改成下面这句：
-                // .likeIfPresent(LogDO::getDeviceId, reqVO.getDeviceId())
 
                 // 字符串字段模糊查询
                 .likeIfPresent(LogDO::getRoom, reqVO.getRoom())
@@ -62,9 +60,21 @@ public interface LogMapper extends BaseMapperX<LogDO> {
 
                 // 时间范围查询
                 .betweenIfPresent(LogDO::getSendTime, reqVO.getSendTime())
-                .betweenIfPresent(LogDO::getCreateTime, reqVO.getCreateTime())
+                .betweenIfPresent(LogDO::getCreateTime, reqVO.getCreateTime());
 
-                .orderByDesc(LogDO::getId));
+        String commandKeyword = StrUtil.trimToNull(reqVO.getCommandKeyword());
+        if (StrUtil.isNotBlank(commandKeyword)) {
+            wrapper.and(q -> q.like(LogDO::getCmd, commandKeyword)
+                    .or()
+                    .like(LogDO::getSendCmd, commandKeyword)
+                    .or()
+                    .like(LogDO::getContent, commandKeyword)
+                    .or()
+                    .like(LogDO::getContentStr, commandKeyword));
+        }
+
+        wrapper.orderByDesc(LogDO::getId);
+        return selectPage(reqVO, wrapper);
     }
 
     default List<LogDO> selectByDeviceIdAndTimeRange(Long deviceId,

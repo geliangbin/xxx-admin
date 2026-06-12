@@ -444,6 +444,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             vo.setBeancommSwitchNum(bind.getBeancommSwitchNum());
             vo.setBeancommOnlineStatus(bind.getBeancommOnlineStatus());
             vo.setBeancommLastStatus(parseJsonMapQuietly(bind.getBeancommLastStatus()));
+            vo.setBeancommRawJson(parseJsonMapQuietly(bind.getBeancommRawJson()));
             vo.setBeancommSyncStatus(bind.getBeancommSyncStatus());
             vo.setBeancommSyncMsg(bind.getBeancommSyncMsg());
             vo.setBeancommSyncTime(bind.getBeancommSyncTime());
