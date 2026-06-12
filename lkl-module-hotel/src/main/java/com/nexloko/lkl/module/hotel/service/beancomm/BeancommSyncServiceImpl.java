@@ -432,7 +432,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             vo.setBeancommFloorNo(room.getBeancommFloorNo());
             vo.setBeancommRoomNo(room.getBeancommRoomNo());
             vo.setBindRole(bind.getBindRole());
-            vo.setBindRoleName(resolveBindRoleName(bind.getBindRole()));
+            vo.setBindRoleName(resolveDeviceDisplayRoleName(bind));
             vo.setPositionNo(bind.getPositionNo());
             vo.setDeviceMac(bind.getDeviceMac());
             vo.setProductName(bind.getProductName());
@@ -1082,6 +1082,67 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             return DEVICE_TYPE_POWER_SWITCH;
         }
         return RoomDeviceBindRoleEnum.OTHER.getDeviceType();
+    }
+
+    /**
+     * 房间详情远程设备展示名称。
+     *
+     * 翼数同步时，窗帘、温控器、零火开关、智能灯等都统一落为 OTHER。
+     * 页面如果直接展示枚举名就会全部显示“其他”，业务上不直观。
+     * 这里对 OTHER 做展示增强：优先使用翼数返回的设备名称，其次使用我方产品名，最后按翼数设备类型兜底。
+     */
+    private String resolveDeviceDisplayRoleName(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return null;
+        }
+
+        String roleName = resolveBindRoleName(bind.getBindRole());
+        boolean otherRole = RoomDeviceBindRoleEnum.OTHER.getRole().equalsIgnoreCase(StrUtil.trimToEmpty(bind.getBindRole()))
+                || "其他".equals(roleName);
+
+        if (!otherRole && StrUtil.isNotBlank(roleName)) {
+            return roleName;
+        }
+
+        return firstNotBlank(
+                bind.getBeancommDeviceName(),
+                bind.getProductName(),
+                resolveBeancommDeviceTypeName(bind.getBeancommDeviceType()),
+                roleName,
+                "其他"
+        );
+    }
+
+    private String resolveBeancommDeviceTypeName(String type) {
+        String value = StrUtil.trimToEmpty(type).toLowerCase(Locale.ROOT);
+        switch (value) {
+            case "gateway":
+                return "网关";
+            case "plug_card":
+                return "插卡取电";
+            case "curtain":
+                return "窗帘";
+            case "temp_controller":
+                return "温控器";
+            case "infrared_ac":
+                return "空调";
+            case "zero_fire_switch":
+                return "零火开关";
+            case "single_fire_switch":
+                return "单火开关";
+            case "smart_light":
+                return "智能灯";
+            case "smart_light_c":
+                return "智能灯分路";
+            case "door_sensor":
+                return "门磁";
+            case "human_body":
+                return "人体感应";
+            case "temp_humidity":
+                return "温湿度传感器";
+            default:
+                return StrUtil.isBlank(type) ? null : type;
+        }
     }
 
     private String resolveBindRoleName(String bindRole) {

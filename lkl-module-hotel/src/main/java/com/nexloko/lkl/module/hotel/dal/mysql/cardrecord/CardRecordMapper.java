@@ -18,6 +18,7 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.CardRecordCountByOrderRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import org.apache.ibatis.annotations.Mapper;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.*;
 
@@ -289,25 +290,89 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
 
     default PageResult<CardRecordDO> selectPage(CardRecordPageReqVO reqVO) {
-        LambdaQueryWrapperX<CardRecordDO> wrapper = new LambdaQueryWrapperX<CardRecordDO>()
-                .eqIfPresent(CardRecordDO::getStoreId, reqVO.getStoreId())
-                .eqIfPresent(CardRecordDO::getOrderId, reqVO.getOrderId())
-                .inIfPresent(CardRecordDO::getOrderId, reqVO.getOrderIds())
-                .eqIfPresent(CardRecordDO::getRoomId, reqVO.getRoomId())
-                .inIfPresent(CardRecordDO::getRoomId, reqVO.getRoomIds())
-                .eqIfPresent(CardRecordDO::getCardNumber, reqVO.getCardNumber())
-                .eqIfPresent(CardRecordDO::getType, reqVO.getType())
-                .betweenIfPresent(CardRecordDO::getValidTime, reqVO.getValidTime())
-                .betweenIfPresent(CardRecordDO::getCreateTime, reqVO.getCreateTime())
-                .eqIfPresent(CardRecordDO::getBaseId, reqVO.getBaseId())
-                .eqIfPresent(CardRecordDO::getCmd, reqVO.getCmd())
-                .eqIfPresent(CardRecordDO::getStatus, reqVO.getStatus())
-                .eqIfPresent(CardRecordDO::getUpdater, reqVO.getUpdater())
-                .eqIfPresent(CardRecordDO::getCardType, reqVO.getCardType())
-                .eqIfPresent(CardRecordDO::getCardContent, reqVO.getCardContent())
-                .eqIfPresent(CardRecordDO::getPermission, reqVO.getPermission())
-                .eqIfPresent(CardRecordDO::getFloorArr, reqVO.getFloorArr())
-                .eqIfPresent(CardRecordDO::getBuildArr, reqVO.getBuildArr());
+        MPJLambdaWrapper<CardRecordDO> wrapper = new MPJLambdaWrapper<CardRecordDO>()
+                .selectAll(CardRecordDO.class)
+                .selectAs(LiveOrderDO::getCode, CardRecordDO::getOrderCode)
+                .selectAs(RoomDO::getNickNum, CardRecordDO::getRoomNickNum)
+                .selectAs(RoomDO::getNum, CardRecordDO::getRoomNum)
+                .selectAs(RoomDO::getName, CardRecordDO::getRoomName)
+                .leftJoin(LiveOrderDO.class, LiveOrderDO::getId, CardRecordDO::getOrderId)
+                .leftJoin(RoomDO.class, RoomDO::getId, CardRecordDO::getRoomId)
+                .eq(CardRecordDO::getDeleted, false);
+
+        if (reqVO.getStoreId() != null) {
+            wrapper.eq(CardRecordDO::getStoreId, reqVO.getStoreId());
+        }
+        if (reqVO.getOrderId() != null) {
+            wrapper.eq(CardRecordDO::getOrderId, reqVO.getOrderId());
+        }
+        if (CollUtil.isNotEmpty(reqVO.getOrderIds())) {
+            wrapper.in(CardRecordDO::getOrderId, reqVO.getOrderIds());
+        }
+        if (reqVO.getRoomId() != null) {
+            wrapper.eq(CardRecordDO::getRoomId, reqVO.getRoomId());
+        }
+        if (CollUtil.isNotEmpty(reqVO.getRoomIds())) {
+            wrapper.in(CardRecordDO::getRoomId, reqVO.getRoomIds());
+        }
+        if (StrUtil.isNotBlank(reqVO.getRoomNo()) && CollUtil.isEmpty(reqVO.getRoomIds())) {
+            String roomNo = StrUtil.trim(reqVO.getRoomNo());
+            wrapper.and(q -> q.like(RoomDO::getNickNum, roomNo)
+                    .or()
+                    .like(RoomDO::getNum, roomNo)
+                    .or()
+                    .like(RoomDO::getName, roomNo));
+        }
+        if (StrUtil.isNotBlank(reqVO.getOrderKeyword()) && CollUtil.isEmpty(reqVO.getOrderIds())) {
+            String orderKeyword = StrUtil.trim(reqVO.getOrderKeyword());
+            wrapper.and(q -> {
+                q.like(LiveOrderDO::getCode, orderKeyword);
+                if (orderKeyword.matches("\\d+")) {
+                    q.or().eq(CardRecordDO::getOrderId, Long.valueOf(orderKeyword));
+                }
+            });
+        }
+        if (StrUtil.isNotBlank(reqVO.getCardNumber())) {
+            wrapper.eq(CardRecordDO::getCardNumber, StrUtil.trim(reqVO.getCardNumber()));
+        }
+        if (StrUtil.isNotBlank(reqVO.getType())) {
+            wrapper.eq(CardRecordDO::getType, reqVO.getType());
+        }
+        if (reqVO.getValidTime() != null && reqVO.getValidTime().length == 2
+                && reqVO.getValidTime()[0] != null && reqVO.getValidTime()[1] != null) {
+            wrapper.between(CardRecordDO::getValidTime, reqVO.getValidTime()[0], reqVO.getValidTime()[1]);
+        }
+        if (reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2
+                && reqVO.getCreateTime()[0] != null && reqVO.getCreateTime()[1] != null) {
+            wrapper.between(CardRecordDO::getCreateTime, reqVO.getCreateTime()[0], reqVO.getCreateTime()[1]);
+        }
+        if (StrUtil.isNotBlank(reqVO.getBaseId())) {
+            wrapper.eq(CardRecordDO::getBaseId, reqVO.getBaseId());
+        }
+        if (StrUtil.isNotBlank(reqVO.getCmd())) {
+            wrapper.eq(CardRecordDO::getCmd, reqVO.getCmd());
+        }
+        if (reqVO.getStatus() != null) {
+            wrapper.eq(CardRecordDO::getStatus, reqVO.getStatus());
+        }
+        if (StrUtil.isNotBlank(reqVO.getUpdater())) {
+            wrapper.eq(CardRecordDO::getUpdater, reqVO.getUpdater());
+        }
+        if (StrUtil.isNotBlank(reqVO.getCardType())) {
+            wrapper.eq(CardRecordDO::getCardType, reqVO.getCardType());
+        }
+        if (StrUtil.isNotBlank(reqVO.getCardContent())) {
+            wrapper.eq(CardRecordDO::getCardContent, reqVO.getCardContent());
+        }
+        if (StrUtil.isNotBlank(reqVO.getPermission())) {
+            wrapper.eq(CardRecordDO::getPermission, reqVO.getPermission());
+        }
+        if (StrUtil.isNotBlank(reqVO.getFloorArr())) {
+            wrapper.eq(CardRecordDO::getFloorArr, reqVO.getFloorArr());
+        }
+        if (StrUtil.isNotBlank(reqVO.getBuildArr())) {
+            wrapper.eq(CardRecordDO::getBuildArr, reqVO.getBuildArr());
+        }
 
         String operator = StrUtil.trimToNull(reqVO.getOperator());
         if (StrUtil.isNotBlank(operator)) {
@@ -317,7 +382,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         }
 
         wrapper.orderByDesc(CardRecordDO::getId);
-        return selectPage(reqVO, wrapper);
+        return selectJoinPage(reqVO, CardRecordDO.class, wrapper);
     }
 
 

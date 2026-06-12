@@ -213,9 +213,12 @@ public class CardRecordServiceImpl implements CardRecordService {
 
             RoomDO room = roomMap.get(record.getRoomId());
             if (room != null) {
+                record.setRoomNickNum(room.getNickNum());
+                record.setRoomNum(room.getNum());
                 record.setRoomNo(resolveRoomNo(room));
                 record.setRoomName(room.getName());
             }
+            normalizeRoomDisplay(record);
 
             LiveOrderDO order = orderMap.get(record.getOrderId());
             if (order != null) {
@@ -270,6 +273,27 @@ public class CardRecordServiceImpl implements CardRecordService {
         return orders.stream()
                 .filter(item -> item.getId() != null)
                 .collect(Collectors.toMap(LiveOrderDO::getId, Function.identity(), (oldValue, newValue) -> oldValue));
+    }
+
+    /**
+     * 关联查询已经把 nickNum/num/name 带回来时，这里做一次兜底归一。
+     * 这样即使 h_room.nickNum 为空，页面也不会退回展示 h_card_record.roomId。
+     */
+    private void normalizeRoomDisplay(CardRecordDO record) {
+        if (record == null || StrUtil.isNotBlank(record.getRoomNo())) {
+            return;
+        }
+        if (StrUtil.isNotBlank(record.getRoomNickNum())) {
+            record.setRoomNo(record.getRoomNickNum());
+            return;
+        }
+        if (StrUtil.isNotBlank(record.getRoomNum())) {
+            record.setRoomNo(record.getRoomNum());
+            return;
+        }
+        if (StrUtil.isNotBlank(record.getRoomName())) {
+            record.setRoomNo(record.getRoomName());
+        }
     }
 
     private String resolveOperator(CardRecordDO record) {

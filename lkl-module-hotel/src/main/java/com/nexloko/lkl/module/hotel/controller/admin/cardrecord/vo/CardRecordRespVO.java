@@ -37,6 +37,12 @@ public class CardRecordRespVO {
     @ExcelProperty("房间号")
     private String roomNo;
 
+    @Schema(description = "h_room.nickNum 原始房间号，兼容前端展示")
+    private String roomNickNum;
+
+    @Schema(description = "h_room.num 原始房间序号/房号，兼容前端展示")
+    private String roomNum;
+
     @Schema(description = "房间名称")
     private String roomName;
 

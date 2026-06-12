@@ -119,6 +119,18 @@ public class CardRecordDO extends BaseDO {
     private String roomNo;
 
     /**
+     * h_room.nickNum 原始房间号，仅用于关联查询返回和兼容展示。
+     */
+    @TableField(exist = false)
+    private String roomNickNum;
+
+    /**
+     * h_room.num 原始房间序号/房号，仅用于关联查询返回和兼容展示。
+     */
+    @TableField(exist = false)
+    private String roomNum;
+
+    /**
      * 房间名称，仅用于列表展示。
      */
     @TableField(exist = false)
