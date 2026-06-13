@@ -19,10 +19,16 @@ import java.util.List;
  *
  * 基于 {@link OperateLogCommonApi} 实现，记录操作日志
  *
- * @author HUIHUI
+ * @author
  */
 @Slf4j
 public class LogRecordServiceImpl implements ILogRecordService {
+
+    /**
+     * 当前请求已经通过 @LogRecord 写入精细化操作日志。
+     * Controller 兜底切面根据该标记避免重复记录。
+     */
+    public static final String LOG_RECORD_CREATED_ATTRIBUTE = LogRecordServiceImpl.class.getName() + ".CREATED";
 
     @Resource
     private OperateLogCommonApi operateLogApi;
@@ -41,9 +47,17 @@ public class LogRecordServiceImpl implements ILogRecordService {
 
             // 2. 异步记录日志
             operateLogApi.createOperateLogAsync(reqDTO);
+            markRequestLogRecordCreated();
         } catch (Throwable ex) {
             // 由于 @Async 异步调用，这里打印下日志，更容易跟进
             log.error("[record][url({}) log({}) 发生异常]", reqDTO.getRequestUrl(), reqDTO, ex);
+        }
+    }
+
+    private static void markRequestLogRecordCreated() {
+        HttpServletRequest request = ServletUtils.getRequest();
+        if (request != null) {
+            request.setAttribute(LOG_RECORD_CREATED_ATTRIBUTE, Boolean.TRUE);
         }
     }
 

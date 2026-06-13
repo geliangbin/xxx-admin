@@ -1,5 +1,7 @@
 package com.nexloko.lkl.framework.operatelog.config;
 
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogCommonApi;
+import com.nexloko.lkl.framework.operatelog.core.aop.ControllerOperateLogAspect;
 import com.nexloko.lkl.framework.operatelog.core.service.LogRecordServiceImpl;
 import com.mzt.logapi.service.ILogRecordService;
 import com.mzt.logapi.starter.annotation.EnableLogRecord;
@@ -13,8 +15,7 @@ import org.springframework.context.annotation.Primary;
  *
  * @author HUIHUI
  */
-@EnableLogRecord(tenant = "") // 貌似用不上 tenant 这玩意给个空好啦
-@AutoConfiguration
+@EnableLogRecord(tenant = "")
 @Slf4j
 public class LklOperateLogConfiguration {
 
@@ -22,6 +23,11 @@ public class LklOperateLogConfiguration {
     @Primary
     public ILogRecordService iLogRecordServiceImpl() {
         return new LogRecordServiceImpl();
+    }
+
+    @Bean
+    public ControllerOperateLogAspect controllerOperateLogAspect(OperateLogCommonApi operateLogApi) {
+        return new ControllerOperateLogAspect(operateLogApi);
     }
 
 }
