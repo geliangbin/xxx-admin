@@ -67,6 +67,16 @@ public class ControllerOperateLogAspect {
             "refreshToken", "token", "appSecret", "privateKey", "authorization"
     ));
 
+    /**
+     * 不需要写入操作日志的后台接口。
+     *
+     * <p>说明：送物聊天记录属于高频聊天/轮询类接口，继续写 system_operate_log 会产生大量噪音，
+     * 因此 HOTEL 送物聊天记录统一排除。</p>
+     */
+    private static final List<String> SKIP_OPERATE_LOG_URI_KEYWORDS = Arrays.asList(
+            "/hotel/chat-record"
+    );
+
     private final OperateLogCommonApi operateLogApi;
 
     public ControllerOperateLogAspect(OperateLogCommonApi operateLogApi) {
@@ -130,6 +140,14 @@ public class ControllerOperateLogAspect {
             return true;
         }
         String uri = request.getRequestURI();
+
+        // HOTEL 送物聊天记录：聊天/轮询类接口不写入操作日志，避免 system_operate_log 被大量无效记录污染。
+        for (String skipUriKeyword : SKIP_OPERATE_LOG_URI_KEYWORDS) {
+            if (StrUtil.containsIgnoreCase(uri, skipUriKeyword)) {
+                return true;
+            }
+        }
+
         // 操作日志、访问日志、错误日志、登录日志本身属于审计查询，避免查询日志时继续写日志导致噪音。
         return StrUtil.containsIgnoreCase(uri, "/system/operate-log")
                 || StrUtil.containsIgnoreCase(uri, "/infra/api-access-log")

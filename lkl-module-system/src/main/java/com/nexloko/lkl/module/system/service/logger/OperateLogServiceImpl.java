@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.system.service.logger;
 
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.common.biz.system.logger.dto.OperateLogCreateReqDTO;
@@ -23,13 +24,36 @@ import javax.annotation.Resource;
 @Slf4j
 public class OperateLogServiceImpl implements OperateLogService {
 
+    /** HOTEL 送物聊天记录操作日志类型。 */
+    private static final String HOTEL_CHAT_RECORD_LOG_TYPE = "HOTEL 送物聊天记录";
+
+    /** HOTEL 送物聊天记录接口地址关键字。 */
+    private static final String HOTEL_CHAT_RECORD_URI = "/hotel/chat-record";
+
     @Resource
     private OperateLogMapper operateLogMapper;
 
     @Override
     public void createOperateLog(OperateLogCreateReqDTO createReqDTO) {
+        if (shouldSkipCreateOperateLog(createReqDTO)) {
+            return;
+        }
         OperateLogDO log = BeanUtils.toBean(createReqDTO, OperateLogDO.class);
         operateLogMapper.insert(log);
+    }
+
+    /**
+     * 判断是否跳过操作日志落库。
+     *
+     * <p>HOTEL 送物聊天记录属于高频聊天/轮询类业务，操作日志价值低且会污染 system_operate_log，
+     * 所以无论来自 Controller 兜底日志还是后续可能新增的 @LogRecord，都在最终落库前兜底拦截。</p>
+     */
+    private boolean shouldSkipCreateOperateLog(OperateLogCreateReqDTO createReqDTO) {
+        if (createReqDTO == null) {
+            return false;
+        }
+        return StrUtil.equalsIgnoreCase(createReqDTO.getType(), HOTEL_CHAT_RECORD_LOG_TYPE)
+                || StrUtil.containsIgnoreCase(createReqDTO.getRequestUrl(), HOTEL_CHAT_RECORD_URI);
     }
 
     @Override
