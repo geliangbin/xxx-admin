@@ -211,6 +211,11 @@
                 <artifactId>spring-boot-starter-data-mongodb</artifactId>
                 <version>${spring.boot.version}</version>
             </dependency>
+            <dependency>
+                <groupId>com.nexloko</groupId>
+                <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+                <version>${revision}</version>
+            </dependency>
 
             <!-- DB 相关 -->
             <dependency>

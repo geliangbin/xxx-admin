@@ -52,6 +52,12 @@
             <artifactId>lkl-spring-boot-starter-protection</artifactId>
         </dependency>
 
+        <!-- MongoDB 公共组件：启用 MongoTemplate 与 MongoTemplateUtil -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+        </dependency>
+
     </dependencies>
 
     <build>

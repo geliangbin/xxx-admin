@@ -10,6 +10,11 @@ spring:
       - com.alibaba.druid.spring.boot.autoconfigure.DruidDataSourceAutoConfigure
       - org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration
       - org.springframework.ai.vectorstore.milvus.autoconfigure.MilvusVectorStoreAutoConfiguration
+
+  data:
+    mongodb:
+      # MongoDB 连接配置
+      uri: mongodb://root:Root%40123456@47.107.62.167:27017/nexloko_lock?authSource=admin
   datasource:
     druid: # Druid 【监控】相关的全局配置
       web-stat-filter:
