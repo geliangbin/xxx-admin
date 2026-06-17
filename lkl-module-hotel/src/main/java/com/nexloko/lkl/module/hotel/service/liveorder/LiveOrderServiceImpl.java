@@ -29,7 +29,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.log.LogMapper;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
@@ -120,7 +120,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private CardRecordMapper hCardRecordMapper;
 
     @Resource
-    private LogMapper logMapper;
+    private LogMongoRepository logMongoRepository;
 
     @Resource
     private OperationLogMapper operationLogMapper;
@@ -610,7 +610,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             numericDeviceId = Long.valueOf(roomDeviceId);
         }
 
-        List<LogDO> lockLogList = logMapper.selectByRoomLockContextAndStoreIdAndTimeRange(
+        List<LogDO> lockLogList = logMongoRepository.selectByRoomLockContextAndStoreIdAndTimeRange(
                 storeId,
                 roomDeviceId,
                 numericDeviceId,

@@ -25,6 +25,18 @@ import java.time.LocalDateTime;
 public class LogDO extends BaseDO {
 
     /**
+     * MongoDB 文档 ID，非 MySQL 字段，仅用于前端兜底展示 / row-key。
+     */
+    @TableField(exist = false)
+    private String mongoId;
+
+    /**
+     * 租户 ID，MongoDB 查询返回时使用，非 MySQL 实体字段。
+     */
+    @TableField(exist = false)
+    private Long tenantId;
+
+    /**
      * 序号
      */
     @TableId

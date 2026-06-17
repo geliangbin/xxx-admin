@@ -1,85 +1,73 @@
 package com.nexloko.lkl.module.hotel.service.log;
 
-import cn.hutool.core.collection.CollUtil;
-import org.springframework.stereotype.Service;
-import javax.annotation.Resource;
-import org.springframework.validation.annotation.Validated;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.*;
-import com.nexloko.lkl.module.hotel.controller.admin.log.vo.*;
-import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.pojo.PageParam;
-import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
-import com.nexloko.lkl.module.hotel.dal.mysql.log.LogMapper;
+import javax.annotation.Resource;
+import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.framework.common.util.collection.CollectionUtils.convertList;
-import static com.nexloko.lkl.framework.common.util.collection.CollectionUtils.diffList;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.WRITE_CARD_HAS_RELATED_DATA;
 
 /**
- * 日志记录 Service 实现类
+ * 日志记录 Service 实现类。
  *
- * @author jack
+ * <p>重要：门锁日志已迁移到 MongoDB，后台日志相关查询不再走 MySQL lock_log。</p>
  */
 @Service
 @Validated
 public class LogServiceImpl implements LogService {
 
     @Resource
-    private LogMapper logMapper;
+    private LogMongoRepository logMongoRepository;
 
     @Override
     public Long createLog(LogSaveReqVO createReqVO) {
-        // 插入
-        LogDO log = BeanUtils.toBean(createReqVO, LogDO.class);
-        logMapper.insert(log);
-
-        // 返回
-        return log.getId();
+        return logMongoRepository.insert(createReqVO);
     }
 
     @Override
     public void updateLog(LogSaveReqVO updateReqVO) {
-        // 校验存在
         validateLogExists(updateReqVO.getId());
-        // 更新
-        LogDO updateObj = BeanUtils.toBean(updateReqVO, LogDO.class);
-        logMapper.updateById(updateObj);
+        boolean success = logMongoRepository.updateByBusinessId(updateReqVO);
+        if (!success) {
+            throw exception(WRITE_CARD_HAS_RELATED_DATA);
+        }
     }
 
     @Override
     public void deleteLog(Long id) {
-        // 校验存在
         validateLogExists(id);
-        // 删除
-        logMapper.deleteById(id);
+        boolean success = logMongoRepository.softDeleteByBusinessId(id);
+        if (!success) {
+            throw exception(WRITE_CARD_HAS_RELATED_DATA);
+        }
     }
 
     @Override
-        public void deleteLogListByIds(List<Long> ids) {
-        // 删除
-        logMapper.deleteByIds(ids);
-        }
-
+    public void deleteLogListByIds(List<Long> ids) {
+        logMongoRepository.softDeleteByBusinessIds(ids);
+    }
 
     private void validateLogExists(Long id) {
-        if (logMapper.selectById(id) == null) {
+        if (id == null || logMongoRepository.selectByBusinessId(id) == null) {
             throw exception(WRITE_CARD_HAS_RELATED_DATA);
         }
     }
 
     @Override
     public LogDO getLog(Long id) {
-        return logMapper.selectById(id);
+        return logMongoRepository.selectByBusinessId(id);
     }
 
     @Override
     public PageResult<LogDO> getLogPage(LogPageReqVO pageReqVO) {
-        return logMapper.selectPage(pageReqVO);
+        return logMongoRepository.selectPage(pageReqVO);
     }
 
 }

@@ -64,6 +64,12 @@
             <artifactId>lkl-spring-boot-starter-mybatis</artifactId>
         </dependency>
 
+        <!-- MongoDB：门锁日志 lock_log 查询/导出从 MongoDB 读取 -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>com.nexloko</groupId>
             <artifactId>lkl-spring-boot-starter-redis</artifactId>

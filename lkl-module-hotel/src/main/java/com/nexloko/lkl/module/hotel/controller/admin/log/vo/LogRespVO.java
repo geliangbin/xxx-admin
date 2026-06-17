@@ -14,6 +14,9 @@ import java.time.LocalDateTime;
 @ExcelIgnoreUnannotated
 public class LogRespVO {
 
+    @Schema(description = "MongoDB 文档 ID，id 为空时用于前端 row-key 兜底")
+    private String mongoId;
+
     @Schema(description = "序号", requiredMode = Schema.RequiredMode.REQUIRED, example = "23694")
     @ExcelProperty("序号")
     private Long id;
