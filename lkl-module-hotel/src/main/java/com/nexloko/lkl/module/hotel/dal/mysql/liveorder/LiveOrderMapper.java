@@ -20,6 +20,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 入住单 Mapper
@@ -70,6 +71,7 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
         return update(updateObj, new LambdaUpdateWrapper<LiveOrderDO>()
                 .eq(LiveOrderDO::getId, orderId)
                 .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getDeleted, false)
                 .eq(LiveOrderDO::getStatus, 1));
     }
 
@@ -90,7 +92,49 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                         .eq(RoomDO::getStoreId, LiveOrderDO::getStoreId))
                 .eq(LiveOrderDO::getId, orderId)
                 .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getDeleted, false)
                 .last("LIMIT 1"));
+    }
+
+
+
+    /**
+     * 查询已经到达预离时间、但仍处于入住中的订单。
+     *
+     * 用途：后台自动退房定时任务。
+     * 只查必要字段，避免一次性加载大对象。
+     *
+     * @param now   当前时间
+     * @param limit 单次最大处理数量
+     * @return 已到期且仍未退房的订单列表
+     */
+    default List<LiveOrderDO> selectExpiredLivingOrders(LocalDateTime now, Integer limit) {
+        if (now == null) {
+            now = LocalDateTime.now();
+        }
+
+        int safeLimit = limit == null ? 200 : limit;
+        if (safeLimit <= 0) {
+            safeLimit = 200;
+        }
+        if (safeLimit > 1000) {
+            safeLimit = 1000;
+        }
+
+        return selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                .select(LiveOrderDO::getId,
+                        LiveOrderDO::getStoreId,
+                        LiveOrderDO::getRoomId,
+                        LiveOrderDO::getStatus,
+                        LiveOrderDO::getLiveOutAt)
+                .eq(LiveOrderDO::getStatus, 1)
+                .eq(LiveOrderDO::getDeleted, false)
+                .isNotNull(LiveOrderDO::getStoreId)
+                .isNotNull(LiveOrderDO::getRoomId)
+                .isNotNull(LiveOrderDO::getLiveOutAt)
+                .le(LiveOrderDO::getLiveOutAt, now)
+                .orderByAsc(LiveOrderDO::getLiveOutAt)
+                .last("LIMIT " + safeLimit));
     }
 
 
@@ -733,8 +777,5 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .eq(LiveOrderDO::getDeleted, false)
                 .last("LIMIT 1"));
     }
-
-
-
 
 }

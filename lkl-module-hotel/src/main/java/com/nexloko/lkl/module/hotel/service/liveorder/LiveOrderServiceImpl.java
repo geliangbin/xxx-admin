@@ -1531,7 +1531,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
 
         if (ORDER_STATUS_CHECKED_OUT.equals(checkoutBO.getStatus())) {
-            throw exception(ErrorCodeConstants.LIVE_ORDER_ALREADY_CHECKED_OUT);
+            log.info("[checkOut][订单已经是已退房状态，本次按幂等成功处理，orderId={}, storeId={}, roomId={}]",
+                    orderId, storeId, checkoutBO.getRoomId());
+            return;
         }
 
         if (!ORDER_STATUS_LIVING.equals(checkoutBO.getStatus())) {
@@ -1552,6 +1554,19 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         );
 
         if (liveOrderRows <= 0) {
+            /*
+             * 并发幂等兜底：
+             * 可能出现前端倒计时、后台 Quartz、手动退房几乎同时触发。
+             * 当前线程前面查到 status = 1，但真正 update 时，订单已经被其它线程改成 status = 2。
+             * 这种情况不能当成业务失败，应该按退房成功处理，避免定时任务日志不断报错。
+             */
+            LiveOrderCheckoutBO latestCheckoutBO =
+                    liveOrderMapper.selectCheckoutContextByIdAndStoreId(orderId, storeId);
+            if (latestCheckoutBO != null && ORDER_STATUS_CHECKED_OUT.equals(latestCheckoutBO.getStatus())) {
+                log.info("[checkOut][订单已被其它请求退房，本次按幂等成功处理，orderId={}, storeId={}, roomId={}]",
+                        orderId, storeId, latestCheckoutBO.getRoomId());
+                return;
+            }
             throw exception(ErrorCodeConstants.LIVE_ORDER_CHECKOUT_FAILED);
         }
 
