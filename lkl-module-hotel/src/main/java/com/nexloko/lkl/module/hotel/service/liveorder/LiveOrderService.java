@@ -92,6 +92,15 @@ public interface LiveOrderService {
      */
     RoomDetailRespVO getRoomDetailByLiveOrderId(Long liveOrderId, Long storeId);
 
+    /**
+     * 根据入住单 ID 分页查询房间门锁日志。
+     *
+     * @param liveOrderId 入住单 ID
+     * @param reqVO 查询条件
+     * @return 门锁日志分页
+     */
+    PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(Long liveOrderId, RoomLockLogPageReqVO reqVO);
+
 
     /**
      * 退房

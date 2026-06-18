@@ -37,6 +37,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
+import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -524,10 +525,11 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
 
         // 2. 转成最终返回 VO
-        RoomDetailRespVO detail = BeanUtils.toBean(baseDetail, RoomDetailRespVO.class);
+        // 注意：这里不要再直接 BeanUtils.toBean，因为 RoomDetailBaseVO 与 RoomDetailRespVO 字段名不完全一致，
+        // 例如 orderCode -> code、orderStatus -> status、roomNum -> num、roomNickNum -> nickNum。
+        // 直接拷贝会导致前端拿不到真实房号，进而展示成别名/测试名。
+        RoomDetailRespVO detail = buildRoomDetailRespVO(baseDetail, storeId);
 
-        // 兜底补充 storeId，避免 mapper 少 select storeId 时前端拿不到
-        detail.setStoreId(storeId);
         // h_room.device_id 已删除，入住详情里的门锁信息从当前绑定表查询。
         detail.setDeviceId(queryMasterLockMac(storeId, detail.getRoomId()));
 
@@ -554,11 +556,32 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
         detail.setCardRecordList(cardRecordList);
 
-        // 5. 查询门锁日志
-        List<LogDO> lockLogList = queryLockLogsByRoomDetail(detail, storeId);
+        // 5. 门锁日志不再在详情接口一次性返回。
+        // 原因：日志量增长后会拖慢详情页，而且无法按分类/时间/动作模式分页查询。
+        // 新页面统一走 /room/lock-log/page/{id} 分页接口。
+        detail.setLockLogList(Collections.emptyList());
 
-        detail.setLockLogList(lockLogList);
+        return detail;
+    }
 
+
+    private RoomDetailRespVO buildRoomDetailRespVO(RoomDetailBaseVO baseDetail, Long storeId) {
+        RoomDetailRespVO detail = new RoomDetailRespVO();
+        detail.setOrderId(baseDetail.getOrderId());
+        detail.setCode(baseDetail.getOrderCode());
+        detail.setStoreId(storeId != null ? storeId : baseDetail.getStoreId());
+        detail.setRoomId(baseDetail.getRoomId());
+        detail.setStatus(baseDetail.getOrderStatus());
+        detail.setLiveInAt(baseDetail.getLiveInAt());
+        detail.setLiveOutAt(baseDetail.getLiveOutAt());
+        detail.setBuildId(baseDetail.getBuildId());
+        detail.setFloorId(baseDetail.getFloorId());
+        detail.setTypeId(baseDetail.getTypeId());
+
+        // 关键：num 是 h_room.num，作为真实房号；nickNum 只是别名。
+        detail.setNum(baseDetail.getRoomNum());
+        detail.setNickNum(baseDetail.getRoomNickNum());
+        detail.setRoomName(StrUtil.blankToDefault(baseDetail.getRoomNum(), baseDetail.getRoomNickNum()));
         return detail;
     }
 
@@ -625,6 +648,91 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
 
         return lockLogList;
+    }
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(Long liveOrderId, RoomLockLogPageReqVO reqVO) {
+        if (liveOrderId == null) {
+            throw exception(LIVE_ORDER_ID_REQUIRED);
+        }
+        if (reqVO == null || reqVO.getStoreId() == null) {
+            throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
+        }
+
+        RoomDetailBaseVO baseDetail = liveOrderMapper.selectRoomDetailByOrderIdAndStoreId(
+                liveOrderId,
+                reqVO.getStoreId()
+        );
+        if (baseDetail == null) {
+            throw exception(LIVE_ORDER_NOT_EXISTS);
+        }
+
+        RoomDetailRespVO detail = buildRoomDetailRespVO(baseDetail, reqVO.getStoreId());
+        detail.setDeviceId(queryMasterLockMac(reqVO.getStoreId(), detail.getRoomId()));
+
+        LocalDateTime[] responseTime = reqVO.getResponseTime();
+        LocalDateTime beginTime = responseTime != null && responseTime.length > 0 && responseTime[0] != null
+                ? responseTime[0]
+                : detail.getLiveInAt();
+        LocalDateTime endTime = responseTime != null && responseTime.length > 1 && responseTime[1] != null
+                ? responseTime[1]
+                : (detail.getLiveOutAt() != null ? detail.getLiveOutAt() : LocalDateTime.now());
+
+        String roomDeviceId = StrUtil.trimToNull(detail.getDeviceId());
+        String roomNum = StrUtil.trimToNull(detail.getNum());
+        String roomNickNum = StrUtil.trimToNull(detail.getNickNum());
+
+        Long numericDeviceId = null;
+        if (StrUtil.isNotBlank(roomDeviceId) && NumberUtil.isLong(roomDeviceId)) {
+            numericDeviceId = Long.valueOf(roomDeviceId);
+        }
+
+        List<LogDO> rawList = logMongoRepository.selectRoomLockLogsForQuery(
+                reqVO.getStoreId(),
+                roomDeviceId,
+                numericDeviceId,
+                roomNum,
+                roomNickNum,
+                beginTime,
+                endTime,
+                reqVO
+        );
+
+        if (CollUtil.isEmpty(rawList)) {
+            return PageResult.empty();
+        }
+
+        rawList.forEach(this::decorateLog);
+
+        List<RoomLockLogPageRespVO> filteredList = rawList.stream()
+                .map(log -> LockLogViewConverter.convert(log, roomNum, roomNickNum))
+                .filter(row -> LockLogViewConverter.match(
+                        row,
+                        reqVO.getCategory(),
+                        reqVO.getCmd(),
+                        reqVO.getActionMode(),
+                        reqVO.getDataChannel(),
+                        reqVO.getResultStatus(),
+                        reqVO.getDeviceMac(),
+                        reqVO.getPhone(),
+                        reqVO.getMessageId(),
+                        reqVO.getKeyword()
+                ))
+                .collect(Collectors.toList());
+
+        long total = filteredList.size();
+        if (total <= 0) {
+            return PageResult.empty();
+        }
+
+        int pageNo = reqVO.getPageNo() == null || reqVO.getPageNo() < 1 ? 1 : reqVO.getPageNo();
+        int pageSize = reqVO.getPageSize() == null || reqVO.getPageSize() < 1 ? 10 : reqVO.getPageSize();
+        int fromIndex = Math.min((pageNo - 1) * pageSize, filteredList.size());
+        int toIndex = Math.min(fromIndex + pageSize, filteredList.size());
+
+        return new PageResult<>(filteredList.subList(fromIndex, toIndex), total);
     }
 
 

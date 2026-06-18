@@ -159,6 +159,25 @@ public class LiveOrderController {
 
 
     /**
+     * 根据入住单ID分页查询房间门锁日志
+     *
+     * @param id 入住单ID
+     * @param reqVO 查询条件
+     * @return 门锁日志分页
+     */
+    @GetMapping("/room/lock-log/page/{id}")
+    @Operation(summary = "根据入住单ID分页查询房间门锁日志")
+    @Parameters({
+            @Parameter(name = "id", description = "入住单ID", required = true),
+            @Parameter(name = "storeId", description = "当前门店ID", required = true)
+    })
+    public CommonResult<PageResult<RoomLockLogPageRespVO>> getRoomLockLogPage(@PathVariable("id") Long id,
+                                                                              @Valid RoomLockLogPageReqVO reqVO) {
+        return success(liveOrderService.getRoomLockLogPage(id, reqVO));
+    }
+
+
+    /**
      * 根据入住单ID执行退房
      *
      * @param orderId 入住单ID

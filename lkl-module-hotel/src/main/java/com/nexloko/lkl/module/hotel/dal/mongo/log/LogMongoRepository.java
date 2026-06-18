@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.RoomLockLogPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import org.bson.Document;
 import org.bson.types.ObjectId;
@@ -231,6 +232,85 @@ public class LogMongoRepository {
         add(criteriaList, new Criteria().orOperator(relationCriteria.toArray(new Criteria[0])));
 
         Query query = toQuery(criteriaList).with(defaultSort()).limit(200);
+        return mongoTemplate.find(query, Document.class, COLLECTION_NAME)
+                .stream()
+                .map(this::toLogDO)
+                .collect(Collectors.toList());
+    }
+
+
+    public List<LogDO> selectRoomLockLogsForQuery(Long storeId,
+                                                  String roomDeviceId,
+                                                  Long numericDeviceId,
+                                                  String roomNum,
+                                                  String roomNickNum,
+                                                  LocalDateTime beginTime,
+                                                  LocalDateTime endTime,
+                                                  RoomLockLogPageReqVO reqVO) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        String deviceMac = StrUtil.trimToNull(roomDeviceId);
+        String finalRoomNum = StrUtil.trimToNull(roomNum);
+        String finalRoomNickNum = StrUtil.trimToNull(roomNickNum);
+
+        boolean hasDeviceMac = StrUtil.isNotBlank(deviceMac);
+        boolean hasNumericDeviceId = numericDeviceId != null;
+        boolean hasRoomNum = StrUtil.isNotBlank(finalRoomNum);
+        boolean hasRoomNickNum = StrUtil.isNotBlank(finalRoomNickNum) && !StrUtil.equals(finalRoomNickNum, finalRoomNum);
+
+        if (!hasDeviceMac && !hasNumericDeviceId && !hasRoomNum && !hasRoomNickNum) {
+            return Collections.emptyList();
+        }
+
+        List<Criteria> criteriaList = baseCriteriaList();
+        add(criteriaList, eqAny(storeId, "store_id", "storeId"));
+        addTimeRange(criteriaList, beginTime, endTime, "sendTime", "send_time", "create_time", "createTime");
+
+        List<Criteria> relationCriteria = new ArrayList<>();
+        if (hasDeviceMac) {
+            add(relationCriteria, eqAny(deviceMac, "deviceMac", "device_mac"));
+        }
+        if (hasNumericDeviceId) {
+            add(relationCriteria, eqAny(numericDeviceId, "deviceId", "device_id"));
+        }
+        if (hasRoomNum) {
+            add(relationCriteria, eqAny(finalRoomNum, "room"));
+        }
+        if (hasRoomNickNum) {
+            add(relationCriteria, eqAny(finalRoomNickNum, "room"));
+        }
+        add(criteriaList, new Criteria().orOperator(relationCriteria.toArray(new Criteria[0])));
+
+        if (reqVO != null) {
+            add(criteriaList, eqAny(StrUtil.trimToNull(reqVO.getCmd()), "cmd"));
+            add(criteriaList, likeAny(reqVO.getDeviceMac(), "deviceMac", "device_mac"));
+            add(criteriaList, likeAny(reqVO.getPhone(), "phone"));
+            add(criteriaList, likeAny(reqVO.getMessageId(), "messageId", "message_id"));
+
+            String keyword = StrUtil.trimToNull(reqVO.getKeyword());
+            if (StrUtil.isNotBlank(keyword)) {
+                add(criteriaList, new Criteria().orOperator(
+                        likeCriteria(keyword, "cmd"),
+                        likeCriteria(keyword, "sendCmd"),
+                        likeCriteria(keyword, "send_cmd"),
+                        likeCriteria(keyword, "messageId"),
+                        likeCriteria(keyword, "message_id"),
+                        likeCriteria(keyword, "deviceMac"),
+                        likeCriteria(keyword, "device_mac"),
+                        likeCriteria(keyword, "phone"),
+                        likeCriteria(keyword, "content"),
+                        likeCriteria(keyword, "contentStr"),
+                        likeCriteria(keyword, "content_str"),
+                        likeCriteria(keyword, "description"),
+                        likeCriteria(keyword, "executeResult"),
+                        likeCriteria(keyword, "execute_result")
+                ));
+            }
+        }
+
+        Query query = toQuery(criteriaList).with(defaultSort()).limit(5000);
         return mongoTemplate.find(query, Document.class, COLLECTION_NAME)
                 .stream()
                 .map(this::toLogDO)

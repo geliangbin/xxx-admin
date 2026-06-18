@@ -1,0 +1,123 @@
+package com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.nexloko.lkl.framework.common.util.date.LocalDateTimeUtils;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+/**
+ * 房间门锁日志分页响应 VO。
+ */
+@Schema(description = "管理后台 - 房间门锁日志分页响应 VO")
+@Data
+public class RoomLockLogPageRespVO {
+
+    @Schema(description = "日志 ID，优先 MySQL 迁移 ID，兜底 Mongo _id")
+    private Object id;
+
+    @Schema(description = "MongoDB 文档 ID")
+    private String mongoId;
+
+    @Schema(description = "门店 ID")
+    private Long storeId;
+
+    @Schema(description = "真实房号，固定来自 h_room.num，前端表格只展示这个字段")
+    private String roomNo;
+
+    @Schema(description = "房间别名，来自 h_room.nick_num，仅详情展示，不作为主房号")
+    private String roomAlias;
+
+    @Schema(description = "日志原始 room 字段，用于排查老数据")
+    private String logRoom;
+
+    @Schema(description = "设备 ID")
+    private Long deviceId;
+
+    @Schema(description = "设备 MAC")
+    private String deviceMac;
+
+    @Schema(description = "上传用户")
+    private String phone;
+
+    @Schema(description = "指令")
+    private String cmd;
+
+    @Schema(description = "指令名称")
+    private String cmdName;
+
+    @Schema(description = "下发指令")
+    private String sendCmd;
+
+    @Schema(description = "消息 ID")
+    private String messageId;
+
+    @Schema(description = "日志类型：1 后台生成，2 设备回调")
+    private Integer type;
+
+    @Schema(description = "数据来源")
+    private String source;
+
+    @Schema(description = "分类编码")
+    private String category;
+
+    @Schema(description = "分类名称")
+    private String categoryName;
+
+    @Schema(description = "动作模式编码")
+    private String actionMode;
+
+    @Schema(description = "动作模式名称")
+    private String actionModeName;
+
+    @Schema(description = "数据通道编码")
+    private String dataChannel;
+
+    @Schema(description = "数据通道名称")
+    private String dataChannelName;
+
+    @Schema(description = "执行结果编码")
+    private String resultStatus;
+
+    @Schema(description = "执行结果名称")
+    private String resultStatusName;
+
+    @Schema(description = "Element Plus 标签类型")
+    private String resultTagType;
+
+    @Schema(description = "一句话摘要")
+    private String summary;
+
+    @Schema(description = "完整描述")
+    private String detailText;
+
+    @Schema(description = "原始报文")
+    private String rawData;
+
+    @Schema(description = "contentStr")
+    private String contentStr;
+
+    @Schema(description = "content")
+    private String content;
+
+    @Schema(description = "description")
+    private String description;
+
+    @Schema(description = "执行结果原始字段")
+    private String executeResult;
+
+    @Schema(description = "店标识，已由后端脱敏")
+    private String storeCode;
+
+    @Schema(description = "响应时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
+    private LocalDateTime responseTime;
+
+    @Schema(description = "创建时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
+    private LocalDateTime createTime;
+}
