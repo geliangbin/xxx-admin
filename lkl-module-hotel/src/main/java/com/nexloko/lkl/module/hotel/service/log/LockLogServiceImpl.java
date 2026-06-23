@@ -5,6 +5,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
+import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -21,14 +23,20 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.WRITE_CARD_H
  */
 @Service
 @Validated
+@Slf4j
 public class LockLogServiceImpl implements LockLogService {
 
     @Resource
     private LogMongoRepository logMongoRepository;
 
+    @Resource
+    private AlertEventService alertEventService;
+
     @Override
     public Long createLog(LogSaveReqVO createReqVO) {
-        return logMongoRepository.insert(createReqVO);
+        Long id = logMongoRepository.insert(createReqVO);
+        triggerFlyRoomAlert(id);
+        return id;
     }
 
     @Override
@@ -70,4 +78,22 @@ public class LockLogServiceImpl implements LockLogService {
         return logMongoRepository.selectPage(pageReqVO);
     }
 
+
+    /**
+     * 门锁日志入库后，异步/容错地触发飞房和异常告警识别。
+     *
+     * <p>注意：这里不能反向影响日志写入主链路，哪怕规则配置、微信配置、Mongo 查询异常，
+     * 也只能记录日志并放过，避免开锁/回调上报被告警系统拖垮。</p>
+     */
+    private void triggerFlyRoomAlert(Long id) {
+        if (id == null) {
+            return;
+        }
+        try {
+            LogDO logDO = logMongoRepository.selectByBusinessId(id);
+            alertEventService.detectByLockLog(logDO);
+        } catch (Exception ex) {
+            log.warn("[triggerFlyRoomAlert][飞房/异常告警识别失败 logId={}, reason={}]", id, ex.getMessage(), ex);
+        }
+    }
 }

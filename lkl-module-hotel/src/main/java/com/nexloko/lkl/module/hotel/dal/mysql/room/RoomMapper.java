@@ -1198,4 +1198,21 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
 
+
+    /**
+     * 告警识别：根据门店 + 房号查询房间。
+     * 兼容 num 与 nickNum，避免前端别名导致飞房判断错房。
+     */
+    default RoomDO selectByStoreIdAndRoomNoForAlert(Long storeId, String roomNo) {
+        if (storeId == null || roomNo == null || roomNo.trim().isEmpty()) {
+            return null;
+        }
+        String finalRoomNo = roomNo.trim();
+        return selectOne(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .and(w -> w.eq(RoomDO::getNum, finalRoomNo).or().eq(RoomDO::getNickNum, finalRoomNo))
+                .last("LIMIT 1"));
+    }
+
 }
