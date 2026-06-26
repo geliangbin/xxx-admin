@@ -167,8 +167,8 @@ wx:
       http-client-type: HttpClient
 
   miniapp:
-    appid: wx63c280fe3248a3e7
-    secret: 6f270509224a7ae1296bbf1c8cb97aed
+    appid: wx132ef65181f703cb
+    secret: 92222d22610e7455b62783651b35a86d
     config-storage:
       type: RedisTemplate # 采用 RedisTemplate 操作 Redis，会自动从 Spring 中获取
       key-prefix: wa # Redis Key 的前缀
