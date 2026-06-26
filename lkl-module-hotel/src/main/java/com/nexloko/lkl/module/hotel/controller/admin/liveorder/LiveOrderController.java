@@ -42,7 +42,6 @@ public class LiveOrderController {
 
     @PostMapping("/changeRoom")
     @Operation(summary = "换房")
-   // @PreAuthorize("@ss.hasPermission('hotel:live-order:update')")
     public CommonResult<Long> changeRoom(@Valid @RequestBody LiveOrderChangeRoomReqVO reqVO) {
         return success(liveOrderService.changeRoom(reqVO));
     }
@@ -151,7 +150,6 @@ public class LiveOrderController {
             @Parameter(name = "id", description = "入住单ID", required = true),
             @Parameter(name = "storeId", description = "当前门店ID", required = true)
     })
-    //@PreAuthorize("@ss.hasPermission('hotel:room:query')")
     public CommonResult<RoomDetailRespVO> getRoomDetail(@PathVariable("id") Long id,
                                                         @RequestParam("storeId") Long storeId) {
         return success(liveOrderService.getRoomDetailByLiveOrderId(id, storeId));

@@ -11,6 +11,12 @@ import org.apache.ibatis.annotations.Mapper;
 public interface SocialUserMapper extends BaseMapperX<SocialUserDO> {
 
     default SocialUserDO selectByTypeAndCodeAnState(Integer type, String code, String state) {
+        // 微信小程序登录时 state 为 null，只使用 type 和 code 查询
+        if (state == null) {
+            return selectOne(SocialUserDO::getType, type,
+                    SocialUserDO::getCode, code);
+        }
+        // 其他社交登录方式，使用 type、code 和 state 查询
         return selectOne(SocialUserDO::getType, type,
                 SocialUserDO::getCode, code,
                 SocialUserDO::getState, state);
