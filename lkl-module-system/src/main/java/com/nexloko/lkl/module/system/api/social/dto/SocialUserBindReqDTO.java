@@ -45,8 +45,8 @@ public class SocialUserBindReqDTO {
     private String code;
     /**
      * state
+     * 微信小程序登录时可以为空，因为小程序不需要 state 参数
      */
-    @NotNull(message = "state 不能为空")
     private String state;
 
 }

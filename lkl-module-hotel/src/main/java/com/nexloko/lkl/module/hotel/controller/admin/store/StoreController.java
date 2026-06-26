@@ -78,7 +78,7 @@ public class StoreController {
 
     @GetMapping("/list")
     @Operation(summary = "获得门店列表")
-    public CommonResult<List<StoreRespVO>> getStoreList() {
+    public CommonResult<List<StoreRespVO>> getStoreList(StorePageReqVO pageReqVO) {
         List<StoreDO> list = storeService.getStoreList();
         return success(BeanUtils.toBean(list, StoreRespVO.class));
     }
