@@ -33,4 +33,23 @@ public class BeancommOpenProperties {
 
     /** 是否打印请求体日志，生产环境建议 false */
     private Boolean logBody = false;
+
+    /**
+     * 门锁透传开门指令 HEX。
+     * <p>
+     * 用于 /room/control action=passthrough 的 payload.data。
+     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * </p>
+     */
+    private String doorLockOpenPayload;
+
+    /**
+     * 门锁透传关门指令 HEX。
+     * <p>
+     * 用于 /room/control action=passthrough 的 payload.data。
+     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * </p>
+     */
+    private String doorLockClosePayload;
 }
+

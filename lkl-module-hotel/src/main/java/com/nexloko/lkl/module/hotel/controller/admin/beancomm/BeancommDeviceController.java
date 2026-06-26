@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.beancomm;
 import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRoomDeviceRespVO;
@@ -54,6 +55,15 @@ public class BeancommDeviceController {
     @ApiAccessLog(operateType = UPDATE)
     public CommonResult<BeancommRemoteControlRespVO> controlDevice(@Valid @RequestBody BeancommDeviceControlReqVO reqVO) {
         return success(beancommOpenService.controlDevice(reqVO));
+    }
+
+
+    @PostMapping("/door-lock/passthrough-control")
+    @Operation(summary = "门锁透传开门/关门", description = "通过翼数 /room/control action=passthrough 下发 payload.data，实现门锁开门、关门。payload.data 必须是 HEX，最大 12 字节。")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    @ApiAccessLog(operateType = UPDATE)
+    public CommonResult<BeancommRemoteControlRespVO> controlDoorLockPassthrough(@Valid @RequestBody BeancommDoorLockPassthroughReqVO reqVO) {
+        return success(beancommOpenService.controlDoorLockPassthrough(reqVO));
     }
 
     @GetMapping("/device/status")

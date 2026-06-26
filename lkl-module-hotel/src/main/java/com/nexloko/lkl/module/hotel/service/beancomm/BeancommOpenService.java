@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.beancomm;
 
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 
@@ -25,4 +26,10 @@ public interface BeancommOpenService {
      * 查询当前房间插卡取电状态。
      */
     BeancommRemoteControlRespVO getPlugCardStatus(Long storeId, Long roomId, Long orderId, Integer positionNo);
+
+    /**
+     * 通过翼数 passthrough 透传实现门锁开门/关门。
+     */
+    BeancommRemoteControlRespVO controlDoorLockPassthrough(BeancommDoorLockPassthroughReqVO reqVO);
 }
+

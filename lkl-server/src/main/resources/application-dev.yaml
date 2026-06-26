@@ -280,3 +280,7 @@ hotel:
       connect-timeout-millis: 5000
       read-timeout-millis: 10000
       log-body: false
+      # 门锁开门/关门透传 HEX。翼数文档限制：HEX 格式，最大 12 字节，即最多 24 个 HEX 字符。
+      # 请替换为设备厂商确认后的真实开门、关门透传指令；未配置时，接口可通过请求 data 临时传入。
+      door-lock-open-payload: ""
+      door-lock-close-payload: ""
