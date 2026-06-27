@@ -5,10 +5,16 @@ import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.common.enums.UserTypeEnum;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.common.util.servlet.ServletUtils;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthPasswordLoginReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthWeixinLoginReqVO;
 import com.nexloko.lkl.module.system.api.logger.dto.LoginLogCreateReqDTO;
+import com.nexloko.lkl.module.system.api.social.SocialClientApi;
 import com.nexloko.lkl.module.system.api.social.dto.SocialUserBindReqDTO;
 import com.nexloko.lkl.module.system.api.social.dto.SocialUserRespDTO;
 import com.nexloko.lkl.module.system.api.social.dto.SocialWxPhoneNumberInfoRespDTO;
+import com.nexloko.lkl.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
+import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.enums.logger.LoginLogTypeEnum;
 import com.nexloko.lkl.module.system.enums.logger.LoginResultEnum;
 import com.nexloko.lkl.module.system.enums.oauth2.OAuth2ClientConstants;
@@ -17,23 +23,17 @@ import com.nexloko.lkl.module.system.service.logger.LoginLogService;
 import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
 import com.nexloko.lkl.module.system.service.social.SocialUserService;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
-import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthPasswordLoginReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthWeixinLoginReqVO;
-import com.nexloko.lkl.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
-import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
-import com.nexloko.lkl.module.system.api.social.SocialClientApi;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
-import javax.validation.Valid;
 import java.util.Objects;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.*;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.AUTH_LOGIN_USER_NOT_EXISTS;
+import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.AUTH_LOGIN_BAD_CREDENTIALS;
+import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.AUTH_LOGIN_USER_DISABLED;
 
 /**
  * 小程序认证 Service 实现类
