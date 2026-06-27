@@ -1,0 +1,89 @@
+package com.nexloko.lkl.module.hotel.controller.admin.log;
+
+import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
+import com.nexloko.lkl.module.hotel.service.log.LogService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
+import javax.validation.Valid;
+
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+
+/**
+ * profileapi -> lkl-admin 门锁日志内部桥接接口。
+ *
+ * <p>
+ * 目的：让真实门锁日志统一从 lkl-admin 的 LogService.createLog() 入库，
+ * 从而复用 lkl-admin 内部的飞房/异常判断链路：
+ * LogServiceImpl.createLog -> triggerFlyRoomAlert -> AlertEventService.detectByLockLog -> 微信服务号推送。
+ * </p>
+ */
+@Tag(name = "管理后台 - 内部门锁日志桥接")
+@RestController
+@PermitAll
+@TenantIgnore
+@Validated
+@Slf4j
+public class InternalLockLogController {
+
+    @Resource
+    private LogService logService;
+
+    /**
+     * 内部调用令牌。为空时兼容旧环境不校验；生产建议配置相同值到 profileapi 和 lkl-admin。
+     */
+    @Value("${lkl.internal.profileapi-token:}")
+    private String profileApiToken;
+
+    /**
+     * profileapi 提交门锁日志。
+     *
+     * <p>兼容两个路径：</p>
+     * <ul>
+     *   <li>POST /admin-api/hotel/log/create：按用户当前描述保留的路径</li>
+     *   <li>POST /admin-api/internal/lock-log/create：推荐内部语义路径</li>
+     * </ul>
+     */
+    @PostMapping({"/hotel/log/create", "/internal/lock-log/create"})
+    @Operation(summary = "内部接口：profileapi提交门锁日志并触发飞房预警")
+    public CommonResult<Long> createFromProfileApi(@Valid @RequestBody LogSaveReqVO reqVO,
+                                                   @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        if (!checkToken(token)) {
+            log.warn("[createFromProfileApi][内部令牌校验失败 storeId={} room={} cmd={} messageId={} deviceMac={}]",
+                    reqVO == null ? null : reqVO.getStoreId(),
+                    reqVO == null ? null : reqVO.getRoom(),
+                    reqVO == null ? null : reqVO.getCmd(),
+                    reqVO == null ? null : reqVO.getMessageId(),
+                    reqVO == null ? null : reqVO.getDeviceMac());
+            return CommonResult.error(401, "内部接口令牌错误");
+        }
+        Long id = logService.createLog(reqVO);
+        log.info("[createFromProfileApi][门锁日志已由lkl-admin统一入库并触发预警 logId={} storeId={} room={} cmd={} messageId={} deviceMac={}]",
+                id,
+                reqVO == null ? null : reqVO.getStoreId(),
+                reqVO == null ? null : reqVO.getRoom(),
+                reqVO == null ? null : reqVO.getCmd(),
+                reqVO == null ? null : reqVO.getMessageId(),
+                reqVO == null ? null : reqVO.getDeviceMac());
+        return success(id);
+    }
+
+    private boolean checkToken(String token) {
+        if (StrUtil.isBlank(profileApiToken)) {
+            return true;
+        }
+        return StrUtil.equals(profileApiToken, token);
+    }
+}

@@ -778,4 +778,26 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .last("LIMIT 1"));
     }
 
+
+    /**
+     * 告警识别：查询事件时间点是否存在有效入住单。
+     */
+    default LiveOrderDO selectActiveByStoreIdAndRoomIdForAlert(Long storeId,
+                                                               Long roomId,
+                                                               LocalDateTime eventTime) {
+        if (storeId == null || roomId == null) {
+            return null;
+        }
+        LocalDateTime finalEventTime = eventTime == null ? LocalDateTime.now() : eventTime;
+        return selectOne(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getRoomId, roomId)
+                .eq(LiveOrderDO::getStatus, 1)
+                .eq(LiveOrderDO::getDeleted, false)
+                .le(LiveOrderDO::getLiveInAt, finalEventTime)
+                .and(w -> w.isNull(LiveOrderDO::getLiveOutAt).or().ge(LiveOrderDO::getLiveOutAt, finalEventTime))
+                .orderByDesc(LiveOrderDO::getId)
+                .last("LIMIT 1"));
+    }
+
 }

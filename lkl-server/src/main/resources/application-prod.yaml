@@ -13,8 +13,8 @@ spring:
 
   data:
     mongodb:
-      # MongoDB 连接配置
-      uri: mongodb://root:Root%40123456@47.107.62.167:27017/nexloko_lock?authSource=admin
+      uri: mongodb://root:NexlokoMongoRoot%402026_9fK7mQ2v@47.106.197.206:29017/nexloko_lock?authSource=admin
+
   datasource:
     druid: # Druid 【监控】相关的全局配置
       web-stat-filter:
@@ -155,14 +155,17 @@ mybatis-plus:
 --- #################### 微信公众号相关配置 ####################
 wx:
   mp:
-    # 公众号配置(必填)
-    app-id: wx041349c6f39b268b
-    secret: 5abee519483bc9f8cb37ce280e814bd0
-    # 存储配置，解决 AccessToken 的跨节点的共享
+    app-id: wx874a59fa4063657a
+    secret: afb81065efa4523acc46338bbcd562ab
+    # 必须和微信公众平台「配置消息推送」里填写的 Token 完全一致
+    token: NexlokoFlyRoom2026
+    # 必须和微信公众平台「配置消息推送」里填写的 EncodingAESKey 完全一致
+    aes-key: gfZE6jM6AU6DUEPnBoCOjoAJxoAyRnINx2sflCmQ1ou
     config-storage:
-      type: RedisTemplate # 采用 RedisTemplate 操作 Redis，会自动从 Spring 中获取
-      key-prefix: wx # Redis Key 的前缀
-      http-client-type: HttpClient # 采用 HttpClient 请求微信公众号平台
+      type: RedisTemplate
+      key-prefix: wx
+      http-client-type: HttpClient
+
   miniapp:
     appid: wx132ef65181f703cb
     secret: 92222d22610e7455b62783651b35a86d
@@ -195,6 +198,8 @@ lkl:
       region: cn-shenzhen
     minio:
       endpoint: http://47.106.197.206:9001
+      # 前端图片预览访问地址，前缀改成 /minio
+      publicEndpoint: https://www.nexloko.com/minio
       key: nexloko_minio_root
       secret: NxLk-MinIO-2026@Q8m#R7z!T2p
       bucketName: prod
@@ -244,3 +249,7 @@ hotel:
       connect-timeout-millis: 5000
       read-timeout-millis: 10000
       log-body: false
+      # 门锁开门/关门透传 HEX。翼数文档限制：HEX 格式，最大 12 字节，即最多 24 个 HEX 字符。
+      # 请替换为设备厂商确认后的真实开门、关门透传指令；未配置时，接口可通过请求 data 临时传入。
+      door-lock-open-payload: ""
+      door-lock-close-payload: ""

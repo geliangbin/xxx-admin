@@ -3,7 +3,7 @@ spring:
     name: lkl-server
 
   profiles:
-    active: dev
+    active: prod
 
   main:
     allow-circular-references: true # 允许循环依赖，因为项目是三层架构，无法避免这个情况。
@@ -148,8 +148,11 @@ lkl:
       - ${management.endpoints.web.base-path}/** # 不处理 Actuator 的请求
   security:
     permit-all_urls:
-      - /admin-api/mp/open/** # 微信公众号开放平台，微信回调接口，不需要登录
+      - /admin-api/mp/open/portal # 微信服务号消息推送回调，精确放行，不使用通配符
       - /internal/chat/** # 内部聊天接口：小程序后端通知 PC 管理后台使用，不需要登录
+      - /internal/lock-log/create
+      - /admin-api/internal/lock-log/create
+
   api-encrypt:
     enable: true # 是否开启 API 加密
     algorithm: AES # 加密算法，支持 AES、RSA 等

@@ -239,6 +239,63 @@ public class LogMongoRepository {
     }
 
 
+
+    /**
+     * 飞房告警识别专用：按门店 + 房间/门锁上下文 + 事件时间范围查询日志。
+     *
+     * <p>和 selectByRoomLockContextAndStoreIdAndTimeRange 的区别：这里同时匹配 sendTime/send_time/create_time/createTime，
+     * 适用于判断“本次外开时间 - 上次外开时间 > 2 小时”。</p>
+     */
+    public List<LogDO> selectByRoomLockContextAndStoreIdAndEventTimeRange(Long storeId,
+                                                                          String roomDeviceId,
+                                                                          Long numericDeviceId,
+                                                                          String roomNum,
+                                                                          String roomNickNum,
+                                                                          LocalDateTime beginTime,
+                                                                          LocalDateTime endTime) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        String deviceMac = StrUtil.trimToNull(roomDeviceId);
+        String finalRoomNum = StrUtil.trimToNull(roomNum);
+        String finalRoomNickNum = StrUtil.trimToNull(roomNickNum);
+
+        boolean hasDeviceMac = StrUtil.isNotBlank(deviceMac);
+        boolean hasNumericDeviceId = numericDeviceId != null;
+        boolean hasRoomNum = StrUtil.isNotBlank(finalRoomNum);
+        boolean hasRoomNickNum = StrUtil.isNotBlank(finalRoomNickNum) && !StrUtil.equals(finalRoomNickNum, finalRoomNum);
+
+        if (!hasDeviceMac && !hasNumericDeviceId && !hasRoomNum && !hasRoomNickNum) {
+            return Collections.emptyList();
+        }
+
+        List<Criteria> criteriaList = baseCriteriaList();
+        add(criteriaList, eqAny(storeId, "store_id", "storeId"));
+        addTimeRange(criteriaList, beginTime, endTime, "sendTime", "send_time", "create_time", "createTime");
+
+        List<Criteria> relationCriteria = new ArrayList<>();
+        if (hasDeviceMac) {
+            add(relationCriteria, eqAny(deviceMac, "deviceMac", "device_mac"));
+        }
+        if (hasNumericDeviceId) {
+            add(relationCriteria, eqAny(numericDeviceId, "deviceId", "device_id"));
+        }
+        if (hasRoomNum) {
+            add(relationCriteria, eqAny(finalRoomNum, "room"));
+        }
+        if (hasRoomNickNum) {
+            add(relationCriteria, eqAny(finalRoomNickNum, "room"));
+        }
+        add(criteriaList, new Criteria().orOperator(relationCriteria.toArray(new Criteria[0])));
+
+        Query query = toQuery(criteriaList).with(defaultSort()).limit(500);
+        return mongoTemplate.find(query, Document.class, COLLECTION_NAME)
+                .stream()
+                .map(this::toLogDO)
+                .collect(Collectors.toList());
+    }
+
     public List<LogDO> selectRoomLockLogsForQuery(Long storeId,
                                                   String roomDeviceId,
                                                   Long numericDeviceId,

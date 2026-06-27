@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.module.hotel.config.BeancommOpenProperties;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
@@ -44,7 +46,11 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final String BEANCOMM_TYPE_PLUG_CARD = "plug_card";
     private static final String ACTION_TURN_ON = "turn_on";
     private static final String ACTION_TURN_OFF = "turn_off";
+    private static final String ACTION_PASSTHROUGH = "passthrough";
     private static final String BIND_ROLE_POWER_SWITCH = "POWER_SWITCH";
+    private static final String COMMAND_OPEN = "open";
+    private static final String COMMAND_CLOSE = "close";
+    private static final int PASSTHROUGH_MAX_HEX_LENGTH = 24;
 
     private static final Set<String> READ_ONLY_TYPES = new HashSet<>(Arrays.asList(
             "gateway", "door_sensor", "human_sensor", "sensor", "body_sensor"
@@ -52,7 +58,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     private static final Set<String> SUPPORTED_ACTIONS = new HashSet<>(Arrays.asList(
             "execute_scene",
-            "turn_on", "turn_off", "trun_off",
+            "turn_on", "turn_off", "trun_off", ACTION_PASSTHROUGH,
             "open_curtain", "close_curtain", "stop_curtain",
             "set_brightness", "increase_brightness", "decrease_brightness",
             "set_colour_temperature", "increase_colour_temperature", "decrease_colour_temperature",
@@ -63,6 +69,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     @Resource
     private BeancommOpenClient beancommOpenClient;
+    @Resource
+    private BeancommOpenProperties beancommOpenProperties;
     @Resource
     private StoreMapper storeMapper;
     @Resource
@@ -155,6 +163,37 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     public BeancommRemoteControlRespVO getPlugCardStatus(Long storeId, Long roomId, Long orderId, Integer positionNo) {
         DeviceControlContext ctx = buildAndCheckPlugCardContext(storeId, roomId, orderId, positionNo);
         return getDeviceStatus(storeId, ctx.room.getId(), ctx.bind.getId(), orderId);
+    }
+
+    @Override
+    public BeancommRemoteControlRespVO controlDoorLockPassthrough(BeancommDoorLockPassthroughReqVO reqVO) {
+        DeviceControlContext ctx = buildAndCheckDeviceContext(reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getBindId(), reqVO.getOrderId());
+
+        String command = normalizeDoorLockCommand(reqVO.getCommand());
+        String data = resolveDoorLockPassthroughData(command, reqVO.getData());
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("data", data);
+
+        BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
+        fillRoomLocate(request, ctx);
+        request.setAction(ACTION_PASSTHROUGH);
+        request.setMac(ctx.deviceMac);
+        request.setPayload(payload);
+
+        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发前][storeId={}, roomId={}, bindId={}, orderId={}, command={}, hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, data={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId(), command, ctx.store.getBeancommHotelId(),
+                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, data);
+        beancommOpenClient.post("/room/control", request, Object.class);
+        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发成功][storeId={}, roomId={}, bindId={}, command={}, mac={}, data={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, data);
+
+        BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
+        respVO.setSuccess(true);
+        respVO.setAction(ACTION_PASSTHROUGH);
+        respVO.setPayload(payload);
+        respVO.setMessage(COMMAND_OPEN.equals(command) ? "门锁透传开门指令已下发" : "门锁透传关门指令已下发");
+        return respVO;
     }
 
     private DeviceControlContext buildAndCheckDeviceContext(Long storeId, Long roomId, Long bindId, Long orderId) {
@@ -358,7 +397,56 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
         // 去掉空值，避免对方接口把空字符串当成非法参数。
         result.entrySet().removeIf(e -> e.getValue() == null || (e.getValue() instanceof String && StrUtil.isBlank((String) e.getValue())));
+        if (ACTION_PASSTHROUGH.equals(action)) {
+            Object data = result.get("data");
+            String normalizedData = normalizePassthroughHex(data == null ? null : String.valueOf(data), "透传 payload.data");
+            result.clear();
+            result.put("data", normalizedData);
+        }
         return result;
+    }
+
+    private String normalizeDoorLockCommand(String command) {
+        String normalized = command == null ? null : command.trim().toLowerCase(Locale.ROOT);
+        if (!COMMAND_OPEN.equals(normalized) && !COMMAND_CLOSE.equals(normalized)) {
+            throw ServiceExceptionUtil.exception0(1_002_090_118, "门锁透传动作只支持 open/close");
+        }
+        return normalized;
+    }
+
+    private String resolveDoorLockPassthroughData(String command, String requestData) {
+        String configuredData = COMMAND_OPEN.equals(command)
+                ? beancommOpenProperties.getDoorLockOpenPayload()
+                : beancommOpenProperties.getDoorLockClosePayload();
+        String rawData = firstNotBlank(requestData, configuredData);
+        String fieldName = COMMAND_OPEN.equals(command) ? "门锁透传开门HEX" : "门锁透传关门HEX";
+        return normalizePassthroughHex(rawData, fieldName);
+    }
+
+    private String normalizePassthroughHex(String hex, String fieldName) {
+        String text = hex == null ? null : hex.trim()
+                .replace(" ", "")
+                .replace(":", "")
+                .replace("-", "")
+                .replace("0x", "")
+                .replace("0X", "");
+        if (StrUtil.isBlank(text)) {
+            throw ServiceExceptionUtil.exception0(1_002_090_119, fieldName + "不能为空，请在请求 data 中传入，或配置 hotel.beancomm.open.door-lock-open-payload / door-lock-close-payload");
+        }
+        if ((text.length() & 1) == 1) {
+            throw ServiceExceptionUtil.exception0(1_002_090_120, fieldName + "必须是偶数位 HEX");
+        }
+        if (text.length() > PASSTHROUGH_MAX_HEX_LENGTH) {
+            throw ServiceExceptionUtil.exception0(1_002_090_121, fieldName + "最大 12 字节，即最多 24 个 HEX 字符");
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean hexChar = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hexChar) {
+                throw ServiceExceptionUtil.exception0(1_002_090_122, fieldName + "只能包含 0-9、a-f、A-F");
+            }
+        }
+        return text.toLowerCase(Locale.ROOT);
     }
 
     private String getRoomNoForSend(RoomDO room) {

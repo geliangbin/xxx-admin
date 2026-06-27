@@ -1,0 +1,17 @@
+package com.nexloko.lkl.module.hotel.service.alert;
+
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRulePageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
+
+import java.util.List;
+
+public interface AlertRuleService {
+    Long createRule(AlertRuleSaveReqVO reqVO);
+    void updateRule(AlertRuleSaveReqVO reqVO);
+    void deleteRule(Long id);
+    AlertRuleDO getRule(Long id);
+    PageResult<AlertRuleDO> getRulePage(AlertRulePageReqVO reqVO);
+    List<AlertRuleDO> getEnabledRules(Long storeId);
+}

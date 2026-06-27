@@ -70,6 +70,41 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .last("LIMIT 1"));
     }
 
+
+    /**
+     * 告警识别专用：按门店 + 设备 MAC 查询当前有效绑定。
+     *
+     * <p>不能只按 deviceMac 查询，否则多门店共库或历史数据残留时，可能串门店误判飞房。</p>
+     */
+    default RoomDeviceBindDO selectActiveByStoreIdAndDeviceMac(Long storeId, String deviceMac) {
+        if (storeId == null || deviceMac == null || deviceMac.trim().isEmpty()) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getDeviceMac, normalizeMac(deviceMac))
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 告警识别专用：按门店 + 设备 ID 查询当前有效绑定。
+     */
+    default RoomDeviceBindDO selectActiveByStoreIdAndDeviceId(Long storeId, Long deviceId) {
+        if (storeId == null || deviceId == null) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getDeviceId, deviceId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+    }
+
     default RoomDeviceBindDO selectActiveByRoomRolePosition(Long storeId,
                                                             Long roomId,
                                                             String bindRole,
