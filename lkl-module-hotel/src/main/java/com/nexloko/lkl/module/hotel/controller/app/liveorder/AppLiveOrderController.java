@@ -41,7 +41,7 @@ public class AppLiveOrderController {
         return success(liveOrderService.changeRoom(reqVO));
     }
 
-    @PutMapping("/checkout/{guestId}")
+    @PutMapping("/checkout/guest/{guestId}")
     @Operation(summary = "客人离店")
     @Parameter(name = "guestId", description = "客人ID", required = true, example = "1")
     public CommonResult<Boolean> checkOutGuest(@PathVariable("guestId") Long guestId,
@@ -133,7 +133,7 @@ public class AppLiveOrderController {
      * 续住
      * /relay
      */
-    @PutMapping("/relay")
+    @PutMapping("/continue")
     @Operation(summary = "续住")
     public CommonResult<Boolean> continueStay(@Valid @RequestBody LiveOrderContinueStayReqVO reqVO) {
         liveOrderService.continueStay(reqVO);

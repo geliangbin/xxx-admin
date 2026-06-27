@@ -35,7 +35,7 @@ public class AppRoomController {
         return success(roomService.getRoomStatusListByStoreId(storeId));
     }
 
-    @PostMapping("/cleaned")
+    @PutMapping("/cleaned")
     @Operation(summary = "切换房间清洁状态")
     public CommonResult<Boolean> cleaned(@Valid @RequestBody RoomCleanedReqVO reqVO) {
         roomService.cleaned(reqVO);
