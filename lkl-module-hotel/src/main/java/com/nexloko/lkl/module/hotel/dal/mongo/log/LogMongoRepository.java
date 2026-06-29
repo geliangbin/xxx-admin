@@ -23,6 +23,7 @@ import javax.annotation.Resource;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -51,6 +52,13 @@ public class LogMongoRepository {
 
     private static final DateTimeFormatter NORMAL_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /**
+     * MongoDB 历史日志按 UTC 时间保存，管理后台面向中国用户展示时统一转为东八区。
+     */
+    private static final ZoneId CHINA_ZONE_ID = ZoneId.of("Asia/Shanghai");
+
+    private static final int UTC_TO_CHINA_OFFSET_HOURS = 8;
+
     @Resource
     private MongoTemplate mongoTemplate;
 
@@ -60,7 +68,7 @@ public class LogMongoRepository {
         }
 
         Long id = reqVO.getId() != null ? reqVO.getId() : IdUtil.getSnowflakeNextId();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         String username = currentUsername();
 
         Document document = toDocument(reqVO);
@@ -92,7 +100,7 @@ public class LogMongoRepository {
         document.remove("_id");
 
         document.forEach(update::set);
-        update.set("update_time", LocalDateTime.now());
+        update.set("update_time", LocalDateTime.now(ZoneOffset.UTC));
         update.set("updater", currentUsername());
 
         return mongoTemplate.updateFirst(query, update, COLLECTION_NAME).getMatchedCount() > 0;
@@ -105,7 +113,7 @@ public class LogMongoRepository {
         Query query = buildBusinessIdQuery(id);
         Update update = new Update()
                 .set("deleted", true)
-                .set("update_time", LocalDateTime.now())
+                .set("update_time", LocalDateTime.now(ZoneOffset.UTC))
                 .set("updater", currentUsername());
         return mongoTemplate.updateFirst(query, update, COLLECTION_NAME).getMatchedCount() > 0;
     }
@@ -132,7 +140,7 @@ public class LogMongoRepository {
         Query query = toQuery(criteriaList);
         Update update = new Update()
                 .set("deleted", true)
-                .set("update_time", LocalDateTime.now())
+                .set("update_time", LocalDateTime.now(ZoneOffset.UTC))
                 .set("updater", currentUsername());
         return mongoTemplate.updateMulti(query, update, COLLECTION_NAME).getModifiedCount();
     }
@@ -495,18 +503,26 @@ public class LogMongoRepository {
             return;
         }
 
+        // 页面传入的是中国时间；MongoDB 里历史日志按 UTC 保存，所以查询前要减 8 小时。
+        LocalDateTime storageBeginTime = toStorageUtcTime(beginTime);
+        LocalDateTime storageEndTime = toStorageUtcTime(endTime);
+
         List<Criteria> ranges = new ArrayList<>();
         for (String field : uniqueFields(fields)) {
             Criteria criteria = Criteria.where(field);
-            if (beginTime != null) {
-                criteria = criteria.gte(beginTime);
+            if (storageBeginTime != null) {
+                criteria = criteria.gte(storageBeginTime);
             }
-            if (endTime != null) {
-                criteria = criteria.lte(endTime);
+            if (storageEndTime != null) {
+                criteria = criteria.lte(storageEndTime);
             }
             ranges.add(criteria);
         }
         add(criteriaList, new Criteria().orOperator(ranges.toArray(new Criteria[0])));
+    }
+
+    private LocalDateTime toStorageUtcTime(LocalDateTime chinaTime) {
+        return chinaTime == null ? null : chinaTime.minusHours(UTC_TO_CHINA_OFFSET_HOURS);
     }
 
     private Criteria eqAny(Object value, String... fields) {
@@ -707,20 +723,20 @@ public class LogMongoRepository {
             return null;
         }
         if (value instanceof LocalDateTime) {
-            return (LocalDateTime) value;
+            return ((LocalDateTime) value).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         }
         if (value instanceof Date) {
-            return LocalDateTime.ofInstant(((Date) value).toInstant(), ZoneId.systemDefault());
+            return LocalDateTime.ofInstant(((Date) value).toInstant(), CHINA_ZONE_ID);
         }
         if (value instanceof Instant) {
-            return LocalDateTime.ofInstant((Instant) value, ZoneId.systemDefault());
+            return LocalDateTime.ofInstant((Instant) value, CHINA_ZONE_ID);
         }
         if (value instanceof Number) {
             long timestamp = ((Number) value).longValue();
             if (timestamp < 10_000_000_000L) {
                 timestamp = timestamp * 1000;
             }
-            return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault());
+            return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), CHINA_ZONE_ID);
         }
 
         String text = String.valueOf(value).trim();
@@ -729,12 +745,12 @@ public class LogMongoRepository {
         }
 
         try {
-            return LocalDateTime.parse(text, NORMAL_DATE_TIME_FORMATTER);
+            return LocalDateTime.parse(text, NORMAL_DATE_TIME_FORMATTER).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         } catch (DateTimeParseException ignore) {
             // 继续尝试 ISO 格式
         }
         try {
-            return LocalDateTime.parse(text);
+            return LocalDateTime.parse(text).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         } catch (DateTimeParseException ignore) {
             return null;
         }

@@ -32,6 +32,10 @@ public class BrandDO extends BaseDO {
      */
     private Long groupId;
     /**
+     * 所属门店ID
+     */
+    private Long storeId;
+    /**
      * 不再使用，所属集团
      */
     private String groupName;

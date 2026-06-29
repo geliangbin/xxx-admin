@@ -20,6 +20,10 @@ public class BrandRespVO {
     @ExcelProperty("不再使用，所属集团ID")
     private Long groupId;
 
+    @Schema(description = "所属门店ID", example = "1001")
+    @ExcelProperty("所属门店ID")
+    private Long storeId;
+
     @Schema(description = "不再使用，所属集团", example = "赵六")
     @ExcelProperty("不再使用，所属集团")
     private String groupName;

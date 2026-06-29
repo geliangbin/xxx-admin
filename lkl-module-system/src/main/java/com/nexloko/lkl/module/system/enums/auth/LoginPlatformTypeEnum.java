@@ -20,7 +20,7 @@ import lombok.Getter;
  *
  * 二、门锁 / 门店系统角色：
  * 1. 门店管理员 store_admin
- * 2. 酒店管理员 hotel_manager
+ * 2. 酒店管理员 store_manager
  * 3. 门店员工 store_staff
  * </pre>
  *
@@ -64,7 +64,7 @@ public enum LoginPlatformTypeEnum {
      *
      * 适用角色：
      * 1. 门店管理员；
-     * 2. 酒店管理员 hotel_manager；
+     * 2. 酒店管理员 store_manager；
      * 3. 门店员工。
      *
      * 登录后进入：

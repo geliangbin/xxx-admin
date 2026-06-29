@@ -36,7 +36,7 @@ import java.util.Set;
  *
  * 2. 门锁 / 门店系统
  *    - store_admin
- *    - hotel_manager
+ *    - store_manager
  *    - store_staff
  * </pre>
  *
@@ -126,7 +126,7 @@ public class LoginPlatformServiceImpl implements LoginPlatformService {
          *
          * 拥有以下任意角色，就进入门锁 / 门店系统：
          * 1. store_admin
-         * 2. hotel_manager
+         * 2. store_manager
          * 3. store_staff
          */
         if (RoleCodeEnum.hasStoreLayerRole(roleCodes)) {

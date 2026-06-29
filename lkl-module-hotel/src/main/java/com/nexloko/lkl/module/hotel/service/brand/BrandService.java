@@ -5,7 +5,6 @@ import javax.validation.*;
 import com.nexloko.lkl.module.hotel.controller.admin.brand.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.brand.BrandDO;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.pojo.PageParam;
 
 /**
  * 品牌 Service 接口
@@ -62,7 +61,8 @@ public interface BrandService {
 
     /**
      * 获得品牌列表
-     * @return
+     *
+     * @param storeId 当前门店 ID，为空时兼容查询全部
      */
-    List<BrandDO> getBrandList();
+    List<BrandDO> getBrandList(Long storeId);
 }

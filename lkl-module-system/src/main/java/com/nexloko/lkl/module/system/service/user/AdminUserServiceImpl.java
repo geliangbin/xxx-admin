@@ -449,11 +449,49 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         // 如果 id 为空，说明不用比较是否为相同 id 的用户
         if (id == null) {
-            throw exception(USER_MOBILE_EXISTS);
+            throwMobileExistsException(mobile, user);
         }
         if (!user.getId().equals(id)) {
-            throw exception(USER_MOBILE_EXISTS);
+            throwMobileExistsException(mobile, user);
         }
+    }
+
+    /**
+     * 手机号重复时，提示该手机号已经在哪个门店 / 部门下存在。
+     *
+     * <p>当前用户与门店通过 system_dept 归属关系关联，前端新增账号选择的“归属酒店”本质上就是 deptId，
+     * 所以这里优先展示部门名称。若旧数据未维护部门，则兜底展示已存在账号。</p>
+     */
+    private void throwMobileExistsException(String mobile, AdminUserDO existUser) {
+        String locationText = buildMobileExistsLocationText(existUser);
+        throw exception(
+                USER_MOBILE_EXISTS.getCode(),
+                "手机号【" + mobile + "】已经存在" + locationText + "，请勿重复添加"
+        );
+    }
+
+    private String buildMobileExistsLocationText(AdminUserDO existUser) {
+        if (existUser == null) {
+            return "";
+        }
+
+        Long deptId = existUser.getDeptId();
+        if (deptId != null) {
+            try {
+                DeptDO dept = deptService.getDept(deptId);
+                if (dept != null && StrUtil.isNotBlank(dept.getName())) {
+                    return "，存在门店/部门：【" + dept.getName() + "】";
+                }
+            } catch (Exception ignored) {
+                // 查询部门名称失败时，不影响主流程，继续走下面的兜底提示。
+            }
+            return "，存在门店/部门ID：【" + deptId + "】";
+        }
+
+        if (StrUtil.isNotBlank(existUser.getUsername())) {
+            return "，已存在账号：【" + existUser.getUsername() + "】";
+        }
+        return "";
     }
 
     /**
