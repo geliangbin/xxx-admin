@@ -29,6 +29,24 @@ public class BeancommDoorLockPassthroughReqVO {
     @NotBlank(message = "门锁动作不能为空")
     private String command;
 
-    @Schema(description = "可选：本次直接下发的透传 HEX。为空时使用后端配置 hotel.beancomm.open.door-lock-open-payload / door-lock-close-payload")
+    @Schema(description = "可选：本次直接下发的透传 HEX。为空时跳过配置，后端每次动态生成 A4 开锁/关锁指令")
     private String data;
+
+    @Schema(description = "可选：真实门锁 MAC。为空时优先取当前房间主门锁绑定 MAC，再兜底取当前透传设备绑定 MAC")
+    private String lockMac;
+
+    @Schema(description = "可选：A4 楼栋标识，默认 00")
+    private String buildNum;
+
+    @Schema(description = "可选：A4 楼层标识，默认 0000")
+    private String floorNum;
+
+    @Schema(description = "可选：A4 基准ID。为空时优先使用门店 baseIdCustomer，仍为空则使用 00000000")
+    private String baseId;
+
+    @Schema(description = "可选：A4 功能模式。为空时 open 默认 02，close 默认 04")
+    private String functionMode;
+
+    @Schema(description = "可选：A4 有效秒数，默认 10 秒")
+    private Integer validSeconds;
 }

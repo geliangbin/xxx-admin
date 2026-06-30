@@ -591,6 +591,20 @@ public interface ErrorCodeConstants {
 
     ErrorCode CHAT_RECORD_UPDATE_FAILED = new ErrorCode(1_002_024_017, "聊天记录更新失败");
 
+    ErrorCode CHAT_QUICK_IMAGE_NOT_EXISTS = new ErrorCode(1_002_024_018, "酒店快捷图片不存在");
+
+    ErrorCode CHAT_QUICK_IMAGE_ID_REQUIRED = new ErrorCode(1_002_024_019, "快捷图片ID不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_NAME_REQUIRED = new ErrorCode(1_002_024_020, "快捷图片名称不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_021, "快捷图片类型不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_URL_REQUIRED = new ErrorCode(1_002_024_022, "快捷图片地址不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_NAME_EXISTS = new ErrorCode(1_002_024_023, "当前酒店下快捷图片名称已存在，请勿重复添加");
+
+    ErrorCode CHAT_QUICK_IMAGE_DISABLED = new ErrorCode(1_002_024_024, "快捷图片已停用，不能发送");
+
 
     ErrorCode CARD_RECORD_ID_REQUIRED = new ErrorCode(1_002_025_002, "酒店制卡记录ID不能为空");
 

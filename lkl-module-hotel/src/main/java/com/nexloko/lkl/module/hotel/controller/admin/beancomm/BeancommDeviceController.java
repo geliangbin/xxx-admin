@@ -59,7 +59,7 @@ public class BeancommDeviceController {
 
 
     @PostMapping("/door-lock/passthrough-control")
-    @Operation(summary = "门锁透传开门/关门", description = "通过翼数 /room/control action=passthrough 下发 payload.data，实现门锁开门、关门。payload.data 必须是 HEX，最大 12 字节。")
+    @Operation(summary = "门锁透传开门/关门", description = "通过翼数 /room/control action=passthrough 下发 payload.data；默认每次动态生成 A4 开锁/关锁指令。")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     @ApiAccessLog(operateType = UPDATE)
     public CommonResult<BeancommRemoteControlRespVO> controlDoorLockPassthrough(@Valid @RequestBody BeancommDoorLockPassthroughReqVO reqVO) {

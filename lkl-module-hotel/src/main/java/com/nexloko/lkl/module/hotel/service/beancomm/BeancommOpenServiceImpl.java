@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
-import com.nexloko.lkl.module.hotel.config.BeancommOpenProperties;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
@@ -23,6 +22,7 @@ import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommOpenResponse;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomControlReqDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomLocateReqDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomStatusDTO;
+import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -48,8 +48,16 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final String ACTION_TURN_OFF = "turn_off";
     private static final String ACTION_PASSTHROUGH = "passthrough";
     private static final String BIND_ROLE_POWER_SWITCH = "POWER_SWITCH";
+    private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
+    private static final String BIND_ROLE_DOOR_LOCK_MODULE = "DOOR_LOCK_MODULE";
     private static final String COMMAND_OPEN = "open";
     private static final String COMMAND_CLOSE = "close";
+    private static final String A4_OPEN_FUNCTION_MODE = "02";
+    private static final String A4_CLOSE_FUNCTION_MODE = "04";
+    private static final String A4_DEFAULT_BUILD_NUM = "00";
+    private static final String A4_DEFAULT_FLOOR_NUM = "0000";
+    private static final String A4_DEFAULT_BASE_ID = "00000000";
+    private static final int A4_DEFAULT_VALID_SECONDS = 10;
     private static final int PASSTHROUGH_MAX_HEX_LENGTH = 24;
 
     private static final Set<String> READ_ONLY_TYPES = new HashSet<>(Arrays.asList(
@@ -69,8 +77,6 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     @Resource
     private BeancommOpenClient beancommOpenClient;
-    @Resource
-    private BeancommOpenProperties beancommOpenProperties;
     @Resource
     private StoreMapper storeMapper;
     @Resource
@@ -170,28 +176,39 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         DeviceControlContext ctx = buildAndCheckDeviceContext(reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getBindId(), reqVO.getOrderId());
 
         String command = normalizeDoorLockCommand(reqVO.getCommand());
-        String data = resolveDoorLockPassthroughData(command, reqVO.getData());
+        DoorLockA4Command doorLockA4Command = resolveDoorLockPassthroughData(ctx, reqVO, command);
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("data", data);
+        Map<String, Object> requestPayload = new LinkedHashMap<>();
+        requestPayload.put("data", doorLockA4Command.commandHex);
+
+        Map<String, Object> responsePayload = new LinkedHashMap<>(requestPayload);
+        responsePayload.put("messageId", doorLockA4Command.messageId);
+        responsePayload.put("lockMac", doorLockA4Command.lockMac);
+        responsePayload.put("baseId", doorLockA4Command.baseId);
+        responsePayload.put("functionMode", doorLockA4Command.functionMode);
+        responsePayload.put("validUtc", doorLockA4Command.validUtcTime);
+        responsePayload.put("validSeconds", doorLockA4Command.validSeconds);
 
         BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
         fillRoomLocate(request, ctx);
         request.setAction(ACTION_PASSTHROUGH);
         request.setMac(ctx.deviceMac);
-        request.setPayload(payload);
+        request.setPayload(requestPayload);
 
-        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发前][storeId={}, roomId={}, bindId={}, orderId={}, command={}, hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, data={}]",
+        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发前][storeId={}, roomId={}, bindId={}, orderId={}, command={}, hotelId={}, roomUuid={}, roomNo={}, type={}, passthroughMac={}, lockMac={}, messageId={}, baseId={}, functionMode={}, validUtc={}, data={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId(), command, ctx.store.getBeancommHotelId(),
-                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, data);
+                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac,
+                doorLockA4Command.lockMac, doorLockA4Command.messageId, doorLockA4Command.baseId,
+                doorLockA4Command.functionMode, doorLockA4Command.validUtcTime, doorLockA4Command.commandHex);
         beancommOpenClient.post("/room/control", request, Object.class);
-        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发成功][storeId={}, roomId={}, bindId={}, command={}, mac={}, data={}]",
-                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, data);
+        log.info("[BeancommOpenService][controlDoorLockPassthrough][下发成功][storeId={}, roomId={}, bindId={}, command={}, passthroughMac={}, lockMac={}, messageId={}, data={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac,
+                doorLockA4Command.lockMac, doorLockA4Command.messageId, doorLockA4Command.commandHex);
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
         respVO.setAction(ACTION_PASSTHROUGH);
-        respVO.setPayload(payload);
+        respVO.setPayload(responsePayload);
         respVO.setMessage(COMMAND_OPEN.equals(command) ? "门锁透传开门指令已下发" : "门锁透传关门指令已下发");
         return respVO;
     }
@@ -414,16 +431,60 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return normalized;
     }
 
-    private String resolveDoorLockPassthroughData(String command, String requestData) {
-        String configuredData = COMMAND_OPEN.equals(command)
-                ? beancommOpenProperties.getDoorLockOpenPayload()
-                : beancommOpenProperties.getDoorLockClosePayload();
-        String rawData = firstNotBlank(requestData, configuredData);
+    private DoorLockA4Command resolveDoorLockPassthroughData(DeviceControlContext ctx,
+                                                               BeancommDoorLockPassthroughReqVO reqVO,
+                                                               String command) {
+        DoorLockA4Command result = new DoorLockA4Command();
         String fieldName = COMMAND_OPEN.equals(command) ? "门锁透传开门HEX" : "门锁透传关门HEX";
-        return normalizePassthroughHex(rawData, fieldName);
+
+        // 兼容调试场景：如果请求显式传了 data，就直接使用请求 data；正常业务不再依赖配置，每次动态生成 A4。
+        if (StrUtil.isNotBlank(reqVO.getData())) {
+            result.commandHex = normalizePassthroughHex(reqVO.getData(), fieldName, -1);
+            result.lockMac = resolveDoorLockMac(ctx, reqVO.getLockMac());
+            result.messageId = "MANUAL";
+            result.baseId = firstNotBlank(reqVO.getBaseId(), A4_DEFAULT_BASE_ID);
+            result.functionMode = firstNotBlank(reqVO.getFunctionMode(), COMMAND_OPEN.equals(command) ? A4_OPEN_FUNCTION_MODE : A4_CLOSE_FUNCTION_MODE);
+            result.validUtcTime = "MANUAL";
+            result.validSeconds = reqVO.getValidSeconds() == null ? A4_DEFAULT_VALID_SECONDS : reqVO.getValidSeconds();
+            return result;
+        }
+
+        String storeCode = null;
+        String lockMac = null;
+        String messageId = null;
+        String baseId = null;
+        String functionMode = null;
+        try {
+            storeCode = LockUtil2.normalizeStoreIdHex(ctx.store.getCode());
+            lockMac = resolveDoorLockMac(ctx, reqVO.getLockMac());
+            messageId = nextDoorLockMessageId(ctx.store.getId(), ctx.room.getId(), ctx.room);
+            String buildNum = LockUtil2.leftPadHex(firstNotBlank(reqVO.getBuildNum(), A4_DEFAULT_BUILD_NUM), 1, "A4楼栋标识");
+            String floorNum = LockUtil2.leftPadHex(firstNotBlank(reqVO.getFloorNum(), A4_DEFAULT_FLOOR_NUM), 2, "A4楼层标识");
+            baseId = resolveA4BaseId(ctx.store, reqVO.getBaseId());
+            functionMode = LockUtil2.leftPadHex(firstNotBlank(reqVO.getFunctionMode(), COMMAND_OPEN.equals(command) ? A4_OPEN_FUNCTION_MODE : A4_CLOSE_FUNCTION_MODE), 1, "A4功能模式");
+            int validSeconds = reqVO.getValidSeconds() == null ? A4_DEFAULT_VALID_SECONDS : Math.max(0, reqVO.getValidSeconds());
+            String validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
+
+            result.commandHex = LockUtil2.cmdA4(storeCode, lockMac, messageId, validUtcTime, buildNum, floorNum, baseId, functionMode).toLowerCase(Locale.ROOT);
+            result.lockMac = lockMac;
+            result.messageId = messageId;
+            result.baseId = baseId;
+            result.functionMode = functionMode;
+            result.validUtcTime = validUtcTime;
+            result.validSeconds = validSeconds;
+            return result;
+        } catch (Exception e) {
+            log.error("[BeancommOpenService][resolveDoorLockPassthroughData][A4指令生成失败][storeId={}, roomId={}, command={}, storeCode={}, lockMac={}, messageId={}, baseId={}, functionMode={}]",
+                    ctx.store.getId(), ctx.room.getId(), command, storeCode, lockMac, messageId, baseId, functionMode, e);
+            throw ServiceExceptionUtil.exception0(1_002_090_123, "门锁A4透传指令生成失败：" + e.getMessage());
+        }
     }
 
     private String normalizePassthroughHex(String hex, String fieldName) {
+        return normalizePassthroughHex(hex, fieldName, PASSTHROUGH_MAX_HEX_LENGTH);
+    }
+
+    private String normalizePassthroughHex(String hex, String fieldName, int maxHexLength) {
         String text = hex == null ? null : hex.trim()
                 .replace(" ", "")
                 .replace(":", "")
@@ -431,12 +492,12 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 .replace("0x", "")
                 .replace("0X", "");
         if (StrUtil.isBlank(text)) {
-            throw ServiceExceptionUtil.exception0(1_002_090_119, fieldName + "不能为空，请在请求 data 中传入，或配置 hotel.beancomm.open.door-lock-open-payload / door-lock-close-payload");
+            throw ServiceExceptionUtil.exception0(1_002_090_119, fieldName + "不能为空");
         }
         if ((text.length() & 1) == 1) {
             throw ServiceExceptionUtil.exception0(1_002_090_120, fieldName + "必须是偶数位 HEX");
         }
-        if (text.length() > PASSTHROUGH_MAX_HEX_LENGTH) {
+        if (maxHexLength > 0 && text.length() > maxHexLength) {
             throw ServiceExceptionUtil.exception0(1_002_090_121, fieldName + "最大 12 字节，即最多 24 个 HEX 字符");
         }
         for (int i = 0; i < text.length(); i++) {
@@ -447,6 +508,92 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             }
         }
         return text.toLowerCase(Locale.ROOT);
+    }
+
+    private String resolveDoorLockMac(DeviceControlContext ctx, String requestLockMac) {
+        String raw = firstNotBlank(requestLockMac);
+        if (StrUtil.isBlank(raw) && isDoorLockLikeBind(ctx.bind)) {
+            raw = firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac());
+        }
+        if (StrUtil.isBlank(raw)) {
+            RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
+                    .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
+                    .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                    .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                    .last("LIMIT 1"));
+            if (masterLockBind != null) {
+                raw = firstNotBlank(masterLockBind.getDeviceMac(), masterLockBind.getActiveDeviceMac(), masterLockBind.getBeancommMac());
+            }
+        }
+        if (StrUtil.isBlank(raw)) {
+            raw = firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac());
+        }
+        try {
+            return LockUtil2.normalizeDeviceMacHex(raw);
+        } catch (Exception e) {
+            throw ServiceExceptionUtil.exception0(1_002_090_124, "真实门锁MAC为空或格式错误，无法动态生成A4指令：" + raw);
+        }
+    }
+
+    private boolean isDoorLockLikeBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
+        if (BIND_ROLE_MASTER_LOCK.equals(role) || BIND_ROLE_DOOR_LOCK_MODULE.equals(role)) {
+            return true;
+        }
+        String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        if (type.contains("door_lock") || type.equals("lock") || type.contains("lock_module")) {
+            return true;
+        }
+        String name = (firstNotBlank(bind.getProductName(), bind.getBeancommDeviceName(), "") + "").toLowerCase(Locale.ROOT);
+        return name.contains("门锁") || name.contains("锁") || name.contains("lock");
+    }
+
+    private String resolveA4BaseId(StoreDO store, String requestBaseId) {
+        String baseId = firstNotBlank(requestBaseId);
+        if (StrUtil.isBlank(baseId) && store != null) {
+            baseId = firstNotBlank(store.getBaseIdCustomer());
+        }
+        String clean = LockUtil2.cleanHex(baseId);
+        if (StrUtil.isBlank(clean)) {
+            return A4_DEFAULT_BASE_ID;
+        }
+        return LockUtil2.leftPadHex(clean, 4, "A4基准ID");
+    }
+
+    /**
+     * 生成门锁消息号，等价 profileapi 的 roomService.messageCode(roomId)。
+     */
+    private String nextDoorLockMessageId(Long storeId, Long roomId, RoomDO room) {
+        if (storeId == null || roomId == null || room == null) {
+            throw ServiceExceptionUtil.exception0(1_002_090_125, "生成门锁messageId失败：门店或房间为空");
+        }
+        String oldNumber = StrUtil.trim(room.getDeviceNumber());
+        String newNumber;
+        if (StrUtil.isBlank(oldNumber)) {
+            newNumber = "000001";
+        } else {
+            if (!oldNumber.matches("\\d{1,6}")) {
+                throw ServiceExceptionUtil.exception0(1_002_090_126, "房间deviceNumber格式错误，无法生成门锁messageId：" + oldNumber);
+            }
+            int num = Integer.parseInt(oldNumber);
+            // 对齐 profileapi RoomServiceImpl.messageCode：999999 后回到 000002。
+            if (num == 999999) {
+                num = 1;
+            }
+            newNumber = String.format("%06d", num + 1);
+        }
+        int updateCount = roomMapper.updateRoomDeviceNumber(roomId, storeId, newNumber);
+        if (updateCount != 1) {
+            throw ServiceExceptionUtil.exception0(1_002_090_127, "更新房间门锁messageId失败");
+        }
+        room.setDeviceNumber(newNumber);
+        return newNumber;
     }
 
     private String getRoomNoForSend(RoomDO room) {
@@ -523,6 +670,16 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             return null;
         }
         return text.replace(":", "").replace("-", "").replace(" ", "").toLowerCase();
+    }
+
+    private static class DoorLockA4Command {
+        private String commandHex;
+        private String lockMac;
+        private String messageId;
+        private String baseId;
+        private String functionMode;
+        private String validUtcTime;
+        private Integer validSeconds;
     }
 
     private static class DeviceControlContext {
