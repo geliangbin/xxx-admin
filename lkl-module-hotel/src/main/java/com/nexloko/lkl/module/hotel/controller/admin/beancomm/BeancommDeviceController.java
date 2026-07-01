@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRoomDeviceRespVO;
@@ -64,6 +65,13 @@ public class BeancommDeviceController {
     @ApiAccessLog(operateType = UPDATE)
     public CommonResult<BeancommRemoteControlRespVO> controlDoorLockPassthrough(@Valid @RequestBody BeancommDoorLockPassthroughReqVO reqVO) {
         return success(beancommOpenService.controlDoorLockPassthrough(reqVO));
+    }
+
+    @PostMapping("/device/passthrough-control")
+    @Operation(summary = "插卡取电透传开门/关门", description = "现阶段只针对插卡取电设备执行 /room/control action=passthrough；后端自动生成不超过 12 字节的开门/关门短指令作为 payload.data，不需要前端手动输入 HEX；原完整 A4 逻辑保留但不默认下发；日志只通过 log.info 打到控制台，不写入 MongoDB。")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<BeancommRemoteControlRespVO> controlDevicePassthrough(@Valid @RequestBody BeancommDevicePassthroughReqVO reqVO) {
+        return success(beancommOpenService.controlDevicePassthrough(reqVO));
     }
 
     @GetMapping("/device/status")

@@ -180,4 +180,10 @@ public class VersionServiceImpl implements VersionService {
     public PageResult<VersionDO> getVersionPage(VersionPageReqVO pageReqVO) {
         return versionMapper.selectPage(pageReqVO);
     }
+
+    @Override
+    public List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel) {
+        return versionMapper.selectEnabledListByDeviceModel(deviceModel);
+    }
+
 }

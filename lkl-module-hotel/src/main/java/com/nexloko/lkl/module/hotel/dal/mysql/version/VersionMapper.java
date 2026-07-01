@@ -64,4 +64,17 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
                 .last("LIMIT 1"));
     }
 
+
+    /**
+     * 兼容旧固件接口：按硬件型号查询启用状态的版本列表。
+     *
+     * <p>旧接口查询条件：deviceModel = ? AND status = 1。</p>
+     */
+    default List<VersionDO> selectEnabledListByDeviceModel(String deviceModel) {
+        return selectList(new LambdaQueryWrapperX<VersionDO>()
+                .eq(VersionDO::getDeviceModel, deviceModel)
+                .eq(VersionDO::getStatus, 1)
+                .orderByDesc(VersionDO::getId));
+    }
+
 }

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
@@ -59,6 +60,15 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final String A4_DEFAULT_BASE_ID = "00000000";
     private static final int A4_DEFAULT_VALID_SECONDS = 10;
     private static final int PASSTHROUGH_MAX_HEX_LENGTH = 24;
+    /** 翼数透传文档限制：payload.data 最大 12 字节，也就是 24 个 HEX 字符。 */
+    private static final int PLUG_CARD_PASSTHROUGH_MAX_BYTES = 12;
+    private static final int PLUG_CARD_PASSTHROUGH_MAX_HEX_LENGTH = PLUG_CARD_PASSTHROUGH_MAX_BYTES * 2;
+    /**
+     * 插卡取电透传门锁控制当前默认使用 12 字节短帧，避免超过翼数 passthrough buffer 最大 12 字节限制。
+     * 原 20 字节完整 A4 指令逻辑保留在 resolvePlugCardPassthroughDataLegacyFullA4(...)，不删除，便于回退或对比。
+     */
+    private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_SHORT_12 = "A4_SHORT_12";
+    private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_FULL_LEGACY = "A4_FULL_20_LEGACY";
 
     private static final Set<String> READ_ONLY_TYPES = new HashSet<>(Arrays.asList(
             "gateway", "door_sensor", "human_sensor", "sensor", "body_sensor"
@@ -66,7 +76,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     private static final Set<String> SUPPORTED_ACTIONS = new HashSet<>(Arrays.asList(
             "execute_scene",
-            "turn_on", "turn_off", "trun_off", ACTION_PASSTHROUGH,
+            "turn_on", "turn_off", "trun_off",
             "open_curtain", "close_curtain", "stop_curtain",
             "set_brightness", "increase_brightness", "decrease_brightness",
             "set_colour_temperature", "increase_colour_temperature", "decrease_colour_temperature",
@@ -100,24 +110,139 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         request.setMac(ctx.deviceMac);
         request.setPayload(payload);
 
-        log.info("[BeancommOpenService][controlDevice][下发前][storeId={}, roomId={}, bindId={}, orderId={}, hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, action={}, payload={}]",
+        String passthroughTraceId = ACTION_PASSTHROUGH.equals(action)
+                ? buildPassthroughTraceId(ctx, String.valueOf(payload.get("data")))
+                : null;
+
+        log.info("[BeancommOpenService][controlDevice][下发前][storeId={}, roomId={}, bindId={}, orderId={}, hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, action={}, traceId={}, payload={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId(), ctx.store.getBeancommHotelId(),
-                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, action, JsonUtils.toJsonString(payload));
-        beancommOpenClient.post("/room/control", request, Object.class);
-        log.info("[BeancommOpenService][controlDevice][下发成功][storeId={}, roomId={}, bindId={}, type={}, mac={}, action={}]",
-                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, action);
+                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, action, passthroughTraceId, JsonUtils.toJsonString(payload));
+        BeancommOpenResponse<Object> openResp;
+        try {
+            openResp = beancommOpenClient.post("/room/control", request, Object.class);
+        } catch (Exception e) {
+            log.info("[BeancommOpenService][controlDevice][下发异常][storeId={}, roomId={}, bindId={}, type={}, mac={}, action={}, traceId={}, payload={}, error={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), ctx.bind.getBeancommDeviceType(), ctx.deviceMac,
+                    action, passthroughTraceId, JsonUtils.toJsonString(payload), e.getMessage(), e);
+            throw e;
+        }
+        log.info("[BeancommOpenService][controlDevice][下发成功][storeId={}, roomId={}, bindId={}, type={}, mac={}, action={}, traceId={}, response={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, action, passthroughTraceId, JsonUtils.toJsonString(openResp));
+
+        Map<String, Object> responsePayload = new LinkedHashMap<>(payload);
+        if (ACTION_PASSTHROUGH.equals(action)) {
+            responsePayload.put("traceId", passthroughTraceId);
+            responsePayload.put("beancommResponse", openResp);
+            responsePayload.put("changeMessage", buildPassthroughChangeMessage(ctx, payload));
+        }
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
         respVO.setAction(action);
-        respVO.setPayload(payload);
-        respVO.setMessage("翼数设备控制指令已下发");
+        respVO.setPayload(responsePayload);
+        respVO.setMessage(ACTION_PASSTHROUGH.equals(action)
+                ? "翼数" + getBeancommDeviceTypeName(ctx) + "透传指令已下发，翼数已返回成功"
+                : "翼数设备控制指令已下发");
+
+        Exception statusException = null;
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
             respVO.setStatus(latest.getStatus());
         } catch (Exception e) {
+            statusException = e;
             log.warn("[BeancommOpenService][controlDevice][控制成功，但查询最新状态失败][storeId={}, roomId={}, bindId={}]",
                     reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), e);
+        }
+
+        if (ACTION_PASSTHROUGH.equals(action)) {
+            log.info("[BeancommOpenService][controlDevice][透传回传][storeId={}, roomId={}, bindId={}, type={}, mac={}, traceId={}, response={}, changeMessage={}, status={}, statusQueryError={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), ctx.bind.getBeancommDeviceType(), ctx.deviceMac,
+                    passthroughTraceId, JsonUtils.toJsonString(openResp), JsonUtils.toJsonString(buildPassthroughChangeMessage(ctx, payload)),
+                    JsonUtils.toJsonString(respVO.getStatus()), statusException == null ? null : statusException.getMessage());
+        }
+
+        return respVO;
+    }
+
+    @Override
+    public BeancommRemoteControlRespVO controlDevicePassthrough(BeancommDevicePassthroughReqVO reqVO) {
+        DeviceControlContext ctx = buildAndCheckDeviceContext(reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getBindId(), reqVO.getOrderId());
+        validatePlugCardPassthroughTarget(ctx);
+
+        String command = normalizePlugCardPassthroughCommand(reqVO.getCommand());
+        DoorLockA4Command a4Command = resolvePlugCardPassthroughData(ctx, command);
+        int commandBytes = countHexBytes(a4Command.commandHex);
+        if (commandBytes > PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
+            throw ServiceExceptionUtil.exception0(1_002_090_130,
+                    "插卡取电透传指令超过翼数 12 字节限制：" + commandBytes + " 字节，data=" + a4Command.commandHex);
+        }
+        String traceId = buildPassthroughTraceId(ctx, a4Command.commandHex);
+
+        Map<String, Object> requestPayload = new LinkedHashMap<>();
+        requestPayload.put("data", a4Command.commandHex);
+
+        BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
+        fillRoomLocate(request, ctx);
+        request.setAction(ACTION_PASSTHROUGH);
+        // 透传目标是当前房间已有的插卡取电设备，mac 必须使用插卡取电自己的翼数 MAC。
+        request.setMac(ctx.deviceMac);
+        request.setPayload(requestPayload);
+
+        log.info("[BeancommOpenService][controlPlugCardPassthrough][下发前][storeId={}, roomId={}, bindId={}, orderId={}, command={}, hotelId={}, roomUuid={}, roomNo={}, plugCardType={}, plugCardMac={}, action={}, traceId={}, protocol={}, commandBytes={}, lockMac={}, messageId={}, baseId={}, functionMode={}, validUtc={}, data={}, legacyFullA4Bytes={}, legacyFullA4={}, request={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId(), command, ctx.store.getBeancommHotelId(),
+                ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, ACTION_PASSTHROUGH,
+                traceId, a4Command.protocolMode, commandBytes, a4Command.lockMac, a4Command.messageId, a4Command.baseId, a4Command.functionMode, a4Command.validUtcTime,
+                a4Command.commandHex, a4Command.legacyFullA4Bytes, a4Command.legacyFullA4Hex, JsonUtils.toJsonString(request));
+
+        BeancommOpenResponse<Object> openResp;
+        try {
+            openResp = beancommOpenClient.post("/room/control", request, Object.class);
+        } catch (Exception e) {
+            log.info("[BeancommOpenService][controlPlugCardPassthrough][下发异常][storeId={}, roomId={}, bindId={}, command={}, plugCardMac={}, traceId={}, data={}, request={}, error={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, traceId,
+                    a4Command.commandHex, JsonUtils.toJsonString(request), e.getMessage(), e);
+            throw e;
+        }
+
+        Map<String, Object> changeMessage = buildPassthroughChangeMessage(ctx, requestPayload);
+        log.info("[BeancommOpenService][controlPlugCardPassthrough][翼数返回][storeId={}, roomId={}, bindId={}, command={}, plugCardMac={}, traceId={}, response={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, traceId, JsonUtils.toJsonString(openResp));
+        log.info("[BeancommOpenService][controlPlugCardPassthrough][回传消息][storeId={}, roomId={}, bindId={}, command={}, plugCardMac={}, traceId={}, message={}]",
+                reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, traceId, JsonUtils.toJsonString(changeMessage));
+
+        BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
+        respVO.setSuccess(true);
+        respVO.setAction(ACTION_PASSTHROUGH);
+
+        Map<String, Object> responsePayload = new LinkedHashMap<>(requestPayload);
+        responsePayload.put("command", command);
+        responsePayload.put("commandName", COMMAND_OPEN.equals(command) ? "透传开门" : "透传关门");
+        responsePayload.put("protocolMode", a4Command.protocolMode);
+        responsePayload.put("commandBytes", commandBytes);
+        responsePayload.put("maxBytes", PLUG_CARD_PASSTHROUGH_MAX_BYTES);
+        responsePayload.put("traceId", traceId);
+        responsePayload.put("messageId", a4Command.messageId);
+        responsePayload.put("lockMac", a4Command.lockMac);
+        responsePayload.put("baseId", a4Command.baseId);
+        responsePayload.put("functionMode", a4Command.functionMode);
+        responsePayload.put("validUtc", a4Command.validUtcTime);
+        responsePayload.put("validSeconds", a4Command.validSeconds);
+        responsePayload.put("legacyFullA4Hex", a4Command.legacyFullA4Hex);
+        responsePayload.put("legacyFullA4Bytes", a4Command.legacyFullA4Bytes);
+        responsePayload.put("request", request);
+        responsePayload.put("beancommResponse", openResp);
+        responsePayload.put("changeMessage", changeMessage);
+        respVO.setPayload(responsePayload);
+        respVO.setMessage(COMMAND_OPEN.equals(command) ? "插卡取电透传开门 12 字节短指令已自动生成并下发，翼数已返回成功" : "插卡取电透传关门 12 字节短指令已自动生成并下发，翼数已返回成功");
+
+        try {
+            BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
+            respVO.setStatus(latest.getStatus());
+            log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, plugCardMac={}, traceId={}, status={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, traceId, JsonUtils.toJsonString(latest.getStatus()));
+        } catch (Exception e) {
+            log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, plugCardMac={}, traceId={}, error={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, ctx.deviceMac, traceId, e.getMessage(), e);
         }
         return respVO;
     }
@@ -423,6 +548,186 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return result;
     }
 
+
+    private void validatePlugCardPassthroughTarget(DeviceControlContext ctx) {
+        String type = StrUtil.blankToDefault(ctx.bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        String role = StrUtil.blankToDefault(ctx.bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
+        boolean typeOk = BEANCOMM_TYPE_PLUG_CARD.equals(type);
+        boolean legacyRoleOk = StrUtil.isBlank(type) && BIND_ROLE_POWER_SWITCH.equals(role);
+        if (!typeOk && !legacyRoleOk) {
+            throw ServiceExceptionUtil.exception0(1_002_090_128, "现阶段透传只支持插卡取电设备");
+        }
+    }
+
+    private String normalizePlugCardPassthroughCommand(String command) {
+        String normalized = command == null ? null : command.trim().toLowerCase(Locale.ROOT);
+        if (StrUtil.isBlank(normalized)) {
+            // 兼容上一版“透传测试”按钮，未传 command 时默认按开门处理。
+            return COMMAND_OPEN;
+        }
+        if (!COMMAND_OPEN.equals(normalized) && !COMMAND_CLOSE.equals(normalized)) {
+            throw ServiceExceptionUtil.exception0(1_002_090_129, "插卡取电透传动作只支持 open/close");
+        }
+        return normalized;
+    }
+
+    /**
+     * 插卡取电透传门锁开/关：默认生成 12 字节短帧，确保不超过翼数 passthrough buffer 最大 12 字节限制。
+     *
+     * 短帧格式（总长 12B / 24 HEX）：
+     * A4(1B) + messageId(3B) + functionMode(1B) + validUtcLow(3B) + signPwd(3B) + crc(1B)
+     *
+     * 说明：
+     * 1. functionMode 继续沿用现有开/关门语义：02=开门，04=关门；
+     * 2. signPwd 继续复用现有 LockUtil2.secret(...)，签名源包含短帧 body、真实门锁 MAC、门店 code；
+     * 3. 这个方法只决定真正下发给翼数的 payload.data；
+     * 4. 原 20 字节完整 A4 逻辑保留在 resolvePlugCardPassthroughDataLegacyFullA4(...)，不会删除，便于回退/对比。
+     */
+    private DoorLockA4Command resolvePlugCardPassthroughData(DeviceControlContext ctx, String command) {
+        DoorLockA4Command result = new DoorLockA4Command();
+        String storeCode = null;
+        String lockMac = null;
+        String messageId = null;
+        String baseId = null;
+        String functionMode = COMMAND_CLOSE.equals(command) ? A4_CLOSE_FUNCTION_MODE : A4_OPEN_FUNCTION_MODE;
+        String validUtcTime = null;
+        try {
+            storeCode = LockUtil2.normalizeStoreIdHex(ctx.store.getCode());
+            lockMac = resolveRoomDoorLockMacForPassthrough(ctx);
+            messageId = nextDoorLockMessageId(ctx.store.getId(), ctx.room.getId(), ctx.room);
+            baseId = resolveA4BaseId(ctx.store, null);
+            int validSeconds = A4_DEFAULT_VALID_SECONDS;
+            validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
+
+            result.commandHex = buildPlugCardA4Short12Command(storeCode, lockMac, messageId, validUtcTime, functionMode);
+            result.lockMac = lockMac;
+            result.messageId = messageId;
+            result.baseId = baseId;
+            result.functionMode = functionMode;
+            result.validUtcTime = validUtcTime;
+            result.validSeconds = validSeconds;
+            result.protocolMode = PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_SHORT_12;
+
+            // 保留原完整 A4 生成结果，只作为日志/返回信息对比，不下发，避免超过翼数 12 字节限制。
+            result.legacyFullA4Hex = buildPlugCardLegacyFullA4Command(storeCode, lockMac, messageId, validUtcTime, baseId, functionMode);
+            result.legacyFullA4Bytes = countHexBytes(result.legacyFullA4Hex);
+
+            int bytes = countHexBytes(result.commandHex);
+            if (bytes > PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
+                throw new IllegalStateException("12字节短帧生成异常，实际长度=" + bytes + "字节，data=" + result.commandHex);
+            }
+            return result;
+        } catch (Exception e) {
+            log.error("[BeancommOpenService][resolvePlugCardPassthroughData][12字节短指令生成失败][storeId={}, roomId={}, bindId={}, command={}, storeCode={}, plugCardMac={}, lockMac={}, messageId={}, baseId={}, functionMode={}, validUtc={}]",
+                    ctx.store.getId(), ctx.room.getId(), ctx.bind.getId(), command, storeCode, ctx.deviceMac, lockMac, messageId, baseId, functionMode, validUtcTime, e);
+            throw ServiceExceptionUtil.exception0(1_002_090_123,
+                    (COMMAND_CLOSE.equals(command) ? "插卡取电透传12字节关门指令生成失败：" : "插卡取电透传12字节开门指令生成失败：") + e.getMessage());
+        }
+    }
+
+    /**
+     * 原插卡取电透传完整 A4 逻辑：20 字节 / 40 HEX。
+     * 按用户要求保留，不删除；当前不再作为默认 payload.data 下发，因为翼数文档限制 passthrough data 最大 12 字节。
+     */
+    private DoorLockA4Command resolvePlugCardPassthroughDataLegacyFullA4(DeviceControlContext ctx, String command) {
+        DoorLockA4Command result = new DoorLockA4Command();
+        String storeCode = null;
+        String lockMac = null;
+        String messageId = null;
+        String baseId = null;
+        String functionMode = COMMAND_CLOSE.equals(command) ? A4_CLOSE_FUNCTION_MODE : A4_OPEN_FUNCTION_MODE;
+        String validUtcTime = null;
+        try {
+            storeCode = LockUtil2.normalizeStoreIdHex(ctx.store.getCode());
+            lockMac = resolveRoomDoorLockMacForPassthrough(ctx);
+            messageId = nextDoorLockMessageId(ctx.store.getId(), ctx.room.getId(), ctx.room);
+            baseId = resolveA4BaseId(ctx.store, null);
+            int validSeconds = A4_DEFAULT_VALID_SECONDS;
+            validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
+
+            result.commandHex = buildPlugCardLegacyFullA4Command(storeCode, lockMac, messageId, validUtcTime, baseId, functionMode);
+            result.lockMac = lockMac;
+            result.messageId = messageId;
+            result.baseId = baseId;
+            result.functionMode = functionMode;
+            result.validUtcTime = validUtcTime;
+            result.validSeconds = validSeconds;
+            result.protocolMode = PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_FULL_LEGACY;
+            return result;
+        } catch (Exception e) {
+            log.error("[BeancommOpenService][resolvePlugCardPassthroughDataLegacyFullA4][完整A4指令生成失败][storeId={}, roomId={}, bindId={}, command={}, storeCode={}, plugCardMac={}, lockMac={}, messageId={}, baseId={}, functionMode={}, validUtc={}]",
+                    ctx.store.getId(), ctx.room.getId(), ctx.bind.getId(), command, storeCode, ctx.deviceMac, lockMac, messageId, baseId, functionMode, validUtcTime, e);
+            throw ServiceExceptionUtil.exception0(1_002_090_123,
+                    (COMMAND_CLOSE.equals(command) ? "插卡取电透传完整A4关门指令生成失败：" : "插卡取电透传完整A4开门指令生成失败：") + e.getMessage());
+        }
+    }
+
+    private String buildPlugCardLegacyFullA4Command(String storeCode,
+                                                   String lockMac,
+                                                   String messageId,
+                                                   String validUtcTime,
+                                                   String baseId,
+                                                   String functionMode) throws Exception {
+        String buildNum = LockUtil2.leftPadHex(A4_DEFAULT_BUILD_NUM, 1, "A4楼栋标识");
+        String floorNum = LockUtil2.leftPadHex(A4_DEFAULT_FLOOR_NUM, 2, "A4楼层标识");
+        return LockUtil2.cmdA4(storeCode, lockMac, messageId, validUtcTime, buildNum, floorNum, baseId, functionMode).toLowerCase(Locale.ROOT);
+    }
+
+    private String buildPlugCardA4Short12Command(String storeCode,
+                                                String lockMac,
+                                                String messageId,
+                                                String validUtcTime,
+                                                String functionMode) throws Exception {
+        String header = "A4";
+        String msg = LockUtil2.leftPadHex(messageId, 3, "12字节透传指令序号");
+        String fun = LockUtil2.leftPadHex(functionMode, 1, "12字节透传功能模式");
+        String utc = LockUtil2.leftPadHex(validUtcTime, 4, "12字节透传有效期UTC时间");
+        // 12 字节短帧装不下完整 4B UTC，取低 3B。完整 validUtcTime 仍在日志/返回 payload 中保留，便于排查。
+        String validUtcLow3Bytes = utc.substring(utc.length() - 6);
+        String body = msg + fun + validUtcLow3Bytes;
+        String pwd = LockUtil2.secret(header + body + lockMac + storeCode);
+        byte crc = LockUtil2.calcCrc1(header, body + pwd);
+        String commandHex = (header + body + pwd + String.format("%02X", crc & 0xFF)).toLowerCase(Locale.ROOT);
+        int bytes = countHexBytes(commandHex);
+        if (bytes != PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
+            throw new IllegalStateException("12字节透传指令长度错误，实际=" + bytes + "字节，data=" + commandHex);
+        }
+        return commandHex;
+    }
+
+    private int countHexBytes(String hex) {
+        if (hex == null) {
+            return 0;
+        }
+        return LockUtil2.cleanHex(hex).length() / 2;
+    }
+
+    private String resolveRoomDoorLockMacForPassthrough(DeviceControlContext ctx) {
+        if (isDoorLockLikeBind(ctx.bind)) {
+            return normalizeDoorLockMacOrThrow(firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac()), "当前绑定门锁MAC");
+        }
+        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
+                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .last("LIMIT 1"));
+        if (masterLockBind == null) {
+            throw ServiceExceptionUtil.exception0(1_002_090_124, "当前房间未绑定门锁，无法自动生成A4开锁透传指令");
+        }
+        return normalizeDoorLockMacOrThrow(firstNotBlank(masterLockBind.getDeviceMac(), masterLockBind.getActiveDeviceMac(), masterLockBind.getBeancommMac()), "房间主门锁MAC");
+    }
+
+    private String normalizeDoorLockMacOrThrow(String rawMac, String fieldName) {
+        try {
+            return LockUtil2.normalizeDeviceMacHex(rawMac);
+        } catch (Exception e) {
+            throw ServiceExceptionUtil.exception0(1_002_090_124, fieldName + "为空或格式错误，无法动态生成A4指令：" + rawMac);
+        }
+    }
+
     private String normalizeDoorLockCommand(String command) {
         String normalized = command == null ? null : command.trim().toLowerCase(Locale.ROOT);
         if (!COMMAND_OPEN.equals(normalized) && !COMMAND_CLOSE.equals(normalized)) {
@@ -478,6 +783,50 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                     ctx.store.getId(), ctx.room.getId(), command, storeCode, lockMac, messageId, baseId, functionMode, e);
             throw ServiceExceptionUtil.exception0(1_002_090_123, "门锁A4透传指令生成失败：" + e.getMessage());
         }
+    }
+
+    private Map<String, Object> buildPassthroughChangeMessage(DeviceControlContext ctx, Map<String, Object> payload) {
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("room_uuid", ctx.room.getBeancommRoomUuid());
+        message.put("device_name", firstNotBlank(ctx.bind.getBeancommDeviceName(), ctx.bind.getProductName(), getBeancommDeviceTypeName(ctx)));
+        message.put("nick_name", firstNotBlank(ctx.bind.getBeancommDeviceName(), ctx.bind.getProductName(), getBeancommDeviceTypeName(ctx)));
+        message.put("type", ctx.bind.getBeancommDeviceType());
+        message.put("mac", ctx.deviceMac);
+
+        Map<String, Object> change = new LinkedHashMap<>();
+        change.put(ACTION_PASSTHROUGH, payload == null ? null : payload.get("data"));
+        message.put("change", change);
+        return message;
+    }
+
+    private String buildPassthroughTraceId(DeviceControlContext ctx, String data) {
+        long now = System.currentTimeMillis();
+        String roomId = ctx == null || ctx.room == null || ctx.room.getId() == null ? "0" : String.valueOf(ctx.room.getId());
+        String bindId = ctx == null || ctx.bind == null || ctx.bind.getId() == null ? "0" : String.valueOf(ctx.bind.getId());
+        String tail = StrUtil.blankToDefault(data, "0000");
+        if (tail.length() > 8) {
+            tail = tail.substring(tail.length() - 8);
+        }
+        return "BCPT" + now + "R" + roomId + "B" + bindId + tail.toUpperCase(Locale.ROOT);
+    }
+
+    private String getBeancommDeviceTypeName(DeviceControlContext ctx) {
+        if (ctx == null || ctx.bind == null) {
+            return "设备";
+        }
+        String type = StrUtil.blankToDefault(ctx.bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        Map<String, String> typeNameMap = new HashMap<>();
+        typeNameMap.put("plug_card", "插卡取电");
+        typeNameMap.put("zero_fire_switch", "零火开关");
+        typeNameMap.put("single_fire_switch", "单火开关");
+        typeNameMap.put("smart_light", "智能灯");
+        typeNameMap.put("smart_light_c", "集控亮度灯");
+        typeNameMap.put("curtain", "窗帘");
+        typeNameMap.put("temp_controller", "温控器");
+        typeNameMap.put("infrared_ac", "空调");
+        typeNameMap.put("gateway", "网关");
+        typeNameMap.put("door_sensor", "门磁");
+        return StrUtil.blankToDefault(typeNameMap.get(type), StrUtil.blankToDefault(ctx.bind.getBeancommDeviceName(), "设备"));
     }
 
     private String normalizePassthroughHex(String hex, String fieldName) {
@@ -680,6 +1029,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         private String functionMode;
         private String validUtcTime;
         private Integer validSeconds;
+        private String protocolMode;
+        private String legacyFullA4Hex;
+        private Integer legacyFullA4Bytes;
     }
 
     private static class DeviceControlContext {

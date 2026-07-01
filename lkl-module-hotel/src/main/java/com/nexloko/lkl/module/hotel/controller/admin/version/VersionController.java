@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.version;
 
 import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.security.access.prepost.PreAuthorize;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -99,6 +100,26 @@ public class VersionController {
         // 导出 Excel
         ExcelUtils.write(response, "版本升级.xls", "数据", VersionRespVO.class,
                         BeanUtils.toBean(list, VersionRespVO.class));
+    }
+
+
+    /**
+     * 兼容旧接口：查询固件版本升级列表。
+     *
+     * <p>旧接口路径为 api/lockFirmware/list，查询条件为 deviceModel + status=1，
+     * 返回结构为 code/message/result/type/extras/time。</p>
+     *
+     * <p>在当前管理后台 Controller 下，实际访问地址为：
+     * /admin-api/hotel/version/api/lockFirmware/list?deviceModel=xxx</p>
+     */
+    @GetMapping({"/api/lockFirmware/list", "/lockFirmware/list"})
+    @Operation(summary = "兼容旧接口 - 查询固件版本升级列表")
+    @Parameter(name = "deviceModel", description = "硬件型号", required = true)
+    @PermitAll
+    public VersionResultResponse<List<VersionRespVO>> getLockFirmwareList(
+            @RequestParam(value = "deviceModel") @NotBlank(message = "硬件型号不能为空") String deviceModel) {
+        List<VersionDO> versionList = versionService.getEnabledVersionListByDeviceModel(deviceModel);
+        return VersionResultResponse.success(BeanUtils.toBean(versionList, VersionRespVO.class));
     }
 
 }
