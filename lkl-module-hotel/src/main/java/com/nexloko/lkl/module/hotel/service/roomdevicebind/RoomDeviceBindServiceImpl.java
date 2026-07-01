@@ -26,6 +26,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -75,6 +76,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Resource
     private FloorMapper floorMapper;
+
+    @Resource
+    private UserStoreService userStoreService;
 
     @Override
     public Long createRoomDeviceBind(RoomDeviceBindSaveReqVO createReqVO) {
@@ -149,6 +153,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (StrUtil.isBlank(bindRole)) {
             throw exception(ROOM_DEVICE_BIND_ROLE_REQUIRED);
         }
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
 
         String operator = getOperatorName();
         LocalDateTime now = LocalDateTime.now();
@@ -181,8 +188,14 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(ROOM_ROLE_POSITION_ALREADY_BIND);
         }
 
-        // 3. 设备已绑定其它房间时，必须由前端确认换绑后传 forceRebind=true。
+        // 3. 设备已绑定其它房间时，必须同时满足：
+        //    1）当前账号拥有“原绑定门店”的权限，才能看到绑定位置；
+        //    2）前端二次确认后传 forceRebind=true，才能解除原绑定并换绑。
+        //    如果没有原绑定门店权限，只提示“该门锁已经绑定”，不能泄露原门店/房间，也不能强制换绑。
         if (existsDeviceBind != null) {
+            if (!hasStorePermission(existsDeviceBind.getStoreId())) {
+                throw exception(ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION);
+            }
             if (!forceRebind) {
                 throw exception(ROOM_DEVICE_ID_ALREADY_BIND, buildBindLocation(existsDeviceBind));
             }
@@ -267,6 +280,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
         }
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
 
         String operator = getOperatorName();
         LocalDateTime now = LocalDateTime.now();
@@ -325,6 +341,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Override
     public List<RoomDeviceBindInfoRespVO> getRoomDeviceBindList(Long storeId, Long roomId) {
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
         List<RoomDeviceBindDO> list = roomDeviceBindMapper.selectActiveListByRoomId(storeId, roomId);
         if (CollUtil.isEmpty(list)) {
             return Collections.emptyList();
@@ -334,8 +353,12 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Override
     public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceMac(String deviceMac) {
-        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeMac(deviceMac));
-        return bind == null ? null : buildInfoRespVO(bind);
+        String normalizedDeviceMac = normalizeMac(deviceMac);
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizedDeviceMac);
+        if (bind == null) {
+            return null;
+        }
+        return hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind) : buildHiddenBoundRespVO(normalizedDeviceMac);
     }
 
     @Override
@@ -346,7 +369,23 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (CollUtil.isEmpty(list)) {
             return Collections.emptyList();
         }
-        return list.stream().map(this::buildInfoRespVO).collect(Collectors.toList());
+        return list.stream()
+                .map(bind -> hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind) : buildHiddenBoundRespVO(bind.getDeviceMac()))
+                .collect(Collectors.toList());
+    }
+
+    private boolean hasStorePermission(Long storeId) {
+        return storeId != null && userStoreService != null && userStoreService.hasStorePermission(storeId);
+    }
+
+    private RoomDeviceBindInfoRespVO buildHiddenBoundRespVO(String deviceMac) {
+        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
+        respVO.setDeviceMac(normalizeMac(deviceMac));
+        respVO.setBound(true);
+        respVO.setCanRebind(false);
+        respVO.setPermissionDenied(true);
+        respVO.setBindMessage("该门锁已经绑定");
+        return respVO;
     }
 
     private RoomDeviceBindInfoRespVO buildInfoRespVO(RoomDeviceBindDO bind) {
@@ -366,6 +405,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setPositionNo(bind.getPositionNo());
         respVO.setPrimaryFlag(bind.getPrimaryFlag());
         respVO.setBindTime(bind.getBindTime());
+        respVO.setBound(true);
+        respVO.setCanRebind(true);
+        respVO.setPermissionDenied(false);
 
         RoomDO room = bind.getRoomId() == null || bind.getStoreId() == null
                 ? null

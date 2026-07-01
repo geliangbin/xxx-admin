@@ -875,6 +875,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode ROOM_DEVICE_ID_REQUIRED = new ErrorCode(1_023_006_100, "设备ID不能为空");
     ErrorCode ROOM_DEVICE_ID_ALREADY_BIND = new ErrorCode(1_023_006_101, "该设备已经绑定到【{}】，不能重复绑定");
+    ErrorCode ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION = new ErrorCode(1_023_006_102, "该门锁已经绑定");
+    ErrorCode ROOM_STORE_PERMISSION_DENIED = new ErrorCode(1_023_006_103, "当前账号没有该门店权限");
 
     ErrorCode LIVE_ORDER_REQ_REQUIRED = new ErrorCode(1020000001, "入住单请求参数不能为空");
 

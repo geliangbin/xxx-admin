@@ -32,6 +32,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
@@ -108,6 +109,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private RoomDeviceBindService roomDeviceBindService;
+
+    @Resource
+    private UserStoreService userStoreService;
 
     // ==================== 新增 ====================
 
@@ -2428,6 +2432,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     /**
      * 根据设备 MAC 全局查询绑定房间信息。
+     *
+     * 权限规则：
+     * 1. 门锁未绑定：返回 null；
+     * 2. 门锁已绑定，且当前账号拥有原绑定门店权限：返回完整位置，并允许前端确认换绑；
+     * 3. 门锁已绑定，但当前账号没有原绑定门店权限：只返回“已绑定”状态，不返回门店 / 楼栋 / 楼层 / 房间信息，也不允许换绑。
      */
     @Override
     public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceId(String deviceId) {
@@ -2440,6 +2449,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (bind == null) {
             return null;
         }
+
+        if (!hasStorePermission(bind.getStoreId())) {
+            return buildHiddenBoundRespVO(deviceMac);
+        }
+
         return buildRoomDeviceBindInfoRespVO(bind);
     }
 
@@ -2502,6 +2516,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         respVO.setBuildId(bind.getBuildId());
         respVO.setFloorId(bind.getFloorId());
         respVO.setDeviceId(bind.getDeviceMac());
+        respVO.setDeviceMac(bind.getDeviceMac());
+        respVO.setBound(true);
+        respVO.setCanRebind(true);
+        respVO.setPermissionDenied(false);
 
         RoomDO room = roomMapper.selectByIdAndStoreId(bind.getRoomId(), bind.getStoreId());
         if (room != null) {
@@ -2538,13 +2556,30 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             return Collections.emptyList();
         }
         return bindList.stream()
-                .map(this::buildRoomDeviceBindInfoRespVO)
+                .map(bind -> hasStorePermission(bind.getStoreId())
+                        ? buildRoomDeviceBindInfoRespVO(bind)
+                        : buildHiddenBoundRespVO(bind.getDeviceMac()))
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
 
 
 
+
+    private boolean hasStorePermission(Long storeId) {
+        return storeId != null && userStoreService != null && userStoreService.hasStorePermission(storeId);
+    }
+
+    private RoomDeviceBindInfoRespVO buildHiddenBoundRespVO(String deviceMac) {
+        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
+        respVO.setDeviceId(normalizeDeviceMac(deviceMac));
+        respVO.setDeviceMac(normalizeDeviceMac(deviceMac));
+        respVO.setBound(true);
+        respVO.setCanRebind(false);
+        respVO.setPermissionDenied(true);
+        respVO.setBindMessage("该门锁已经绑定");
+        return respVO;
+    }
 
     private void fillMasterLockInfo(List<RoomDO> rooms) {
         if (CollUtil.isEmpty(rooms)) {

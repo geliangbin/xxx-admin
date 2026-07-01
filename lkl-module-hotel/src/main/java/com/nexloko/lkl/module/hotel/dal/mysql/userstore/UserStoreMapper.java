@@ -48,6 +48,7 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
 
         List<UserStoreDO> list = selectList(new LambdaQueryWrapper<UserStoreDO>()
                 .eq(UserStoreDO::getUserId, userId)
+                .eq(UserStoreDO::getDeleted, false)
                 .orderByAsc(UserStoreDO::getId));
 
         if (list == null || list.isEmpty()) {
@@ -74,7 +75,8 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
 
         Long count = selectCount(new LambdaQueryWrapper<UserStoreDO>()
                 .eq(UserStoreDO::getUserId, userId)
-                .eq(UserStoreDO::getStoreId, storeId));
+                .eq(UserStoreDO::getStoreId, storeId)
+                .eq(UserStoreDO::getDeleted, false));
 
         return count != null && count > 0;
     }
