@@ -1977,12 +1977,32 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         List<RoomStatusJoinRespVO> joinList = roomMapper.selectRoomStatusListByStoreId(storeId);
+        return buildRoomStatusRespList(storeId, joinList);
+    }
+
+    @Override
+    public PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO) {
+        if (pageReqVO == null || pageReqVO.getStoreId() == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
+        List<RoomStatusRespVO> list = buildRoomStatusRespList(pageReqVO.getStoreId(), joinPage.getList());
+        return new PageResult<>(list, joinPage.getTotal());
+    }
+
+    /**
+     * 统一组装房态返回对象。
+     *
+     * 说明：列表接口和分页接口都走这里，避免两个接口返回字段不一致。
+     */
+    private List<RoomStatusRespVO> buildRoomStatusRespList(Long storeId, List<RoomStatusJoinRespVO> joinList) {
         if (CollUtil.isEmpty(joinList)) {
             return Collections.emptyList();
         }
 
         // ---------------------------
-        // 1. 批量收集当前门店下的有效入住单ID
+        // 1. 批量收集当前页/当前列表中的有效入住单ID
         // ---------------------------
         Set<Long> orderIds = joinList.stream()
                 .map(RoomStatusJoinRespVO::getLiveOrderId)
@@ -1991,10 +2011,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // ---------------------------
         // 2. 批量查询发卡数量
-        //
-        // 重点：
-        // 这里必须传 storeId，不能只传 orderIds。
-        // mapper 内部会通过 h_live_order.store_id 兜底限制当前门店。
         // ---------------------------
         Map<Long, Integer> cardCountMap = CollUtil.isEmpty(orderIds)
                 ? Collections.emptyMap()
@@ -2002,10 +2018,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // ---------------------------
         // 3. 批量查询入住人数
-        //
-        // 重点：
-        // 这里也必须传 storeId，不能只传 orderIds。
-        // mapper 内部会通过 h_live_order.store_id 兜底限制当前门店。
         // ---------------------------
         Map<Long, Integer> guestsCountMap = CollUtil.isEmpty(orderIds)
                 ? Collections.emptyMap()
@@ -2126,10 +2138,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
             // ---------------------------
             // liveOrderVO
-            //
-            // 因为 Mapper 查询时已经强制：
-            // live_order.store_id = room.store_id = 当前 storeId
-            // 所以这里使用 item.getStoreId() 是安全的。
             // ---------------------------
             if (item.getLiveOrderId() != null) {
                 RoomStatusRespVO.LiveOrderSimpleVO liveOrderVO = new RoomStatusRespVO.LiveOrderSimpleVO();
@@ -2150,6 +2158,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         return result;
     }
+
 
 
 

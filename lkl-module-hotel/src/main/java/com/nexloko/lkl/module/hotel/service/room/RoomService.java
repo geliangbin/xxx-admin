@@ -111,6 +111,14 @@ public interface RoomService {
      */
     List<RoomStatusRespVO> getRoomStatusListByStoreId(Long storeId);
 
+    /**
+     * 分页查询房态列表
+     *
+     * @param pageReqVO 房态分页查询参数
+     * @return 房态分页结果
+     */
+    PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO);
+
 
 
     /**
