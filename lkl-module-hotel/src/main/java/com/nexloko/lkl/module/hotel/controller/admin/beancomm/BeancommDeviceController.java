@@ -60,7 +60,7 @@ public class BeancommDeviceController {
 
 
     @PostMapping("/door-lock/passthrough-control")
-    @Operation(summary = "门锁透传开门/关门", description = "通过翼数 /room/control action=passthrough 下发 payload.data；默认每次动态生成 A4 开锁/关锁指令。")
+    @Operation(summary = "门锁透传开门", description = "通过翼数 /room/control action=passthrough 下发 payload.data；默认每次动态生成 10B A4 普通开门(0x0D)/应急开门(0x0E)指令。")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     @ApiAccessLog(operateType = UPDATE)
     public CommonResult<BeancommRemoteControlRespVO> controlDoorLockPassthrough(@Valid @RequestBody BeancommDoorLockPassthroughReqVO reqVO) {
@@ -68,7 +68,7 @@ public class BeancommDeviceController {
     }
 
     @PostMapping("/device/passthrough-control")
-    @Operation(summary = "插卡取电透传开门/关门", description = "现阶段只针对插卡取电设备执行 /room/control action=passthrough；后端自动生成不超过 12 字节的开门/关门短指令作为 payload.data，不需要前端手动输入 HEX；原完整 A4 逻辑保留但不默认下发；日志只通过 log.info 打到控制台，不写入 MongoDB。")
+    @Operation(summary = "插卡取电/干接点透传开门", description = "现阶段针对插卡取电/干接点设备执行 /room/control action=passthrough；后端自动生成 10B A4 普通开门(0x0D)/应急开门(0x0E)指令作为 payload.data，不需要前端手动输入 HEX；透传关门已隐藏且不再下发；日志只通过 log.info 打到控制台，不写入 MongoDB。")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<BeancommRemoteControlRespVO> controlDevicePassthrough(@Valid @RequestBody BeancommDevicePassthroughReqVO reqVO) {
         return success(beancommOpenService.controlDevicePassthrough(reqVO));

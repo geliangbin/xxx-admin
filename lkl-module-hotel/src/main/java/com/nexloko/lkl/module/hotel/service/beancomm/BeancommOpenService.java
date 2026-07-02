@@ -19,7 +19,7 @@ public interface BeancommOpenService {
     BeancommRemoteControlRespVO getDeviceStatus(Long storeId, Long roomId, Long bindId, Long orderId);
 
     /**
-     * 插卡取电专用透传：后端自动生成不超过 12 字节的开门/关门短指令，不需要前端手动输入 HEX；原完整 A4 逻辑在实现类中保留，便于回退/对比。
+     * 插卡取电/干接点专用透传：后端自动生成 10B A4 普通/应急开门指令，不需要前端手动输入 HEX；透传关门不再下发。
      */
     BeancommRemoteControlRespVO controlDevicePassthrough(BeancommDevicePassthroughReqVO reqVO);
 
@@ -34,7 +34,7 @@ public interface BeancommOpenService {
     BeancommRemoteControlRespVO getPlugCardStatus(Long storeId, Long roomId, Long orderId, Integer positionNo);
 
     /**
-     * 通过翼数 passthrough 透传实现门锁开门/关门。
+     * 通过翼数 passthrough 透传实现门锁普通/应急开门。
      */
     BeancommRemoteControlRespVO controlDoorLockPassthrough(BeancommDoorLockPassthroughReqVO reqVO);
 }

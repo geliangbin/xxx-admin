@@ -35,21 +35,21 @@ public class BeancommOpenProperties {
     private Boolean logBody = false;
 
     /**
-     * 门锁透传开门指令 HEX。
+     * 兼容旧配置：门锁透传开门指令 HEX。
      * <p>
-     * 用于 /room/control action=passthrough 的 payload.data。
-     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * 当前业务默认不再从配置读取，后端每次动态生成 10B A4 普通/应急开门指令。
      * </p>
      */
+    @Deprecated
     private String doorLockOpenPayload;
 
     /**
-     * 门锁透传关门指令 HEX。
+     * 兼容旧配置：门锁透传关门指令 HEX。
      * <p>
-     * 用于 /room/control action=passthrough 的 payload.data。
-     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * 当前透传关门已隐藏且不再下发，该字段仅保留兼容历史配置。
      * </p>
      */
+    @Deprecated
     private String doorLockClosePayload;
 }
 

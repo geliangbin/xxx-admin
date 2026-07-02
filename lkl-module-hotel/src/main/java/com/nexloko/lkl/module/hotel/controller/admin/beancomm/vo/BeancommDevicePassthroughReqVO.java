@@ -5,7 +5,7 @@ import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 
-@Schema(description = "管理后台 - 插卡取电透传 Request VO")
+@Schema(description = "管理后台 - 插卡取电/干接点透传开门 Request VO")
 @Data
 public class BeancommDevicePassthroughReqVO {
 
@@ -20,10 +20,10 @@ public class BeancommDevicePassthroughReqVO {
     @Schema(description = "入住单ID，可选，仅用于控制台日志关联")
     private Long orderId;
 
-    @Schema(description = "h_room_device_bind.id。现阶段只允许传插卡取电设备绑定ID", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "h_room_device_bind.id。必须传入插卡取电/干接点设备绑定ID", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotNull(message = "设备绑定ID不能为空")
     private Long bindId;
 
-    @Schema(description = "透传动作：open=透传开门，close=透传关门；为空时兼容旧逻辑默认 open", example = "open")
+    @Schema(description = "开门动作：normal=普通开门(0x0D)，emergency=应急开门(0x0E)；为空或旧 open 时兼容为 normal", example = "normal")
     private String command;
 }

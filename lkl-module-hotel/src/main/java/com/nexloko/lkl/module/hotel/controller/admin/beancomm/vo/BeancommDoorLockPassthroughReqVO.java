@@ -6,7 +6,7 @@ import lombok.Data;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
 
-@Schema(description = "管理后台 - 门锁透传开门/关门 Request VO")
+@Schema(description = "管理后台 - 门锁透传开门 Request VO")
 @Data
 public class BeancommDoorLockPassthroughReqVO {
 
@@ -25,26 +25,26 @@ public class BeancommDoorLockPassthroughReqVO {
     @NotNull(message = "设备绑定ID不能为空")
     private Long bindId;
 
-    @Schema(description = "门锁动作：open=开门，close=关门", requiredMode = Schema.RequiredMode.REQUIRED, example = "open")
-    @NotBlank(message = "门锁动作不能为空")
+    @Schema(description = "开门动作：normal=普通开门(0x0D)，emergency=应急开门(0x0E)；旧 open 兼容为 normal", requiredMode = Schema.RequiredMode.REQUIRED, example = "normal")
+    @NotBlank(message = "开门动作不能为空")
     private String command;
 
-    @Schema(description = "可选：本次直接下发的透传 HEX。为空时跳过配置，后端每次动态生成 A4 开锁/关锁指令")
+    @Schema(description = "可选：本次直接下发的透传 HEX。为空时后端每次动态生成 10B A4 开门指令")
     private String data;
 
-    @Schema(description = "可选：真实门锁 MAC。为空时优先取当前房间主门锁绑定 MAC，再兜底取当前透传设备绑定 MAC")
+    @Schema(description = "兼容旧字段：真实门锁 MAC。10B A4 开门指令不再依赖该字段")
     private String lockMac;
 
-    @Schema(description = "可选：A4 楼栋标识，默认 00")
+    @Schema(description = "兼容旧字段：A4 楼栋标识。10B A4 开门指令不再依赖该字段")
     private String buildNum;
 
-    @Schema(description = "可选：A4 楼层标识，默认 0000")
+    @Schema(description = "兼容旧字段：A4 楼层标识。10B A4 开门指令不再依赖该字段")
     private String floorNum;
 
-    @Schema(description = "可选：A4 基准ID。为空时优先使用门店 baseIdCustomer，仍为空则使用 00000000")
+    @Schema(description = "兼容旧字段：A4 基准ID。10B A4 开门指令不再依赖该字段")
     private String baseId;
 
-    @Schema(description = "可选：A4 功能模式。为空时 open 默认 02，close 默认 04")
+    @Schema(description = "可选：A4 功能模式。为空时 normal 默认 0D，emergency 默认 0E")
     private String functionMode;
 
     @Schema(description = "可选：A4 有效秒数，默认 10 秒")
