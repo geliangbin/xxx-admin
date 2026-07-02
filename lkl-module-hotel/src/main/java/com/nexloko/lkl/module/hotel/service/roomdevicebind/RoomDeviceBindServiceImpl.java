@@ -429,4 +429,16 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
         return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
     }
+
+    @Override
+    public List<RoomDeviceBindDO> listActiveByRoomId(Long roomId) {
+        return roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByAsc(RoomDeviceBindDO::getDeviceType)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByAsc(RoomDeviceBindDO::getId));
+    }
+
+
 }

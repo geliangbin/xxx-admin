@@ -18,7 +18,7 @@ import java.util.List;
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 
-@Tag(name = "小程序 - 房间")
+@Tag(name = "企业端 - 房间")
 @RestController
 @RequestMapping("/hotel/room")
 @Validated
@@ -41,6 +41,5 @@ public class AppRoomController {
         roomService.cleaned(reqVO);
         return success(true);
     }
-
 
 }

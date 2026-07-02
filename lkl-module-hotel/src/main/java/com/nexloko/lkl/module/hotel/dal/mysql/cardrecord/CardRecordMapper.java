@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.cardrecord;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -21,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import org.apache.ibatis.annotations.Mapper;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.*;
+import org.apache.ibatis.annotations.Param;
 
 import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImpl.CARD_STATUS_EFFECTIVE;
 
@@ -47,6 +49,31 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .last("LIMIT 1"));
     }
 
+    default Integer countByOrderRoomAndCardNumbers(Long orderId, Long roomId, List<String> cardNumbers) {
+        if (orderId == null || roomId == null || cardNumbers == null || cardNumbers.isEmpty()) {
+            return 0;
+        }
+        return selectCount(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .in(CardRecordDO::getCardNumber, cardNumbers)
+                .eq(CardRecordDO::getDeleted, false)).intValue();
+    }
+
+    default Integer countByOrderRoomCardNumbersAndValidTime(Long orderId, Long roomId,
+                                                            List<String> cardNumbers, String validTime) {
+        if (orderId == null || roomId == null || cardNumbers == null || cardNumbers.isEmpty()
+                || validTime == null) {
+            return 0;
+        }
+        return selectCount(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .in(CardRecordDO::getCardNumber, cardNumbers)
+                .eq(CardRecordDO::getValidTime, LocalDateTime.parse(validTime,
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                .eq(CardRecordDO::getDeleted, false)).intValue();
+    }
 
     default int updateStatusByIdAndStoreIdAndOldStatus(Long id,
                                                        Long storeId,

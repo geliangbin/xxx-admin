@@ -36,6 +36,12 @@ import java.util.List;
 public interface RoomMapper extends BaseMapperX<RoomDO> {
 
 
+    default Integer updateRoomDeviceNumber(String deviceNumber, Long id) {
+        return update(null, new LambdaUpdateWrapper<RoomDO>()
+                .set(RoomDO::getDeviceNumber, deviceNumber)
+                .eq(RoomDO::getId, id));
+    }
+
     default RoomDO selectByIdAndStoreIdCardForUpdate(Long roomId, Long storeId) {
         if (roomId == null || storeId == null) {
             return null;
@@ -47,7 +53,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getDeleted, false)
                 .last("FOR UPDATE"));
     }
-
 
 
     /**
@@ -69,7 +74,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
 
-
     default int markRoomDirty(Long roomId,
                               Long storeId,
                               LocalDateTime now,
@@ -89,7 +93,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getDeleted, false)
         );
     }
-
 
 
     default int updateAfterCheckOut(Long roomId,
@@ -201,7 +204,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
 
-
     /**
      * 根据房间 ID + 门店 ID 查询启用房间，并加数据库行锁。
      */
@@ -212,7 +214,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getDeleted, false)
                 .last("FOR UPDATE"));
     }
-
 
 
     /**
@@ -273,6 +274,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                         .isNull(RoomDO::getLiveStatus)
                 ));
     }
+
     /**
      * 根据设备 MAC 全局查询已绑定房间。
      *
@@ -313,7 +315,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         }
         return selectDeviceBindInfoByDeviceId(normalizeDeviceMac(deviceId));
     }
-
 
 
     /**
@@ -381,7 +382,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
         return this.update(null, wrapper);
     }
-
 
 
     /**
@@ -567,6 +567,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getId, roomId)
                 .eq(RoomDO::getDeleted, false));
     }
+
     /**
      * 根据设备 MAC 查询房间别名。
      *
@@ -628,6 +629,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
 
     //===========================================================
+
     /**
      * 房间分页查询
      *
@@ -725,8 +727,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .orderByAsc(RoomDO::getNum)
                 .orderByAsc(RoomDO::getId));
     }
-
-
 
 
 //    /**
@@ -985,7 +985,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
 
-
     /**
      * 根据门店 ID + 房型 ID 统计房间数量
      *
@@ -1020,7 +1019,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getId, id)
                 .eq(RoomDO::getStoreId, storeId));
     }
-
 
 
     /**
@@ -1064,6 +1062,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         }
         return selectDeviceBindInfoByDeviceId(normalizeDeviceMac(deviceId));
     }
+
     /**
      * 查询全局已经绑定设备的房间列表。
      *
@@ -1196,7 +1195,6 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         }
         return deviceId.trim().toUpperCase();
     }
-
 
 
     /**

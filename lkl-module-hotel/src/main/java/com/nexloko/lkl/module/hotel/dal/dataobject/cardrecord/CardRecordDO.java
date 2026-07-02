@@ -142,4 +142,11 @@ public class CardRecordDO extends BaseDO {
     @TableField(exist = false)
     private String operator;
 
+    /**
+     * 续房申请ID
+     */
+    @TableField(exist = false)
+    private Long extensionId;
+
+
 }

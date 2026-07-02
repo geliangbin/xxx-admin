@@ -14,6 +14,9 @@ import com.nexloko.lkl.framework.common.pojo.PageParam;
  */
 public interface RoomService {
 
+
+    String messageCode(Long id);
+
     /**
      * 创建房间
      *

@@ -10,6 +10,8 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import org.apache.ibatis.annotations.Mapper;
 import com.nexloko.lkl.module.hotel.controller.admin.store.vo.*;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 
 /**
  * 门店 Mapper
@@ -18,6 +20,10 @@ import com.nexloko.lkl.module.hotel.controller.admin.store.vo.*;
  */
 @Mapper
 public interface StoreMapper extends BaseMapperX<StoreDO> {
+
+    @Update("update h_store set baseIdCustomer=#{baseIdCustomer} where id=#{id}")
+    Integer updateStoreBaseIdCustomer(@Param("baseIdCustomer") String baseIdCustomer, @Param("id") Long id);
+
 
 
     /**

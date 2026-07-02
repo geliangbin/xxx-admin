@@ -79,4 +79,7 @@ public interface RoomDeviceBindService {
      * 查询全局当前已绑定设备列表。
      */
     List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList();
+
+    List<RoomDeviceBindDO> listActiveByRoomId(Long roomId);
+
 }

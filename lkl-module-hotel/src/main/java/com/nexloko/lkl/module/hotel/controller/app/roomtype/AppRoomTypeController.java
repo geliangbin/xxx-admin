@@ -19,7 +19,7 @@ import java.util.List;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
-@Tag(name = "管理后台 - 房型")
+@Tag(name = "企业端 - 房型")
 @RestController
 @RequestMapping("/hotel/room/type")
 @Validated

@@ -504,7 +504,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional()
     public RoomDetailRespVO getRoomDetailByLiveOrderId(Long liveOrderId, Long storeId) {
         if (liveOrderId == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);
