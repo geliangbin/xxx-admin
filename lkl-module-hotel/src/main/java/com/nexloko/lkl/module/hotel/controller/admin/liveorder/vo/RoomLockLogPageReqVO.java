@@ -32,11 +32,14 @@ public class RoomLockLogPageReqVO extends PageParam {
     @Schema(description = "指令：A0、A4、B0、B1、B2、B3")
     private String cmd;
 
-    @Schema(description = "动作模式：BLUETOOTH_UNLOCK、REMOTE_UNLOCK、TIME_SYNC、LOW_POWER_ALARM、CLUTCH_OPEN、CLUTCH_DELAY_CLOSE、PHYSICAL_ACTION、NON_PHYSICAL_ACTION、OTHER")
+    @Schema(description = "动作模式：支持外开门、内开门、钥匙开门、关门成功、干接点开锁、蓝牙开锁、RCU普通/应急干接点开锁等")
     private String actionMode;
 
-    @Schema(description = "数据通道：BACKEND_SEND 后台下发，BLUETOOTH_UPLOAD 蓝牙上传，DEVICE_CALLBACK 设备回调，UNKNOWN 未知")
+    @Schema(description = "数据通道：BACKEND_SEND 后台下发，BLUETOOTH_UPLOAD 蓝牙上传，DEVICE_CALLBACK 设备回调，BEANCOMM_SEND RCU下发，BEANCOMM_CALLBACK RCU上报，UNKNOWN 未知")
     private String dataChannel;
+
+    @Schema(description = "平台来源：C_CLIENT C端小程序，BEANCOMM RCU网关，FACTORY_TEST 工厂测试，UNKNOWN 未知")
+    private String platformSource;
 
     @Schema(description = "执行结果：SUCCESS 成功，FAIL 失败，UNKNOWN 未知")
     private String resultStatus;
@@ -53,7 +56,11 @@ public class RoomLockLogPageReqVO extends PageParam {
     @Schema(description = "关键词，匹配摘要、描述、原始报文、指令")
     private String keyword;
 
-    @Schema(description = "响应时间范围")
+    @Schema(description = "响应时间范围 / 后台接收时间范围")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] responseTime;
+
+    @Schema(description = "门锁发生时间范围")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime[] lockEventTime;
 }

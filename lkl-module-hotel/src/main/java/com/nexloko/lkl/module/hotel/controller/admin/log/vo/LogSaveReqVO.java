@@ -36,6 +36,12 @@ public class LogSaveReqVO {
     @Schema(description = "消息id", example = "12270")
     private String messageId;
 
+    @Schema(description = "日志场景：C_CLIENT / FACTORY_TEST 等，兼容 profileapi 已有字段")
+    private String logScene;
+
+    @Schema(description = "平台来源：C_CLIENT=C端小程序，BEANCOMM=RCU网关，FACTORY_TEST=工厂测试")
+    private String platformSource;
+
     @Schema(description = "数据来源")
     private String source;
 
@@ -48,8 +54,11 @@ public class LogSaveReqVO {
     @Schema(description = "固件版本")
     private String version;
 
-    @Schema(description = "上报时间")
+    @Schema(description = "上报时间 / 历史兼容字段")
     private LocalDateTime sendTime;
+
+    @Schema(description = "门锁发生时间，由门锁回包里的 UTC 时间解析得到")
+    private LocalDateTime lockEventTime;
 
     @Schema(description = "设备mac")
     private String deviceMac;

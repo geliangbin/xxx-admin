@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceP
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -23,19 +24,25 @@ import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommOpenResponse;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomControlReqDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomLocateReqDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommRoomStatusDTO;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.service.log.LogService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
- * 翼数开放平台设备控制服务。
+ * RCU网关设备控制服务。
  *
  * 说明：
- * 1. 控制时优先使用 h_room_device_bind.beancomm_mac，且统一小写，避免翼数按 MAC 精确匹配时返回 34001 未找到设备；
+ * 1. 控制时优先使用 h_room_device_bind.beancomm_mac，且统一小写，避免 RCU 网关按 MAC 精确匹配时返回 34001 未找到设备；
  * 2. 通用接口支持文档明确的 /room/control action；
  * 3. 网关、门磁这类状态设备默认只展示/查状态，不允许控制。
  */
@@ -76,6 +83,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final int PASSTHROUGH_MAX_HEX_LENGTH = 24;
     /** 新透传开门协议：payload.data 固定 10 字节，也就是 20 个 HEX 字符。 */
     private static final int PLUG_CARD_PASSTHROUGH_MAX_BYTES = 10;
+    /** 日志展示使用北京时间，避免页面继续看到 UTC HEX。 */
+    private static final DateTimeFormatter BEIJING_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /**
      * 插卡取电/干接点透传开门当前默认使用图片协议中的 10B A4 干接点开门帧。
      * 原 20 字节完整 A4 指令逻辑保留在 resolvePlugCardPassthroughDataLegacyFullA4(...)，不删除，便于回退或对比。
@@ -100,6 +109,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     @Resource
     private BeancommOpenClient beancommOpenClient;
+
+    @Resource
+    private LogService logService;
     @Resource
     private StoreMapper storeMapper;
     @Resource
@@ -154,8 +166,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setAction(action);
         respVO.setPayload(responsePayload);
         respVO.setMessage(ACTION_PASSTHROUGH.equals(action)
-                ? "翼数" + getBeancommDeviceTypeName(ctx) + "透传指令已下发，翼数已返回成功"
-                : "翼数设备控制指令已下发");
+                ? "RCU网关" + getBeancommDeviceTypeName(ctx) + "透传指令已下发，RCU网关已返回成功"
+                : "RCU网关设备控制指令已下发");
 
         Exception statusException = null;
         try {
@@ -198,7 +210,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
         fillRoomLocate(request, ctx);
         request.setAction(ACTION_PASSTHROUGH);
-        // 透传目标是当前房间已有的插卡取电/干接点设备，mac 必须使用该翼数设备自己的 MAC。
+        // 透传目标是当前房间已有的插卡取电/干接点设备，mac 必须使用该 RCU 设备自己的 MAC。
         request.setMac(ctx.deviceMac);
         request.setPayload(requestPayload);
 
@@ -207,6 +219,11 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac, ACTION_PASSTHROUGH,
                 traceId, a4Command.protocolMode, commandBytes, a4Command.messageId, a4Command.functionMode, a4Command.validUtcTime,
                 a4Command.commandHex, JsonUtils.toJsonString(request));
+
+        // 门锁发生时间不能取 A4 validUtc。validUtc 是“指令有效期截止时间”，通常是当前时间 + 10 秒，
+        // 会晚于服务器响应时间。下发日志没有门锁回包里的真实事件 UTC，因此这里记录“后台触发下发的时间”，
+        // 它一定早于 RCU 网关返回后写入 MongoDB 的响应时间；真正的门锁执行时间以后以 B4/B5 回包为准。
+        LocalDateTime commandTriggerTime = nowBeijingTime();
 
         BeancommOpenResponse<Object> openResp;
         try {
@@ -219,10 +236,11 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
 
         Map<String, Object> changeMessage = buildPassthroughChangeMessage(ctx, requestPayload);
-        log.info("[BeancommOpenService][controlPlugCardPassthrough][翼数返回][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, response={}]",
+        log.info("[BeancommOpenService][controlPlugCardPassthrough][RCU网关返回][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, response={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(openResp));
         log.info("[BeancommOpenService][controlPlugCardPassthrough][回传消息][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, message={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(changeMessage));
+        saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, "插卡取电/干接点透传", commandTriggerTime);
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
@@ -243,7 +261,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         responsePayload.put("beancommResponse", openResp);
         responsePayload.put("changeMessage", changeMessage);
         respVO.setPayload(responsePayload);
-        respVO.setMessage("插卡取电/干接点透传" + commandName + "10B指令已自动生成并下发，翼数已返回成功");
+        respVO.setMessage("插卡取电/干接点透传" + commandName + "10B指令已自动生成并下发，RCU网关已返回成功");
 
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
@@ -275,7 +293,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setSuccess(true);
         respVO.setAction("status");
         if (target == null) {
-            respVO.setMessage("未查询到该翼数设备状态，请确认房间设备同步关系");
+            respVO.setMessage("未查询到该 RCU 设备状态，请确认房间设备同步关系");
         } else {
             respVO.setMessage("查询成功");
             respVO.setStatus(target.getStatus());
@@ -342,11 +360,14 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId(), command, commandName, ctx.store.getBeancommHotelId(),
                 ctx.room.getBeancommRoomUuid(), getRoomNoForSend(ctx.room), ctx.bind.getBeancommDeviceType(), ctx.deviceMac,
                 doorLockA4Command.messageId, doorLockA4Command.functionMode, doorLockA4Command.validUtcTime, commandBytes, doorLockA4Command.commandHex);
+        // 门锁模块直连透传同样不能把 A4 validUtc 当作门锁发生时间，原因同上。
+        LocalDateTime commandTriggerTime = nowBeijingTime();
         BeancommOpenResponse<Object> openResp = beancommOpenClient.post("/room/control", request, Object.class);
         responsePayload.put("beancommResponse", openResp);
         log.info("[BeancommOpenService][controlDoorLockPassthrough][下发成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, passthroughMac={}, messageId={}, data={}, response={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
                 doorLockA4Command.messageId, doorLockA4Command.commandHex, JsonUtils.toJsonString(openResp));
+        saveBeancommDownCommandLog(ctx, commandName, doorLockA4Command, openResp, "门锁模块直连透传", commandTriggerTime);
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
@@ -372,7 +393,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             throw ServiceExceptionUtil.exception0(1_002_090_103, "门店不存在或已删除");
         }
         if (store.getBeancommHotelId() == null) {
-            throw ServiceExceptionUtil.exception0(1_002_090_104, "当前门店未配置翼数酒店ID，请先完成 h_store.beancomm_hotel_id 映射");
+            throw ServiceExceptionUtil.exception0(1_002_090_104, "当前门店未配置 RCU 网关酒店ID，请先完成 h_store.beancomm_hotel_id 映射");
         }
 
         RoomDO requestRoom = roomMapper.selectByIdAndStoreIdCard(roomId, storeId);
@@ -388,7 +409,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .last("LIMIT 1"));
         if (bind == null) {
-            throw ServiceExceptionUtil.exception0(1_002_090_112, "翼数设备绑定不存在或已删除");
+            throw ServiceExceptionUtil.exception0(1_002_090_112, "RCU网关设备绑定不存在或已删除");
         }
 
         RoomDO room = roomMapper.selectByIdAndStoreIdCard(bind.getRoomId(), storeId);
@@ -396,13 +417,13 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             throw ServiceExceptionUtil.exception0(1_002_090_113, "设备绑定的房间不存在或不属于当前门店");
         }
         if (StrUtil.isBlank(room.getBeancommRoomUuid()) && StrUtil.isBlank(room.getBeancommRoomNo()) && StrUtil.isBlank(room.getNickNum())) {
-            throw ServiceExceptionUtil.exception0(1_002_090_106, "当前房间未配置翼数房间UUID或翼数房号");
+            throw ServiceExceptionUtil.exception0(1_002_090_106, "当前房间未配置 RCU 网关房间UUID或房号");
         }
 
         String rawMac = firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac());
         String beancommMac = normalizeBeancommMac(rawMac);
         if (StrUtil.isBlank(beancommMac)) {
-            throw ServiceExceptionUtil.exception0(1_002_090_109, "当前设备未配置翼数设备MAC");
+            throw ServiceExceptionUtil.exception0(1_002_090_109, "当前设备未配置 RCU 网关设备MAC");
         }
 
         if (!Objects.equals(requestRoom.getId(), room.getId())) {
@@ -429,7 +450,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
         StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
         if (store == null || store.getBeancommHotelId() == null) {
-            throw ServiceExceptionUtil.exception0(1_002_090_104, "当前门店未绑定翼数酒店");
+            throw ServiceExceptionUtil.exception0(1_002_090_104, "当前门店未绑定 RCU 网关酒店");
         }
         RoomDO room = roomMapper.selectByIdAndStoreIdCard(roomId, storeId);
         if (room == null) {
@@ -458,7 +479,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         ctx.bind = bind;
         ctx.deviceMac = normalizeBeancommMac(firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()));
         if (StrUtil.isBlank(ctx.deviceMac)) {
-            throw ServiceExceptionUtil.exception0(1_002_090_109, "当前取电开关未配置翼数设备MAC");
+            throw ServiceExceptionUtil.exception0(1_002_090_109, "当前取电开关未配置 RCU 网关设备MAC");
         }
         return ctx;
     }
@@ -535,7 +556,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     private void validateDeviceAction(DeviceControlContext ctx, String action) {
         if (StrUtil.isBlank(action)) {
-            throw ServiceExceptionUtil.exception0(1_002_090_114, "翼数控制动作不能为空");
+            throw ServiceExceptionUtil.exception0(1_002_090_114, "RCU网关控制动作不能为空");
         }
         if (!SUPPORTED_ACTIONS.contains(action)) {
             throw ServiceExceptionUtil.exception0(1_002_090_115, "当前动作暂未开放或文档未明确支持：" + action);
@@ -1017,7 +1038,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return respVO;
     }
 
-    /** 请求翼数接口时使用的小写 MAC。 */
+    /** 请求 RCU 网关接口时使用的小写 MAC。 */
     private String normalizeBeancommMac(String mac) {
         if (mac == null) {
             return null;
@@ -1027,6 +1048,100 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             return null;
         }
         return text.replace(":", "").replace("-", "").replace(" ", "").toLowerCase();
+    }
+
+    private void saveBeancommDownCommandLog(DeviceControlContext ctx,
+                                            String commandName,
+                                            DoorLockA4Command a4Command,
+                                            BeancommOpenResponse<Object> openResp,
+                                            String targetName,
+                                            LocalDateTime commandTriggerTime) {
+        if (ctx == null || a4Command == null) {
+            return;
+        }
+        try {
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(ctx.store == null ? null : ctx.store.getId());
+            logVO.setDeviceId(ctx.room == null ? null : ctx.room.getId());
+            logVO.setRoom(ctx.room == null ? null : getRoomNoForSend(ctx.room));
+            logVO.setType(1);
+            logVO.setLogScene("BEANCOMM_SEND");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_BEANCOMM);
+            logVO.setCmd("A4");
+            logVO.setSendCmd(a4Command.commandHex);
+            logVO.setMessageId(a4Command.messageId);
+            logVO.setSource("RCU网关下发");
+            logVO.setExecuteResult(openResp == null ? null : (openResp.getCode() == null ? "RCU网关返回" : "RCU网关返回code=" + openResp.getCode()));
+            // 兼容旧字段 sendTime：这里保存后台触发下发时间，而不是 A4 validUtc。
+            // A4 validUtc 是有效期截止时间，不能作为门锁发生时间，否则会出现“发生时间晚于响应时间”。
+            logVO.setSendTime(commandTriggerTime);
+            logVO.setLockEventTime(commandTriggerTime);
+            logVO.setDeviceMac(ctx.deviceMac);
+            logVO.setFunctionMode(a4Command.functionMode);
+            logVO.setContent(a4Command.commandHex);
+            logVO.setContentStr(buildBeancommA4Description(ctx, commandName, a4Command, targetName));
+            logVO.setDescription(logVO.getContentStr());
+            logService.createLog(logVO);
+        } catch (Exception ex) {
+            log.error("[BeancommOpenService][saveBeancommDownCommandLog][写入Mongo门锁日志失败][storeId={}, roomId={}, bindId={}, commandName={}, data={}, error={}]",
+                    ctx.store == null ? null : ctx.store.getId(),
+                    ctx.room == null ? null : ctx.room.getId(),
+                    ctx.bind == null ? null : ctx.bind.getId(),
+                    commandName,
+                    a4Command.commandHex,
+                    ex.getMessage(), ex);
+        }
+    }
+
+    private String buildBeancommA4Description(DeviceControlContext ctx,
+                                              String commandName,
+                                              DoorLockA4Command a4Command,
+                                              String targetName) {
+        return "RCU网关下发门锁干接点开锁指令：下发通道=RCU网关"
+                + "，目标设备=" + targetName
+                + "，房间=" + (ctx == null || ctx.room == null ? "-" : getRoomNoForSend(ctx.room))
+                + "，设备MAC=" + (ctx == null ? null : ctx.deviceMac)
+                + "，动作=" + commandName
+                + "，指令头=A4"
+                + "，指令序号=" + a4Command.messageId
+                + "，下发指令=" + a4Command.commandHex
+                + "，有效期截止时间=" + formatA4ValidTime(a4Command.validUtcTime)
+                + "，功能模式=" + beancommA4FunctionModeName(a4Command.functionMode) + "(" + a4Command.functionMode + ")"
+                + "，原始数据=" + a4Command.commandHex;
+    }
+
+    private String formatA4ValidTime(String utcHex) {
+        LocalDateTime utcTime = utcHexToLocalDateTime(utcHex);
+        if (utcTime == null) {
+            return StrUtil.blankToDefault(utcHex, "-");
+        }
+        return utcTime.plusHours(8).format(BEIJING_DATE_TIME_FORMATTER);
+    }
+
+    private String beancommA4FunctionModeName(String functionMode) {
+        if (A4_EMERGENCY_OPEN_FUNCTION_MODE.equalsIgnoreCase(functionMode)) {
+            return "开锁-干接点应急权限";
+        }
+        if (A4_NORMAL_OPEN_FUNCTION_MODE.equalsIgnoreCase(functionMode)) {
+            return "开锁-干接点普通权限";
+        }
+        return "未知功能模式";
+    }
+
+    private LocalDateTime nowBeijingTime() {
+        return LocalDateTime.ofInstant(Instant.now(), ZoneOffset.ofHours(8));
+    }
+
+    private LocalDateTime utcHexToLocalDateTime(String utcHex) {
+        if (StrUtil.isBlank(utcHex)) {
+            return null;
+        }
+        try {
+            long second = Long.parseUnsignedLong(utcHex, 16);
+            return LocalDateTime.ofInstant(Instant.ofEpochSecond(second), ZoneOffset.UTC);
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private static class DoorLockA4Command {

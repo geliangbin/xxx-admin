@@ -616,13 +616,23 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private LocalDateTime firstTime(LogDO logDO) {
-        if (logDO.getSendTime() != null) {
-            return logDO.getSendTime();
+        if (logDO == null) {
+            return LocalDateTime.now();
         }
-        if (logDO.getCreateTime() != null) {
-            return logDO.getCreateTime();
+        LocalDateTime time = firstValidTime(logDO.getLockEventTime(), logDO.getSendTime(), logDO.getCreateTime());
+        return time == null ? LocalDateTime.now() : time;
+    }
+
+    private LocalDateTime firstValidTime(LocalDateTime... values) {
+        if (values == null) {
+            return null;
         }
-        return LocalDateTime.now();
+        for (LocalDateTime value : values) {
+            if (value != null && value.getYear() >= 2020) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private String mergeText(LogDO logDO) {

@@ -26,6 +26,13 @@ public class VersionDO extends BaseDO {
      */
     @TableId
     private Long id;
+
+    /**
+     * 文件类型（1=智能门锁固件包，2=发卡器驱动包，3=固件升级包）
+     */
+    @TableField("file_type")
+    private Integer fileType;
+
     /**
      * 别名
      */

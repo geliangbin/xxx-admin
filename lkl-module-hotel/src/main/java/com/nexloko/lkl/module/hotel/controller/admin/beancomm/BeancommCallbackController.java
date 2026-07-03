@@ -46,7 +46,7 @@ public class BeancommCallbackController {
     private BeancommNotifyService beancommNotifyService;
 
 //    /**
-//     * 翼数设备状态 / 透传回包通知。
+//     * RCU网关设备状态 / 透传回包通知。
 //     *
 //     * <p>给翼数配置的地址：</p>
 //     * <pre>
@@ -56,7 +56,7 @@ public class BeancommCallbackController {
 //     */
 //    @PostMapping("/device-notify")
 //    @PermitAll
-//    @Operation(summary = "翼数设备状态/透传回包通知", description = "由翼数平台主动推送；入口直接接收 rawBody，打印日志后解析为 BeancommDeviceNotifyDTO。")
+//    @Operation(summary = "RCU网关设备状态/透传回包通知", description = "由RCU网关主动推送；入口直接接收 rawBody，打印日志后解析为 BeancommDeviceNotifyDTO。")
 //    public BeancommCallbackResponseDTO deviceNotify(@RequestBody(required = false) String rawBody,
 //                                                    HttpServletRequest request) {
 //        String timestamp = request.getHeader(HEADER_TIMESTAMP);
@@ -97,7 +97,7 @@ public class BeancommCallbackController {
 
 
     /**
-     * 翼数设备状态 / 透传回包通知。
+     * RCU网关设备状态 / 透传回包通知。
      *
      * <p>给翼数配置的地址：</p>
      * <pre>
@@ -107,34 +107,14 @@ public class BeancommCallbackController {
      */
     @PostMapping("/device-notify")
     @PermitAll
-    @Operation(summary = "翼数设备状态/透传回包通知", description = "由翼数平台主动推送；入口直接接收 rawBody，不做解析，原样记录并返回。")
+    @Operation(summary = "RCU网关设备状态/透传回包通知", description = "由RCU网关主动推送；入口先记录 rawBody，再解析为 BeancommDeviceNotifyDTO 并写入门锁日志。")
     public BeancommCallbackResponseDTO deviceNotify(@RequestBody(required = false) String rawBody,
                                                     HttpServletRequest request) {
         String timestamp = request.getHeader(HEADER_TIMESTAMP);
         String appId = request.getHeader(HEADER_APP_ID);
         String signature = request.getHeader(HEADER_SIGNATURE);
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("received", true);
-        data.put("message", "已收到翼数通知，当前仅原样接收，不做业务解析");
-
-        data.put("uri", request.getRequestURI());
-        data.put("method", request.getMethod());
-        data.put("remoteIp", getClientIp(request));
-        data.put("contentType", request.getContentType());
-        data.put("queryString", request.getQueryString());
-
-        Map<String, Object> headerInfo = new LinkedHashMap<>();
-        headerInfo.put("timestamp", timestamp);
-        headerInfo.put("appId", appId);
-        headerInfo.put("signaturePresent", StrUtil.isNotBlank(signature));
-        headerInfo.put("signature", signature);
-        data.put("headers", headerInfo);
-
-        // 翼数原始通知内容，不解析，原样返回
-        data.put("rawBody", rawBody);
-
-        log.info("[BeancommCallbackController][deviceNotify][入口收到翼数通知-原样接收][uri={}, method={}, remoteIp={}, contentType={}, timestamp={}, appId={}, signaturePresent={}, rawBody={}]",
+        log.info("[BeancommCallbackController][deviceNotify][入口收到翼数通知][uri={}, method={}, remoteIp={}, contentType={}, timestamp={}, appId={}, signaturePresent={}, rawBody={}]",
                 request.getRequestURI(),
                 request.getMethod(),
                 getClientIp(request),
@@ -144,11 +124,26 @@ public class BeancommCallbackController {
                 StrUtil.isNotBlank(signature),
                 rawBody);
 
-        // 暂时不解析、不验内容、不处理业务
-        // BeancommDeviceNotifyDTO notifyDTO = parseDeviceNotify(rawBody);
-        // beancommNotifyService.handleDeviceNotify(notifyDTO, rawBody, request);
+        BeancommDeviceNotifyDTO notifyDTO;
+        try {
+            notifyDTO = parseDeviceNotify(rawBody);
+        } catch (Exception ex) {
+            return BeancommCallbackResponseDTO.fail(ex.getMessage());
+        }
 
-        return BeancommCallbackResponseDTO.success("已收到翼数通知，原样返回", data);
+        log.info("[BeancommCallbackController][deviceNotify][入口解析完成][hotelId={}, roomUuid={}, roomNo={}, deviceName={}, nickName={}, type={}, mac={}, subIndex={}, change={}]",
+                notifyDTO == null ? null : notifyDTO.getHotelId(),
+                notifyDTO == null ? null : notifyDTO.getRoomUuid(),
+                notifyDTO == null ? null : notifyDTO.getRoomNo(),
+                notifyDTO == null ? null : notifyDTO.getDeviceName(),
+                notifyDTO == null ? null : notifyDTO.getNickName(),
+                notifyDTO == null ? null : notifyDTO.getType(),
+                notifyDTO == null ? null : notifyDTO.getMac(),
+                notifyDTO == null ? null : notifyDTO.getSubIndex(),
+                notifyDTO == null ? null : JsonUtils.toJsonString(notifyDTO.getChange()));
+
+        BeancommCallbackResponseDTO response = beancommNotifyService.handleDeviceNotify(notifyDTO, rawBody, request);
+        return response == null ? BeancommCallbackResponseDTO.success() : response;
     }
 
     /**
@@ -196,5 +191,4 @@ public class BeancommCallbackController {
         log.info("[BeancommCallbackController][ping][callback接口可访问]");
         return BeancommCallbackResponseDTO.success();
     }
-
 }

@@ -48,6 +48,20 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                 .named("idx_lock_log_message_cmd"));
 
         ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("platform_source", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .named("idx_lock_log_platform_time"));
+
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("platform_source", Sort.Direction.ASC)
+                .on("cmd", Sort.Direction.ASC)
+                .on("messageId", Sort.Direction.ASC)
+                .named("idx_lock_log_platform_cmd_msg"));
+
+        ensureIndex(new Index()
                 .on("mysql_id", Sort.Direction.ASC)
                 .unique()
                 .sparse()

@@ -13,6 +13,9 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 @Data
 public class VersionPageReqVO extends PageParam {
 
+    @Schema(description = "文件类型（1=智能门锁固件包，2=发卡器驱动包，3=固件升级包）", example = "1")
+    private Integer fileType;
+
     @Schema(description = "别名")
     private String alias;
 

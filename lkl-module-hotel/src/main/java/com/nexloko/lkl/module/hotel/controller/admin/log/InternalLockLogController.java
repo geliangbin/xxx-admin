@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -69,6 +70,7 @@ public class InternalLockLogController {
                     reqVO == null ? null : reqVO.getDeviceMac());
             return CommonResult.error(401, "内部接口令牌错误");
         }
+        normalizeProfileLog(reqVO);
         Long id = logService.createLog(reqVO);
         log.info("[createFromProfileApi][门锁日志已由lkl-admin统一入库并触发预警 logId={} storeId={} room={} cmd={} messageId={} deviceMac={}]",
                 id,
@@ -78,6 +80,22 @@ public class InternalLockLogController {
                 reqVO == null ? null : reqVO.getMessageId(),
                 reqVO == null ? null : reqVO.getDeviceMac());
         return success(id);
+    }
+
+    /**
+     * profileapi 过来的日志统一标记为 C 端小程序链路，避免和翼数开放平台回调混在一起。
+     */
+    private void normalizeProfileLog(LogSaveReqVO reqVO) {
+        if (reqVO == null) {
+            return;
+        }
+        if (StrUtil.isBlank(reqVO.getLogScene())) {
+            reqVO.setLogScene(LockLogPlatformConstants.LOG_SCENE_C_CLIENT);
+        }
+        if (StrUtil.isBlank(reqVO.getPlatformSource())) {
+            reqVO.setPlatformSource(LockLogPlatformConstants.normalizePlatformSource(
+                    null, reqVO.getLogScene(), reqVO.getCmd(), reqVO.getSource(), reqVO.getDescription()));
+        }
     }
 
     private boolean checkToken(String token) {

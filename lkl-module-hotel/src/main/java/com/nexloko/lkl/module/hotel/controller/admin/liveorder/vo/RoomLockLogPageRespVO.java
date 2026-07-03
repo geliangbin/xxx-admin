@@ -60,6 +60,12 @@ public class RoomLockLogPageRespVO {
     @Schema(description = "数据来源")
     private String source;
 
+    @Schema(description = "平台来源编码：C_CLIENT、BEANCOMM、FACTORY_TEST、UNKNOWN")
+    private String platformSource;
+
+    @Schema(description = "平台来源名称")
+    private String platformSourceName;
+
     @Schema(description = "分类编码")
     private String category;
 
@@ -111,10 +117,15 @@ public class RoomLockLogPageRespVO {
     @Schema(description = "店标识，已由后端脱敏")
     private String storeCode;
 
-    @Schema(description = "响应时间")
+    @Schema(description = "响应时间 / 后台接收时间")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
     private LocalDateTime responseTime;
+
+    @Schema(description = "门锁发生时间，由门锁回包 UTC 时间解析得到")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
+    private LocalDateTime lockEventTime;
 
     @Schema(description = "创建时间")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")

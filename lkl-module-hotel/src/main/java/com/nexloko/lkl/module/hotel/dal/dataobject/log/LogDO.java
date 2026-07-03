@@ -82,6 +82,20 @@ public class LogDO extends BaseDO {
     @TableField("messageId")
     private String messageId;
     /**
+     * 日志场景：C_CLIENT / FACTORY_TEST 等，兼容 profileapi 已有字段。
+     * MySQL lock_log 表未必存在该字段，MongoDB 读写由 LogMongoRepository 单独处理。
+     */
+    @TableField(exist = false)
+    private String logScene;
+
+    /**
+     * 平台来源：C_CLIENT=C端小程序，BEANCOMM=RCU网关，FACTORY_TEST=工厂测试。
+     * MySQL lock_log 表未必存在该字段，MongoDB 读写由 LogMongoRepository 单独处理。
+     */
+    @TableField(exist = false)
+    private String platformSource;
+
+    /**
      * 数据来源
      */
     private String source;
@@ -99,11 +113,22 @@ public class LogDO extends BaseDO {
      */
     private String version;
     /**
-     * 上报时间
+     * 上报时间 / 历史兼容字段。
+     *
+     * <p>注意：老数据里这个字段可能保存的是门锁发生时间，也可能为 1970-01-01，
+     * 前端“响应时间”不要再直接使用它。</p>
      */
-
     @TableField("sendTime")
     private LocalDateTime sendTime;
+
+    /**
+     * 门锁发生时间。
+     *
+     * <p>MongoDB 专用字段，由 B0/B1/B4/B5/广播包内 4B UTC 时间解析得到。
+     * MySQL lock_log 表一般没有该字段，因此这里不映射 MySQL 列。</p>
+     */
+    @TableField(exist = false)
+    private LocalDateTime lockEventTime;
     /**
      * 设备mac
      */

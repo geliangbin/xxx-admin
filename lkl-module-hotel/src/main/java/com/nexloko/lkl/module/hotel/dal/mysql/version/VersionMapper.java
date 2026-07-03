@@ -6,6 +6,7 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
+import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.*;
 
@@ -19,6 +20,9 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
 
     default PageResult<VersionDO> selectPage(VersionPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<VersionDO>()
+                // 文件类型精确查询
+                .eqIfPresent(VersionDO::getFileType, reqVO.getFileType())
+
                 // 字符串字段改为模糊查询
                 .likeIfPresent(VersionDO::getAlias, reqVO.getAlias())
                 .likeIfPresent(VersionDO::getProtocol, reqVO.getProtocol())
@@ -42,25 +46,14 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
 
     /**
      * 查询是否存在重复版本
-     * 规则：deviceModel + protocol + version 唯一
+     * 规则：fileType + deviceModel + protocol + version 唯一
      */
-    default VersionDO selectByUniqueCondition(String deviceModel, String protocol, String version) {
+    default VersionDO selectByUniqueCondition(Integer fileType, String deviceModel, String protocol, String version) {
         return selectOne(new LambdaQueryWrapperX<VersionDO>()
+                .eq(VersionDO::getFileType, fileType)
                 .eq(VersionDO::getDeviceModel, deviceModel)
                 .eq(VersionDO::getProtocol, protocol)
                 .eq(VersionDO::getVersion, version)
-                .last("LIMIT 1"));
-    }
-
-    /**
-     * 校验别名是否重复
-     * 同一 deviceModel + protocol + alias 不能重复
-     */
-    default VersionDO selectByAliasUniqueCondition(String deviceModel, String protocol, String alias) {
-        return selectOne(new LambdaQueryWrapperX<VersionDO>()
-                .eq(VersionDO::getDeviceModel, deviceModel)
-                .eq(VersionDO::getProtocol, protocol)
-                .eq(VersionDO::getAlias, alias)
                 .last("LIMIT 1"));
     }
 
@@ -72,6 +65,7 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
      */
     default List<VersionDO> selectEnabledListByDeviceModel(String deviceModel) {
         return selectList(new LambdaQueryWrapperX<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.SMART_LOCK_FIRMWARE.getType())
                 .eq(VersionDO::getDeviceModel, deviceModel)
                 .eq(VersionDO::getStatus, 1)
                 .orderByDesc(VersionDO::getId));

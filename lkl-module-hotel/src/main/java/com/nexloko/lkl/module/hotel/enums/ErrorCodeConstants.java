@@ -245,9 +245,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode VERSION_IDS_REQUIRED = new ErrorCode(1_002_010_003, "版本升级ID列表不能为空");
 
-    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同设备型号、协议版本、固件版本的版本记录已存在");
+    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同文件类型、设备型号、协议版本、固件版本的版本记录已存在");
 
-    ErrorCode VERSION_ALIAS_DUPLICATE = new ErrorCode(1_002_010_005, "相同设备型号、协议版本下别名不能重复");
 
 
     // =====================================================================================
