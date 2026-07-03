@@ -2,6 +2,8 @@ package com.nexloko.lkl.module.hotel.service.liveorder;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 
 import javax.validation.Valid;
@@ -136,4 +138,14 @@ public interface LiveOrderService {
      * @param guestId 客人ID
      */
     void checkOutGuest(Long guestId, Long storeId);
+
+
+
+    /**
+     * 生成入住单二维码-b端小程序
+     *
+     * @param reqVO 二维码请求参数
+     * @return 二维码响应
+     */
+    LiveOrderQrcodeRespVO addGuestQrcode(LiveOrderQrcodeReqVO reqVO);
 }

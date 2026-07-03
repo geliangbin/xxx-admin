@@ -5,6 +5,8 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomCheckInReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
@@ -175,5 +177,11 @@ public class AppLiveOrderController {
     public CommonResult<PageResult<RoomLockLogPageRespVO>> getRoomLockLogPage(@PathVariable("id") Long id,
                                                                               @Valid RoomLockLogPageReqVO reqVO) {
         return success(liveOrderService.getRoomLockLogPage(id, reqVO));
+    }
+
+    @PostMapping("/addGuestQrcode")
+    @Operation(summary = "生成入住单二维码用于添加同住人")
+    public CommonResult<LiveOrderQrcodeRespVO> addGuestQrcode(@Valid @RequestBody LiveOrderQrcodeReqVO reqVO) {
+        return success(liveOrderService.addGuestQrcode(reqVO));
     }
 }
