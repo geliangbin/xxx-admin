@@ -287,11 +287,12 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     /**
      * 微信模板：42907 设备告警通知。
      *
-     * 当前服务号推送只展示 4 个字段：
-     * 1. 告警对象：{{thing2.DATA}}
-     * 2. 告警时间：{{time3.DATA}}
+     * 当前服务号推送使用重新配置后的 5 个字段：
+     * 1. 事件类型：{{thing8.DATA}}
+     * 2. 告警对象：{{thing2.DATA}}
      * 3. 告警地点：{{thing4.DATA}}
-     * 4. 事件类型：{{thing8.DATA}}
+     * 4. 告警时间：{{time3.DATA}}
+     * 5. 告警原因：{{thing70.DATA}}
      *
      * 后台处理状态仍保留在 h_alert_event.status、handle_user_id、handle_time、handle_remark；
      * 这里只是不再把“处理状态 phrase19”发送到微信消息，避免接收人看到“待处理/已处理/已忽略”。
@@ -301,10 +302,11 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             return Collections.emptyList();
         }
         List<WxMpTemplateData> data = new ArrayList<WxMpTemplateData>();
-        data.add(new WxMpTemplateData("thing2", limit(buildAlertTarget(eventDO), 20)));
-        data.add(new WxMpTemplateData("time3", eventDO.getEventTime() == null ? FORMATTER.format(LocalDateTime.now()) : FORMATTER.format(eventDO.getEventTime())));
-        data.add(new WxMpTemplateData("thing4", limit(buildAlertLocation(eventDO), 20)));
         data.add(new WxMpTemplateData("thing8", limit(buildEventTypeText(eventDO), 20)));
+        data.add(new WxMpTemplateData("thing2", limit(buildAlertTarget(eventDO), 20)));
+        data.add(new WxMpTemplateData("thing4", limit(buildAlertLocation(eventDO), 20)));
+        data.add(new WxMpTemplateData("time3", eventDO.getEventTime() == null ? FORMATTER.format(LocalDateTime.now()) : FORMATTER.format(eventDO.getEventTime())));
+        data.add(new WxMpTemplateData("thing70", limit(buildAlertReason(eventDO), 20)));
         return data;
     }
 
@@ -312,10 +314,11 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         if (eventDO == null) {
             return "";
         }
-        return "告警对象=" + buildAlertTarget(eventDO)
-                + "; 告警时间=" + (eventDO.getEventTime() == null ? FORMATTER.format(LocalDateTime.now()) : FORMATTER.format(eventDO.getEventTime()))
+        return "事件类型=" + buildEventTypeText(eventDO)
+                + "; 告警对象=" + buildAlertTarget(eventDO)
                 + "; 告警地点=" + buildAlertLocation(eventDO)
-                + "; 事件类型=" + buildEventTypeText(eventDO)
+                + "; 告警时间=" + (eventDO.getEventTime() == null ? FORMATTER.format(LocalDateTime.now()) : FORMATTER.format(eventDO.getEventTime()))
+                + "; 告警原因=" + buildAlertReason(eventDO)
                 + "; 内容=" + safe(eventDO.getEventContent());
     }
 
@@ -334,6 +337,23 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     private String buildEventTypeText(AlertEventDO eventDO) {
         String name = AlertEventTypeEnum.getName(eventDO.getEventType());
         return StrUtil.blankToDefault(name, safe(eventDO.getEventTitle()));
+    }
+
+    private String buildAlertReason(AlertEventDO eventDO) {
+        String reason = StrUtil.blankToDefault(eventDO.getEventContent(), eventDO.getEventTitle());
+        if (StrUtil.isBlank(reason)) {
+            return buildEventTypeText(eventDO);
+        }
+        // eventContent 会附带门店、房间、MAC、messageId、日志摘要等后台排查信息，
+        // 微信模板的“告警原因”只保留前面的业务原因，避免模板字段过长或展示杂乱。
+        int detailIndex = reason.indexOf(" 门店ID=");
+        if (detailIndex < 0) {
+            detailIndex = reason.indexOf("门店ID=");
+        }
+        if (detailIndex >= 0) {
+            reason = reason.substring(0, detailIndex);
+        }
+        return StrUtil.blankToDefault(reason.trim(), buildEventTypeText(eventDO));
     }
 
     private String getStoreName(Long storeId) {

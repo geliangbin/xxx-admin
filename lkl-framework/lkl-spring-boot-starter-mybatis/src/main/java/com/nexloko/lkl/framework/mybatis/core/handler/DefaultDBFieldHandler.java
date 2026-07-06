@@ -54,7 +54,7 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
         String username = SecurityFrameworkUtils.getLoginUsername();
 
         if (StrUtil.isBlank(username)) {
-            log.warn("[insertFill][当前线程未获取到登录用户 username，不填充 creator/updater]");
+            //log.warn("[insertFill][当前线程未获取到登录用户 username，不填充 creator/updater]");
             return;
         }
 
@@ -73,7 +73,7 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
         baseDO.setCreator(username);
         baseDO.setUpdater(username);
 
-        log.debug("[insertFill][自动填充 creator/updater 为 username({})]", username);
+       // log.debug("[insertFill][自动填充 creator/updater 为 username({})]", username);
     }
 
     @Override
@@ -89,7 +89,7 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
         String username = SecurityFrameworkUtils.getLoginUsername();
 
         if (StrUtil.isBlank(username)) {
-            log.warn("[updateFill][当前线程未获取到登录用户 username，不填充 updater]");
+          //  log.warn("[updateFill][当前线程未获取到登录用户 username，不填充 updater]");
             return;
         }
 
@@ -100,7 +100,7 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
          */
         setFieldValByName("updater", username, metaObject);
 
-        log.debug("[updateFill][自动填充 updater 为 username({})]", username);
+        //log.debug("[updateFill][自动填充 updater 为 username({})]", username);
     }
 
 }

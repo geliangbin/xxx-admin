@@ -114,7 +114,7 @@ public class HotelChatWebSocket {
                 this.lastPongTime = System.currentTimeMillis();
                 return;
             }
-            log.info("【客需聊天WS】收到客户端消息，key={}, message={}", this.sessionKey, message);
+            //log.info("【客需聊天WS】收到客户端消息，key={}, message={}", this.sessionKey, message);
         } catch (Exception e) {
             log.warn("【客需聊天WS】解析客户端消息失败，message={}", message, e);
         }

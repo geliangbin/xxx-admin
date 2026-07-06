@@ -36,6 +36,18 @@ server:
       charset: UTF-8 # 必须设置 UTF-8，避免 WebFlux 流式返回（AI 场景）会乱码问题
       force: true
 
+# 第三方组件日志降噪：业务启动时会单独打印 MongoDB 连接成功/失败，Driver 心跳/连接池 DEBUG 不需要持续输出
+logging:
+  level:
+    org.mongodb: WARN
+    org.mongodb.driver: WARN
+    com.mongodb: WARN
+    org.springframework.data.mongodb: WARN
+    org.apache.http: WARN
+    org.apache.hc: WARN
+    com.baomidou.dynamic.datasource: INFO
+    com.alibaba.druid.pool: WARN
+
 --- #################### 接口文档配置 ####################
 
 springdoc:

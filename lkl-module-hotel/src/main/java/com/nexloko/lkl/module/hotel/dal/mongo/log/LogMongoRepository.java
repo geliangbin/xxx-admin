@@ -259,8 +259,6 @@ public class LogMongoRepository {
                 .collect(Collectors.toList());
     }
 
-
-
     /**
      * 飞房告警识别专用：按门店 + 房间/门锁上下文 + 事件时间范围查询日志。
      *

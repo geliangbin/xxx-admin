@@ -346,6 +346,94 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                 JsonUtils.toJsonString(onOff),
                 JsonUtils.toJsonString(notifyDTO.getChange()),
                 rawBody);
+
+        // 插卡取电/通电状态也要落 Mongo 门锁日志，后续告警中心才能判断：
+        // 1）非入住期通电提醒；2）非入住期外开后持续通电超过 1 小时的疑似飞房。
+        saveBeancommPlugCardStatusLog(notifyDTO, plugCard, onOff, rawBody);
+    }
+
+    private void saveBeancommPlugCardStatusLog(BeancommDeviceNotifyDTO notifyDTO,
+                                               Object plugCard,
+                                               Object onOff,
+                                               String rawBody) {
+        try {
+            BeancommRoomContext context = resolveRoomContext(notifyDTO);
+            boolean powerOn = isTruthy(plugCard) || isTruthy(onOff);
+            boolean powerOff = isFalsy(plugCard) || isFalsy(onOff);
+            String statusText;
+            if (powerOn) {
+                statusText = "插卡取电/通电";
+            } else if (powerOff) {
+                statusText = "拔卡断电/断电";
+            } else {
+                statusText = "插卡取电状态未知";
+            }
+
+            LocalDateTime eventTime = LocalDateTime.now();
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(context.storeId);
+            logVO.setDeviceId(context.roomId);
+            logVO.setRoom(context.roomNo);
+            logVO.setType(2);
+            logVO.setLogScene("BEANCOMM_CALLBACK");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_BEANCOMM);
+            logVO.setCmd("POWER");
+            logVO.setSendCmd("POWER");
+            logVO.setMessageId("PLUG_CARD_" + System.currentTimeMillis());
+            logVO.setSource("RCU网关上报");
+            logVO.setExecuteResult(statusText);
+            logVO.setSendTime(eventTime);
+            logVO.setLockEventTime(eventTime);
+            logVO.setDeviceMac(cleanHex(notifyDTO == null ? null : notifyDTO.getMac()));
+            logVO.setStoreCode(context.storeCode);
+            logVO.setContent(statusText);
+            String description = "RCU网关插卡取电状态上报：" + statusText
+                    + "，plug_card=" + JsonUtils.toJsonString(plugCard)
+                    + "，on_off=" + JsonUtils.toJsonString(onOff)
+                    + "，change=" + JsonUtils.toJsonString(notifyDTO == null ? null : notifyDTO.getChange());
+            logVO.setContentStr(description);
+            logVO.setDescription(description + "，rawBody=" + StrUtil.blankToDefault(rawBody, "-"));
+            createLogWithResolvedTenant(context, logVO);
+        } catch (Exception ex) {
+            log.error("[BeancommCallback][saveBeancommPlugCardStatusLog][写入插卡取电Mongo日志失败][hotelId={}, roomUuid={}, roomNo={}, mac={}, plugCard={}, onOff={}, error={}]",
+                    notifyDTO == null ? null : notifyDTO.getHotelId(),
+                    notifyDTO == null ? null : notifyDTO.getRoomUuid(),
+                    notifyDTO == null ? null : notifyDTO.getRoomNo(),
+                    notifyDTO == null ? null : notifyDTO.getMac(),
+                    JsonUtils.toJsonString(plugCard), JsonUtils.toJsonString(onOff), ex.getMessage(), ex);
+        }
+    }
+
+    private boolean isTruthy(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return Boolean.TRUE.equals(value);
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue() > 0;
+        }
+        String text = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        return "1".equals(text) || "true".equals(text) || "on".equals(text) || "open".equals(text)
+                || "yes".equals(text) || "online".equals(text) || "power_on".equals(text)
+                || text.contains("通电") || text.contains("插卡") || text.contains("有卡") || text.contains("取电");
+    }
+
+    private boolean isFalsy(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return Boolean.FALSE.equals(value);
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue() == 0;
+        }
+        String text = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        return "0".equals(text) || "false".equals(text) || "off".equals(text) || "close".equals(text)
+                || "no".equals(text) || "offline".equals(text) || "power_off".equals(text)
+                || text.contains("断电") || text.contains("拔卡") || text.contains("无卡") || text.contains("关电");
     }
 
     /**

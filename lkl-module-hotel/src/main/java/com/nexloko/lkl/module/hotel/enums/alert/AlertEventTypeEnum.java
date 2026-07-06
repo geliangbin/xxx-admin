@@ -50,6 +50,14 @@ public enum AlertEventTypeEnum {
             "设备在非入住时间段反馈了开锁成功、开门成功等结果。"
     ),
 
+    NON_STAY_EXTERNAL_UNLOCK(
+            "NON_STAY_EXTERNAL_UNLOCK",
+            "非入住时段外开",
+            "FLY_ROOM",
+            1,
+            "非入住时段通过小程序、RCU、楼层卡、楼栋卡、其他卡、密码或二维码产生外开成功。"
+    ),
+
     BEFORE_CHECKIN_UNLOCK(
             "BEFORE_CHECKIN_UNLOCK",
             "入住前开锁",
@@ -117,6 +125,14 @@ public enum AlertEventTypeEnum {
             "STAFF_OPERATION",
             2,
             "入住期间出现员工、后台、管理端、RCU、手机蓝牙等非住客主动开门行为。"
+    ),
+
+    STAY_NON_GUEST_UNLOCK(
+            "STAY_NON_GUEST_UNLOCK",
+            "入住时段非客人开锁",
+            "STAFF_OPERATION",
+            1,
+            "入住时段内，检测到不是该房间住客手机号、入住通小程序或本房房卡产生的外开成功。"
     ),
 
     BACKEND_REMOTE_UNLOCK(
@@ -328,10 +344,10 @@ public enum AlertEventTypeEnum {
 
     LOW_POWER(
             "LOW_POWER",
-            "门锁低电量",
+            "低电量预警",
             "DEVICE",
-            2,
-            "门锁电量低于系统配置阈值，需要及时更换电池或检查供电。"
+            1,
+            "收到门锁 B1/B5 物理模式 0x09/0x0A，或门锁剩余电量低于阈值。"
     ),
 
     BATTERY_REMOVED(
@@ -382,6 +398,14 @@ public enum AlertEventTypeEnum {
             "检测到房门长时间未关、门磁未闭合、门状态异常等情况。"
     ),
 
+    FAKE_LOCK_ALARM(
+            "FAKE_LOCK_ALARM",
+            "假锁预警",
+            "DEVICE",
+            1,
+            "收到门锁 B1/B5 物理模式 0x0B，表示门没有关紧。"
+    ),
+
     DOOR_FORCED_OPEN(
             "DOOR_FORCED_OPEN",
             "异常强开",
@@ -395,12 +419,20 @@ public enum AlertEventTypeEnum {
     // 六、指令/通信异常类
     // =========================================================
 
+    LOCK_OPERATION_FAILED(
+            "LOCK_OPERATION_FAILED",
+            "操作门锁失败",
+            "COMMAND",
+            1,
+            "收到门锁 B1/B4/B5 返回 0xE0~0xE3，表示未激活、指令格式、校验位或校验密码异常。"
+    ),
+
     UNLOCK_FAILED(
             "UNLOCK_FAILED",
             "开锁失败",
             "COMMAND",
-            2,
-            "检测到开锁失败、门锁返回错误、不可开锁、未到入住时间等异常结果。"
+            1,
+            "收到门锁 B1/B4/B5 返回 0xE4~0xF0，表示反锁、过期、基准 ID、标识、凭证或扇区密码异常。"
     ),
 
     COMMAND_TIMEOUT(

@@ -257,6 +257,26 @@
     <logger name="io.netty" level="WARN"/>
     <logger name="org.redisson" level="WARN"/>
 
+    <!--
+        MongoDB Driver 运行期日志压制：
+        当前 test/dev 可能为了 SQL 排查打开 DEBUG，如果不单独压制，Mongo Driver 会每 10 秒打印一次
+        cluster / hello / connection pool 心跳日志，导致服务器日志持续滚动。
+
+        保留策略：
+        1. 业务侧 LklMongoAutoConfiguration 仍会在启动时打印一次「连接启动成功/失败」。
+        2. MongoDB Driver 自身只保留 WARN/ERROR，运行期心跳、连接池维护、hello 命令不再输出。
+    -->
+    <logger name="org.mongodb" level="WARN"/>
+    <logger name="org.mongodb.driver" level="WARN"/>
+    <logger name="com.mongodb" level="WARN"/>
+    <logger name="org.springframework.data.mongodb" level="WARN"/>
+
+    <!-- 第三方连接池/HTTP/动态数据源运行期 DEBUG 日志压制，避免 test 环境 root DEBUG 时刷屏 -->
+    <logger name="org.apache.http" level="WARN"/>
+    <logger name="org.apache.hc" level="WARN"/>
+    <logger name="com.baomidou.dynamic.datasource" level="INFO"/>
+    <logger name="com.alibaba.druid.pool" level="WARN"/>
+
     <!-- Quartz -->
     <logger name="org.quartz" level="WARN"/>
 
@@ -307,7 +327,12 @@
          test 环境
          ============================================================ -->
     <springProfile name="test">
-        <root level="DEBUG">
+        <!--
+            测试环境不再使用 root DEBUG。
+            SQL 排查已经通过上面的 mapper DEBUG logger 单独输出，root DEBUG 会把 MongoDB Driver、
+            HttpClient、Druid、Quartz 等第三方框架的心跳/连接池日志全部放出来。
+        -->
+        <root level="INFO">
             <appender-ref ref="STDOUT"/>
             <appender-ref ref="ASYNC_ALL_FILE"/>
             <appender-ref ref="ASYNC_INFO_FILE"/>
