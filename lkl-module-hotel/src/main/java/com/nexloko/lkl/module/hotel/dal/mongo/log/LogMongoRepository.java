@@ -10,6 +10,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.RoomLockLogPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.springframework.data.domain.Sort;
@@ -31,6 +32,7 @@ import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -49,7 +51,25 @@ public class LogMongoRepository {
 
     public static final String COLLECTION_NAME = "lock_log";
 
+    private static final int MIN_VALID_TIME_YEAR = 2020;
+
     private static final DateTimeFormatter NORMAL_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private static final Pattern PLAIN_DATE_TIME_PATTERN = Pattern.compile("(\\d{4}[-/]\\d{2}[-/]\\d{2}[ T]\\d{2}:\\d{2}:\\d{2})");
+
+    private static final Pattern HEX_PACKET_PATTERN = Pattern.compile("[0-9A-F]{20,}");
+
+    /** 明确是事件时间/发生时间的日期前缀。有效期截止时间不能命中这里。 */
+    private static final Pattern EVENT_DATE_TIME_PATTERN = Pattern.compile(
+            "(?:发生时间|事件时间|门锁发生时间|utc时间|UTC时间)[:：=]\\s*(\\d{4}[-/]\\d{2}[-/]\\d{2}[ T]\\d{2}:\\d{2}:\\d{2})",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
+     * MongoDB 历史日志按 UTC 时间保存，管理后台面向中国用户展示时统一转为东八区。
+     */
+    private static final ZoneId CHINA_ZONE_ID = ZoneId.of("Asia/Shanghai");
+
+    private static final int UTC_TO_CHINA_OFFSET_HOURS = 8;
 
     @Resource
     private MongoTemplate mongoTemplate;
@@ -60,10 +80,10 @@ public class LogMongoRepository {
         }
 
         Long id = reqVO.getId() != null ? reqVO.getId() : IdUtil.getSnowflakeNextId();
-        LocalDateTime now = LocalDateTime.now();
+        Date now = nowStorageDate();
         String username = currentUsername();
 
-        Document document = toDocument(reqVO);
+        Document document = toDocument(reqVO, now);
         document.put("id", id);
         if (reqVO.getId() != null) {
             document.put("mysql_id", reqVO.getId());
@@ -86,13 +106,13 @@ public class LogMongoRepository {
 
         Query query = buildBusinessIdQuery(reqVO.getId());
         Update update = new Update();
-        Document document = toDocument(reqVO);
+        Document document = toDocument(reqVO, nowStorageDate());
         document.remove("id");
         document.remove("mysql_id");
         document.remove("_id");
 
         document.forEach(update::set);
-        update.set("update_time", LocalDateTime.now());
+        update.set("update_time", nowStorageDate());
         update.set("updater", currentUsername());
 
         return mongoTemplate.updateFirst(query, update, COLLECTION_NAME).getMatchedCount() > 0;
@@ -105,7 +125,7 @@ public class LogMongoRepository {
         Query query = buildBusinessIdQuery(id);
         Update update = new Update()
                 .set("deleted", true)
-                .set("update_time", LocalDateTime.now())
+                .set("update_time", nowStorageDate())
                 .set("updater", currentUsername());
         return mongoTemplate.updateFirst(query, update, COLLECTION_NAME).getMatchedCount() > 0;
     }
@@ -132,7 +152,7 @@ public class LogMongoRepository {
         Query query = toQuery(criteriaList);
         Update update = new Update()
                 .set("deleted", true)
-                .set("update_time", LocalDateTime.now())
+                .set("update_time", nowStorageDate())
                 .set("updater", currentUsername());
         return mongoTemplate.updateMulti(query, update, COLLECTION_NAME).getModifiedCount();
     }
@@ -272,7 +292,7 @@ public class LogMongoRepository {
 
         List<Criteria> criteriaList = baseCriteriaList();
         add(criteriaList, eqAny(storeId, "store_id", "storeId"));
-        addTimeRange(criteriaList, beginTime, endTime, "sendTime", "send_time", "create_time", "createTime");
+        addTimeRange(criteriaList, beginTime, endTime, "lock_event_time", "lockEventTime", "sendTime", "send_time", "create_time", "createTime");
 
         List<Criteria> relationCriteria = new ArrayList<>();
         if (hasDeviceMac) {
@@ -323,7 +343,7 @@ public class LogMongoRepository {
 
         List<Criteria> criteriaList = baseCriteriaList();
         add(criteriaList, eqAny(storeId, "store_id", "storeId"));
-        addTimeRange(criteriaList, beginTime, endTime, "sendTime", "send_time", "create_time", "createTime");
+        addTimeRange(criteriaList, beginTime, endTime, "lock_event_time", "lockEventTime", "sendTime", "send_time", "create_time", "createTime");
 
         List<Criteria> relationCriteria = new ArrayList<>();
         if (hasDeviceMac) {
@@ -345,6 +365,8 @@ public class LogMongoRepository {
             add(criteriaList, likeAny(reqVO.getDeviceMac(), "deviceMac", "device_mac"));
             add(criteriaList, likeAny(reqVO.getPhone(), "phone"));
             add(criteriaList, likeAny(reqVO.getMessageId(), "messageId", "message_id"));
+            add(criteriaList, eqAny(StrUtil.trimToNull(reqVO.getPlatformSource()), "platform_source", "platformSource"));
+            addDateRange(criteriaList, reqVO.getLockEventTime(), "lock_event_time", "lockEventTime");
 
             String keyword = StrUtil.trimToNull(reqVO.getKeyword());
             if (StrUtil.isNotBlank(keyword)) {
@@ -399,6 +421,8 @@ public class LogMongoRepository {
         add(criteriaList, likeAny(reqVO.getCmd(), "cmd"));
         add(criteriaList, likeAny(reqVO.getSendCmd(), "sendCmd", "send_cmd"));
         add(criteriaList, likeAny(reqVO.getMessageId(), "messageId", "message_id"));
+        add(criteriaList, likeAny(reqVO.getLogScene(), "log_scene", "logScene"));
+        add(criteriaList, eqAny(StrUtil.trimToNull(reqVO.getPlatformSource()), "platform_source", "platformSource"));
         add(criteriaList, likeAny(reqVO.getSource(), "source"));
         add(criteriaList, likeAny(reqVO.getExecuteResult(), "executeResult", "execute_result"));
         add(criteriaList, likeAny(reqVO.getPower(), "power"));
@@ -421,6 +445,7 @@ public class LogMongoRepository {
         add(criteriaList, likeAny(reqVO.getDescription(), "description"));
 
         addDateRange(criteriaList, reqVO.getSendTime(), "sendTime", "send_time");
+        addDateRange(criteriaList, reqVO.getLockEventTime(), "lock_event_time", "lockEventTime");
         addDateRange(criteriaList, reqVO.getCreateTime(), "create_time", "createTime");
 
         String commandKeyword = StrUtil.trimToNull(reqVO.getCommandKeyword());
@@ -495,18 +520,31 @@ public class LogMongoRepository {
             return;
         }
 
+        // 页面传入的是北京时间；MongoDB 时间字段统一按 BSON Date/Instant 保存，
+        // 查询时必须把“北京时间 LocalDateTime”转换成真正的 UTC 瞬时时间。
+        Date storageBeginTime = toStorageDate(beginTime);
+        Date storageEndTime = toStorageDate(endTime);
+
         List<Criteria> ranges = new ArrayList<>();
         for (String field : uniqueFields(fields)) {
             Criteria criteria = Criteria.where(field);
-            if (beginTime != null) {
-                criteria = criteria.gte(beginTime);
+            if (storageBeginTime != null) {
+                criteria = criteria.gte(storageBeginTime);
             }
-            if (endTime != null) {
-                criteria = criteria.lte(endTime);
+            if (storageEndTime != null) {
+                criteria = criteria.lte(storageEndTime);
             }
             ranges.add(criteria);
         }
         add(criteriaList, new Criteria().orOperator(ranges.toArray(new Criteria[0])));
+    }
+
+    private Date nowStorageDate() {
+        return Date.from(Instant.now());
+    }
+
+    private Date toStorageDate(LocalDateTime chinaTime) {
+        return chinaTime == null ? null : Date.from(chinaTime.atZone(CHINA_ZONE_ID).toInstant());
     }
 
     private Criteria eqAny(Object value, String... fields) {
@@ -539,8 +577,48 @@ public class LogMongoRepository {
     }
 
     private Criteria likeCriteria(String keyword, String field) {
-        Pattern pattern = Pattern.compile(Pattern.quote(keyword), Pattern.CASE_INSENSITIVE);
-        return Criteria.where(field).regex(pattern);
+        List<String> keywords = keywordAliases(keyword);
+        if (keywords.size() == 1) {
+            Pattern pattern = Pattern.compile(Pattern.quote(keywords.get(0)), Pattern.CASE_INSENSITIVE);
+            return Criteria.where(field).regex(pattern);
+        }
+        List<Criteria> criteriaList = new ArrayList<>();
+        for (String item : keywords) {
+            Pattern pattern = Pattern.compile(Pattern.quote(item), Pattern.CASE_INSENSITIVE);
+            criteriaList.add(Criteria.where(field).regex(pattern));
+        }
+        return new Criteria().orOperator(criteriaList.toArray(new Criteria[0]));
+    }
+
+    /**
+     * 展示名称已从“翼数”改为“RCU”，但 Mongo 里还有旧文案。
+     * 用户按 RCU 搜索时，同步兼容旧数据里的翼数关键词。
+     */
+    private List<String> keywordAliases(String keyword) {
+        String value = StrUtil.trimToNull(keyword);
+        if (StrUtil.isBlank(value)) {
+            return Collections.emptyList();
+        }
+        Set<String> result = new LinkedHashSet<>();
+        result.add(value);
+
+        addAlias(result, value, "RCU网关", "翼数平台");
+        addAlias(result, value, "RCU网关", "后台翼数开放平台");
+        addAlias(result, value, "RCU网关", "翼数");
+        addAlias(result, value, "RCU下发", "翼数下发");
+        addAlias(result, value, "RCU上报", "翼数上报");
+        addAlias(result, value, "RCU普通", "翼数普通");
+        addAlias(result, value, "RCU应急", "翼数应急");
+        return new ArrayList<>(result);
+    }
+
+    private void addAlias(Set<String> result, String value, String displayText, String legacyText) {
+        if (StrUtil.containsIgnoreCase(value, displayText)) {
+            result.add(value.replace(displayText, legacyText));
+        }
+        if (StrUtil.containsIgnoreCase(value, legacyText)) {
+            result.add(value.replace(legacyText, displayText));
+        }
     }
 
     private Set<String> uniqueFields(String... fields) {
@@ -556,7 +634,7 @@ public class LogMongoRepository {
         return result;
     }
 
-    private Document toDocument(LogSaveReqVO reqVO) {
+    private Document toDocument(LogSaveReqVO reqVO, Date responseStorageTime) {
         Document document = new Document();
         if (reqVO == null) {
             return document;
@@ -570,11 +648,19 @@ public class LogMongoRepository {
         put(document, "cmd", reqVO.getCmd());
         put(document, "sendCmd", reqVO.getSendCmd());
         put(document, "messageId", reqVO.getMessageId());
+        put(document, "log_scene", reqVO.getLogScene());
+        put(document, "platform_source", LockLogPlatformConstants.normalizePlatformSource(
+                reqVO.getPlatformSource(), reqVO.getLogScene(), reqVO.getCmd(), reqVO.getSource(), reqVO.getDescription()));
         put(document, "source", reqVO.getSource());
         put(document, "executeResult", reqVO.getExecuteResult());
         put(document, "power", reqVO.getPower());
         put(document, "version", reqVO.getVersion());
         put(document, "sendTime", reqVO.getSendTime());
+        LocalDateTime responseTime = toLocalDateTime(responseStorageTime);
+        LocalDateTime lockEventTime = resolveLockEventTime(
+                reqVO.getLockEventTime(), reqVO.getSendTime(), reqVO.getContentStr(), reqVO.getContent(),
+                reqVO.getDescription(), reqVO.getCmd(), reqVO.getType(), responseTime);
+        put(document, "lock_event_time", toStorageDate(lockEventTime));
         put(document, "deviceMac", reqVO.getDeviceMac());
         put(document, "storeCode", reqVO.getStoreCode());
         put(document, "activation", reqVO.getActivation());
@@ -615,11 +701,24 @@ public class LogMongoRepository {
         logDO.setCmd(toStringValue(first(document, "cmd")));
         logDO.setSendCmd(toStringValue(first(document, "sendCmd", "send_cmd")));
         logDO.setMessageId(toStringValue(first(document, "messageId", "message_id")));
+        logDO.setLogScene(toStringValue(first(document, "log_scene", "logScene")));
+        logDO.setPlatformSource(LockLogPlatformConstants.normalizePlatformSource(
+                toStringValue(first(document, "platform_source", "platformSource")),
+                logDO.getLogScene(), logDO.getCmd(), toStringValue(first(document, "source")),
+                toStringValue(first(document, "description"))));
         logDO.setSource(toStringValue(first(document, "source")));
         logDO.setExecuteResult(toStringValue(first(document, "executeResult", "execute_result")));
         logDO.setPower(toStringValue(first(document, "power")));
         logDO.setVersion(toStringValue(first(document, "version")));
         logDO.setSendTime(toLocalDateTime(first(document, "sendTime", "send_time")));
+        LocalDateTime createTime = toLocalDateTime(first(document, "create_time", "createTime"));
+        LocalDateTime updateTime = toLocalDateTime(first(document, "update_time", "updateTime"));
+        String contentValue = toStringValue(first(document, "content"));
+        String descriptionValue = toStringValue(first(document, "description"));
+        logDO.setLockEventTime(firstValidTime(
+                normalizeEventTimeBeforeResponse(toLocalDateTime(first(document, "lock_event_time", "lockEventTime")), createTime),
+                resolveLockEventTime(null, logDO.getSendTime(), logDO.getContentStr(), contentValue,
+                        descriptionValue, logDO.getCmd(), logDO.getType(), createTime)));
         logDO.setDeviceMac(toStringValue(first(document, "deviceMac", "device_mac")));
         logDO.setStoreCode(toStringValue(first(document, "storeCode", "store_code")));
         logDO.setActivation(toStringValue(first(document, "activation")));
@@ -632,14 +731,14 @@ public class LogMongoRepository {
         logDO.setBuilding(toStringValue(first(document, "building")));
         logDO.setFloor(toStringValue(first(document, "floor")));
         logDO.setFunctionMode(toStringValue(first(document, "functionMode", "function_mode")));
-        logDO.setContent(toStringValue(first(document, "content")));
+        logDO.setContent(contentValue);
         logDO.setBaseId(toStringValue(first(document, "baseId", "base_id")));
         logDO.setPhone(toStringValue(first(document, "phone")));
-        logDO.setDescription(toStringValue(first(document, "description")));
+        logDO.setDescription(descriptionValue);
         logDO.setCreator(toStringValue(first(document, "creator")));
         logDO.setUpdater(toStringValue(first(document, "updater")));
-        logDO.setCreateTime(toLocalDateTime(first(document, "create_time", "createTime")));
-        logDO.setUpdateTime(toLocalDateTime(first(document, "update_time", "updateTime")));
+        logDO.setCreateTime(createTime);
+        logDO.setUpdateTime(updateTime);
         logDO.setDeleted(toBoolean(first(document, "deleted")));
         return logDO;
     }
@@ -707,20 +806,20 @@ public class LogMongoRepository {
             return null;
         }
         if (value instanceof LocalDateTime) {
-            return (LocalDateTime) value;
+            return ((LocalDateTime) value).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         }
         if (value instanceof Date) {
-            return LocalDateTime.ofInstant(((Date) value).toInstant(), ZoneId.systemDefault());
+            return LocalDateTime.ofInstant(((Date) value).toInstant(), CHINA_ZONE_ID);
         }
         if (value instanceof Instant) {
-            return LocalDateTime.ofInstant((Instant) value, ZoneId.systemDefault());
+            return LocalDateTime.ofInstant((Instant) value, CHINA_ZONE_ID);
         }
         if (value instanceof Number) {
             long timestamp = ((Number) value).longValue();
             if (timestamp < 10_000_000_000L) {
                 timestamp = timestamp * 1000;
             }
-            return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault());
+            return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), CHINA_ZONE_ID);
         }
 
         String text = String.valueOf(value).trim();
@@ -729,15 +828,211 @@ public class LogMongoRepository {
         }
 
         try {
-            return LocalDateTime.parse(text, NORMAL_DATE_TIME_FORMATTER);
+            return LocalDateTime.parse(text, NORMAL_DATE_TIME_FORMATTER).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         } catch (DateTimeParseException ignore) {
             // 继续尝试 ISO 格式
         }
         try {
-            return LocalDateTime.parse(text);
+            return LocalDateTime.parse(text).plusHours(UTC_TO_CHINA_OFFSET_HOURS);
         } catch (DateTimeParseException ignore) {
             return null;
         }
+    }
+
+
+    /**
+     * 门锁发生时间优先级：显式字段 > 报文 UTC 秒 > 描述中的 yyyy-MM-dd HH:mm:ss > 老字段 sendTime。
+     * 老数据中 sendTime 有可能是 1970 或后台响应时间，所以只允许设备上报类日志使用 sendTime 兜底。
+     */
+    private LocalDateTime resolveLockEventTime(LocalDateTime explicitEventTime,
+                                               LocalDateTime legacySendTime,
+                                               String contentStr,
+                                               String content,
+                                               String description,
+                                               String cmd,
+                                               Integer type,
+                                               LocalDateTime responseTime) {
+        // 1. 显式字段优先。profileapi / RCU 回调已经解析好的 lockEventTime 会从这里直接入库。
+        LocalDateTime eventTime = normalizeEventTimeBeforeResponse(firstValidTime(explicitEventTime), responseTime);
+        if (eventTime != null) {
+            return eventTime;
+        }
+
+        String text = joinText(contentStr, content, description);
+
+        // 2. 只有真正带“门锁事件 UTC”的上报/回包包才从 HEX 里取时间。
+        // A4 下发指令里的 validUtc 是有效期截止时间，不能当作门锁发生时间。
+        eventTime = normalizeEventTimeBeforeResponse(parseEventTimeFromHex(text), responseTime);
+        if (eventTime != null) {
+            return eventTime;
+        }
+
+        // 3. 文本日期只允许明确的“发生时间/事件时间/utc时间”字段参与解析，
+        // 防止把“有效期截止时间=当前+10秒”误当作门锁发生时间。
+        if (isEventLogCommand(cmd) || type != null && type == 2) {
+            eventTime = normalizeEventTimeBeforeResponse(parseEventTimeFromText(text), responseTime);
+            if (eventTime != null) {
+                return eventTime;
+            }
+        }
+
+        // 4. 老数据兼容：只有设备上报类日志才允许 sendTime 兜底。
+        if (isEventLogCommand(cmd) || type != null && type == 2) {
+            return normalizeEventTimeBeforeResponse(firstValidTime(legacySendTime), responseTime);
+        }
+        return null;
+    }
+
+    private LocalDateTime firstValidTime(LocalDateTime... values) {
+        if (values == null) {
+            return null;
+        }
+        for (LocalDateTime value : values) {
+            if (isValidTime(value)) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private boolean isValidTime(LocalDateTime value) {
+        return value != null && value.getYear() >= MIN_VALID_TIME_YEAR;
+    }
+
+    /**
+     * 门锁发生时间必须早于或等于服务器响应/入库时间。
+     *
+     * <p>如果解析出的时间晚于响应时间，通常说明误取了 A4 的 validUtc（有效期截止时间）
+     * 或设备时间异常；这类值不写入 lock_event_time，避免页面展示“发生时间晚于响应时间”。</p>
+     */
+    private LocalDateTime normalizeEventTimeBeforeResponse(LocalDateTime eventTime, LocalDateTime responseTime) {
+        if (!isValidTime(eventTime)) {
+            return null;
+        }
+        if (isValidTime(responseTime) && eventTime.isAfter(responseTime)) {
+            return null;
+        }
+        return eventTime;
+    }
+
+    private boolean isEventLogCommand(String cmd) {
+        if (StrUtil.isBlank(cmd)) {
+            return false;
+        }
+        String value = cmd.trim().toUpperCase();
+        return "B0".equals(value) || "B1".equals(value) || "B4".equals(value)
+                || "B5".equals(value) || "BROADCAST".equals(value) || value.contains("物理记录");
+    }
+
+    private LocalDateTime parseEventTimeFromText(String text) {
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        Matcher eventMatcher = EVENT_DATE_TIME_PATTERN.matcher(text);
+        while (eventMatcher.find()) {
+            LocalDateTime parsed = parsePlainDateTime(eventMatcher.group(1));
+            if (isValidTime(parsed)) {
+                return parsed;
+            }
+        }
+
+        // 兼容极少量老描述没有字段名前缀的情况，但要排除 A4 有效期相关文本。
+        if (StrUtil.containsAnyIgnoreCase(text, "有效期", "截止时间", "validUtc")) {
+            return null;
+        }
+        Matcher matcher = PLAIN_DATE_TIME_PATTERN.matcher(text);
+        while (matcher.find()) {
+            LocalDateTime parsed = parsePlainDateTime(matcher.group(1));
+            if (isValidTime(parsed)) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    private LocalDateTime parsePlainDateTime(String value) {
+        if (StrUtil.isBlank(value)) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(value.replace('/', '-').replace('T', ' '), NORMAL_DATE_TIME_FORMATTER);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private LocalDateTime parseEventTimeFromHex(String text) {
+        String utcHex = extractEventUtcHex(text);
+        if (StrUtil.isBlank(utcHex)) {
+            return null;
+        }
+        try {
+            long second = Long.parseUnsignedLong(utcHex, 16);
+            if (second <= 0) {
+                return null;
+            }
+            LocalDateTime beijingTime = LocalDateTime.ofInstant(Instant.ofEpochSecond(second), CHINA_ZONE_ID);
+            return isValidTime(beijingTime) ? beijingTime : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private String extractEventUtcHex(String text) {
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        String clean = text.trim()
+                .replace("0x", "")
+                .replace("0X", "")
+                .replace(" ", "")
+                .replace(":", "")
+                .replace("-", "")
+                .toUpperCase();
+        Matcher matcher = HEX_PACKET_PATTERN.matcher(clean);
+        while (matcher.find()) {
+            String utcHex = eventUtcHexByPacket(matcher.group());
+            if (StrUtil.isNotBlank(utcHex)) {
+                return utcHex;
+            }
+        }
+        return null;
+    }
+
+    private String eventUtcHexByPacket(String hex) {
+        if (StrUtil.isBlank(hex)) {
+            return null;
+        }
+        if (hex.startsWith("B0") && hex.length() >= 26) {
+            return hex.substring(18, 26);
+        }
+        if ((hex.startsWith("B1") || hex.startsWith("B5")) && hex.length() >= 10) {
+            return hex.substring(2, 10);
+        }
+        if (hex.startsWith("B4") && hex.length() >= 22) {
+            return hex.substring(14, 22);
+        }
+        if ((hex.startsWith("0000") || hex.startsWith("0001")) && hex.length() >= 38) {
+            return hex.substring(30, 38);
+        }
+        return null;
+    }
+
+    private String joinText(String... values) {
+        if (values == null || values.length == 0) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String value : values) {
+            if (StrUtil.isBlank(value)) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('，');
+            }
+            sb.append(value);
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 
     private String currentUsername() {

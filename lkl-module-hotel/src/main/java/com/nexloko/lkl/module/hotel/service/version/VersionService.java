@@ -59,4 +59,13 @@ public interface VersionService {
      */
     PageResult<VersionDO> getVersionPage(VersionPageReqVO pageReqVO);
 
+
+    /**
+     * 兼容旧固件接口：根据硬件型号查询启用状态版本列表。
+     *
+     * @param deviceModel 硬件型号
+     * @return 启用状态版本列表
+     */
+    List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel);
+
 }

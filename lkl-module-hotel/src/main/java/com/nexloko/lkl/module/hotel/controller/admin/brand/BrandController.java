@@ -102,8 +102,8 @@ public class BrandController {
     @GetMapping("/list")
     @Operation(summary = "获得品牌列表")
     @PreAuthorize("@ss.hasPermission('hotel:brand:query')")
-    public CommonResult<List<BrandRespVO>> getBrandList() {
-        List<BrandDO> list = brandService.getBrandList();
+    public CommonResult<List<BrandRespVO>> getBrandList(@RequestParam(value = "storeId", required = false) Long storeId) {
+        List<BrandDO> list = brandService.getBrandList(storeId);
         return success(BeanUtils.toBean(list, BrandRespVO.class));
     }
 

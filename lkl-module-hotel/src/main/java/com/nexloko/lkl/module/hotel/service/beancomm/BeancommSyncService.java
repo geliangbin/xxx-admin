@@ -9,7 +9,7 @@ import java.util.List;
  *
  * 同步边界：
  * 1. 我方 h_store / h_room / h_room_device_bind 仍然是主数据；
- * 2. 翼数平台提供 hotel_id、room_uuid、device_list 等外部控制映射；
+ * 2. RCU网关提供 hotel_id、room_uuid、device_list 等外部控制映射；
  * 3. 同步失败不能删除我方数据，只更新匹配状态和错误信息。
  */
 public interface BeancommSyncService {

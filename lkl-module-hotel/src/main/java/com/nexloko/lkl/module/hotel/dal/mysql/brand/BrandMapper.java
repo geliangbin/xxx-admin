@@ -19,6 +19,7 @@ public interface BrandMapper extends BaseMapperX<BrandDO> {
 
     default PageResult<BrandDO> selectPage(BrandPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<BrandDO>()
+                .eqIfPresent(BrandDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(BrandDO::getGroupId, reqVO.getGroupId())
                 .likeIfPresent(BrandDO::getGroupName, reqVO.getGroupName())
                 .likeIfPresent(BrandDO::getName, reqVO.getName())
@@ -33,6 +34,12 @@ public interface BrandMapper extends BaseMapperX<BrandDO> {
                 .eqIfPresent(BrandDO::getUpdateBy, reqVO.getUpdateBy())
                 .eqIfPresent(BrandDO::getRemark, reqVO.getRemark())
                 .eqIfPresent(BrandDO::getManagerId, reqVO.getManagerId())
+                .orderByDesc(BrandDO::getId));
+    }
+
+    default List<BrandDO> selectListByStoreId(Long storeId) {
+        return selectList(new LambdaQueryWrapperX<BrandDO>()
+                .eqIfPresent(BrandDO::getStoreId, storeId)
                 .orderByDesc(BrandDO::getId));
     }
 

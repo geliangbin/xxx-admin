@@ -16,6 +16,10 @@ public class VersionRespVO {
     @ExcelProperty("序号")
     private Long id;
 
+    @Schema(description = "文件类型（1=智能门锁固件包，2=发卡器驱动包，3=固件升级包）", example = "1")
+    @ExcelProperty("文件类型")
+    private Integer fileType;
+
     @Schema(description = "别名")
     @ExcelProperty("别名")
     private String alias;

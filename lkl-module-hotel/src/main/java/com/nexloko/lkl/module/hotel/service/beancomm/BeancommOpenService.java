@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.beancomm;
 
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
@@ -18,6 +19,11 @@ public interface BeancommOpenService {
     BeancommRemoteControlRespVO getDeviceStatus(Long storeId, Long roomId, Long bindId, Long orderId);
 
     /**
+     * 插卡取电/干接点专用透传：后端自动生成 10B A4 普通/应急开门指令，不需要前端手动输入 HEX；透传关门不再下发。
+     */
+    BeancommRemoteControlRespVO controlDevicePassthrough(BeancommDevicePassthroughReqVO reqVO);
+
+    /**
      * 远程控制插卡取电：true=通电，false=断电。
      */
     BeancommRemoteControlRespVO controlPlugCard(BeancommPlugCardControlReqVO reqVO);
@@ -28,7 +34,7 @@ public interface BeancommOpenService {
     BeancommRemoteControlRespVO getPlugCardStatus(Long storeId, Long roomId, Long orderId, Integer positionNo);
 
     /**
-     * 通过翼数 passthrough 透传实现门锁开门/关门。
+     * 通过翼数 passthrough 透传实现门锁普通/应急开门。
      */
     BeancommRemoteControlRespVO controlDoorLockPassthrough(BeancommDoorLockPassthroughReqVO reqVO);
 }

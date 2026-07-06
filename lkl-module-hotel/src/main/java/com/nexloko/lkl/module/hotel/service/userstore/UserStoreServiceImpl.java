@@ -46,7 +46,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_A
  *
  * 门锁 / 门店系统角色：
  * 1. store_admin
- * 2. hotel_manager
+ * 2. store_manager
  * 3. store_staff
  */
 @Slf4j
@@ -174,7 +174,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      *    - platform_admin；
      *    - platform_staff。
      *
-     * 2. store_admin、hotel_manager、store_staff 等门锁 / 门店系统角色不能给别人授权门店；
+     * 2. store_admin、store_manager、store_staff 等门锁 / 门店系统角色不能给别人授权门店；
      *
      * 3. 被授权的目标用户如果本身是平台端角色：
      *    - 不保存门店授权；
@@ -426,7 +426,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      *
      * 其它角色没有门店授权能力，例如：
      * 1. store_admin：门店管理员；
-     * 2. hotel_manager：酒店管理员；
+     * 2. store_manager：酒店管理员；
      * 3. store_staff：门店员工。
      *
      * 注意：

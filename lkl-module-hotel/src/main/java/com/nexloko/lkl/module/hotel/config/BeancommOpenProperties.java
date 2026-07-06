@@ -35,21 +35,35 @@ public class BeancommOpenProperties {
     private Boolean logBody = false;
 
     /**
-     * 门锁透传开门指令 HEX。
+     * 是否校验翼数 callback 通知签名。
+     *
+     * <p>测试联调阶段如果翼数暂时没有带签名头，可以临时配置 false；生产环境建议保持 true。</p>
+     */
+    private Boolean callbackVerifySignature = true;
+
+    /**
+     * callback 通知时间戳允许误差，单位秒。
+     *
+     * <p>翼数文档要求误差不超过 10 分钟，默认 600 秒。</p>
+     */
+    private Integer callbackTimestampToleranceSeconds = 600;
+
+    /**
+     * 兼容旧配置：门锁透传开门指令 HEX。
      * <p>
-     * 用于 /room/control action=passthrough 的 payload.data。
-     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * 当前业务默认不再从配置读取，后端每次动态生成 10B A4 普通/应急开门指令。
      * </p>
      */
+    @Deprecated
     private String doorLockOpenPayload;
 
     /**
-     * 门锁透传关门指令 HEX。
+     * 兼容旧配置：门锁透传关门指令 HEX。
      * <p>
-     * 用于 /room/control action=passthrough 的 payload.data。
-     * 翼数文档要求：HEX 格式，buffer 最大长度 12 字节，即最多 24 个十六进制字符。
+     * 当前透传关门已隐藏且不再下发，该字段仅保留兼容历史配置。
      * </p>
      */
+    @Deprecated
     private String doorLockClosePayload;
 }
 

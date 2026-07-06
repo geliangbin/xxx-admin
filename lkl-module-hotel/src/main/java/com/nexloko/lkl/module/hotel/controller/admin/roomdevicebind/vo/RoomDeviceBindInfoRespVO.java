@@ -52,4 +52,16 @@ public class RoomDeviceBindInfoRespVO {
     private Integer primaryFlag;
 
     private LocalDateTime bindTime;
+
+    @Schema(description = "是否已经绑定", example = "true")
+    private Boolean bound;
+
+    @Schema(description = "当前登录账号是否可以查看绑定位置并确认换绑", example = "true")
+    private Boolean canRebind;
+
+    @Schema(description = "是否因为无原门店权限而隐藏绑定位置", example = "false")
+    private Boolean permissionDenied;
+
+    @Schema(description = "绑定提示文案", example = "该门锁已经绑定")
+    private String bindMessage;
 }

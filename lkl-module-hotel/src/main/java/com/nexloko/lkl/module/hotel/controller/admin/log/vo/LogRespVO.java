@@ -53,6 +53,14 @@ public class LogRespVO {
     @ExcelProperty("消息id")
     private String messageId;
 
+    @Schema(description = "日志场景")
+    @ExcelProperty("日志场景")
+    private String logScene;
+
+    @Schema(description = "平台来源：C_CLIENT=C端小程序，BEANCOMM=RCU网关，FACTORY_TEST=工厂测试")
+    @ExcelProperty("平台来源")
+    private String platformSource;
+
     @Schema(description = "数据来源")
     @ExcelProperty("数据来源")
     private String source;
@@ -69,11 +77,17 @@ public class LogRespVO {
     @ExcelProperty("固件版本")
     private String version;
 
-    @Schema(description = "上报时间")
+    @Schema(description = "上报时间 / 历史兼容字段")
     @ExcelProperty("上报时间")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     @DateTimeFormat("yyyy-MM-dd HH:mm:ss")
     private LocalDateTime sendTime;
+
+    @Schema(description = "门锁发生时间")
+    @ExcelProperty("门锁发生时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @DateTimeFormat("yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime lockEventTime;
 
     @Schema(description = "设备mac")
     @ExcelProperty("设备mac")

@@ -259,6 +259,12 @@ public class RoomController {
         return success(roomService.getRoomStatusListByStoreId(storeId));
     }
 
+    @GetMapping("/status-page")
+    @Operation(summary = "分页查询房态列表")
+    public CommonResult<PageResult<RoomStatusRespVO>> getRoomStatusPage(@Valid RoomStatusPageReqVO pageReqVO) {
+        return success(roomService.getRoomStatusPage(pageReqVO));
+    }
+
     /**
      * 根据设备ID全局查询绑定房间
      *

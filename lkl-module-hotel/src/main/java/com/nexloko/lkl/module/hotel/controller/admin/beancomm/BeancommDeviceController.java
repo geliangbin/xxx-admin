@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommPlugCardControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRoomDeviceRespVO;
@@ -59,11 +60,18 @@ public class BeancommDeviceController {
 
 
     @PostMapping("/door-lock/passthrough-control")
-    @Operation(summary = "门锁透传开门/关门", description = "通过翼数 /room/control action=passthrough 下发 payload.data，实现门锁开门、关门。payload.data 必须是 HEX，最大 12 字节。")
+    @Operation(summary = "门锁透传开门", description = "通过翼数 /room/control action=passthrough 下发 payload.data；默认每次动态生成 10B A4 普通开门(0x0D)/应急开门(0x0E)指令。")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     @ApiAccessLog(operateType = UPDATE)
     public CommonResult<BeancommRemoteControlRespVO> controlDoorLockPassthrough(@Valid @RequestBody BeancommDoorLockPassthroughReqVO reqVO) {
         return success(beancommOpenService.controlDoorLockPassthrough(reqVO));
+    }
+
+    @PostMapping("/device/passthrough-control")
+    @Operation(summary = "插卡取电/干接点透传开门", description = "现阶段针对插卡取电/干接点设备执行 /room/control action=passthrough；后端自动生成 10B A4 普通开门(0x0D)/应急开门(0x0E)指令作为 payload.data，不需要前端手动输入 HEX；透传关门已隐藏且不再下发；日志只通过 log.info 打到控制台，不写入 MongoDB。")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<BeancommRemoteControlRespVO> controlDevicePassthrough(@Valid @RequestBody BeancommDevicePassthroughReqVO reqVO) {
+        return success(beancommOpenService.controlDevicePassthrough(reqVO));
     }
 
     @GetMapping("/device/status")

@@ -46,8 +46,8 @@ public class BrandServiceImpl implements BrandService {
 
     @Override
     public Integer createBrand(BrandSaveReqVO createReqVO) {
-        // 1. 新增前校验品牌名称是否重复
-        validateBrandNameUnique(createReqVO.getName(), null);
+        // 1. 新增前校验品牌名称是否在当前门店下重复
+        validateBrandNameUnique(createReqVO.getName(), createReqVO.getStoreId(), null);
 
         // 2. 转换对象
         BrandDO brand = BeanUtils.toBean(createReqVO, BrandDO.class);
@@ -65,10 +65,13 @@ public class BrandServiceImpl implements BrandService {
     @Override
     public void updateBrand(BrandSaveReqVO updateReqVO) {
         // 1. 校验品牌是否存在
-        validateBrandExists(updateReqVO.getId());
+        BrandDO oldBrand = validateBrandExists(updateReqVO.getId());
 
-        // 2. 修改前校验品牌名称是否重复（排除自己）
-        validateBrandNameUnique(updateReqVO.getName(), updateReqVO.getId());
+        Long storeId = updateReqVO.getStoreId() != null ? updateReqVO.getStoreId() : oldBrand.getStoreId();
+        updateReqVO.setStoreId(storeId);
+
+        // 2. 修改前校验品牌名称是否在当前门店下重复（排除自己）
+        validateBrandNameUnique(updateReqVO.getName(), storeId, updateReqVO.getId());
 
         // 3. 更新
         BrandDO updateObj = BeanUtils.toBean(updateReqVO, BrandDO.class);
@@ -125,12 +128,15 @@ public class BrandServiceImpl implements BrandService {
     }
 
     /**
-     * 校验品牌名称是否唯一
+     * 校验品牌名称是否唯一。
+     *
+     * <p>品牌已经改为门店维度数据：同一个门店内不允许重名，不同门店可以使用同名品牌。</p>
      *
      * @param name      品牌名称
+     * @param storeId   门店 ID
      * @param excludeId 排除的品牌ID，新增传 null，修改传当前ID
      */
-    private void validateBrandNameUnique(String name, Integer excludeId) {
+    private void validateBrandNameUnique(String name, Long storeId, Integer excludeId) {
         // 正常情况下名称非空应该由 VO 的 @NotBlank 校验处理
         if (StrUtil.isBlank(name)) {
             return;
@@ -139,6 +145,8 @@ public class BrandServiceImpl implements BrandService {
         BrandDO brandDO = brandMapper.selectOne(
                 Wrappers.<BrandDO>lambdaQuery()
                         .eq(BrandDO::getName, name.trim())
+                        .eq(storeId != null, BrandDO::getStoreId, storeId)
+                        .isNull(storeId == null, BrandDO::getStoreId)
                         .ne(excludeId != null, BrandDO::getId, excludeId)
                         .last("limit 1")
         );
@@ -146,7 +154,7 @@ public class BrandServiceImpl implements BrandService {
         if (brandDO != null) {
             throw exception(
                     BRAND_NAME_EXISTS.getCode(),
-                    "品牌名称【" + name + "】已存在，请勿重复添加"
+                    "当前门店下品牌名称【" + name + "】已存在，请勿重复添加"
             );
         }
     }
@@ -228,8 +236,8 @@ public class BrandServiceImpl implements BrandService {
     }
 
     @Override
-    public List<BrandDO> getBrandList() {
-        return brandMapper.selectList();
+    public List<BrandDO> getBrandList(Long storeId) {
+        return brandMapper.selectListByStoreId(storeId);
     }
 
 }

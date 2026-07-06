@@ -30,6 +30,9 @@ import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.service.room.RoomService;
+import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
@@ -44,6 +47,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -106,6 +110,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Resource
     private RoomDeviceBindService roomDeviceBindService;
 
+    @Resource
+    private UserStoreService userStoreService;
+
     // ==================== 新增 ====================
 
     @Override
@@ -158,6 +165,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         return room.getId();
     }
+
 
 
     @Override
@@ -888,6 +896,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
+
     @Override
     public PageResult<RoomDO> getRoomPage(RoomPageReqVO pageReqVO) {
         // 1. 请求对象不能为空
@@ -1224,6 +1233,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
+
     /**
      * 校验同一门店 + 同一楼层下房间别名不能重复
      *
@@ -1273,7 +1283,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ROOM_DEVICE_ID_DUPLICATE);
         }
     }
-
     /**
      * 校验房间号是否重复
      *
@@ -1459,6 +1468,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         return room;
     }
+
 
 
     private StoreDO getRequiredStore(Long storeId) {
@@ -1958,6 +1968,26 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         List<RoomStatusJoinRespVO> joinList = roomMapper.selectRoomStatusListByStoreId(storeId);
+        return buildRoomStatusRespList(storeId, joinList);
+    }
+
+    @Override
+    public PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO) {
+        if (pageReqVO == null || pageReqVO.getStoreId() == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
+        List<RoomStatusRespVO> list = buildRoomStatusRespList(pageReqVO.getStoreId(), joinPage.getList());
+        return new PageResult<>(list, joinPage.getTotal());
+    }
+
+    /**
+     * 统一组装房态返回对象。
+     *
+     * 说明：列表接口和分页接口都走这里，避免两个接口返回字段不一致。
+     */
+    private List<RoomStatusRespVO> buildRoomStatusRespList(Long storeId, List<RoomStatusJoinRespVO> joinList) {
         if (CollUtil.isEmpty(joinList)) {
             return Collections.emptyList();
         }
@@ -1972,10 +2002,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // ---------------------------
         // 2. 批量查询发卡数量
-        //
-        // 重点：
-        // 这里必须传 storeId，不能只传 orderIds。
-        // mapper 内部会通过 h_live_order.store_id 兜底限制当前门店。
         // ---------------------------
         Map<Long, Integer> cardCountMap = CollUtil.isEmpty(orderIds)
                 ? Collections.emptyMap()
@@ -1983,10 +2009,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // ---------------------------
         // 3. 批量查询入住人数
-        //
-        // 重点：
-        // 这里也必须传 storeId，不能只传 orderIds。
-        // mapper 内部会通过 h_live_order.store_id 兜底限制当前门店。
         // ---------------------------
         Map<Long, Integer> guestsCountMap = CollUtil.isEmpty(orderIds)
                 ? Collections.emptyMap()
@@ -2107,10 +2129,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
             // ---------------------------
             // liveOrderVO
-            //
-            // 因为 Mapper 查询时已经强制：
-            // live_order.store_id = room.store_id = 当前 storeId
-            // 所以这里使用 item.getStoreId() 是安全的。
             // ---------------------------
             if (item.getLiveOrderId() != null) {
                 RoomStatusRespVO.LiveOrderSimpleVO liveOrderVO = new RoomStatusRespVO.LiveOrderSimpleVO();
@@ -2131,6 +2149,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         return result;
     }
+
+
+
 
 
     /**
@@ -2412,6 +2433,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     /**
      * 根据设备 MAC 全局查询绑定房间信息。
+     *
+     * 权限规则：
+     * 1. 门锁未绑定：返回 null；
+     * 2. 门锁已绑定，且当前账号拥有原绑定门店权限：返回完整位置，并允许前端确认换绑；
+     * 3. 门锁已绑定，但当前账号没有原绑定门店权限：只返回“已绑定”状态，不返回门店 / 楼栋 / 楼层 / 房间信息，也不允许换绑。
      */
     @Override
     public RoomDeviceBindInfoRespVO getDeviceBindInfoByDeviceId(String deviceId) {
@@ -2424,6 +2450,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (bind == null) {
             return null;
         }
+
+        if (!hasStorePermission(bind.getStoreId())) {
+            return buildHiddenBoundRespVO(deviceMac);
+        }
+
         return buildRoomDeviceBindInfoRespVO(bind);
     }
 
@@ -2486,6 +2517,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         respVO.setBuildId(bind.getBuildId());
         respVO.setFloorId(bind.getFloorId());
         respVO.setDeviceId(bind.getDeviceMac());
+        respVO.setDeviceMac(bind.getDeviceMac());
+        respVO.setBound(true);
+        respVO.setCanRebind(true);
+        respVO.setPermissionDenied(false);
 
         RoomDO room = roomMapper.selectByIdAndStoreId(bind.getRoomId(), bind.getStoreId());
         if (room != null) {
@@ -2522,11 +2557,30 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             return Collections.emptyList();
         }
         return bindList.stream()
-                .map(this::buildRoomDeviceBindInfoRespVO)
+                .map(bind -> hasStorePermission(bind.getStoreId())
+                        ? buildRoomDeviceBindInfoRespVO(bind)
+                        : buildHiddenBoundRespVO(bind.getDeviceMac()))
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
 
+
+
+
+    private boolean hasStorePermission(Long storeId) {
+        return storeId != null && userStoreService != null && userStoreService.hasStorePermission(storeId);
+    }
+
+    private RoomDeviceBindInfoRespVO buildHiddenBoundRespVO(String deviceMac) {
+        RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
+        respVO.setDeviceId(normalizeDeviceMac(deviceMac));
+        respVO.setDeviceMac(normalizeDeviceMac(deviceMac));
+        respVO.setBound(true);
+        respVO.setCanRebind(false);
+        respVO.setPermissionDenied(true);
+        respVO.setBindMessage("该门锁已经绑定");
+        return respVO;
+    }
 
     private void fillMasterLockInfo(List<RoomDO> rooms) {
         if (CollUtil.isEmpty(rooms)) {

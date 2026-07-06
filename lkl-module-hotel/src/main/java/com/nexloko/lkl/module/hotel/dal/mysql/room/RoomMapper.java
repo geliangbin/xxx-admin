@@ -12,6 +12,7 @@ import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
@@ -523,6 +524,118 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         return this.selectJoinList(RoomStatusJoinRespVO.class, wrapper);
     }
 
+    /**
+     * 分页查询房态列表。
+     *
+     * 说明：
+     * 1. 用后端分页，避免房态页一次性拉取当前门店全部房间；
+     * 2. 查询条件和原房态列表保持一致，都强制限制当前 storeId；
+     * 3. 入住状态按当前有效入住单判断，避免 h_room.live_status 没及时同步导致筛选不准。
+     */
+    default PageResult<RoomStatusJoinRespVO> selectRoomStatusPage(RoomStatusPageReqVO reqVO) {
+        if (reqVO == null || reqVO.getStoreId() == null) {
+            return PageResult.empty();
+        }
+
+        Long storeId = reqVO.getStoreId();
+        String keyword = StrUtil.trim(reqVO.getKeyword());
+        Integer liveStatus = reqVO.getLiveStatus();
+
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                // ---------------------------
+                // 房间字段
+                // ---------------------------
+                .selectAs(RoomDO::getId, RoomStatusJoinRespVO::getRoomId)
+                .selectAs(RoomDO::getStoreId, RoomStatusJoinRespVO::getStoreId)
+                .selectAs(RoomDO::getBuildId, RoomStatusJoinRespVO::getBuildId)
+                .selectAs(RoomDO::getFloorId, RoomStatusJoinRespVO::getFloorId)
+                .selectAs(RoomDO::getTypeId, RoomStatusJoinRespVO::getTypeId)
+                .selectAs(RoomDO::getNum, RoomStatusJoinRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomStatusJoinRespVO::getNickNum)
+                .selectAs(RoomDO::getStatus, RoomStatusJoinRespVO::getStatus)
+                .selectAs(RoomDO::getCleanState, RoomStatusJoinRespVO::getCleanState)
+                .selectAs(RoomDO::getLiveStatus, RoomStatusJoinRespVO::getLiveStatus)
+                .selectAs(RoomDO::getPower, RoomStatusJoinRespVO::getPower)
+
+                // ---------------------------
+                // 门店 / 楼栋 / 楼层 / 房型
+                // ---------------------------
+                .selectAs(StoreDO::getName, RoomStatusJoinRespVO::getStoreName)
+                .selectAs(BuildDO::getName, RoomStatusJoinRespVO::getBuildName)
+                .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
+                .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
+                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+
+                // ---------------------------
+                // 入住单
+                // ---------------------------
+                .selectAs(LiveOrderDO::getId, RoomStatusJoinRespVO::getLiveOrderId)
+                .selectAs(LiveOrderDO::getCode, RoomStatusJoinRespVO::getLiveOrderCode)
+                .selectAs(LiveOrderDO::getStatus, RoomStatusJoinRespVO::getLiveOrderStatus)
+                .selectAs(LiveOrderDO::getLiveInAt, RoomStatusJoinRespVO::getLiveInAt)
+                .selectAs(LiveOrderDO::getLiveOutAt, RoomStatusJoinRespVO::getLiveOutAt)
+                .selectAs(LiveOrderDO::getOriginalOrderId, RoomStatusJoinRespVO::getOriginalOrderId)
+                .selectAs(LiveOrderDO::getIsReplaced, RoomStatusJoinRespVO::getIsReplaced)
+
+                .leftJoin(StoreDO.class, on -> on
+                        .eq(StoreDO::getId, RoomDO::getStoreId)
+                        .eq(StoreDO::getId, storeId)
+                )
+                .leftJoin(BuildDO.class, on -> on
+                        .eq(BuildDO::getId, RoomDO::getBuildId)
+                        .eq(BuildDO::getStoreId, RoomDO::getStoreId)
+                        .eq(BuildDO::getStoreId, storeId)
+                )
+                .leftJoin(FloorDO.class, on -> on
+                        .eq(FloorDO::getId, RoomDO::getFloorId)
+                        .eq(FloorDO::getStoreId, RoomDO::getStoreId)
+                        .eq(FloorDO::getStoreId, storeId)
+                )
+                .leftJoin(RoomTypeDO.class, on -> on
+                        .eq(RoomTypeDO::getId, RoomDO::getTypeId)
+                        .eq(RoomTypeDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomTypeDO::getStoreId, storeId)
+                )
+                .leftJoin(LiveOrderDO.class, on -> on
+                        .eq(LiveOrderDO::getRoomId, RoomDO::getId)
+                        .eq(LiveOrderDO::getStoreId, RoomDO::getStoreId)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getStatus, 1)
+                        .eq(LiveOrderDO::getDeleted, false)
+                )
+
+                // ---------------------------
+                // 基础范围：当前门店 + 未删除房间
+                // ---------------------------
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+
+                // ---------------------------
+                // 搜索条件
+                // ---------------------------
+                .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
+                .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
+                .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
+                .eq(StrUtil.isNotBlank(reqVO.getStatus()), RoomDO::getStatus, reqVO.getStatus())
+                .and(StrUtil.isNotBlank(keyword), query -> query
+                        .like(RoomDO::getNickNum, keyword)
+                        .or()
+                        .like(RoomDO::getNum, keyword)
+                );
+
+        if (liveStatus != null) {
+            if (Integer.valueOf(1).equals(liveStatus)) {
+                wrapper.isNotNull(LiveOrderDO::getId);
+            } else {
+                wrapper.isNull(LiveOrderDO::getId);
+            }
+        }
+
+        wrapper.orderByAsc(RoomDO::getNickNum);
+
+        return selectJoinPage(reqVO, RoomStatusJoinRespVO.class, wrapper);
+    }
+
 
     /**
      * 退房后更新房间状态
@@ -639,17 +752,24 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
      * 3. 手动过滤 deleted = false，只保留一次，避免 SQL 出现 deleted = ? AND deleted = ?
      */
     default PageResult<RoomDO> selectPage(RoomPageReqVO reqVO) {
+        String nameKeyword = StrUtil.trim(reqVO.getName());
+        String roomNumKeyword = StrUtil.trim(reqVO.getNum());
+        String nickNumKeyword = StrUtil.trim(reqVO.getNickNum());
+        String deviceMacKeyword = normalizeDeviceMac(reqVO.getDeviceId());
+
         MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
                 .selectAll(RoomDO.class)
                 .eq(RoomDO::getStoreId, reqVO.getStoreId())
                 .eq(RoomDO::getDeleted, false)
-                .like(StrUtil.isNotBlank(reqVO.getName()), RoomDO::getName, reqVO.getName())
+                .like(StrUtil.isNotBlank(nameKeyword), RoomDO::getName, nameKeyword)
                 .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
                 .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
                 .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
-                .eq(StrUtil.isNotBlank(reqVO.getNum()), RoomDO::getNum, reqVO.getNum())
-                .eq(StrUtil.isNotBlank(reqVO.getNickNum()), RoomDO::getNickNum, reqVO.getNickNum())
-                .eq(reqVO.getStatus() != null, RoomDO::getStatus, reqVO.getStatus())
+                .like(StrUtil.isNotBlank(roomNumKeyword), RoomDO::getNum, roomNumKeyword)
+                // 房间别名搜索只匹配 nickNum，不能混入房间号 num。
+                // 否则输入“8”时，801/802/800 等房间号都会被查出来，看起来就像“不相关数据”。
+                .like(StrUtil.isNotBlank(nickNumKeyword), RoomDO::getNickNum, nickNumKeyword)
+                .eq(StrUtil.isNotBlank(reqVO.getStatus()), RoomDO::getStatus, reqVO.getStatus())
                 .eq(reqVO.getCleanState() != null, RoomDO::getCleanState, reqVO.getCleanState())
                 .eq(reqVO.getLiveStatus() != null, RoomDO::getLiveStatus, reqVO.getLiveStatus())
                 .between(reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2,
@@ -667,14 +787,14 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .orderByAsc(RoomDO::getNum)
                 .orderByDesc(RoomDO::getId);
 
-        if (StrUtil.isNotBlank(reqVO.getDeviceId())) {
+        if (StrUtil.isNotBlank(deviceMacKeyword)) {
             wrapper.innerJoin(RoomDeviceBindDO.class, on -> on
                             .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
                             .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
                             .eq(RoomDeviceBindDO::getDeleted, false)
                     )
                     .eq(RoomDeviceBindDO::getStoreId, reqVO.getStoreId())
-                    .eq(RoomDeviceBindDO::getDeviceMac, normalizeDeviceMac(reqVO.getDeviceId()));
+                    .like(RoomDeviceBindDO::getDeviceMac, deviceMacKeyword);
         }
 
         return selectJoinPage(reqVO, RoomDO.class, wrapper);
@@ -876,17 +996,24 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
             return Collections.emptyList();
         }
 
+        String nameKeyword = StrUtil.trim(reqVO.getName());
+        String roomNumKeyword = StrUtil.trim(reqVO.getNum());
+        String nickNumKeyword = StrUtil.trim(reqVO.getNickNum());
+        String deviceMacKeyword = normalizeDeviceMac(reqVO.getDeviceId());
+
         MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
                 .selectAll(RoomDO.class)
                 .eq(RoomDO::getStoreId, reqVO.getStoreId())
                 .eq(RoomDO::getDeleted, false)
-                .like(StrUtil.isNotBlank(reqVO.getName()), RoomDO::getName, reqVO.getName())
+                .like(StrUtil.isNotBlank(nameKeyword), RoomDO::getName, nameKeyword)
                 .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
                 .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
                 .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
-                .eq(StrUtil.isNotBlank(reqVO.getNum()), RoomDO::getNum, reqVO.getNum())
-                .eq(StrUtil.isNotBlank(reqVO.getNickNum()), RoomDO::getNickNum, reqVO.getNickNum())
-                .eq(reqVO.getStatus() != null, RoomDO::getStatus, reqVO.getStatus())
+                .like(StrUtil.isNotBlank(roomNumKeyword), RoomDO::getNum, roomNumKeyword)
+                // 房间别名搜索只匹配 nickNum，不能混入房间号 num。
+                // 否则输入“8”时，801/802/800 等房间号都会被查出来，看起来就像“不相关数据”。
+                .like(StrUtil.isNotBlank(nickNumKeyword), RoomDO::getNickNum, nickNumKeyword)
+                .eq(StrUtil.isNotBlank(reqVO.getStatus()), RoomDO::getStatus, reqVO.getStatus())
                 .eq(reqVO.getCleanState() != null, RoomDO::getCleanState, reqVO.getCleanState())
                 .eq(reqVO.getLiveStatus() != null, RoomDO::getLiveStatus, reqVO.getLiveStatus())
                 .between(reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2,
@@ -904,14 +1031,14 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .orderByAsc(RoomDO::getNum)
                 .orderByDesc(RoomDO::getId);
 
-        if (StrUtil.isNotBlank(reqVO.getDeviceId())) {
+        if (StrUtil.isNotBlank(deviceMacKeyword)) {
             wrapper.innerJoin(RoomDeviceBindDO.class, on -> on
                             .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
                             .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
                             .eq(RoomDeviceBindDO::getDeleted, false)
                     )
                     .eq(RoomDeviceBindDO::getStoreId, reqVO.getStoreId())
-                    .eq(RoomDeviceBindDO::getDeviceMac, normalizeDeviceMac(reqVO.getDeviceId()));
+                    .like(RoomDeviceBindDO::getDeviceMac, deviceMacKeyword);
         }
 
         return selectJoinList(RoomDO.class, wrapper);

@@ -25,12 +25,12 @@ import java.util.List;
  *    - platform_admin
  *    - platform_staff
  *    - store_admin
- *    - hotel_manager
+ *    - store_manager
  *    - store_staff
  *
  * 3. 当前登录端区分：
  *    - 平台管理端：super_admin / tenant_admin / crm_admin / platform_admin / platform_staff
- *    - 门锁 / 门店系统：store_admin / hotel_manager / store_staff
+ *    - 门锁 / 门店系统：store_admin / store_manager / store_staff
  * </pre>
  */
 @Getter
@@ -124,14 +124,14 @@ public enum RoleCodeEnum {
     /**
      * 酒店管理员。
      *
-     * 兼容当前数据库/角色管理中的角色编码：hotel_manager。
+     * 兼容当前数据库/角色管理中的角色编码：store_manager。
      * 该角色属于门锁 / 门店系统，登录后进入门锁 / 门店管理端。
      *
      * 注意：
-     * 这里按照现有角色编码使用 hotel_manager，保持和数据库一致。
+     * 这里按照现有角色编码使用 store_manager，保持和数据库一致。
      */
-    HOTEL_MANAGER(
-            "hotel_manager",
+    store_manager(
+            "store_manager",
             "酒店管理员",
             RoleLayerEnum.STORE,
             RoleLevelEnum.ADMIN
@@ -193,7 +193,7 @@ public enum RoleCodeEnum {
      */
     private static final List<String> STORE_LAYER_ROLE_CODES = Arrays.asList(
             STORE_ADMIN.getCode(),
-            HOTEL_MANAGER.getCode(),
+            store_manager.getCode(),
             STORE_STAFF.getCode()
     );
 
@@ -249,7 +249,7 @@ public enum RoleCodeEnum {
      * 是否酒店管理员。
      */
     public static boolean isHotelManager(String code) {
-        return ObjectUtils.equalsAny(code, HOTEL_MANAGER.getCode());
+        return ObjectUtils.equalsAny(code, store_manager.getCode());
     }
 
     /**
@@ -278,7 +278,7 @@ public enum RoleCodeEnum {
      *
      * 门店层包括：
      * 1. 门店管理员；
-     * 2. 酒店管理员 hotel_manager；
+     * 2. 酒店管理员 store_manager；
      * 3. 门店员工。
      */
     public static boolean isStoreLayerRole(String code) {
@@ -434,7 +434,7 @@ public enum RoleCodeEnum {
      *
      * 用户拥有以下任意角色，就进入门锁 / 门店系统：
      * 1. store_admin；
-     * 2. hotel_manager；
+     * 2. store_manager；
      * 3. store_staff。
      */
     public static boolean hasStoreLayerRole(Collection<String> roleCodes) {
@@ -571,7 +571,7 @@ public enum RoleCodeEnum {
          *
          * 例如：
          * 1. 门店管理员；
-         * 2. 酒店管理员 hotel_manager；
+         * 2. 酒店管理员 store_manager；
          * 3. 门店员工。
          */
         STORE("STORE", "门店层");

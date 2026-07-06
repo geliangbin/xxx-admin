@@ -144,6 +144,152 @@ public class LockUtil2 {
         return seconds + String.format("%02d", random);
     }
 
+
+    /**
+     * 十六进制字符串规范化：去掉 0x、空格、冒号、横杠等分隔符，并转大写。
+     */
+    public static String cleanHex(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("0x", "")
+                .replace("0X", "")
+                .replaceAll("[^0-9A-Fa-f]", "")
+                .toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * 左补 0 到固定字节长度。
+     */
+    public static String leftPadHex(String value, int byteLen, String fieldName) {
+        String hex = cleanHex(value);
+        int targetLen = byteLen * 2;
+        if (hex.length() > targetLen) {
+            throw new IllegalArgumentException(fieldName + "长度超过" + byteLen + "字节，value=" + value);
+        }
+        while (hex.length() < targetLen) {
+            hex = "0" + hex;
+        }
+        return hex;
+    }
+
+    /**
+     * 规范化 6B 门店店标识。未激活/空值时按协议默认 FFFFFFFFFFFF。
+     */
+    public static String normalizeStoreIdHex(String storeId) {
+        String hex = cleanHex(storeId);
+        if (hex.length() == 0) {
+            return ACTIVATION_STORE_ID;
+        }
+        if (hex.length() != 12) {
+            throw new IllegalArgumentException("店标识必须是 6 字节/12位HEX，storeId=" + storeId);
+        }
+        return hex;
+    }
+
+    /**
+     * 规范化 6B 设备 MAC。
+     */
+    public static String normalizeDeviceMacHex(String deviceMac) {
+        String hex = cleanHex(deviceMac);
+        if (hex.length() != 12) {
+            throw new IllegalArgumentException("设备MAC必须是 6 字节/12位HEX，deviceMac=" + deviceMac);
+        }
+        return hex;
+    }
+
+    /**
+     * 生成当前 UTC 秒对应的 4B HEX。
+     */
+    public static String getCurrentUTCTimeHex() {
+        return getFutureUTCTime(0);
+    }
+
+    /**
+     * 生成当前 UTC + N 秒对应的 4B HEX。
+     * A4 开锁/关锁指令的“有效期 UTC 时间”应当是未来时间，建议 5~10 秒，避免服务器/门锁时钟误差导致 E5 过期。
+     */
+    public static String getFutureUTCTime(int afterSeconds) {
+        long epochSecond = Instant.now().getEpochSecond() + Math.max(0, afterSeconds);
+        return String.format("%08X", epochSecond);
+    }
+
+    /**
+     * A4 门锁指令。
+     * 格式：A4 + 指令序号3B + 有效期UTC4B + 楼栋1B + 楼层2B + 基准ID4B + 功能模式1B + 校验密码3B + CRC1B。
+     */
+    public static String cmdA4(String storeId,
+                               String deviceMac,
+                               String messageId,
+                               String validUtcTime,
+                               String building,
+                               String floor,
+                               String baseId,
+                               String functionMode) throws Exception {
+        String header = "A4";
+        String hotelUuid = normalizeStoreIdHex(storeId);
+        String mac = normalizeDeviceMacHex(deviceMac);
+        String body = leftPadHex(messageId, 3, "A4指令序号")
+                + leftPadHex(validUtcTime, 4, "A4有效期UTC时间")
+                + leftPadHex(building, 1, "A4楼栋标识")
+                + leftPadHex(floor, 2, "A4楼层标识")
+                + leftPadHex(baseId, 4, "A4基准ID")
+                + leftPadHex(functionMode, 1, "A4功能模式");
+
+        String pwd = LockUtil2.secret(header + body + mac + hotelUuid);
+        byte crc = LockUtil2.calcCrc1(header, body + pwd);
+        String crcStr = String.format("%02X", crc & 0xFF);
+        return header + body + pwd + crcStr;
+    }
+
+    /**
+     * A4 干接点开门指令。
+     *
+     * 协议格式：10B / 20 HEX
+     * A4(1B) + 指令序号(3B) + 有效期UTC时间(4B) + 功能模式(1B) + 校验位(1B)。
+     *
+     * 功能模式：
+     * 0D = 开锁-干接点普通权限
+     * 0E = 开锁-干接点应急权限
+     */
+    public static String cmdA4DryContactOpen10(String messageId,
+                                                String validUtcTime,
+                                                String functionMode) throws Exception {
+        String header = "A4";
+        String body = leftPadHex(messageId, 3, "A4指令序号")
+                + leftPadHex(validUtcTime, 4, "A4有效期UTC时间")
+                + leftPadHex(functionMode, 1, "A4干接点开门功能模式");
+        byte crc = LockUtil2.calcCrc1(header, body);
+        String crcStr = String.format("%02X", crc & 0xFF);
+        return header + body + crcStr;
+    }
+
+    /**
+     * 动态生成 A4 开锁指令。默认功能模式 02。
+     */
+    public static String buildA4OpenLockCommand(String storeId,
+                                                String deviceMac,
+                                                String messageId,
+                                                String baseId,
+                                                String building,
+                                                String floor,
+                                                int validSeconds) throws Exception {
+        return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, "02");
+    }
+
+    /**
+     * 动态生成 A4 关锁指令。默认功能模式 04；如果厂商后续确认关锁功能码不是 04，只需要改这里或在调用方传入 functionMode。
+     */
+    public static String buildA4CloseLockCommand(String storeId,
+                                                 String deviceMac,
+                                                 String messageId,
+                                                 String baseId,
+                                                 String building,
+                                                 String floor,
+                                                 int validSeconds) throws Exception {
+        return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, "04");
+    }
+
     public static String secret(String cmd) throws Exception {
         byte[] data = hexStringToBytes(cmd);
 

@@ -245,9 +245,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode VERSION_IDS_REQUIRED = new ErrorCode(1_002_010_003, "版本升级ID列表不能为空");
 
-    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同设备型号、协议版本、固件版本的版本记录已存在");
+    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同文件类型、设备型号、协议版本、固件版本的版本记录已存在");
 
-    ErrorCode VERSION_ALIAS_DUPLICATE = new ErrorCode(1_002_010_005, "相同设备型号、协议版本下别名不能重复");
 
 
     // =====================================================================================
@@ -591,6 +590,20 @@ public interface ErrorCodeConstants {
 
     ErrorCode CHAT_RECORD_UPDATE_FAILED = new ErrorCode(1_002_024_017, "聊天记录更新失败");
 
+    ErrorCode CHAT_QUICK_IMAGE_NOT_EXISTS = new ErrorCode(1_002_024_018, "酒店快捷图片不存在");
+
+    ErrorCode CHAT_QUICK_IMAGE_ID_REQUIRED = new ErrorCode(1_002_024_019, "快捷图片ID不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_NAME_REQUIRED = new ErrorCode(1_002_024_020, "快捷图片名称不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_021, "快捷图片类型不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_URL_REQUIRED = new ErrorCode(1_002_024_022, "快捷图片地址不能为空");
+
+    ErrorCode CHAT_QUICK_IMAGE_NAME_EXISTS = new ErrorCode(1_002_024_023, "当前酒店下快捷图片名称已存在，请勿重复添加");
+
+    ErrorCode CHAT_QUICK_IMAGE_DISABLED = new ErrorCode(1_002_024_024, "快捷图片已停用，不能发送");
+
 
     ErrorCode CARD_RECORD_ID_REQUIRED = new ErrorCode(1_002_025_002, "酒店制卡记录ID不能为空");
 
@@ -860,6 +873,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode ROOM_DEVICE_ID_REQUIRED = new ErrorCode(1_023_006_100, "设备ID不能为空");
     ErrorCode ROOM_DEVICE_ID_ALREADY_BIND = new ErrorCode(1_023_006_101, "该设备已经绑定到【{}】，不能重复绑定");
+    ErrorCode ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION = new ErrorCode(1_023_006_102, "该门锁已经绑定");
+    ErrorCode ROOM_STORE_PERMISSION_DENIED = new ErrorCode(1_023_006_103, "当前账号没有该门店权限");
 
     ErrorCode LIVE_ORDER_REQ_REQUIRED = new ErrorCode(1020000001, "入住单请求参数不能为空");
 

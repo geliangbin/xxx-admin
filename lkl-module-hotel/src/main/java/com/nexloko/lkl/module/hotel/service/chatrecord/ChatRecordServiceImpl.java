@@ -2,11 +2,11 @@ package com.nexloko.lkl.module.hotel.service.chatrecord;
 
 import cn.hutool.core.collection.CollUtil;
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.yulichang.wrapper.MPJLambdaWrapper;
-import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -21,11 +21,13 @@ import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatRecordSav
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatSendReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatSessionReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.chatquickimage.ChatQuickImageDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.chatquickimage.ChatQuickImageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
@@ -33,7 +35,6 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -49,8 +50,19 @@ import static org.springframework.util.StringUtils.hasText;
 @Slf4j
 public class ChatRecordServiceImpl implements ChatRecordService {
 
+    /** 文本消息 */
+    private static final int MESSAGE_TYPE_TEXT = 0;
+
+    /** 图片消息：PC 端只允许从当前酒店已上传的快捷图片中筛选发送，不再开放普通文件发送。 */
+    private static final int MESSAGE_TYPE_IMAGE = 3;
+
+    private static final String TEXT_IMAGE_PLACEHOLDER = "[图片]";
+
     @Resource
     private ChatRecordMapper chatRecordMapper;
+
+    @Resource
+    private ChatQuickImageMapper chatQuickImageMapper;
 
     @Resource
     private LiveOrderMapper liveOrderMapper;
@@ -691,16 +703,27 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw exception(CHAT_ROOM_NOT_MATCH);
         }
 
+        int messageType = resolveMessageType(reqVO.getMessageType());
+
+        ChatQuickImageDO quickImage = null;
+        String arguments = reqVO.getArguments();
+        String text = reqVO.getText();
+        if (messageType == MESSAGE_TYPE_IMAGE) {
+            quickImage = resolveQuickImageForSend(storeId, reqVO.getQuickImageId());
+            arguments = buildQuickImageArguments(quickImage);
+            text = hasText(text) ? text : TEXT_IMAGE_PLACEHOLDER + " " + quickImage.getName();
+        }
+
         ChatRecordDO record = new ChatRecordDO();
         record.setStoreId(storeId);
         record.setOrderId(orderId);
         record.setRequestId(reqVO.getRequestId());
         record.setPhone(reqVO.getPhone());
         record.setType(reqVO.getType() != null ? reqVO.getType() : 0);
-        record.setMessageType(reqVO.getMessageType() != null ? reqVO.getMessageType() : 0);
-        record.setText(reqVO.getText());
+        record.setMessageType(messageType);
+        record.setText(normalizeMessageText(text, messageType));
         record.setStatus(0);
-        record.setArguments(reqVO.getArguments());
+        record.setArguments(arguments);
         record.setCreateTime(LocalDateTime.now());
         record.setContentArr1(reqVO.getContentArr1());
 
@@ -730,9 +753,9 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             record.setType(1);
         }
 
-        if (record.getMessageType() == null) {
-            record.setMessageType(0);
-        }
+        int messageType = resolveMessageType(record.getMessageType());
+        record.setMessageType(messageType);
+        record.setText(normalizeMessageText(record.getText(), messageType));
 
         if (record.getStatus() == null) {
             record.setStatus(0);
@@ -782,9 +805,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
         }
 
-        if (!hasText(reqVO.getText())) {
-            throw exception(CHAT_RECORD_TEXT_REQUIRED);
-        }
+        validateMessageContent(resolveMessageType(reqVO.getMessageType()), reqVO.getText(), reqVO.getArguments(), reqVO.getQuickImageId());
     }
 
     private void validateGuestMessageRecord(ChatRecordDO record, Long storeId) {
@@ -795,9 +816,92 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
         }
 
-        if (!hasText(record.getText())) {
+        validateMessageContent(resolveMessageType(record.getMessageType()), record.getText(), record.getArguments(), null);
+    }
+
+    private int resolveMessageType(Integer messageType) {
+        return messageType == null ? MESSAGE_TYPE_TEXT : messageType;
+    }
+
+    /**
+     * 文本消息校验 text；图片消息必须来自当前酒店已上传的快捷图片。
+     *
+     * 现在的业务边界：
+     * 1. 住客小程序只发送文本；
+     * 2. PC 客服端只发送文本 + 当前酒店图片库中的快捷图片；
+     * 3. PC 端不再开放普通文件发送，也不再把图片写死在前端页面。
+     */
+    private void validateMessageContent(int messageType, String text, String arguments, Long quickImageId) {
+        if (messageType == MESSAGE_TYPE_IMAGE) {
+            if (quickImageId == null) {
+                throw exception(CHAT_QUICK_IMAGE_ID_REQUIRED);
+            }
+            return;
+        }
+
+        if (!hasText(text)) {
             throw exception(CHAT_RECORD_TEXT_REQUIRED);
         }
+    }
+
+    private ChatQuickImageDO resolveQuickImageForSend(Long storeId, Long quickImageId) {
+        if (quickImageId == null) {
+            throw exception(CHAT_QUICK_IMAGE_ID_REQUIRED);
+        }
+
+        ChatQuickImageDO image = chatQuickImageMapper.selectOne(
+                new LambdaQueryWrapper<ChatQuickImageDO>()
+                        .eq(ChatQuickImageDO::getId, quickImageId)
+                        .eq(ChatQuickImageDO::getStoreId, storeId)
+                        .last("limit 1"));
+        if (image == null) {
+            throw exception(CHAT_QUICK_IMAGE_NOT_EXISTS);
+        }
+        if (image.getStatus() != null && image.getStatus() != 0) {
+            throw exception(CHAT_QUICK_IMAGE_DISABLED);
+        }
+        if (!hasText(image.getImageUrl())) {
+            throw exception(CHAT_QUICK_IMAGE_URL_REQUIRED);
+        }
+        return image;
+    }
+
+    private String buildQuickImageArguments(ChatQuickImageDO image) {
+        JSONObject json = new JSONObject();
+        json.put("fileUrl", image.getImageUrl());
+        json.put("url", image.getImageUrl());
+        json.put("fileName", hasText(image.getFileName()) ? image.getFileName() : image.getName());
+        json.put("quickImageId", image.getId());
+        json.put("imageId", image.getId());
+        json.put("imageType", image.getImageType());
+        json.put("name", image.getName());
+        return json.toJSONString();
+    }
+
+    private boolean hasFileUrl(String arguments) {
+        if (!hasText(arguments)) {
+            return false;
+        }
+
+        try {
+            JSONObject json = JSON.parseObject(arguments);
+            return hasText(json.getString("fileUrl")) || hasText(json.getString("url"));
+        } catch (Exception e) {
+            log.warn("【聊天消息】解析图片扩展参数失败，arguments={}", arguments, e);
+            return false;
+        }
+    }
+
+    private String normalizeMessageText(String text, int messageType) {
+        if (hasText(text)) {
+            return text;
+        }
+
+        if (messageType == MESSAGE_TYPE_IMAGE) {
+            return TEXT_IMAGE_PLACEHOLDER;
+        }
+
+        return text;
     }
 
     private void validateParam(Object param) {
