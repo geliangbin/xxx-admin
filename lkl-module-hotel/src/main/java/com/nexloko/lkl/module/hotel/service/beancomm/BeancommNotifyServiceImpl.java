@@ -3,12 +3,15 @@ package com.nexloko.lkl.module.hotel.service.beancomm;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.module.hotel.config.BeancommOpenProperties;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
@@ -23,8 +26,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * RCU网关设备状态 / 透传回包通知处理。
@@ -42,6 +47,9 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
     private static final String CHANGE_PASSTHROUGH = "passthrough";
     private static final String CHANGE_PLUG_CARD = "plug_card";
     private static final String CHANGE_ON_OFF = "on_off";
+    private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
+    private static final String BIND_ROLE_DOOR_LOCK_MODULE = "DOOR_LOCK_MODULE";
+
     /** 详情描述统一展示北京时间。 */
     private static final DateTimeFormatter BEIJING_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -56,6 +64,9 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
 
     @Resource
     private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
 
     @Override
     public BeancommCallbackResponseDTO handleDeviceNotify(BeancommDeviceNotifyDTO notifyDTO,
@@ -430,6 +441,8 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             BeancommRoomContext context = resolveRoomContext(notifyDTO);
             LogSaveReqVO logVO = new LogSaveReqVO();
             logVO.setStoreId(context.storeId);
+            // 这里保持历史兼容：房间日志查询会同时按 deviceId、room、deviceMac 关联。
+            // RCU 回调里 deviceId 没有真实门锁设备 ID，所以保存当前房间 ID，避免外部物理上报无法归属到房间。
             logVO.setDeviceId(context.roomId);
             logVO.setRoom(context.roomNo);
             logVO.setType(2);
@@ -446,14 +459,16 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             // 避免 sendTime 保存 UTC、lock_event_time 保存北京时间导致页面互相兜底时又差 8 小时。
             logVO.setSendTime(sendTime);
             logVO.setLockEventTime(sendTime);
-            logVO.setDeviceMac(cleanHex(notifyDTO == null ? null : notifyDTO.getMac()));
+            String logDeviceMac = resolveDoorLockMacForCallbackLog(context, notifyDTO);
+            logVO.setDeviceMac(StrUtil.blankToDefault(logDeviceMac, cleanHex(notifyDTO == null ? null : notifyDTO.getMac())));
+            logVO.setStoreCode(context.storeCode);
             logVO.setFunctionMode(functionMode);
             logVO.setBuilding(building);
             logVO.setFloor(floor);
             logVO.setContent(StrUtil.blankToDefault(content, rawHex));
             logVO.setContentStr(description);
             logVO.setDescription(description);
-            logService.createLog(logVO);
+            createLogWithResolvedTenant(context, logVO);
         } catch (Exception ex) {
             log.error("[BeancommCallback][saveBeancommPassthroughLog][写入Mongo门锁日志失败][hotelId={}, roomUuid={}, roomNo={}, mac={}, cmd={}, rawHex={}, error={}]",
                     notifyDTO == null ? null : notifyDTO.getHotelId(),
@@ -464,6 +479,13 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         }
     }
 
+    /**
+     * 根据 RCU 回调里的 hotel_id / room_uuid / room_no 反查本地门店和房间。
+     *
+     * <p>RCU 回调是外部免登录接口，请求头里通常没有 tenant-id；如果直接查 h_store / h_room，
+     * MyBatis 多租户插件可能会按空租户过滤，导致 storeId、roomId 查不到，最终 Mongo 里的
+     * tenant_id / store_id 为空，后台房间详情页自然查不到这条日志。</p>
+     */
     private BeancommRoomContext resolveRoomContext(BeancommDeviceNotifyDTO notifyDTO) {
         BeancommRoomContext context = new BeancommRoomContext();
         context.roomNo = notifyDTO == null ? null : notifyDTO.getRoomNo();
@@ -471,44 +493,351 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             return context;
         }
 
-        StoreDO store = null;
-        if (notifyDTO.getHotelId() != null) {
-            store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
-                    .eq(StoreDO::getBeancommHotelId, notifyDTO.getHotelId())
-                    .eq(StoreDO::getDeleted, false)
-                    .last("LIMIT 1"));
-        }
-        if (store != null) {
+        Long oldTenantId = TenantContextHolder.getTenantId();
+        boolean oldIgnore = TenantContextHolder.isIgnore();
+        try {
+            // 外部 RCU 回调没有登录租户，必须忽略租户过滤做反查；最终写 Mongo 前再切回门店租户。
+            TenantContextHolder.setIgnore(true);
+
+            // 1. 最优先通过设备绑定表关联。RCU 手动上报里的 mac 是插卡取电/RCU 设备 MAC，
+            //    h_room_device_bind.beancomm_mac 才是最准确的归属依据。
+            RoomDeviceBindDO activeBind = findBestActiveBind(notifyDTO);
+            if (activeBind != null) {
+                StoreDO store = selectUsableStoreById(activeBind.getStoreId());
+                RoomDO room = selectUsableRoomById(activeBind.getRoomId());
+                if (store != null && room != null) {
+                    return buildResolvedContext(notifyDTO, store, room, "设备绑定");
+                }
+                log.warn("[BeancommCallback][resolveRoomContext][设备绑定存在但门店/房间缺失][bindId={}, bindStoreId={}, bindRoomId={}, hotelId={}, roomUuid={}, roomNo={}, mac={}]",
+                        activeBind.getId(), activeBind.getStoreId(), activeBind.getRoomId(),
+                        notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getMac());
+            }
+
+            // 2. 其次用 room_uuid / room_no 在房间表里反查。注意：不能先按 hotel_id 取第一家门店，
+            //    因为测试/历史数据里可能多个 store 绑定同一个 beancomm_hotel_id。
+            RoomDO room = findBestRoomByNotify(notifyDTO);
+            if (room != null) {
+                StoreDO store = selectUsableStoreById(room.getStoreId());
+                if (store != null) {
+                    return buildResolvedContext(notifyDTO, store, room, "房间映射");
+                }
+                log.warn("[BeancommCallback][resolveRoomContext][房间存在但门店缺失][roomId={}, roomStoreId={}, hotelId={}, roomUuid={}, roomNo={}, mac={}]",
+                        room.getId(), room.getStoreId(), notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getMac());
+            }
+
+            // 3. 最后才按 hotel_id 找门店兜底。这种情况下 roomId 可能为空，只能保证 storeId/tenantId 不为空。
+            StoreDO store = findStoreByHotelId(notifyDTO.getHotelId());
+            if (store == null) {
+                log.warn("[BeancommCallback][resolveRoomContext][未找到门店][hotelId={}, roomUuid={}, roomNo={}, mac={}]",
+                        notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getMac());
+                return context;
+            }
+
             context.storeId = store.getId();
+            context.storeCode = store.getCode();
+            context.tenantId = store.getTenantId() == null ? null : store.getTenantId().longValue();
+            log.warn("[BeancommCallback][resolveRoomContext][仅关联到门店未关联房间][tenantId={}, storeId={}, hotelId={}, roomUuid={}, roomNo={}, mac={}]",
+                    context.tenantId, context.storeId, notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getMac());
+            return context;
+        } finally {
+            TenantContextHolder.setTenantId(oldTenantId);
+            TenantContextHolder.setIgnore(oldIgnore);
+        }
+    }
+
+    /**
+     * 通过 h_room_device_bind 关联 RCU 回调设备。
+     *
+     * <p>当前问题的根因就是：之前只按 hotel_id 找门店，多个门店共用同一个 RCU hotel_id 时会命中错误门店，
+     * 例如写入 Mongo 的 storeId=46，但房间页面查的是 storeId=47，自然查不到。</p>
+     */
+    private RoomDeviceBindDO findBestActiveBind(BeancommDeviceNotifyDTO notifyDTO) {
+        String mac = cleanHex(notifyDTO.getMac());
+        if (StrUtil.isBlank(mac)) {
+            return null;
         }
 
-        if (store != null) {
-            LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<RoomDO>()
-                    .eq(RoomDO::getStoreId, store.getId())
-                    .eq(RoomDO::getDeleted, false)
-                    .last("LIMIT 1");
-            wrapper.and(item -> {
-                boolean hasAny = false;
-                if (StrUtil.isNotBlank(notifyDTO.getRoomUuid())) {
-                    item.eq(RoomDO::getBeancommRoomUuid, notifyDTO.getRoomUuid());
-                    hasAny = true;
+        List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(item -> item.eq(RoomDeviceBindDO::getBeancommMac, mac)
+                        .or().eq(RoomDeviceBindDO::getDeviceMac, mac))
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 20"));
+        if (bindList == null || bindList.isEmpty()) {
+            return null;
+        }
+
+        RoomDeviceBindDO best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (RoomDeviceBindDO bind : bindList) {
+            int score = 0;
+            if (StrUtil.equalsIgnoreCase(cleanHex(bind.getBeancommMac()), mac)) {
+                score += 100;
+            }
+            if (StrUtil.equalsIgnoreCase(cleanHex(bind.getDeviceMac()), mac)) {
+                score += 60;
+            }
+            if (StrUtil.isNotBlank(notifyDTO.getType())
+                    && StrUtil.equalsIgnoreCase(bind.getBeancommDeviceType(), notifyDTO.getType())) {
+                score += 30;
+            }
+
+            StoreDO store = selectUsableStoreById(bind.getStoreId());
+            RoomDO room = selectUsableRoomById(bind.getRoomId());
+            if (store != null && notifyDTO.getHotelId() != null) {
+                if (Objects.equals(store.getBeancommHotelId(), notifyDTO.getHotelId())) {
+                    score += 80;
+                } else if (store.getBeancommHotelId() != null) {
+                    score -= 50;
                 }
-                if (StrUtil.isNotBlank(notifyDTO.getRoomNo())) {
-                    if (hasAny) {
-                        item.or();
-                    }
-                    item.eq(RoomDO::getBeancommRoomNo, notifyDTO.getRoomNo())
-                            .or().eq(RoomDO::getNum, notifyDTO.getRoomNo())
-                            .or().eq(RoomDO::getNickNum, notifyDTO.getRoomNo());
-                }
-            });
-            RoomDO room = roomMapper.selectOne(wrapper);
+            }
             if (room != null) {
-                context.roomId = room.getId();
-                context.roomNo = StrUtil.blankToDefault(room.getNum(), StrUtil.blankToDefault(room.getNickNum(), notifyDTO.getRoomNo()));
+                if (StrUtil.isNotBlank(notifyDTO.getRoomUuid())
+                        && StrUtil.equalsIgnoreCase(room.getBeancommRoomUuid(), notifyDTO.getRoomUuid())) {
+                    score += 80;
+                }
+                if (roomNoMatches(room, notifyDTO.getRoomNo())) {
+                    score += 40;
+                }
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = bind;
             }
         }
+        return best;
+    }
+
+    /**
+     * 通过房间映射查找最匹配的房间。优先 room_uuid，其次 room_no/num/nickNum，再用 hotel_id 给门店加权。
+     */
+    private RoomDO findBestRoomByNotify(BeancommDeviceNotifyDTO notifyDTO) {
+        boolean hasRoomUuid = StrUtil.isNotBlank(notifyDTO.getRoomUuid());
+        boolean hasRoomNo = StrUtil.isNotBlank(notifyDTO.getRoomNo());
+        if (!hasRoomUuid && !hasRoomNo) {
+            return null;
+        }
+
+        LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getDeleted, false)
+                .and(item -> {
+                    boolean hasAny = false;
+                    if (hasRoomUuid) {
+                        item.eq(RoomDO::getBeancommRoomUuid, notifyDTO.getRoomUuid());
+                        hasAny = true;
+                    }
+                    if (hasRoomNo) {
+                        if (hasAny) {
+                            item.or();
+                        }
+                        item.eq(RoomDO::getBeancommRoomNo, notifyDTO.getRoomNo())
+                                .or().eq(RoomDO::getNum, notifyDTO.getRoomNo())
+                                .or().eq(RoomDO::getNickNum, notifyDTO.getRoomNo());
+                    }
+                })
+                .orderByDesc(RoomDO::getId)
+                .last("LIMIT 50");
+
+        List<RoomDO> roomList = roomMapper.selectList(wrapper);
+        if (roomList == null || roomList.isEmpty()) {
+            return null;
+        }
+
+        RoomDO best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (RoomDO room : roomList) {
+            int score = 0;
+            if (StrUtil.isNotBlank(notifyDTO.getRoomUuid())
+                    && StrUtil.equalsIgnoreCase(room.getBeancommRoomUuid(), notifyDTO.getRoomUuid())) {
+                score += 100;
+            }
+            if (roomNoMatches(room, notifyDTO.getRoomNo())) {
+                score += 40;
+            }
+            StoreDO store = selectUsableStoreById(room.getStoreId());
+            if (store != null && notifyDTO.getHotelId() != null) {
+                if (Objects.equals(store.getBeancommHotelId(), notifyDTO.getHotelId())) {
+                    score += 80;
+                } else if (store.getBeancommHotelId() != null) {
+                    score -= 50;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = room;
+            }
+        }
+        return best;
+    }
+
+    private boolean roomNoMatches(RoomDO room, String notifyRoomNo) {
+        return room != null && StrUtil.isNotBlank(notifyRoomNo)
+                && (StrUtil.equalsIgnoreCase(room.getBeancommRoomNo(), notifyRoomNo)
+                || StrUtil.equalsIgnoreCase(room.getNum(), notifyRoomNo)
+                || StrUtil.equalsIgnoreCase(room.getNickNum(), notifyRoomNo));
+    }
+
+    private StoreDO findStoreByHotelId(Long hotelId) {
+        if (hotelId == null) {
+            return null;
+        }
+        List<StoreDO> storeList = storeMapper.selectList(new LambdaQueryWrapper<StoreDO>()
+                .eq(StoreDO::getBeancommHotelId, hotelId)
+                .eq(StoreDO::getDeleted, false)
+                .orderByDesc(StoreDO::getUpdateTime)
+                .orderByDesc(StoreDO::getId)
+                .last("LIMIT 20"));
+        return storeList == null || storeList.isEmpty() ? null : storeList.get(0);
+    }
+
+    private StoreDO selectUsableStoreById(Long storeId) {
+        if (storeId == null) {
+            return null;
+        }
+        StoreDO store = storeMapper.selectById(storeId);
+        return store == null || Boolean.TRUE.equals(store.getDeleted()) ? null : store;
+    }
+
+    private RoomDO selectUsableRoomById(Long roomId) {
+        if (roomId == null) {
+            return null;
+        }
+        RoomDO room = roomMapper.selectById(roomId);
+        return room == null || Boolean.TRUE.equals(room.getDeleted()) ? null : room;
+    }
+
+    private BeancommRoomContext buildResolvedContext(BeancommDeviceNotifyDTO notifyDTO,
+                                                     StoreDO store,
+                                                     RoomDO room,
+                                                     String resolveSource) {
+        BeancommRoomContext context = new BeancommRoomContext();
+        context.storeId = store.getId();
+        context.storeCode = store.getCode();
+        context.tenantId = store.getTenantId() == null ? null : store.getTenantId().longValue();
+        context.roomId = room.getId();
+        context.roomNo = StrUtil.blankToDefault(room.getNum(),
+                StrUtil.blankToDefault(room.getNickNum(), StrUtil.blankToDefault(room.getBeancommRoomNo(), notifyDTO.getRoomNo())));
+
+        log.info("[BeancommCallback][resolveRoomContext][关联成功][source={}, tenantId={}, storeId={}, roomId={}, roomNo={}, hotelId={}, roomUuid={}, notifyRoomNo={}, mac={}]",
+                resolveSource, context.tenantId, context.storeId, context.roomId, context.roomNo,
+                notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getMac());
         return context;
+    }
+
+    /**
+     * RCU 回调里的 notify.mac 是上报/透传通道设备 MAC，通常是插卡取电或门锁模块；
+     * 门锁日志“设备”列应该落真实主门锁 MAC，方便和 C 端/Profile 门锁日志统一筛选。
+     */
+    private String resolveDoorLockMacForCallbackLog(BeancommRoomContext context,
+                                                    BeancommDeviceNotifyDTO notifyDTO) {
+        if (context == null || context.storeId == null || context.roomId == null) {
+            return null;
+        }
+
+        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, context.storeId)
+                .eq(RoomDeviceBindDO::getRoomId, context.roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        String masterMac = cleanHex(firstNotBlank(
+                masterLockBind == null ? null : masterLockBind.getDeviceMac(),
+                masterLockBind == null ? null : masterLockBind.getActiveDeviceMac(),
+                masterLockBind == null ? null : masterLockBind.getBeancommMac()));
+        if (StrUtil.isNotBlank(masterMac)) {
+            return masterMac;
+        }
+
+        RoomDeviceBindDO deviceTypeLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, context.storeId)
+                .eq(RoomDeviceBindDO::getRoomId, context.roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeviceType, 1)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        String deviceTypeLockMac = cleanHex(firstNotBlank(
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getDeviceMac(),
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getActiveDeviceMac(),
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getBeancommMac()));
+        if (StrUtil.isNotBlank(deviceTypeLockMac)) {
+            return deviceTypeLockMac;
+        }
+
+        String notifyMac = cleanHex(notifyDTO == null ? null : notifyDTO.getMac());
+        if (StrUtil.isBlank(notifyMac)) {
+            return null;
+        }
+        RoomDeviceBindDO notifyBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, context.storeId)
+                .eq(RoomDeviceBindDO::getRoomId, context.roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, notifyMac)
+                        .or().eq(RoomDeviceBindDO::getBeancommMac, notifyMac))
+                .last("LIMIT 1"));
+        return isDoorLockLikeBind(notifyBind) ? notifyMac : null;
+    }
+
+    private boolean isDoorLockLikeBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
+        if (BIND_ROLE_MASTER_LOCK.equals(role) || BIND_ROLE_DOOR_LOCK_MODULE.equals(role)) {
+            return true;
+        }
+        if (Objects.equals(bind.getDeviceType(), 1)) {
+            return true;
+        }
+        String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        if (type.contains("door_lock") || type.equals("lock") || type.contains("lock_module")) {
+            return true;
+        }
+        String name = StrUtil.blankToDefault(firstNotBlank(bind.getProductName(), bind.getBeancommDeviceName()), "").toLowerCase(Locale.ROOT);
+        return name.contains("门锁") || name.contains("锁") || name.contains("lock");
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StrUtil.isNotBlank(value)) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 使用反查到的门店租户写入 MongoDB。
+     *
+     * <p>后台房间详情页查询 Mongo 时会按当前登录租户追加 tenant_id 条件；
+     * 因此 RCU 回调写入时必须补上门店所属 tenant_id，否则数据即使入库，也会被后台查询过滤掉。</p>
+     */
+    private void createLogWithResolvedTenant(BeancommRoomContext context, LogSaveReqVO logVO) {
+        Long oldTenantId = TenantContextHolder.getTenantId();
+        boolean oldIgnore = TenantContextHolder.isIgnore();
+        try {
+            if (context != null && context.tenantId != null) {
+                TenantContextHolder.setTenantId(context.tenantId);
+                TenantContextHolder.setIgnore(false);
+            }
+            Long id = logService.createLog(logVO);
+            log.info("[BeancommCallback][saveBeancommPassthroughLog][写入Mongo门锁日志成功][id={}, tenantId={}, storeId={}, roomId={}, roomNo={}, deviceMac={}, cmd={}, messageId={}, lockEventTime={}]",
+                    id,
+                    context == null ? null : context.tenantId,
+                    logVO.getStoreId(), logVO.getDeviceId(), logVO.getRoom(), logVO.getDeviceMac(),
+                    logVO.getCmd(), logVO.getMessageId(), logVO.getLockEventTime());
+        } finally {
+            TenantContextHolder.setTenantId(oldTenantId);
+            TenantContextHolder.setIgnore(oldIgnore);
+        }
     }
 
     /**
@@ -592,7 +921,9 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
     }
 
     private static class BeancommRoomContext {
+        private Long tenantId;
         private Long storeId;
+        private String storeCode;
         private Long roomId;
         private String roomNo;
     }

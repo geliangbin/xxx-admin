@@ -501,7 +501,15 @@ public final class LockLogViewConverter {
 
     private static LocalDateTime normalizeEventTimeBeforeResponse(LocalDateTime eventTime, LocalDateTime responseTime) {
         if (!isValidTime(eventTime)) return null;
-        if (isValidTime(responseTime) && eventTime.isAfter(responseTime)) return null;
+        if (isValidTime(responseTime) && eventTime.isAfter(responseTime)) {
+            long aheadSeconds = Duration.between(responseTime, eventTime).getSeconds();
+            // 设备时间比服务器时间快几秒时，页面按服务器响应时间前 1 秒兜底，
+            // 避免出现“门锁发生时间晚于响应时间”，同时避免把有效事件时间丢掉。
+            if (aheadSeconds >= 0 && aheadSeconds <= 120) {
+                return responseTime.minusSeconds(1);
+            }
+            return null;
+        }
         return eventTime;
     }
 

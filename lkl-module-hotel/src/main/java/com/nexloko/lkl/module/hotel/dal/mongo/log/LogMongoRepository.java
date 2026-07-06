@@ -21,6 +21,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 import javax.annotation.Resource;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -910,6 +911,12 @@ public class LogMongoRepository {
             return null;
         }
         if (isValidTime(responseTime) && eventTime.isAfter(responseTime)) {
+            long aheadSeconds = Duration.between(responseTime, eventTime).getSeconds();
+            // 设备/RCU 时间偶尔会比服务器时间快几秒。为了满足“门锁发生时间必须早于响应时间”，
+            // 小范围偏差直接压到响应时间前 1 秒；如果偏差很大，仍视为异常时间，不写入。
+            if (aheadSeconds >= 0 && aheadSeconds <= 120) {
+                return responseTime.minusSeconds(1);
+            }
             return null;
         }
         return eventTime;

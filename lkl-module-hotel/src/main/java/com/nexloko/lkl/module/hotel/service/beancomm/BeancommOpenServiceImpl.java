@@ -661,6 +661,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
 
             result.commandHex = buildPlugCardA4Open10Command(messageId, validUtcTime, functionMode);
+            // 日志“设备”列展示真实门锁 MAC；RCU / 插卡取电 MAC 只作为透传通道。
+            result.lockMac = resolveRoomDoorLockMacForLog(ctx);
             result.messageId = messageId;
             result.functionMode = functionMode;
             result.validUtcTime = validUtcTime;
@@ -782,6 +784,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         // 兼容调试场景：如果请求显式传了 data，就直接使用请求 data；正常业务每次动态生成 10B A4 开门指令。
         if (StrUtil.isNotBlank(reqVO.getData())) {
             result.commandHex = normalizePassthroughHex(reqVO.getData(), fieldName, -1);
+            result.lockMac = resolveDoorLockMacForLog(ctx, reqVO.getLockMac());
             result.messageId = "MANUAL";
             result.functionMode = firstNotBlank(reqVO.getFunctionMode(), getPlugCardOpenFunctionMode(command));
             result.validUtcTime = "MANUAL";
@@ -800,6 +803,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
 
             result.commandHex = buildPlugCardA4Open10Command(messageId, validUtcTime, functionMode);
+            result.lockMac = resolveDoorLockMacForLog(ctx, reqVO.getLockMac());
             result.messageId = messageId;
             result.functionMode = functionMode;
             result.validUtcTime = validUtcTime;
@@ -930,6 +934,76 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
         String name = (firstNotBlank(bind.getProductName(), bind.getBeancommDeviceName(), "") + "").toLowerCase(Locale.ROOT);
         return name.contains("门锁") || name.contains("锁") || name.contains("lock");
+    }
+
+    /**
+     * 门锁日志展示使用的真实门锁 MAC。
+     *
+     * <p>注意：RCU 透传时 /room/control 的 request.mac 必须仍然是插卡取电/干接点/门锁模块等 RCU 设备 MAC，
+     * 但门锁日志里的“设备”列应该展示房间主门锁 MAC，不能展示网关或取电开关 MAC。</p>
+     */
+    private String resolveRoomDoorLockMacForLog(DeviceControlContext ctx) {
+        return resolveDoorLockMacForLog(ctx, null);
+    }
+
+    private String resolveDoorLockMacForLog(DeviceControlContext ctx, String requestLockMac) {
+        String requestMac = cleanMacForLog(requestLockMac);
+        if (StrUtil.isNotBlank(requestMac)) {
+            return requestMac;
+        }
+        if (ctx == null || ctx.store == null || ctx.room == null) {
+            return null;
+        }
+
+        if (isDoorLockLikeBind(ctx.bind)) {
+            String current = cleanMacForLog(firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac()));
+            if (StrUtil.isNotBlank(current)) {
+                return current;
+            }
+        }
+
+        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
+                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        String masterMac = cleanMacForLog(firstNotBlank(
+                masterLockBind == null ? null : masterLockBind.getDeviceMac(),
+                masterLockBind == null ? null : masterLockBind.getActiveDeviceMac(),
+                masterLockBind == null ? null : masterLockBind.getBeancommMac()));
+        if (StrUtil.isNotBlank(masterMac)) {
+            return masterMac;
+        }
+
+        RoomDeviceBindDO deviceTypeLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
+                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeviceType, 1)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        return cleanMacForLog(firstNotBlank(
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getDeviceMac(),
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getActiveDeviceMac(),
+                deviceTypeLockBind == null ? null : deviceTypeLockBind.getBeancommMac()));
+    }
+
+    /** 日志展示统一使用大写无分隔符 MAC。 */
+    private String cleanMacForLog(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        String text = mac.trim();
+        if (text.length() == 0) {
+            return null;
+        }
+        return text.replace(":", "").replace("-", "").replace(" ", "").toUpperCase(Locale.ROOT);
     }
 
     private String resolveA4BaseId(StoreDO store, String requestBaseId) {
@@ -1076,10 +1150,11 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             // A4 validUtc 是有效期截止时间，不能作为门锁发生时间，否则会出现“发生时间晚于响应时间”。
             logVO.setSendTime(commandTriggerTime);
             logVO.setLockEventTime(commandTriggerTime);
-            logVO.setDeviceMac(ctx.deviceMac);
+            String logDeviceMac = firstNotBlank(cleanMacForLog(a4Command.lockMac), resolveRoomDoorLockMacForLog(ctx), cleanMacForLog(ctx.deviceMac));
+            logVO.setDeviceMac(logDeviceMac);
             logVO.setFunctionMode(a4Command.functionMode);
             logVO.setContent(a4Command.commandHex);
-            logVO.setContentStr(buildBeancommA4Description(ctx, commandName, a4Command, targetName));
+            logVO.setContentStr(buildBeancommA4Description(ctx, commandName, a4Command, targetName, logDeviceMac));
             logVO.setDescription(logVO.getContentStr());
             logService.createLog(logVO);
         } catch (Exception ex) {
@@ -1096,11 +1171,13 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private String buildBeancommA4Description(DeviceControlContext ctx,
                                               String commandName,
                                               DoorLockA4Command a4Command,
-                                              String targetName) {
+                                              String targetName,
+                                              String logDeviceMac) {
         return "RCU网关下发门锁干接点开锁指令：下发通道=RCU网关"
                 + "，目标设备=" + targetName
                 + "，房间=" + (ctx == null || ctx.room == null ? "-" : getRoomNoForSend(ctx.room))
-                + "，设备MAC=" + (ctx == null ? null : ctx.deviceMac)
+                + "，门锁MAC=" + StrUtil.blankToDefault(logDeviceMac, "-")
+                + "，透传设备MAC=" + (ctx == null ? null : cleanMacForLog(ctx.deviceMac))
                 + "，动作=" + commandName
                 + "，指令头=A4"
                 + "，指令序号=" + a4Command.messageId

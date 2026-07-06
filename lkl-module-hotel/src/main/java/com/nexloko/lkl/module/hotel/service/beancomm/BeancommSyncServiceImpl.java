@@ -322,14 +322,18 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 continue;
             }
 
-            Map<String, Integer> roleCounter = new HashMap<>();
-            for (JsonNode deviceNode : remoteDevices) {
-                RemoteDeviceInfo remoteDevice = parseRemoteDevice(deviceNode);
-                mergeStatus(remoteDevice, statusMap);
+            List<RemoteDeviceInfo> remoteDeviceInfos = parseRemoteDeviceInfos(remoteDevices, statusMap);
+            int staleCount = cleanupStaleRoomDevices(reqVO.getStoreId(), room, remoteDeviceInfos, previewOnly);
+            if (staleCount > 0) {
+                log.info("[BeancommSyncService][syncRoomDevices][清理旧设备][storeId={}, roomId={}, staleCount={}, previewOnly={}]",
+                        reqVO.getStoreId(), room.getId(), staleCount, previewOnly);
+            }
 
+            Map<String, Integer> roleCounter = new HashMap<>();
+            for (RemoteDeviceInfo remoteDevice : remoteDeviceInfos) {
                 BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, remoteDevice);
-                String bindRole = resolveBindRole(remoteDevice.getType(), remoteDevice.getName());
-                Integer deviceType = resolveLocalDeviceType(bindRole);
+                String bindRole = remoteDevice.getBindRole();
+                Integer deviceType = remoteDevice.getLocalDeviceType();
                 Integer positionNo = null;
 
                 item.setBindRole(bindRole);
@@ -692,6 +696,89 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .eq("store_id", storeId)
                     .and(w -> w.isNull("beancomm_room_uuid").or().eq("beancomm_room_uuid", "")));
         }
+    }
+
+    private List<RemoteDeviceInfo> parseRemoteDeviceInfos(List<JsonNode> remoteDevices,
+                                                            Map<String, JsonNode> statusMap) {
+        List<RemoteDeviceInfo> result = new ArrayList<>();
+        if (CollUtil.isEmpty(remoteDevices)) {
+            return result;
+        }
+        for (JsonNode deviceNode : remoteDevices) {
+            RemoteDeviceInfo remoteDevice = parseRemoteDevice(deviceNode);
+            mergeStatus(remoteDevice, statusMap);
+            String bindRole = resolveBindRole(remoteDevice.getType(), remoteDevice.getName());
+            remoteDevice.setBindRole(bindRole);
+            remoteDevice.setLocalDeviceType(resolveLocalDeviceType(bindRole));
+            result.add(remoteDevice);
+        }
+        return result;
+    }
+
+    /**
+     * 清理 RCU 房间同步后已经不存在的旧设备。
+     *
+     * <p>典型场景：原来 805 房同步过网关 A，后来 RCU 平台更换为网关 B。
+     * 旧逻辑会把 B 新增为第二个网关，A 继续显示且可能仍保留旧在线状态，点击控制时就会返回“找不到设备”。
+     * 现在以 /room/info 返回的最新 MAC 集合作为准，不在最新集合里的 RCU 同步绑定直接软删除，
+     * 后续新设备会占用原来的角色序号。</p>
+     */
+    private int cleanupStaleRoomDevices(Long storeId,
+                                        RoomDO room,
+                                        List<RemoteDeviceInfo> remoteDeviceInfos,
+                                        boolean previewOnly) {
+        if (storeId == null || room == null || CollUtil.isEmpty(remoteDeviceInfos)) {
+            return 0;
+        }
+        Set<String> remoteMacSet = new HashSet<>();
+        for (RemoteDeviceInfo remoteDevice : remoteDeviceInfos) {
+            String mac = normalizeBeancommMac(remoteDevice.getMac());
+            if (StrUtil.isNotBlank(mac)) {
+                remoteMacSet.add(mac);
+            }
+        }
+        if (remoteMacSet.isEmpty()) {
+            return 0;
+        }
+
+        List<RoomDeviceBindDO> existingList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, room.getId())
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .isNotNull(RoomDeviceBindDO::getBeancommMac)
+                .ne(RoomDeviceBindDO::getBeancommMac, ""));
+        if (CollUtil.isEmpty(existingList)) {
+            return 0;
+        }
+
+        String operator = getOperatorName();
+        LocalDateTime now = LocalDateTime.now();
+        int staleCount = 0;
+        for (RoomDeviceBindDO bind : existingList) {
+            String currentBeancommMac = normalizeBeancommMac(firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()));
+            if (StrUtil.isBlank(currentBeancommMac) || remoteMacSet.contains(currentBeancommMac)) {
+                continue;
+            }
+            staleCount++;
+            log.warn("[BeancommSyncService][cleanupStaleRoomDevices][发现旧RCU设备][storeId={}, roomId={}, bindId={}, role={}, positionNo={}, oldMac={}, remoteMacSet={}, previewOnly={}]",
+                    storeId, room.getId(), bind.getId(), bind.getBindRole(), bind.getPositionNo(), currentBeancommMac, remoteMacSet, previewOnly);
+            if (previewOnly) {
+                continue;
+            }
+            roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
+                    .set("deleted", true)
+                    .set("beancomm_sync_status", 2)
+                    .set("beancomm_sync_msg", "本次RCU同步未返回该设备，已自动替换/移除旧绑定")
+                    .set("beancomm_online_status", "offline")
+                    .set("updater", operator)
+                    .set("update_time", now)
+                    .eq("id", bind.getId())
+                    .eq("deleted", false));
+            if (bind.getDeviceId() != null) {
+                deviceMapper.updateBindStatus(bind.getDeviceId(), 0, operator);
+            }
+        }
+        return staleCount;
     }
 
     private List<JsonNode> filterSupportedDevices(List<JsonNode> devices) {
@@ -1393,6 +1480,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         private String online;
         private String statusJson;
         private String rawJson;
+        private String bindRole;
+        private Integer localDeviceType;
     }
 
     @Data
