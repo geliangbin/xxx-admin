@@ -30,8 +30,8 @@ public enum AlertEventTypeEnum {
             "SUSPECTED_FLY_ROOM",
             "疑似飞房",
             "FLY_ROOM",
-            3,
-            "房间未查询到有效入住单，但产生了成功开锁、开门、制卡、发钥匙等记录。"
+            2,
+            "非订单入住期间，反锁开启超过40分钟未取消，或外开成功后1小时收到开门信号/持续通电1小时以上。"
     ),
 
     NON_ORDER_UNLOCK(
@@ -347,7 +347,7 @@ public enum AlertEventTypeEnum {
             "低电量预警",
             "DEVICE",
             1,
-            "收到门锁 B1/B5 物理模式 0x09/0x0A，或门锁剩余电量低于阈值。"
+            "收到门锁 B1/B5 物理模式 0x09/0x0A，显示当前门锁剩余电量。"
     ),
 
     BATTERY_REMOVED(
@@ -424,7 +424,7 @@ public enum AlertEventTypeEnum {
             "操作门锁失败",
             "COMMAND",
             1,
-            "收到门锁 B1/B4/B5 返回 0xE0~0xE3，表示未激活、指令格式、校验位或校验密码异常。"
+            "收到门锁 B1/B5 物理模式 0xE0~0xE3，表示未激活、指令格式、校验位或校验密码异常。"
     ),
 
     UNLOCK_FAILED(
@@ -432,7 +432,7 @@ public enum AlertEventTypeEnum {
             "开锁失败",
             "COMMAND",
             1,
-            "收到门锁 B1/B4/B5 返回 0xE4~0xF0，表示反锁、过期、基准 ID、标识、凭证或扇区密码异常。"
+            "收到门锁 B1/B5 物理模式 0xE4~0xF0，按门锁回包内容展示开锁失败原因。"
     ),
 
     COMMAND_TIMEOUT(
@@ -694,6 +694,44 @@ public enum AlertEventTypeEnum {
     public static String getDescription(String code) {
         AlertEventTypeEnum item = getByCode(code);
         return item == null ? null : item.getDescription();
+    }
+
+
+    /**
+     * PDF《服务号推送内容以及飞防逻辑设计》当前允许生成/推送的事件类型。
+     * 非名单内的历史扩展事件只保留枚举兼容，不再作为服务号推送条件。
+     */
+    public static boolean isPdfEnabled(String code) {
+        if (code == null) {
+            return false;
+        }
+        return SUSPECTED_FLY_ROOM.code.equals(code)
+                || NON_STAY_EXTERNAL_UNLOCK.code.equals(code)
+                || STAY_NON_GUEST_UNLOCK.code.equals(code)
+                || LOW_POWER.code.equals(code)
+                || FAKE_LOCK_ALARM.code.equals(code)
+                || LOCK_OPERATION_FAILED.code.equals(code)
+                || UNLOCK_FAILED.code.equals(code);
+    }
+
+    public static List<AlertEventTypeEnum> getPdfEnabledTypes() {
+        List<AlertEventTypeEnum> list = new ArrayList<AlertEventTypeEnum>();
+        list.add(SUSPECTED_FLY_ROOM);
+        list.add(NON_STAY_EXTERNAL_UNLOCK);
+        list.add(STAY_NON_GUEST_UNLOCK);
+        list.add(LOW_POWER);
+        list.add(FAKE_LOCK_ALARM);
+        list.add(LOCK_OPERATION_FAILED);
+        list.add(UNLOCK_FAILED);
+        return list;
+    }
+
+    public static List<String> getPdfEnabledCodes() {
+        List<String> list = new ArrayList<String>();
+        for (AlertEventTypeEnum item : getPdfEnabledTypes()) {
+            list.add(item.getCode());
+        }
+        return list;
     }
 
     public static boolean exists(String code) {

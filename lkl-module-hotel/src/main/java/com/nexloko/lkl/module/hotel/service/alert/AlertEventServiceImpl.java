@@ -175,63 +175,12 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Integer scanDisconnectedLocks(Long storeId, Integer minutes, Integer limit) {
-        if (storeId == null) {
-            return 0;
-        }
-        int safeMinutes = minutes == null || minutes <= 0 ? 1440 : minutes;
-        int safeLimit = limit == null || limit <= 0 ? 200 : Math.min(limit, 1000);
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime beginTime = now.minusMinutes(safeMinutes);
-        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveListByStoreId(storeId);
-        if (CollUtil.isEmpty(binds)) {
-            return 0;
-        }
-        List<AlertRuleDO> rules = alertRuleService.getEnabledRules(storeId);
-        AlertRuleDO rule = findRule(rules, AlertEventTypeEnum.LOCK_DISCONNECTED_LONG.getCode());
-        if (rule == null) {
-            rule = buildRuntimeDefaultRule(AlertEventTypeEnum.LOCK_DISCONNECTED_LONG.getCode(), 2);
-            rule.setSilenceMinutes(safeMinutes);
-        }
-        int count = 0;
-        for (RoomDeviceBindDO bind : binds) {
-            if (count >= safeLimit || !isMasterLock(bind)) {
-                continue;
-            }
-            RoomDO room = bind.getRoomId() == null ? null : roomMapper.selectById(bind.getRoomId());
-            String roomNo = room == null ? null : firstNotBlank(room.getNum(), room.getNickNum());
-            List<LogDO> logs = logMongoRepository.selectByRoomLockContextAndStoreIdAndTimeRange(
-                    storeId, bind.getDeviceMac(), bind.getDeviceId(), room == null ? null : room.getNum(),
-                    room == null ? null : room.getNickNum(), beginTime, now);
-            if (CollUtil.isNotEmpty(logs)) {
-                continue;
-            }
-            AlertEventDO duplicate = alertEventMapper.selectRecentDuplicate(
-                    storeId, roomNo, bind.getDeviceMac(), AlertEventTypeEnum.LOCK_DISCONNECTED_LONG.getCode(), now.minusMinutes(rule.getSilenceMinutes() == null ? safeMinutes : rule.getSilenceMinutes()));
-            if (duplicate != null) {
-                continue;
-            }
-            AlertEventDO event = AlertEventDO.builder()
-                    .storeId(storeId)
-                    .roomId(bind.getRoomId())
-                    .roomNo(roomNo)
-                    .deviceMac(bind.getDeviceMac())
-                    .eventType(AlertEventTypeEnum.LOCK_DISCONNECTED_LONG.getCode())
-                    .eventLevel(rule.getEventLevel() == null ? 2 : rule.getEventLevel())
-                    .eventTitle("门锁长期未连接")
-                    .eventContent("门锁超过 " + safeMinutes + " 分钟没有日志/心跳上报。门店ID=" + storeId
-                            + "，房间=" + StrUtil.blankToDefault(roomNo, "-")
-                            + "，设备MAC=" + StrUtil.blankToDefault(bind.getDeviceMac(), "-"))
-                    .eventTime(now)
-                    .status(AlertStatusEnum.UNHANDLED)
-                    .notifyStatus(NotifyStatusEnum.WAITING)
-                    .build();
-            alertEventMapper.insert(event);
-            Integer notifyStatus = notifyRecordService.notifyAlertEvent(event, rule);
-            alertEventMapper.updateNotifyStatus(event.getId(), notifyStatus == null ? NotifyStatusEnum.WAITING : notifyStatus);
-            count++;
-        }
-        return count;
+        // PDF 当前未要求“门锁长期未连接”作为服务号推送/告警条件，这里保留接口兼容但不再生成告警，避免无关条件继续推送。
+        log.info("[scanDisconnectedLocks][已跳过][PDF未配置门锁长期未连接告警条件 storeId={}, minutes={}, limit={}]", storeId, minutes, limit);
+        return 0;
     }
+
+    
 
     private AlertContext buildContext(LogDO logDO) {
         RoomDeviceBindDO bind = null;
@@ -293,192 +242,82 @@ public class AlertEventServiceImpl implements AlertEventService {
         String text = context.getText();
 
         /*
-         * 数据来源统一归一：
-         * - C_CLIENT：C 端小程序 / profileapi / 蓝牙；
-         * - FACTORY_TEST：工厂测试；
-         * - BEANCOMM：RCU 网关上报或后台通过 RCU 下发。
-         *
-         * 工厂测试允许触发“设备本身异常”（低电量、假锁、失败码），但不参与飞房/入住期非客人开锁，
-         * 避免测试台上的日志被误当成酒店房间真实入住风险。
+         * 严格按 PDF《服务号推送内容以及飞防逻辑设计》触发：
+         * 1. 设备告警只认 B1 物理记录（RCU 上报的 B5 按 B1 兼容物理记录处理），不再用 B0/B4 文本或“电量<=40%”兜底误触发；
+         * 2. 飞房只保留两条流程图条件；
+         * 3. 外开/入住期非客人开锁只认 B1/B5 的外开动作 + 操作模式，不再把后台关键字、蓝牙关键字等泛化为告警。
          */
         String platformSource = normalizePlatformSource(logDO);
         boolean factoryTest = LockLogPlatformConstants.PLATFORM_FACTORY_TEST.equals(platformSource);
-
-        boolean unlock = isUnlock(logDO, text);
-        boolean successUnlock = isSuccessfulUnlock(logDO, text);
-        boolean failed = isFailed(logDO, text);
+        boolean pdfPhysicalLog = isPdfLockPhysicalLog(logDO);
         boolean noActiveOrder = context.getActiveOrder() == null;
         boolean hasActiveOrder = context.getActiveOrder() != null;
-        boolean noBind = context.getBind() == null;
-        boolean noCleanWorkOrder = !context.isHasCleanWorkOrder();
-        boolean stoppedRoom = isStoppedRoom(context.getRoom());
-        boolean deviceFeedback = isDeviceFeedback(logDO);
-        boolean staffOperation = isStaffOperation(context);
-        boolean customerOperation = isCustomerOperation(context);
-        boolean currentGuestUnlock = isCurrentGuestUnlock(context);
-        boolean manualKey = isManualKey(text);
-        boolean tempCardOpen = isTempCardOpen(logDO, text);
-        boolean recentTempCardIssue = successUnlock && hasRecentTempCardIssue(context, TEMP_CARD_PAIR_WINDOW_MINUTES);
-        boolean writeCard = isWriteCard(text);
-        boolean passwordIssued = isPasswordIssued(text);
-        boolean powerOn = isPowerOn(text);
-        boolean externalOpenSuccess = isExternalOpenSuccess(context);
         String physicalActionCode = resolvePhysicalActionCode(logDO, text);
-        String commandResultCode = resolveCommandResultCode(logDO, text);
 
-        /*
-         * 飞房逻辑，当前阶段不接 PMS，只基于当前系统入住单 + 门锁/取电日志判断：
-         * 1）非入住期间检测到反锁开启，超过 40 分钟未检测到反锁取消；
-         * 2）非入住期间检测到外开成功后，1 小时后又收到开门信号，或取电持续 1 小时以上。
-         */
-        if (!factoryTest && noActiveOrder && noCleanWorkOrder
-                && hasAntiLockOnWithoutCancelOverMinutes(context, FLY_ROOM_ANTI_LOCK_CANCEL_TIMEOUT_MINUTES)) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode(), 2,
-                    "疑似飞房：反锁信号未取消",
-                    "非入住期间检测到反锁开启，超过 " + FLY_ROOM_ANTI_LOCK_CANCEL_TIMEOUT_MINUTES + " 分钟未检测到反锁取消信号。"));
-        }
-        if (!factoryTest && noActiveOrder && noCleanWorkOrder
-                && hasExternalOpenStayOverMinutes(context, FLY_ROOM_STAY_OVER_MINUTES)) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode(), 2,
-                    "疑似飞房：非入住期间逗留超1小时",
-                    "非入住期间检测到外开成功后，持续逗留、再次开门或取电超过 " + FLY_ROOM_STAY_OVER_MINUTES + " 分钟。"));
-        }
-
-        /* 非入住时段外开。 */
-        if (!factoryTest && noActiveOrder && noCleanWorkOrder && externalOpenSuccess) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode(), 1,
-                    "非入住时段外开",
-                    buildExternalOpenReason(context, "非入住时段检测到外开成功")));
-        }
-
-        /* 入住时段非客人开锁。 */
-        if (!factoryTest && hasActiveOrder && externalOpenSuccess && !currentGuestUnlock) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode(), 1,
-                    "入住时段非客人开锁",
-                    buildExternalOpenReason(context, "入住时段检测到非本房住客外开成功")));
-        }
-
-        /* 兼容原有非订单开锁/反馈开锁。 */
-        if (!factoryTest && successUnlock && noActiveOrder && noCleanWorkOrder) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_ORDER_UNLOCK.getCode(), 3,
-                    "非订单期开锁",
-                    "当前房间没有有效入住单，也没有清洁工单兜底，但产生了成功开锁/开门记录。"));
-        }
-        if (!factoryTest && successUnlock && deviceFeedback && noActiveOrder) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_FEEDBACK_UNLOCK.getCode(), 3,
-                    "非入住期反馈开锁",
-                    "设备在非入住期反馈了成功开锁/开门结果。"));
-        }
-
-        if (!factoryTest && successUnlock && hasActiveOrder && staffOperation) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.STAFF_OUTSIDE_STAY_UNLOCK.getCode(), 2,
-                    "入住期员工外开",
-                    "入住单生效期间，检测到员工账号、后台、管理端、RCU 或非住客手机蓝牙类开门记录。"));
-        }
-
-        if (!factoryTest && successUnlock && stoppedRoom && customerOperation) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.STOPPED_ROOM_CUSTOMER_OPEN.getCode(), 3,
-                    "停用期客户外开",
-                    "房间处于停用状态，但产生了客户/住客侧成功开门记录。"));
-        }
-
-        if (manualKey) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.MANUAL_KEY_ISSUED.getCode(), 2,
-                    "手工发钥匙提醒",
-                    "检测到手工发钥匙、机械钥匙、备用钥匙或应急钥匙相关记录。"));
-            if (!factoryTest && noActiveOrder) {
-                list.add(new AlertCandidate(AlertEventTypeEnum.NO_ORDER_KEY_ISSUED.getCode(), 3,
-                        "无订单发钥匙",
-                        "当前房间无有效入住单，但产生了发钥匙/钥匙下发相关操作。"));
-            }
-        }
-
-        if (successUnlock && (tempCardOpen || recentTempCardIssue)) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.TEMP_CARD_OPEN.getCode(), 2,
-                    "制作临时卡与开门",
-                    "检测到临时卡、CD 卡、一次性卡等临时凭证制作记录，并产生成功开门记录。"));
-        }
-
-        if (!factoryTest && noActiveOrder && writeCard) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_WRITE_CARD.getCode(), 3,
-                    "非入住期制卡",
-                    "当前房间无有效入住单，但产生了制卡、写卡或发卡记录。"));
-        }
-        if (!factoryTest && noActiveOrder && passwordIssued) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_PASSWORD_ISSUED.getCode(), 3,
-                    "非入住期下发密码",
-                    "当前房间无有效入住单，但产生了密码下发、临时密码或动态密码生成记录。"));
-        }
-        if (!factoryTest && noActiveOrder && powerOn) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_POWER_ON.getCode(), 3,
-                    "非入住期通电",
-                    "当前房间无有效入住单，但产生了插卡取电、远程通电或设备通电记录。"));
-        }
-
-        if (successUnlock && containsAny(text, "后台", "远程开锁", "远程开门", "管理端", "PC")) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.BACKEND_REMOTE_UNLOCK.getCode(), 2,
-                    "后台远程开锁",
-                    "检测到后台管理端或系统接口主动下发远程开锁并成功。"));
-        }
-        if (successUnlock && containsAny(text, "手机蓝牙", "蓝牙开锁", "蓝牙开门", "小程序蓝牙", "BLE")) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.MOBILE_BLUETOOTH_UNLOCK.getCode(), 2,
-                    "手机蓝牙开锁",
-                    "检测到手机蓝牙或小程序蓝牙开锁成功。"));
-        }
-        if (successUnlock && isRcuRelated(logDO, text)) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.RCU_UNLOCK.getCode(), 2,
-                    "RCU开锁",
-                    "检测到 RCU、网关或客控设备产生开锁记录。"));
-        }
-        if (successUnlock && containsAny(text, "机械钥匙", "备用钥匙", "应急钥匙")) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.MECHANICAL_KEY_UNLOCK.getCode(), 2,
-                    "机械钥匙开门",
-                    "检测到机械钥匙、备用钥匙或应急钥匙开门。"));
-        }
-
-        /* 低电量预警，B1/B5 物理模式 0x09 / 0x0A。 */
-        Integer power = parsePower(context.getLogDO().getPower(), text);
-        if (isLowPowerPhysicalAction(physicalActionCode) || (power != null && power <= 40)) {
+        /* 低电量预警：收到门锁 B1 日志，物理模式 0x09 / 0x0A。 */
+        if (pdfPhysicalLog && isLowPowerPhysicalAction(physicalActionCode)) {
+            Integer power = parsePower(context.getLogDO().getPower(), text);
             list.add(new AlertCandidate(AlertEventTypeEnum.LOW_POWER.getCode(), 1,
                     "低电量预警",
-                    power == null ? "收到门锁低电量物理模式 " + safeCode(physicalActionCode) + "。"
-                            : "门锁剩余电量" + power + "%"));
+                    power == null ? "门锁剩余电量较低" : "门锁剩余电量" + power + "%"));
         }
 
-        /* 假锁预警，B1/B5 物理模式 0x0B。 */
-        if (isFakeLockPhysicalAction(physicalActionCode)) {
+        /* 假锁预警：收到门锁 B1 日志，物理模式 0x0B。 */
+        if (pdfPhysicalLog && isFakeLockPhysicalAction(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.FAKE_LOCK_ALARM.getCode(), 1,
                     "假锁预警",
-                    "门没有关紧。"));
+                    "门没有关紧"));
         }
 
-        /*：操作门锁失败，B1/B4/B5 返回 0xE0~0xE3。 */
-        if (isLockOperationFailedCode(commandResultCode) || isLockOperationFailedCode(physicalActionCode)) {
-            String code = firstNotBlank(commandResultCode, physicalActionCode);
+        /* 操作门锁失败：收到门锁 B1 日志，物理模式 0xE0~0xE3。 */
+        if (pdfPhysicalLog && isLockOperationFailedCode(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode(), 1,
                     "操作门锁失败",
-                    StrUtil.blankToDefault(resolveLockResultName(code), "操作门锁异常")));
+                    StrUtil.blankToDefault(resolveLockResultName(physicalActionCode), "操作门锁异常")));
         }
 
-        /* 开锁失败，B1/B4/B5 返回 0xE4~0xF0。 */
-        if (isUnlockFailedCode(commandResultCode) || isUnlockFailedCode(physicalActionCode)) {
-            String code = firstNotBlank(commandResultCode, physicalActionCode);
+        /* 开锁失败：收到门锁 B1 日志，物理模式 0xE4~0xF0。 */
+        if (pdfPhysicalLog && isUnlockFailedCode(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.UNLOCK_FAILED.getCode(), 1,
                     "开锁失败",
-                    StrUtil.blankToDefault(resolveLockResultName(code), "开锁失败")));
-        } else if (unlock && failed) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.UNLOCK_FAILED.getCode(), 1,
-                    "开锁失败/异常提醒",
-                    "检测到开锁失败、门锁返回错误、不可开锁或未到入住时间等异常结果。"));
+                    StrUtil.blankToDefault(resolveLockResultName(physicalActionCode), "开锁失败")));
         }
 
-        if (noBind && StrUtil.isNotBlank(context.getLogDO().getDeviceMac())) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.DEVICE_UNBIND_LOG.getCode(), 2,
-                    "未绑定设备产生日志",
-                    "当前设备 MAC 未查询到当前门店有效房间绑定关系。"));
+        /* 飞房第一种情况：非入住期间，反锁开启超过 40 分钟没有反锁取消。 */
+        if (!factoryTest && noActiveOrder
+                && hasAntiLockOnWithoutCancelOverMinutes(context, FLY_ROOM_ANTI_LOCK_CANCEL_TIMEOUT_MINUTES)) {
+            list.add(new AlertCandidate(AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode(), 2,
+                    "疑似飞房预警",
+                    "在非订单入住期间在房间逗留大于1小时；检测到反锁信号开启后超过 "
+                            + FLY_ROOM_ANTI_LOCK_CANCEL_TIMEOUT_MINUTES + " 分钟未检测到反锁取消信号。"));
         }
+
+        /* 飞房第二种情况：非入住期间，外开成功后 1 小时又有开门信号，或取电持续 1 小时以上。 */
+        if (!factoryTest && noActiveOrder
+                && hasExternalOpenStayOverMinutes(context, FLY_ROOM_STAY_OVER_MINUTES)) {
+            list.add(new AlertCandidate(AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode(), 2,
+                    "疑似飞房预警",
+                    "在非订单入住期间在房间逗留大于1小时；检测到外开成功后，1小时后收到开门信号或持续通电1小时以上。"));
+        }
+
+        /* 非入住时段外开：根据 B1 操作模式位判断外开成功。 */
+        if (!factoryTest && noActiveOrder && isExternalOpenSuccess(context)) {
+            list.add(new AlertCandidate(AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode(), 1,
+                    "非入住时段外开",
+                    resolveExternalOpenActionName(logDO, text)));
+        }
+
+        /* 入住时段非客人开锁：B1 外开成功，且不是该房间房卡或入住通小程序开锁。 */
+        if (!factoryTest && hasActiveOrder && isExternalOpenSuccess(context) && !isCurrentGuestUnlock(context)) {
+            list.add(new AlertCandidate(AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode(), 1,
+                    "入住时段非客人开锁",
+                    resolveExternalOpenActionName(logDO, text)));
+        }
+
         return distinctByEventType(list);
     }
+
+    
 
     private void createEventIfNeeded(AlertContext context, AlertCandidate candidate, AlertRuleDO rule) {
         if (!reachThreshold(context, candidate, rule)) {
@@ -554,85 +393,39 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private boolean roughlyMatchesCandidate(AlertContext baseContext, LogDO historyLog, String eventType) {
         String text = mergeText(historyLog);
-        boolean successUnlock = isSuccessfulUnlock(historyLog, text);
         boolean noActiveOrder = baseContext.getActiveOrder() == null;
         boolean hasActiveOrder = baseContext.getActiveOrder() != null;
-        boolean noCleanWorkOrder = !baseContext.isHasCleanWorkOrder();
-        boolean stoppedRoom = isStoppedRoom(baseContext.getRoom());
         String physicalActionCode = resolvePhysicalActionCode(historyLog, text);
-        String commandResultCode = resolveCommandResultCode(historyLog, text);
 
         if (AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode().equals(eventType)) {
-            return noActiveOrder && noCleanWorkOrder
-                    && (isExternalOpenSuccess(historyLog, text) || isAntiLockOn(historyLog, text) || isDoorOpenSignal(historyLog, text) || isPowerOn(text));
+            return noActiveOrder
+                    && (isExternalOpenSuccess(historyLog, text)
+                    || isAntiLockOn(historyLog, text)
+                    || isDoorOpenSignal(historyLog, text)
+                    || isPowerOn(text));
         }
         if (AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode().equals(eventType)) {
-            return noActiveOrder && noCleanWorkOrder && isExternalOpenSuccess(historyLog, text);
+            return noActiveOrder && isExternalOpenSuccess(historyLog, text);
         }
         if (AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode().equals(eventType)) {
             return hasActiveOrder && isExternalOpenSuccess(historyLog, text);
         }
-        if (AlertEventTypeEnum.NON_ORDER_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && noActiveOrder && noCleanWorkOrder;
-        }
-        if (AlertEventTypeEnum.NON_STAY_FEEDBACK_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && isDeviceFeedback(historyLog) && noActiveOrder;
-        }
-        if (AlertEventTypeEnum.STAFF_OUTSIDE_STAY_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && hasActiveOrder && isStaffOperation(baseContext, historyLog, text);
-        }
-        if (AlertEventTypeEnum.STOPPED_ROOM_CUSTOMER_OPEN.getCode().equals(eventType)) {
-            return successUnlock && stoppedRoom && isCustomerOperation(baseContext, historyLog, text);
-        }
-        if (AlertEventTypeEnum.MANUAL_KEY_ISSUED.getCode().equals(eventType)) {
-            return isManualKey(text);
-        }
-        if (AlertEventTypeEnum.NO_ORDER_KEY_ISSUED.getCode().equals(eventType)) {
-            return noActiveOrder && isManualKey(text);
-        }
-        if (AlertEventTypeEnum.TEMP_CARD_OPEN.getCode().equals(eventType)) {
-            return successUnlock && isTempCardOpen(historyLog, text);
-        }
-        if (AlertEventTypeEnum.NON_STAY_WRITE_CARD.getCode().equals(eventType)) {
-            return noActiveOrder && isWriteCard(text);
-        }
-        if (AlertEventTypeEnum.NON_STAY_PASSWORD_ISSUED.getCode().equals(eventType)) {
-            return noActiveOrder && isPasswordIssued(text);
-        }
-        if (AlertEventTypeEnum.NON_STAY_POWER_ON.getCode().equals(eventType)) {
-            return noActiveOrder && isPowerOn(text);
-        }
-        if (AlertEventTypeEnum.BACKEND_REMOTE_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && containsAny(text, "后台", "远程开锁", "远程开门", "管理端", "PC");
-        }
-        if (AlertEventTypeEnum.MOBILE_BLUETOOTH_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && containsAny(text, "手机蓝牙", "蓝牙开锁", "蓝牙开门", "小程序蓝牙", "BLE");
-        }
-        if (AlertEventTypeEnum.RCU_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && isRcuRelated(historyLog, text);
-        }
-        if (AlertEventTypeEnum.MECHANICAL_KEY_UNLOCK.getCode().equals(eventType)) {
-            return successUnlock && containsAny(text, "机械钥匙", "备用钥匙", "应急钥匙");
-        }
         if (AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode().equals(eventType)) {
-            return isLockOperationFailedCode(commandResultCode) || isLockOperationFailedCode(physicalActionCode);
+            return isPdfLockPhysicalLog(historyLog) && isLockOperationFailedCode(physicalActionCode);
         }
         if (AlertEventTypeEnum.UNLOCK_FAILED.getCode().equals(eventType)) {
-            return isUnlockFailedCode(commandResultCode) || isUnlockFailedCode(physicalActionCode)
-                    || (isUnlock(historyLog, text) && isFailed(historyLog, text));
+            return isPdfLockPhysicalLog(historyLog) && isUnlockFailedCode(physicalActionCode);
         }
         if (AlertEventTypeEnum.LOW_POWER.getCode().equals(eventType)) {
-            Integer power = parsePower(historyLog.getPower(), text);
-            return isLowPowerPhysicalAction(physicalActionCode) || (power != null && power <= 40);
+            return isPdfLockPhysicalLog(historyLog) && isLowPowerPhysicalAction(physicalActionCode);
         }
         if (AlertEventTypeEnum.FAKE_LOCK_ALARM.getCode().equals(eventType)) {
-            return isFakeLockPhysicalAction(physicalActionCode);
-        }
-        if (AlertEventTypeEnum.DEVICE_UNBIND_LOG.getCode().equals(eventType)) {
-            return baseContext.getBind() == null && StrUtil.isNotBlank(historyLog.getDeviceMac());
+            return isPdfLockPhysicalLog(historyLog) && isFakeLockPhysicalAction(physicalActionCode);
         }
         return false;
     }
+
+    
 
     private String normalizePlatformSource(LogDO logDO) {
         if (logDO == null) {
@@ -647,6 +440,73 @@ public class AlertEventServiceImpl implements AlertEventService {
                 || containsAny(text, "RCU", "网关", "客控", "干接点开锁", "BEANCOMM");
     }
 
+    private boolean isPdfLockPhysicalLog(LogDO logDO) {
+        if (logDO == null) {
+            return false;
+        }
+        String cmd = upper(logDO.getCmd());
+        // B1 是门锁物理记录；B5 是 RCU 网关收到后转入库的 B1 兼容物理记录。
+        return "B1".equals(cmd) || "B5".equals(cmd);
+    }
+
+    private boolean isFailedPhysicalLog(LogDO logDO, String text) {
+        String physicalActionCode = resolvePhysicalActionCode(logDO, text);
+        return isLockOperationFailedCode(physicalActionCode) || isUnlockFailedCode(physicalActionCode)
+                || containsAny(text, "失败", "错误", "异常", "不可开锁", "FAIL", "FAILED", "ERROR");
+    }
+
+    private String resolveOperationModeCode(LogDO logDO, String text) {
+        if (logDO == null) {
+            return findOperationModeCodeInText(text);
+        }
+        String raw = firstNotBlank(normalizeHex(logDO.getContentStr()), normalizeHex(logDO.getContent()), normalizeHex(logDO.getDescription()));
+        if (raw != null && (raw.startsWith("B1") || raw.startsWith("B5"))) {
+            if (raw.length() >= 40) {
+                return raw.substring(28, 30).toUpperCase(Locale.ROOT);
+            }
+            if (raw.length() >= 14) {
+                return raw.substring(12, 14).toUpperCase(Locale.ROOT);
+            }
+        }
+        return findOperationModeCodeInText(text);
+    }
+
+    private String findOperationModeCodeInText(String text) {
+        if (StrUtil.isBlank(text)) {
+            return null;
+        }
+        String upperText = text.toUpperCase(Locale.ROOT);
+        String[] codes = {"10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1A", "1B"};
+        for (String code : codes) {
+            if (upperText.contains("操作模式=")) {
+                int index = upperText.indexOf("(" + code + ")");
+                if (index >= 0) {
+                    return code;
+                }
+            }
+            if (upperText.contains("操作模式位") && (upperText.contains("0X" + code) || upperText.contains(code))) {
+                return code;
+            }
+        }
+        if (containsAny(text, "客户卡刷卡", "客户卡", "客卡", "入住卡", "房卡")) return "10";
+        if (containsAny(text, "其他卡")) return "11";
+        if (containsAny(text, "楼层卡")) return "12";
+        if (containsAny(text, "楼栋卡")) return "13";
+        if (containsAny(text, "蓝牙开锁", "小程序开锁", "入住通小程序", "住客小程序")) return "15";
+        if (containsAny(text, "密码按键开锁", "密码开锁")) return "16";
+        if (containsAny(text, "扫码开锁", "二维码开锁", "二维码", "扫码")) return "17";
+        if (containsAny(text, "干接点开锁", "远程控制开锁", "远程开锁", "远程开门", "RCU", "网关")) return "18";
+        return null;
+    }
+
+    private boolean isPdfExternalOperationMode(String operationModeCode) {
+        String code = upper(operationModeCode);
+        // PDF 明确列出：小程序、远程控制、楼层卡、楼栋卡、其他卡、密码、二维码；10 客户卡保留为本房房卡判断。
+        return "10".equals(code) || "11".equals(code) || "12".equals(code) || "13".equals(code)
+                || "15".equals(code) || "16".equals(code) || "17".equals(code) || "18".equals(code);
+    }
+
+
     private boolean isCurrentGuestUnlock(AlertContext context) {
         if (context == null || context.getLogDO() == null) {
             return false;
@@ -656,29 +516,44 @@ public class AlertEventServiceImpl implements AlertEventService {
             return true;
         }
         String text = context.getText();
-        return containsAny(text, "入住通小程序", "住客小程序", "客户卡刷卡", "客户卡", "客卡", "入住卡", "住客开锁", "住客蓝牙");
+        String operationModeCode = resolveOperationModeCode(context.getLogDO(), text);
+        // PDF：入住时段内，本房房卡开锁或入住通小程序开锁不算“其他人开锁”。
+        return "10".equalsIgnoreCase(operationModeCode)
+                || ("15".equalsIgnoreCase(operationModeCode) && containsAny(text, "入住通小程序", "住客小程序", "小程序", "住客蓝牙", "客人蓝牙"))
+                || containsAny(text, "入住通小程序", "住客小程序", "客户卡刷卡", "客户卡", "客卡", "入住卡", "住客开锁", "住客蓝牙");
     }
+
+    
 
     private boolean isExternalOpenSuccess(AlertContext context) {
         return context != null && isExternalOpenSuccess(context.getLogDO(), context.getText());
     }
 
+    
+
     private boolean isExternalOpenSuccess(LogDO logDO, String text) {
-        return isSuccessfulUnlock(logDO, text) && isExternalOpenMode(logDO, text);
+        return isPdfLockPhysicalLog(logDO)
+                && isExternalOpenMode(logDO, text)
+                && !isFailedPhysicalLog(logDO, text);
     }
 
+    
+
     private boolean isExternalOpenMode(LogDO logDO, String text) {
-        String platform = normalizePlatformSource(logDO);
-        if (containsAny(text,
-                "外开", "小程序开锁", "远程控制开锁", "远程开锁", "远程开门", "后台开锁", "后台开门",
-                "楼层卡", "楼栋卡", "其他卡", "密码开锁", "二维码开锁", "扫码开锁", "干接点开锁", "蓝牙开锁", "蓝牙开门")) {
-            return true;
+        String physicalActionCode = resolvePhysicalActionCode(logDO, text);
+        String operationModeCode = resolveOperationModeCode(logDO, text);
+
+        // B1 物理动作 0x01 代表外开门；操作模式限定在 PDF 列出的外开来源。
+        boolean physicalExternalOpen = "01".equalsIgnoreCase(physicalActionCode)
+                || containsAny(text, "外开成功", "外开门", "外开");
+        if (!physicalExternalOpen) {
+            return false;
         }
-        // C 端和 RCU 链路的 A4/B4 成功开锁，默认属于外开/远程开锁来源。
-        return (LockLogPlatformConstants.PLATFORM_C_CLIENT.equals(platform)
-                || LockLogPlatformConstants.PLATFORM_BEANCOMM.equals(platform))
-                && isUnlock(logDO, text);
+        return isPdfExternalOperationMode(operationModeCode)
+                || containsAny(text, "小程序开锁", "远程控制开锁", "远程开锁", "远程开门", "楼层卡", "楼栋卡", "其他卡", "密码开锁", "二维码开锁", "扫码开锁", "干接点开锁");
     }
+
+    
 
     private String buildExternalOpenReason(AlertContext context, String prefix) {
         String sourceName = LockLogPlatformConstants.getPlatformSourceName(normalizePlatformSource(context == null ? null : context.getLogDO()));
@@ -687,39 +562,35 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private String resolveExternalOpenActionName(LogDO logDO, String text) {
-        if (containsAny(text, "干接点开锁", "RCU", "网关", "远程控制开锁", "远程开锁", "远程开门")) {
+        String operationModeCode = resolveOperationModeCode(logDO, text);
+        if ("18".equalsIgnoreCase(operationModeCode) || containsAny(text, "干接点开锁", "RCU", "网关", "远程控制开锁", "远程开锁", "远程开门")) {
             return "远程控制开锁-外开成功";
         }
-        if (containsAny(text, "楼层卡")) {
+        if ("12".equalsIgnoreCase(operationModeCode) || containsAny(text, "楼层卡")) {
             return "楼层卡开锁-外开成功";
         }
-        if (containsAny(text, "楼栋卡")) {
+        if ("13".equalsIgnoreCase(operationModeCode) || containsAny(text, "楼栋卡")) {
             return "楼栋卡开锁-外开成功";
         }
-        if (containsAny(text, "其他卡")) {
+        if ("11".equalsIgnoreCase(operationModeCode) || containsAny(text, "其他卡")) {
             return "其他卡开锁-外开成功";
         }
-        if (containsAny(text, "密码")) {
+        if ("16".equalsIgnoreCase(operationModeCode) || containsAny(text, "密码")) {
             return "密码开锁-外开成功";
         }
-        if (containsAny(text, "二维码", "扫码")) {
+        if ("17".equalsIgnoreCase(operationModeCode) || containsAny(text, "二维码", "扫码")) {
             return "二维码开锁-外开成功";
         }
-        if (containsAny(text, "小程序")) {
+        if ("15".equalsIgnoreCase(operationModeCode) || containsAny(text, "小程序", "蓝牙")) {
             return "小程序开锁-外开成功";
         }
-        if (containsAny(text, "蓝牙")) {
-            return "手机蓝牙开锁成功";
-        }
-        String platform = normalizePlatformSource(logDO);
-        if (LockLogPlatformConstants.PLATFORM_BEANCOMM.equals(platform)) {
-            return "远程控制开锁-外开成功";
-        }
-        if (LockLogPlatformConstants.PLATFORM_C_CLIENT.equals(platform)) {
-            return "小程序开锁-外开成功";
+        if ("10".equalsIgnoreCase(operationModeCode)) {
+            return "房卡开锁-外开成功";
         }
         return "外开成功";
     }
+
+    
 
     private boolean hasAntiLockOnWithoutCancelOverMinutes(AlertContext context, int minutes) {
         if (context == null || context.getEventTime() == null) {
@@ -840,20 +711,35 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isAntiLockOn(LogDO logDO, String text) {
+        if (!isPdfLockPhysicalLog(logDO)) {
+            return false;
+        }
         String code = resolvePhysicalActionCode(logDO, text);
-        return "05".equalsIgnoreCase(code) || containsAny(text, "反锁开启", "反锁信号开锁", "反锁打开");
+        return "05".equalsIgnoreCase(code) || containsAny(text, "反锁开启", "反锁信号开启", "反锁打开");
     }
 
+    
+
     private boolean isAntiLockOff(LogDO logDO, String text) {
+        if (!isPdfLockPhysicalLog(logDO)) {
+            return false;
+        }
         String code = resolvePhysicalActionCode(logDO, text);
         return "06".equalsIgnoreCase(code) || containsAny(text, "反锁关闭", "反锁取消", "取消反锁");
     }
 
+    
+
     private boolean isDoorOpenSignal(LogDO logDO, String text) {
+        if (!isPdfLockPhysicalLog(logDO)) {
+            return false;
+        }
         String code = resolvePhysicalActionCode(logDO, text);
         return "01".equalsIgnoreCase(code) || "02".equalsIgnoreCase(code)
-                || containsAny(text, "开门信号", "外开门", "内开门", "开门成功", "开锁成功");
+                || containsAny(text, "开门信号", "外开门", "内开门", "外开成功");
     }
+
+    
 
     private boolean isPowerOff(String text) {
         return containsAny(text, "断电", "关电", "取电关闭", "POWER OFF", "POWEROFF", "OFF");
@@ -1211,8 +1097,13 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isPowerOn(String text) {
-        return containsAny(text, "插卡取电", "远程通电", "通电", "取电", "上电", "POWER ON", "POWERON");
+        if (containsAny(text, "断电", "关电", "取电关闭", "拔卡", "POWER OFF", "POWEROFF", "OFF", "未知")) {
+            return false;
+        }
+        return containsAny(text, "插卡取电/通电", "插卡取电", "远程通电", "持续通电", "通电", "上电", "POWER ON", "POWERON");
     }
+
+    
 
     private boolean isTempCardOpen(LogDO logDO, String text) {
         return containsAny(text, "临时卡开门", "临时卡开锁", "临时开门", "临时开锁", "CD卡开门", "CD卡开锁")

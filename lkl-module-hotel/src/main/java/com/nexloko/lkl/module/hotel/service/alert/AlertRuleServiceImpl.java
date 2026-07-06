@@ -6,12 +6,15 @@ import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRulePageReqVO
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertRuleMapper;
+import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
 import java.util.List;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception0;
 
 @Service
 @Validated
@@ -59,6 +62,9 @@ public class AlertRuleServiceImpl implements AlertRuleService {
     }
 
     private void fillDefault(AlertRuleDO rule) {
+        if (!AlertEventTypeEnum.isPdfEnabled(rule.getEventType())) {
+            throw exception0(1_002_120_001, "当前只允许配置 PDF 中明确要求的飞房/设备告警规则，事件类型 {} 不允许新增或启用", rule.getEventType());
+        }
         if (rule.getEnableStatus() == null) rule.setEnableStatus(1);
         if (rule.getEventLevel() == null) rule.setEventLevel(2);
         if (rule.getTimeWindowMinutes() == null || rule.getTimeWindowMinutes() <= 0) rule.setTimeWindowMinutes(5);
