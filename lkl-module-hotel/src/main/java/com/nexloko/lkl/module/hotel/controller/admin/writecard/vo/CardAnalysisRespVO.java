@@ -18,11 +18,23 @@ public class CardAnalysisRespVO {
     @Schema(description = "卡号")
     private String cardNumber;
 
-    @Schema(description = "房间名称")
+    @Schema(description = "卡片绑定房间别名，兼容旧字段", example = "803房")
     private String roomName;
 
-    @Schema(description = "门锁识别到的房间名称")
+    @Schema(description = "卡片绑定真实房间号，对应 h_room.num", example = "803")
+    private String roomNo;
+
+    @Schema(description = "卡片绑定房间别名，对应 h_room.nickNum", example = "803房")
+    private String roomAlias;
+
+    @Schema(description = "门锁识别到的真实房间号，兼容旧字段", example = "803")
     private String lockRoomName;
+
+    @Schema(description = "最后一次刷卡门锁实际所在真实房间号，对应 h_room.num", example = "803")
+    private String lockRoomNo;
+
+    @Schema(description = "最后一次刷卡门锁实际所在房间别名，对应 h_room.nickNum", example = "803房")
+    private String lockRoomAlias;
 
     @Schema(description = "退房时间")
     private String endTime;
@@ -66,6 +78,21 @@ public class CardAnalysisRespVO {
     @Schema(description = "卡片基准ID")
     private String cardBaseId;
 
+    @Schema(description = "读卡识别楼栋 bit 掩码", example = "01")
+    private String readBuildMask;
+
+    @Schema(description = "读卡识别楼层 bit 掩码", example = "05")
+    private String readFloorMask;
+
+    @Schema(description = "卡片内容楼栋 bit 掩码", example = "01")
+    private String cardBuildMask;
+
+    @Schema(description = "卡片内容楼层 bit 掩码", example = "0005")
+    private String cardFloorMask;
+
+    @Schema(description = "卡片功能模式：03=应急，04=普通", example = "04")
+    private String functionMode;
+
     @Schema(description = "制卡记录中的卡类型：楼层卡、楼栋卡、全通卡、升级卡、测试卡", example = "楼层卡")
     private String cardType;
 
@@ -73,7 +100,7 @@ public class CardAnalysisRespVO {
     private String cardType1;
 
 
-    @Schema(description = "卡片状态：0已过期，1生效中，2已重制，3已失效")
+    @Schema(description = "卡片状态：0已过期，1生效中，2已重制，3已失效，4制卡失败，5待写卡确认")
     private Integer status;
 
     @Schema(description = "读卡识别楼栋")

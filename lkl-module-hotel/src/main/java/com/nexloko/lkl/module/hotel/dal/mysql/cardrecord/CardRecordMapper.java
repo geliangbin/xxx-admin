@@ -88,9 +88,9 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         updateObj.setStatus(newStatus);
         updateObj.setUpdateTime(LocalDateTime.now());
 
-        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (loginUserId != null) {
-            updateObj.setUpdater(String.valueOf(loginUserId));
+        String loginUsername = SecurityFrameworkUtils.getLoginUsername();
+        if (StrUtil.isNotBlank(loginUsername)) {
+            updateObj.setUpdater(loginUsername);
         }
 
         LambdaUpdateWrapper<CardRecordDO> wrapper = new LambdaUpdateWrapper<CardRecordDO>()
@@ -210,9 +210,9 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         updateObj.setStatus(status);
         updateObj.setUpdateTime(LocalDateTime.now());
 
-        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (loginUserId != null) {
-            updateObj.setUpdater(String.valueOf(loginUserId));
+        String loginUsername = SecurityFrameworkUtils.getLoginUsername();
+        if (StrUtil.isNotBlank(loginUsername)) {
+            updateObj.setUpdater(loginUsername);
         }
 
         return update(updateObj, new LambdaUpdateWrapper<CardRecordDO>()
@@ -236,7 +236,8 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
     default CardRecordDO selectLatestByStoreIdAndCardNumber(Long storeId, String cardNumber) {
         return selectOne(new LambdaQueryWrapperX<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
-                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getDeleted, false)
                 .orderByDesc(CardRecordDO::getId)
                 .last("LIMIT 1"));
     }

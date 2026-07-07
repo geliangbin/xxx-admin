@@ -196,4 +196,11 @@ public class WriteCardController {
         return success(writeCardService.productionCard(reqVO));
     }
 
+    @PostMapping("/production/write-result")
+    @Operation(summary = "制卡结果回传", description = "前端调用本地发卡器后，将真实写卡成功/失败结果回传后台")
+    //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
+    public CommonResult<Boolean> productionCardWriteResult(@Valid @RequestBody ProductionCardWriteResultReqVO reqVO) {
+        return success(writeCardService.confirmProductionCardWriteResult(reqVO));
+    }
+
 }

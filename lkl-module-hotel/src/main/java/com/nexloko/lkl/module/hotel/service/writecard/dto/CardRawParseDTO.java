@@ -74,6 +74,25 @@ public class CardRawParseDTO {
     private String roomMac;
 
     /**
+     * 卡片写入内容中的楼栋 bit 掩码。
+     *
+     * <p>A4 写卡内容字段，和后台楼栋 bitNumber / code 做一一映射。</p>
+     */
+    private String cardBuildMask;
+
+    /**
+     * 卡片写入内容中的楼层 bit 掩码。
+     *
+     * <p>A4 写卡内容字段，和后台楼层 bitNumber 做一一映射。</p>
+     */
+    private String cardFloorMask;
+
+    /**
+     * 卡片写入内容中的功能模式：03 应急，04 普通。
+     */
+    private String functionMode;
+
+    /**
      * 读卡指令中的卡类型编码：
      *
      * C1 制作房卡

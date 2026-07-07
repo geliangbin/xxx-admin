@@ -1321,7 +1321,11 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         if (StrUtil.isBlank(deviceId)) {
             return null;
         }
-        return deviceId.trim().toUpperCase();
+        return deviceId.trim()
+                .replace(":", "")
+                .replace("-", "")
+                .replace(" ", "")
+                .toUpperCase();
     }
 
 

@@ -149,6 +149,15 @@ public interface WriteCardService {
 
 
     /**
+     * 回传本地发卡器真实写卡结果。
+     *
+     * <p>/production 只负责生成写卡指令；该方法由前端在本地写卡器返回后调用，
+     * 用于把待确认记录改为“生效中”或“制卡失败”。</p>
+     */
+    Boolean confirmProductionCardWriteResult(ProductionCardWriteResultReqVO reqVO);
+
+
+    /**
      * 删卡
      *
      * 业务逻辑：

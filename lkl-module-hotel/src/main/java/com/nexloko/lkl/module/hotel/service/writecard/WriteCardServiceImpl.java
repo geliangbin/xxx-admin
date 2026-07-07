@@ -5,6 +5,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.nexloko.lkl.framework.common.exception.ErrorCode;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
@@ -155,6 +156,16 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 卡状态：已重制
      */
     private static final Integer CARD_STATUS_REWRITE = 2;
+
+    /**
+     * 卡状态：制卡失败
+     */
+    private static final Integer CARD_STATUS_FAILED = CardRecordStatusConstants.FAILED;
+
+    /**
+     * 卡状态：待本地写卡确认
+     */
+    private static final Integer CARD_STATUS_PENDING_WRITE = CardRecordStatusConstants.PENDING_WRITE;
 
     /**
      * 普通客户卡权限
@@ -925,30 +936,18 @@ public class WriteCardServiceImpl implements WriteCardService {
         if (StrUtil.isBlank(cmdStr)) {
             throw exception(PRODUCTION_CARD_CMD_BUILD_ERROR);
         }
-
         /*
-         * 1. 同一门店 + 同一张实体卡号，只允许存在一条“生效中”的房间绑定记录。
+         * 1. 先插入“待写卡确认”记录。
          *
-         * 原逻辑只查询最新一条旧卡再更新，存在两个问题：
-         * 1）如果历史上已经因为脏数据/并发出现多条 status = 1，只会处理最新一条；
-         * 2）重新制到其它房间后，旧房间仍可能展示为有有效房卡。
+         * 注意：这里不能在生成后台指令时就把旧卡批量改成“已重制”，否则本地发卡器真实
+         * 写卡失败时，会出现：新卡失败 + 旧卡也被解除绑定。
          *
-         * 这里改成批量兜底：新卡插入前，先把当前卡号所有生效旧记录改成“已重制”。
-         */
-        int preRewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
-                storeId,
-                cardNumber,
-                CARD_STATUS_REWRITE,
-                null
-        );
-
-        if (preRewriteCount > 0) {
-            log.info("[同卡旧生效记录批量改为已重制][stage=beforeInsert, storeId={}, cardNumber={}, count={}]",
-                    storeId, cardNumber, preRewriteCount);
-        }
-
-        /*
-         * 2. 插入新的生效卡记录。
+         * 正确流程：
+         * 1）/production 只生成指令并落一条待确认记录；
+         * 2）前端调用本地发卡器；
+         * 3）本地成功后回调 /production/write-result，再把新记录改为“生效中”，并把旧生效
+         *    记录改为“已重制”；
+         * 4）本地失败后回调 /production/write-result，只把新记录改为“制卡失败”，旧卡继续有效。
          */
         LocalDateTime now = LocalDateTime.now();
 
@@ -975,20 +974,26 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         newRecord.setFloorArr(reqVO.getFloorArr());
         newRecord.setBuildArr(reqVO.getBuildArr());
-
         /*
-         * 新制出来的卡必须强制是生效中。
-         *
-         * 不要用前端传入的 status。
+         * 后端此时只是生成写卡指令，还不知道本地发卡器是否真正写入成功。
+         * 所以不能直接保存为“生效中”，避免错误显示。
          */
-        newRecord.setStatus(CARD_STATUS_EFFECTIVE);
+        newRecord.setStatus(CARD_STATUS_PENDING_WRITE);
 
         newRecord.setCreateTime(now);
         newRecord.setUpdateTime(now);
 
         String operatorName = getOperatorName();
-//        newRecord.setCreator(operatorName);
-//        newRecord.setUpdater(operatorName);
+        newRecord.setCreator(operatorName);
+        newRecord.setUpdater(operatorName);
+        newRecord.setCardType(StrUtil.blankToDefault(reqVO.getCardType(), "制作房卡"));
+        newRecord.setCardContent(appendWriteResultToCardContent(
+                newRecord.getCardContent(),
+                false,
+                "等待本地发卡器写卡确认",
+                null,
+                null
+        ));
 
         int insertCount = cardRecordMapper.insert(newRecord);
         if (insertCount != 1) {
@@ -997,23 +1002,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             throw exception(CARD_RECORD_SAVE_FAILED);
         }
 
-        /*
-         * 3. 再做一次兜底清理：只保留刚刚插入的新记录为“生效中”。
-         *
-         * 这样即使旧数据里已经存在多条有效记录，也能在本次制卡后被统一解除绑定。
-         */
-        int postRewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
-                storeId,
-                cardNumber,
-                CARD_STATUS_REWRITE,
-                newRecord.getId()
-        );
-        if (postRewriteCount > 0) {
-            log.info("[同卡其它生效记录批量改为已重制][stage=afterInsert, storeId={}, newRecordId={}, cardNumber={}, count={}]",
-                    storeId, newRecord.getId(), cardNumber, postRewriteCount);
-        }
-
-        log.info("[新增制卡记录成功][storeId={}, newRecordId={}, orderId={}, roomId={}, cardNumber={}, status={}]",
+        log.info("[新增待确认制卡记录成功][storeId={}, newRecordId={}, orderId={}, roomId={}, cardNumber={}, status={}]",
                 storeId,
                 newRecord.getId(),
                 newRecord.getOrderId(),
@@ -1459,9 +1448,11 @@ public class WriteCardServiceImpl implements WriteCardService {
         // 前端传什么，就保存什么；如果前端不传，则默认生效中。
         newRecord.setStatus(reqVO.getStatus() == null ? CARD_STATUS_EFFECTIVE : reqVO.getStatus());
 
-        newRecord.setUpdater(getOperatorName());
-        newRecord.setCardType(reqVO.getCardType());
-        newRecord.setCardContent(writeCardJson.toString());
+        String operatorName = getOperatorName();
+        newRecord.setCreator(operatorName);
+        newRecord.setUpdater(operatorName);
+        newRecord.setCardType(StrUtil.blankToDefault(reqVO.getCardType(), "制作房卡"));
+        newRecord.setCardContent(writeCardJson == null ? null : writeCardJson.toString());
         newRecord.setPermission(reqVO.getPermission());
         newRecord.setFloorArr(reqVO.getFloorArr());
         newRecord.setBuildArr(reqVO.getBuildArr());
@@ -1594,21 +1585,20 @@ public class WriteCardServiceImpl implements WriteCardService {
         CardAnalysisRespVO respVO = buildBaseAnalysisResp(reqVO, raw, cardRecord);
         respVO.setStoreId(storeId);
 
-        // 6. 查询门锁实际识别到的房间名称，必须 storeId + roomMac
-        if (StrUtil.isNotBlank(raw.getRoomMac())) {
-            String lockRoomName = roomMapper.selectRoomNickNumByStoreIdAndDeviceId(storeId, raw.getRoomMac());
-            respVO.setLockRoomName(StrUtil.blankToDefault(lockRoomName, "/"));
-        } else {
-            respVO.setLockRoomName("/");
-        }
+        // 6. 查询门锁实际识别到的房间，必须 storeId + roomMac。
+        // 注意：这里的“门锁所在房间号”要显示真实房间号 h_room.num；
+        // 上方“卡片所属房间”显示房间别名 h_room.nickNum，两者不能再混用。
+        fillLockRoomDisplay(respVO, storeId, raw.getRoomMac());
 
         // 7. 解析读卡识别到的楼栋 / 楼层
         // 这里不要再使用 cardRecord.getStoreId()，统一使用请求里的 storeId
-        fillReadBuildAndFloor(respVO, storeId, raw, room == null);
+        fillReadBuildAndFloor(respVO, storeId, raw, cardRecord, room, room == null);
 
         // 8. 房间不存在：保持旧逻辑，返回房间 /、退房时间 /，然后继续解析卡片权限和状态
         if (room == null) {
             respVO.setRoomName("/");
+            respVO.setRoomAlias("/");
+            respVO.setRoomNo("/");
             respVO.setEndTime("/");
 
             fillCardPermission(respVO, cardRecord);
@@ -1655,6 +1645,92 @@ public class WriteCardServiceImpl implements WriteCardService {
                 respVO.getStatus());
 
         return respVO;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean confirmProductionCardWriteResult(ProductionCardWriteResultReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(CARD_RECORD_SAVE_FAILED);
+        }
+        if (reqVO.getStoreId() == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+        String cardNumber = StrUtil.trim(reqVO.getCardNumber());
+        if (StrUtil.isBlank(cardNumber)) {
+            throw exception(PRODUCTION_CARD_CARD_NUMBER_EMPTY);
+        }
+
+        Long storeId = reqVO.getStoreId();
+        CardRecordDO latest = cardRecordMapper.selectLatestByStoreIdAndCardNumber(storeId, cardNumber);
+        if (latest == null) {
+            log.warn("[制卡结果回传][未找到制卡记录][storeId={}, cardNumber={}, success={}]",
+                    storeId, cardNumber, reqVO.getSuccess());
+            return false;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String operatorName = getOperatorName();
+        boolean success = Boolean.TRUE.equals(reqVO.getSuccess());
+
+        if (success) {
+            int rewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                    storeId,
+                    cardNumber,
+                    CARD_STATUS_REWRITE,
+                    latest.getId()
+            );
+            if (rewriteCount > 0) {
+                log.info("[制卡结果回传][写卡成功，旧卡记录改为已重制][storeId={}, cardNumber={}, latestId={}, rewriteCount={}]",
+                        storeId, cardNumber, latest.getId(), rewriteCount);
+            }
+        }
+
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setId(latest.getId());
+        updateObj.setStatus(success ? CARD_STATUS_EFFECTIVE : CARD_STATUS_FAILED);
+        updateObj.setUpdater(operatorName);
+        updateObj.setUpdateTime(now);
+        updateObj.setCardContent(appendWriteResultToCardContent(
+                latest.getCardContent(),
+                success,
+                success ? "写卡成功" : StrUtil.blankToDefault(reqVO.getFailReason(), "本地发卡器写卡失败"),
+                reqVO.getLocalCode(),
+                reqVO.getLocalRaw()
+        ));
+
+        int updateCount = cardRecordMapper.updateById(updateObj);
+        log.info("[制卡结果回传][完成][storeId={}, cardNumber={}, recordId={}, success={}, status={}, updateCount={}]",
+                storeId, cardNumber, latest.getId(), success, updateObj.getStatus(), updateCount);
+        return updateCount > 0;
+    }
+
+    private String appendWriteResultToCardContent(String cardContent,
+                                                  boolean success,
+                                                  String message,
+                                                  String localCode,
+                                                  String localRaw) {
+        JSONObject json;
+        try {
+            json = StrUtil.isBlank(cardContent) ? new JSONObject() : JSONUtil.parseObj(cardContent);
+        } catch (Exception ex) {
+            json = new JSONObject();
+            json.put("originCardContent", cardContent);
+        }
+
+        String safeMessage = StrUtil.blankToDefault(message, success ? "写卡成功" : "写卡失败");
+        boolean pending = !success && (safeMessage.contains("等待") || safeMessage.contains("待"));
+        json.put("writeSuccess", success);
+        json.put("writeStatus", pending ? "PENDING" : (success ? "SUCCESS" : "FAIL"));
+        json.put("writeMessage", safeMessage);
+        if (StrUtil.isNotBlank(localCode)) {
+            json.put("localCode", localCode);
+        }
+        if (StrUtil.isNotBlank(localRaw)) {
+            json.put("localRaw", localRaw);
+        }
+        json.put("writeResultTime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        return json.toString();
     }
 
     private void validateWriteCardExists(Long id) {
@@ -1711,8 +1787,11 @@ public class WriteCardServiceImpl implements WriteCardService {
         String cmd = reqVO.getCmd();
         String cmd1 = reqVO.getCmd1();
 
-        String cardBaseId = cmd1.substring(22, 30);
-        String cardUtcTimeStr = cmd1.substring(8, 16);
+        String cardBaseId = safeSubstring(cmd1, 22, 30);
+        String cardUtcTimeStr = safeSubstring(cmd1, 8, 16);
+        String cardBuildMask = safeSubstring(cmd1, 16, 18);
+        String cardFloorMask = safeSubstring(cmd1, 18, 22);
+        String functionMode = safeSubstring(cmd1, 30, 32);
         String utcTimeStr = cmd.substring(0, 8);
 
         String power = cmd.substring(8, 10);
@@ -1737,6 +1816,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         CardRawParseDTO dto = new CardRawParseDTO();
         dto.setCardBaseId(cardBaseId);
         dto.setCardUtcTimeStr(cardUtcTimeStr);
+        dto.setCardBuildMask(cardBuildMask);
+        dto.setCardFloorMask(cardFloorMask);
+        dto.setFunctionMode(functionMode);
         dto.setUtcTimeStr(utcTimeStr);
         dto.setPowerHex(power);
         dto.setPowerDecimal(powerDecimal);
@@ -1771,12 +1853,17 @@ public class WriteCardServiceImpl implements WriteCardService {
         respVO.setBaseId(raw.getBaseId());
         respVO.setRoomCode(formatRoomCode(raw.getRoomCode()));
         respVO.setLockStatus(LockUtil5.getLockStatus(raw.getLockStatus()));
-        respVO.setUpdater(cardRecord.getUpdater());
+        respVO.setUpdater(resolveRecordUpdater(cardRecord, raw));
         respVO.setCreateTime(cardRecord.getCreateTime());
         respVO.setCardSector(raw.getSector());
         respVO.setCardMac(raw.getRoomMac());
         respVO.setCardBaseId(raw.getCardBaseId());
-        respVO.setCreator(raw.getCreator());
+        respVO.setReadBuildMask(raw.getBuildCode());
+        respVO.setReadFloorMask(raw.getFloorCode());
+        respVO.setCardBuildMask(raw.getCardBuildMask());
+        respVO.setCardFloorMask(raw.getCardFloorMask());
+        respVO.setFunctionMode(raw.getFunctionMode());
+        respVO.setCreator(resolveRecordCreator(cardRecord, raw));
 
         // 数据库制卡记录中的卡类型，例如：楼层卡、楼栋卡、全通卡
         respVO.setCardType(cardRecord.getCardType());
@@ -1785,6 +1872,116 @@ public class WriteCardServiceImpl implements WriteCardService {
         respVO.setCardType1(parseCardTypeName(raw.getCardTypeCode()));
 
         return respVO;
+    }
+
+    private String resolveRecordCreator(CardRecordDO cardRecord, CardRawParseDTO raw) {
+        if (cardRecord != null && StrUtil.isNotBlank(cardRecord.getCreator())) {
+            return cardRecord.getCreator();
+        }
+        if (cardRecord != null && StrUtil.isNotBlank(cardRecord.getUpdater())) {
+            return cardRecord.getUpdater();
+        }
+        return raw == null ? getOperatorName() : StrUtil.blankToDefault(raw.getCreator(), getOperatorName());
+    }
+
+    private String resolveRecordUpdater(CardRecordDO cardRecord, CardRawParseDTO raw) {
+        if (cardRecord != null && StrUtil.isNotBlank(cardRecord.getUpdater())) {
+            return cardRecord.getUpdater();
+        }
+        if (cardRecord != null && StrUtil.isNotBlank(cardRecord.getCreator())) {
+            return cardRecord.getCreator();
+        }
+        return raw == null ? getOperatorName() : StrUtil.blankToDefault(raw.getUpdater(), getOperatorName());
+    }
+
+    private String safeSubstring(String value, int beginIndex, int endIndex) {
+        if (value == null || value.length() < endIndex || beginIndex < 0 || beginIndex >= endIndex) {
+            return "";
+        }
+        return value.substring(beginIndex, endIndex);
+    }
+
+    /**
+     * 填充最后一次刷卡开门时，门锁实际所在房间。
+     *
+     * 字段约定：
+     * - lockRoomNo：真实房间号，对应 h_room.num；
+     * - lockRoomAlias：房间别名，对应 h_room.nickNum；
+     * - lockRoomName：兼容旧前端字段，从本版本开始也放真实房间号，避免继续把别名当房号。
+     */
+    private void fillLockRoomDisplay(CardAnalysisRespVO respVO, Long storeId, String lockMac) {
+        if (respVO == null) {
+            return;
+        }
+
+        if (storeId == null || StrUtil.isBlank(lockMac)) {
+            respVO.setLockRoomNo("/");
+            respVO.setLockRoomAlias("/");
+            respVO.setLockRoomName("/");
+            return;
+        }
+
+        RoomDO lockRoom = roomMapper.selectByStoreIdAndDeviceId(storeId, lockMac);
+        if (lockRoom == null) {
+            respVO.setLockRoomNo("/");
+            respVO.setLockRoomAlias("/");
+            respVO.setLockRoomName("/");
+            log.info("[卡片分析][门锁所在房间未匹配] storeId={}, lockMac={}", storeId, lockMac);
+            return;
+        }
+
+        String lockRoomNo = resolveRoomNo(lockRoom);
+        String lockRoomAlias = resolveRoomAlias(lockRoom);
+
+        respVO.setLockRoomNo(lockRoomNo);
+        respVO.setLockRoomAlias(lockRoomAlias);
+        respVO.setLockRoomName(lockRoomNo);
+
+        log.info("[卡片分析][门锁所在房间匹配] storeId={}, lockMac={}, roomId={}, lockRoomNo={}, lockRoomAlias={}",
+                storeId,
+                lockMac,
+                lockRoom.getId(),
+                lockRoomNo,
+                lockRoomAlias);
+    }
+
+    /**
+     * 真实房间号：后台房间管理列表里的“房间号”，对应 h_room.num。
+     */
+    private String resolveRoomNo(RoomDO room) {
+        if (room == null) {
+            return "/";
+        }
+        if (StrUtil.isNotBlank(room.getNum())) {
+            return room.getNum();
+        }
+        // 旧数据可能没有 num，兜底别名，避免界面空白。
+        if (StrUtil.isNotBlank(room.getNickNum())) {
+            return room.getNickNum();
+        }
+        if (StrUtil.isNotBlank(room.getName())) {
+            return room.getName();
+        }
+        return "/";
+    }
+
+    /**
+     * 房间别名：后台房间管理列表里的“房间别名”，对应 h_room.nickNum。
+     */
+    private String resolveRoomAlias(RoomDO room) {
+        if (room == null) {
+            return "/";
+        }
+        if (StrUtil.isNotBlank(room.getNickNum())) {
+            return room.getNickNum();
+        }
+        if (StrUtil.isNotBlank(room.getName())) {
+            return room.getName();
+        }
+        if (StrUtil.isNotBlank(room.getNum())) {
+            return room.getNum();
+        }
+        return "/";
     }
 
     /**
@@ -1835,51 +2032,330 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
     /**
-     * 解析读卡识别楼栋楼层。
+     * 解析刷卡信息中的楼栋 / 楼层。
      *
-     * 保持旧逻辑：
-     * - buildCode/floorCode 为十六进制，先转十进制；
-     * - 根据 hotelId + buildCode 查询楼栋及楼层；
-     * - 再按 buildCode1 - 1、floorCode1 - 1 取下标；
-     * - 异常时返回“未识别到对应的楼栋/楼层”。
+     * 重要说明：
+     * 1. cmd 里的 buildCode / floorCode 是“最后一次刷卡开门记录”里门锁回传的权限位；
+     * 2. cmd1 里的 cardBuildMask / cardFloorMask 是“卡片内容”里写入的权限位；
+     * 3. 刷卡失败、校验密码失败、门锁未识别时，cmd 里的楼栋楼层经常为 00 / FF / 无效值，
+     *    这时不能直接显示“未识别”，要兜底使用 cmd1 或制卡记录对应房间的楼栋楼层。
      */
     private void fillReadBuildAndFloor(CardAnalysisRespVO respVO,
-                                       Long hotelId,
+                                       Long storeId,
                                        CardRawParseDTO raw,
+                                       CardRecordDO cardRecord,
+                                       RoomDO room,
                                        boolean roomNotExists) {
-        int buildCodeDecimal = Integer.parseInt(raw.getBuildCode(), 16);
-        int floorCodeDecimal = Integer.parseInt(raw.getFloorCode(), 16);
+        boolean appendUnit = !roomNotExists;
 
-        List<BuildFloorIndexDTO> rows =
-                buildMapper.selectBuildFloorIndexRows(hotelId, String.valueOf(buildCodeDecimal));
+        String buildText = null;
+        String floorText = null;
 
-        List<Integer> buildCodeList = new ArrayList<>();
-        List<Integer> floorNumberList = new ArrayList<>();
+        // 1. 先解析“最后一次刷卡开门记录”里的楼栋楼层。
+        //    这部分来自 cmd，属于刷卡信息本身。
+        if (raw != null && isReadablePermissionValue(raw.getBuildCode()) && isReadablePermissionValue(raw.getFloorCode())) {
+            buildText = resolveBuildTextByMask(storeId, raw.getBuildCode(), appendUnit);
+            floorText = resolveFloorTextByMask(storeId, raw.getBuildCode(), raw.getFloorCode(), appendUnit);
 
-        for (BuildFloorIndexDTO row : rows) {
-            if (row.getBuildCode() != null) {
-                buildCodeList.add(Integer.valueOf(row.getBuildCode()));
+            // 兼容旧协议/旧数据：有些门锁回包不是 bit 掩码，而是十六进制下标。
+            if (StrUtil.isBlank(buildText)) {
+                buildText = resolveBuildTextByIndex(storeId, raw.getBuildCode(), appendUnit);
             }
-            if (row.getFloorNumber() != null) {
-                floorNumberList.add(row.getFloorNumber());
+            if (StrUtil.isBlank(floorText)) {
+                floorText = resolveFloorTextByIndex(storeId, raw.getBuildCode(), raw.getFloorCode(), appendUnit);
             }
+        }
+
+        // 2. 如果刷卡信息本身没识别出来，兜底解析“卡片内容”里的权限位。
+        //    你截图里“校验密码失败 / 门锁基准ID=00000000”的场景，通常就会走到这里。
+        if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && raw != null
+                && isReadablePermissionValue(raw.getCardBuildMask())
+                && isReadablePermissionValue(raw.getCardFloorMask())) {
+            if (StrUtil.isBlank(buildText)) {
+                buildText = resolveBuildTextByMask(storeId, raw.getCardBuildMask(), appendUnit);
+            }
+            if (StrUtil.isBlank(floorText)) {
+                floorText = resolveFloorTextByMask(storeId, raw.getCardBuildMask(), raw.getCardFloorMask(), appendUnit);
+            }
+        }
+
+        // 3. 如果 cmd/cmd1 都没解析出来，最后兜底到制卡记录绑定的房间。
+        //    房卡本身已经绑定 805 房间时，至少可以显示该房间对应的楼栋楼层。
+        if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && room != null) {
+            RoomAnalysisContextDTO roomContext = roomMapper.selectRoomAnalysisContext(room.getId(), storeId);
+            if (roomContext != null) {
+                if (StrUtil.isBlank(buildText) && StrUtil.isNotBlank(roomContext.getBuildCode())) {
+                    buildText = appendUnit ? appendUnitIfAbsent(roomContext.getBuildCode(), "栋") : roomContext.getBuildCode();
+                }
+                if (StrUtil.isBlank(floorText) && roomContext.getFloorNumber() != null) {
+                    floorText = appendUnit ? appendUnitIfAbsent(String.valueOf(roomContext.getFloorNumber()), "层") : String.valueOf(roomContext.getFloorNumber());
+                }
+            }
+        }
+
+        respVO.setBuild(StrUtil.blankToDefault(buildText, "未识别到对应的楼栋"));
+        respVO.setFloor(StrUtil.blankToDefault(floorText, "未识别到对应的楼层"));
+
+        log.info("[卡片分析][楼栋楼层解析完成] storeId={}, cardRecordId={}, roomId={}, "
+                        + "cmdBuildCode={}, cmdFloorCode={}, cardBuildMask={}, cardFloorMask={}, resultBuild={}, resultFloor={}",
+                storeId,
+                cardRecord == null ? null : cardRecord.getId(),
+                room == null ? null : room.getId(),
+                raw == null ? null : raw.getBuildCode(),
+                raw == null ? null : raw.getFloorCode(),
+                raw == null ? null : raw.getCardBuildMask(),
+                raw == null ? null : raw.getCardFloorMask(),
+                respVO.getBuild(),
+                respVO.getFloor());
+    }
+
+    /**
+     * 权限位是否可解析。
+     * 00、0000、FF、FFFF 大多表示未携带/全无/无效，不应该拿去强行匹配。
+     */
+    private boolean isReadablePermissionValue(String hex) {
+        if (StrUtil.isBlank(hex)) {
+            return false;
+        }
+        String normalized = hex.replaceAll("[^0-9A-Fa-f]", "").toUpperCase();
+        if (StrUtil.isBlank(normalized)) {
+            return false;
+        }
+        return !normalized.matches("0+") && !normalized.matches("F+");
+    }
+
+    /**
+     * 根据读卡上报的楼栋 bit 掩码，映射到后台实际维护的楼栋号。
+     */
+    private String resolveBuildTextByMask(Long storeId, String buildMaskHex, boolean appendUnit) {
+        if (storeId == null || StrUtil.isBlank(buildMaskHex)) {
+            return null;
+        }
+
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(builds)) {
+            return null;
+        }
+
+        Set<Integer> selectedBits = decodeOneBasedBitMask(buildMaskHex, 8);
+        if (CollUtil.isEmpty(selectedBits)) {
+            return null;
+        }
+
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < builds.size(); i++) {
+            BuildDO build = builds.get(i);
+            Integer bitNumber = parseBitNumber(build.getBitNumber());
+            if (bitNumber == null) {
+                // 注意：这里不能用 build.code 当 bit 位。
+                // build.code 是后台展示的真实楼栋号；bit 位默认按当前门店楼栋列表顺序映射。
+                bitNumber = i + 1;
+            }
+            if (selectedBits.contains(bitNumber)) {
+                String text = StrUtil.blankToDefault(build.getCode(), build.getName());
+                if (StrUtil.isBlank(text)) {
+                    text = String.valueOf(bitNumber);
+                }
+                names.add(appendUnit ? appendUnitIfAbsent(text, "栋") : text);
+            }
+        }
+
+        return names.isEmpty() ? null : String.join("、", names);
+    }
+
+    /**
+     * 根据读卡上报的楼层 bit 掩码，映射到后台当前楼栋实际维护的楼层号。
+     */
+    private String resolveFloorTextByMask(Long storeId, String buildMaskHex, String floorMaskHex, boolean appendUnit) {
+        if (storeId == null || StrUtil.isBlank(floorMaskHex)) {
+            return null;
+        }
+
+        List<BuildDO> selectedBuilds = resolveSelectedBuilds(storeId, buildMaskHex);
+        if (CollUtil.isEmpty(selectedBuilds)) {
+            return null;
+        }
+
+        Set<Integer> selectedFloorBits = decodeOneBasedBitMask(floorMaskHex, 16);
+        if (CollUtil.isEmpty(selectedFloorBits)) {
+            return null;
+        }
+
+        List<String> names = new ArrayList<>();
+        for (BuildDO build : selectedBuilds) {
+            if (build == null || build.getId() == null) {
+                continue;
+            }
+            List<FloorDO> floors = floorMapper.selectListByStoreIdAndBuildId(storeId, build.getId());
+            if (CollUtil.isEmpty(floors)) {
+                continue;
+            }
+
+            for (int i = 0; i < floors.size(); i++) {
+                FloorDO floor = floors.get(i);
+                Integer bitNumber = parseBitNumber(floor.getBitNumber());
+                if (bitNumber == null) {
+                    bitNumber = i + 1;
+                }
+                if (selectedFloorBits.contains(bitNumber)) {
+                    String text = floor.getFloorNumber() == null ? floor.getName() : String.valueOf(floor.getFloorNumber());
+                    if (StrUtil.isBlank(text)) {
+                        text = String.valueOf(bitNumber);
+                    }
+                    names.add(appendUnit ? appendUnitIfAbsent(text, "层") : text);
+                }
+            }
+        }
+
+        return names.isEmpty() ? null : String.join("、", new ArrayList<>(new LinkedHashSet<>(names)));
+    }
+
+    private List<BuildDO> resolveSelectedBuilds(Long storeId, String buildMaskHex) {
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(builds)) {
+            return Collections.emptyList();
+        }
+
+        Set<Integer> selectedBits = decodeOneBasedBitMask(buildMaskHex, 8);
+        if (CollUtil.isEmpty(selectedBits)) {
+            return Collections.emptyList();
+        }
+
+        List<BuildDO> result = new ArrayList<>();
+        for (int i = 0; i < builds.size(); i++) {
+            BuildDO build = builds.get(i);
+            Integer bitNumber = parseBitNumber(build.getBitNumber());
+            if (bitNumber == null) {
+                // 同 resolveBuildTextByMask，不能把真实楼栋编码当 bit 位。
+                bitNumber = i + 1;
+            }
+            if (selectedBits.contains(bitNumber)) {
+                result.add(build);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 兼容旧协议：楼栋字段按十六进制下标解析。
+     */
+    private String resolveBuildTextByIndex(Long storeId, String buildIndexHex, boolean appendUnit) {
+        if (storeId == null || StrUtil.isBlank(buildIndexHex)) {
+            return null;
+        }
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(builds)) {
+            return null;
+        }
+        Integer index = parseHexIndex(buildIndexHex);
+        if (index == null || index < 1 || index > builds.size()) {
+            return null;
+        }
+        BuildDO build = builds.get(index - 1);
+        String text = build == null ? null : StrUtil.blankToDefault(build.getCode(), build.getName());
+        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "栋") : text);
+    }
+
+    /**
+     * 兼容旧协议：楼层字段按十六进制下标解析。
+     */
+    private String resolveFloorTextByIndex(Long storeId, String buildIndexHex, String floorIndexHex, boolean appendUnit) {
+        BuildDO build = resolveBuildByIndex(storeId, buildIndexHex);
+        if (build == null || build.getId() == null) {
+            return null;
+        }
+        List<FloorDO> floors = floorMapper.selectListByStoreIdAndBuildId(storeId, build.getId());
+        if (CollUtil.isEmpty(floors)) {
+            return null;
+        }
+        Integer index = parseHexIndex(floorIndexHex);
+        if (index == null || index < 1 || index > floors.size()) {
+            return null;
+        }
+        FloorDO floor = floors.get(index - 1);
+        if (floor == null) {
+            return null;
+        }
+        String text = floor.getFloorNumber() == null ? floor.getName() : String.valueOf(floor.getFloorNumber());
+        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "层") : text);
+    }
+
+    private BuildDO resolveBuildByIndex(Long storeId, String buildIndexHex) {
+        if (storeId == null || StrUtil.isBlank(buildIndexHex)) {
+            return null;
+        }
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(builds)) {
+            return null;
+        }
+        Integer index = parseHexIndex(buildIndexHex);
+        if (index == null || index < 1 || index > builds.size()) {
+            return null;
+        }
+        return builds.get(index - 1);
+    }
+
+    private Integer parseHexIndex(String hex) {
+        if (StrUtil.isBlank(hex)) {
+            return null;
+        }
+        String normalized = hex.replaceAll("[^0-9A-Fa-f]", "");
+        if (StrUtil.isBlank(normalized)) {
+            return null;
+        }
+        try {
+            return Integer.parseUnsignedInt(normalized, 16);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Set<Integer> decodeOneBasedBitMask(String hex, int maxBitCount) {
+        if (StrUtil.isBlank(hex)) {
+            return Collections.emptySet();
+        }
+
+        String normalized = hex.replaceAll("[^0-9A-Fa-f]", "");
+        if (StrUtil.isBlank(normalized)) {
+            return Collections.emptySet();
         }
 
         try {
-            String floorText = String.valueOf(floorNumberList.get(floorCodeDecimal - 1));
-            String buildText = String.valueOf(buildCodeList.get(buildCodeDecimal - 1));
-
-            if (!roomNotExists) {
-                floorText = floorText + "层";
-                buildText = buildText + "栋";
+            int value = Integer.parseUnsignedInt(normalized, 16);
+            Set<Integer> result = new LinkedHashSet<>();
+            for (int i = 0; i < maxBitCount; i++) {
+                if (((value >> i) & 1) == 1) {
+                    result.add(i + 1);
+                }
             }
-
-            respVO.setFloor(floorText);
-            respVO.setBuild(buildText);
+            return result;
         } catch (Exception ex) {
-            respVO.setFloor("未识别到对应的楼层");
-            respVO.setBuild("未识别到对应的楼栋");
+            log.warn("[卡片分析] bit掩码解析失败 hex={}", hex, ex);
+            return Collections.emptySet();
         }
+    }
+
+    private Integer parseBitNumber(String value) {
+        if (StrUtil.isBlank(value)) {
+            return null;
+        }
+        String text = value.trim();
+        if (!text.matches("\\d+")) {
+            return null;
+        }
+        try {
+            int number = Integer.parseInt(text);
+            return number > 0 ? number : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private String appendUnitIfAbsent(String text, String unit) {
+        if (StrUtil.isBlank(text)) {
+            return text;
+        }
+        return text.endsWith(unit) ? text : text + unit;
     }
 
     /**
@@ -1903,17 +2379,28 @@ public class WriteCardServiceImpl implements WriteCardService {
                                         RoomDO room,
                                         CardRecordDO cardRecord,
                                         LiveOrderDO liveOrder) {
+        String roomNo = resolveRoomNo(room);
+        String roomAlias = resolveRoomAlias(room);
+
+        respVO.setRoomNo(roomNo);
+        respVO.setRoomAlias(roomAlias);
+
         if (Objects.equals(cardRecord.getStatus(), 3)) {
             respVO.setRoomName("/");
+            respVO.setRoomAlias("/");
+            respVO.setRoomNo("/");
         } else {
-            respVO.setRoomName(room.getNickNum());
+            // 兼容旧字段：roomName 继续放卡片绑定房间的“别名”，前端展示时改为“房间别名”。
+            respVO.setRoomName(roomAlias);
 
             if (liveOrder != null) {
                 if (Objects.equals(liveOrder.getStatus(), 2)) {
-                    respVO.setRoomName(room.getNickNum() + " （已退房）");
+                    respVO.setRoomName(roomAlias + " （已退房）");
+                    respVO.setRoomAlias(roomAlias + " （已退房）");
                 }
                 if (Objects.equals(liveOrder.getStatus(), 1)) {
-                    respVO.setRoomName(room.getNickNum());
+                    respVO.setRoomName(roomAlias);
+                    respVO.setRoomAlias(roomAlias);
                 }
             }
         }

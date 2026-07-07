@@ -72,8 +72,8 @@ public class CardRecordRespVO {
     @ExcelProperty("命令")
     private String cmd;
 
-    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=待生效）", example = "1")
-    @ExcelProperty("状态（0=已过期，1=生效中，2=已重制，3=待生效）")
+    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认）", example = "1")
+    @ExcelProperty("状态（0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认）")
     private Integer status;
 
     @Schema(description = "创建人")

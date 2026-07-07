@@ -72,7 +72,7 @@ public class CardRecordDO extends BaseDO {
      */
     private String cmd;
     /**
-     * 状态（0=已过期，1=生效中，2=已重制，3=待生效）
+     * 状态（0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认）
      */
     private Integer status;
     /**

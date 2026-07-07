@@ -11,6 +11,8 @@ import lombok.Getter;
  * 1 = 生效中
  * 2 = 已重制
  * 3 = 已失效
+ * 4 = 制卡失败
+ * 5 = 待写卡确认
  */
 @Getter
 @AllArgsConstructor
@@ -22,7 +24,11 @@ public enum CardRecordStatusEnum {
 
     REWRITTEN(2, "已重制"),
 
-    INVALID(3, "已失效");
+    INVALID(3, "已失效"),
+
+    FAILED(4, "制卡失败"),
+
+    PENDING_WRITE(5, "待写卡确认");
 
     private final Integer status;
 
