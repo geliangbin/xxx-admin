@@ -2603,6 +2603,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             params.put("page", pagePath);
             params.put("env_version", envVersion);
             params.put("width", 300);
+            params.put("check_path", false);
 
             log.info("[generateQrcode] 请求参数: {}", params.toString());
 

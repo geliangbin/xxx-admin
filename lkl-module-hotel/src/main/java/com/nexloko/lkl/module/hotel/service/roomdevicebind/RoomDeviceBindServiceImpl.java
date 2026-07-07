@@ -6,11 +6,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindInfoRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindPageReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindSaveReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
@@ -25,8 +22,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
-import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -480,6 +477,35 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .orderByAsc(RoomDeviceBindDO::getDeviceType)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo)
                 .orderByAsc(RoomDeviceBindDO::getId));
+    }
+
+    @Override
+    public AppLockDetailRespVO getLockDetail(Long storeId, Long roomId) {
+        RoomDeviceBindDO lockBind = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+        if (lockBind == null) {
+            return null;
+        }
+        DeviceDO device = deviceMapper.selectById(lockBind.getDeviceId());
+        if (device == null) {
+            return null;
+        }
+        RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
+        AppLockDetailRespVO respVO = new AppLockDetailRespVO();
+        respVO.setDeviceId(device.getId());
+        respVO.setDeviceMac(device.getDeviceMac());
+        respVO.setDeviceSn(device.getDeviceSn());
+        respVO.setDeviceName(device.getDeviceName());
+        respVO.setProductName(device.getProductName());
+        respVO.setDeviceType(device.getDeviceType());
+        respVO.setBindRole(lockBind.getBindRole());
+        respVO.setLockStatus(device.getLockStatus());
+        //电量取room表
+        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower() : Integer.valueOf(roomDO.getPower()));
+        respVO.setOnlineStatus(device.getOnlineStatus());
+        respVO.setActivationStatus(device.getActivationStatus());
+        respVO.setBindTime(lockBind.getBindTime());
+        respVO.setOperatorName(lockBind.getOperatorName());
+        return respVO;
     }
 
 

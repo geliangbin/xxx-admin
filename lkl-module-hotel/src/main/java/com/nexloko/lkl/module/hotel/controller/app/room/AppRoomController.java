@@ -1,8 +1,13 @@
 package com.nexloko.lkl.module.hotel.controller.app.room;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomCleanedReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
