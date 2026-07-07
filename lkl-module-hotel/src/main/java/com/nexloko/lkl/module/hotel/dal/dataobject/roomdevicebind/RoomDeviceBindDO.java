@@ -1,12 +1,10 @@
 package com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind;
 
-import lombok.*;
-import java.util.*;
-import java.time.LocalDateTime;
-import java.time.LocalDateTime;
-import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.annotation.*;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import lombok.*;
+
+import java.time.LocalDateTime;
 
 /**
  * 房间设备当前绑定 DO
@@ -76,6 +74,37 @@ public class RoomDeviceBindDO extends BaseDO {
      * 是否主设备：0否，1是
      */
     private Integer primaryFlag;
+
+    /**
+     * 匹配到的 h_device_model.id。
+     */
+    private Long modelId;
+
+    /**
+     * 子设备所属网关绑定ID；网关本身为空。
+     */
+    private Long gatewayBindId;
+
+    /**
+     * 子设备所属网关 h_device.id；网关本身为空。
+     */
+    private Long gatewayDeviceId;
+
+    /**
+     * 子设备所属网关MAC，统一大写无分隔符；网关本身为空。
+     */
+    private String gatewayMac;
+
+    /**
+     * 绑定来源：1自有后台，2翼数同步，3工厂导入，4历史迁移。
+     */
+    private Integer bindSource;
+
+    /**
+     * 控制通道：SELF_GATEWAY / BEANCOMM / MOBILE_BLE / MANUAL。
+     */
+    private String controlChannel;
+
     /**
      * 绑定时间
      */

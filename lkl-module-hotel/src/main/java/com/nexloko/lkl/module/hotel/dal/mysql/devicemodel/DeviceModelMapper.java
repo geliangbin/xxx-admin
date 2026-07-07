@@ -31,4 +31,25 @@ public interface DeviceModelMapper extends BaseMapperX<DeviceModelDO> {
                 .orderByDesc(DeviceModelDO::getId));
     }
 
+
+
+
+default DeviceModelDO selectByTypeProtocolHardware(Integer deviceType, String protocolVersion, String hardwareVersion) {
+    if (deviceType == null || protocolVersion == null || protocolVersion.trim().isEmpty()
+            || hardwareVersion == null || hardwareVersion.trim().isEmpty()) {
+        return null;
+    }
+    return selectOne(new LambdaQueryWrapperX<DeviceModelDO>()
+            .eq(DeviceModelDO::getDeviceType, deviceType)
+            .eq(DeviceModelDO::getProtocolVersion, normalizeVersion(protocolVersion))
+            .eq(DeviceModelDO::getHardwareVersion, normalizeVersion(hardwareVersion))
+            .eq(DeviceModelDO::getStatus, 1)
+            .eq(DeviceModelDO::getDeleted, false)
+            .last("LIMIT 1"));
+}
+
+static String normalizeVersion(String value) {
+    return value == null ? null : value.trim().replace("0x", "").replace("0X", "").toUpperCase();
+}
+
 }

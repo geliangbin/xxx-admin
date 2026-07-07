@@ -180,4 +180,82 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .toUpperCase();
     }
 
+
+
+default RoomDeviceBindDO selectActiveByRoomDeviceType(Long storeId, Long roomId, Integer deviceType) {
+    if (storeId == null || roomId == null || deviceType == null) {
+        return null;
+    }
+    return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getStoreId, storeId)
+            .eq(RoomDeviceBindDO::getRoomId, roomId)
+            .eq(RoomDeviceBindDO::getDeviceType, deviceType)
+            .eq(RoomDeviceBindDO::getDeleted, false)
+            .last("LIMIT 1"));
+}
+
+default RoomDeviceBindDO selectActiveGatewayByRoom(Long storeId, Long roomId) {
+    if (storeId == null || roomId == null) {
+        return null;
+    }
+    return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getStoreId, storeId)
+            .eq(RoomDeviceBindDO::getRoomId, roomId)
+            .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
+            .eq(RoomDeviceBindDO::getDeviceType, 7)
+            .eq(RoomDeviceBindDO::getDeleted, false)
+            .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+            .orderByAsc(RoomDeviceBindDO::getPositionNo)
+            .last("LIMIT 1"));
+}
+
+default RoomDeviceBindDO selectActiveGatewayByBindId(Long storeId, Long roomId, Long gatewayBindId) {
+    if (storeId == null || roomId == null || gatewayBindId == null) {
+        return null;
+    }
+    return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getId, gatewayBindId)
+            .eq(RoomDeviceBindDO::getStoreId, storeId)
+            .eq(RoomDeviceBindDO::getRoomId, roomId)
+            .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
+            .eq(RoomDeviceBindDO::getDeviceType, 7)
+            .eq(RoomDeviceBindDO::getDeleted, false)
+            .last("LIMIT 1"));
+}
+
+default Long countActiveChildrenByGatewayBindId(Long gatewayBindId) {
+    if (gatewayBindId == null) {
+        return 0L;
+    }
+    return selectCount(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getGatewayBindId, gatewayBindId)
+            .eq(RoomDeviceBindDO::getDeleted, false));
+}
+
+default List<RoomDeviceBindDO> selectActiveChildrenByGatewayBindId(Long gatewayBindId) {
+    if (gatewayBindId == null) {
+        return Collections.emptyList();
+    }
+    return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getGatewayBindId, gatewayBindId)
+            .eq(RoomDeviceBindDO::getDeleted, false)
+            .orderByAsc(RoomDeviceBindDO::getDeviceType)
+            .orderByAsc(RoomDeviceBindDO::getPositionNo));
+}
+
+default RoomDeviceBindDO selectActiveBeancommByRoomType(Long storeId, Long roomId, Integer deviceType) {
+    if (storeId == null || roomId == null || deviceType == null) {
+        return null;
+    }
+    return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+            .eq(RoomDeviceBindDO::getStoreId, storeId)
+            .eq(RoomDeviceBindDO::getRoomId, roomId)
+            .eq(RoomDeviceBindDO::getDeviceType, deviceType)
+            .eq(RoomDeviceBindDO::getDeleted, false)
+            .and(w -> w.eq(RoomDeviceBindDO::getBeancommSyncStatus, 1)
+                    .or().isNotNull(RoomDeviceBindDO::getBeancommMac)
+                    .or().isNotNull(RoomDeviceBindDO::getBeancommDeviceType))
+            .last("LIMIT 1"));
+}
+
 }

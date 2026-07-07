@@ -1,0 +1,8 @@
+hotel:
+  self-iot:
+    gateway-dispatch:
+      enabled: true
+      base-url: http://127.0.0.1:19090/openapi
+      command-path: /gateway/command/send
+      read-timeout-millis: 10000
+      log-body: true

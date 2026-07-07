@@ -91,6 +91,32 @@ public class DeviceBindRecordDO extends BaseDO {
      * 是否主设备：0否，1是
      */
     private Integer primaryFlag;
+
+    /**
+     * 本次绑定/解绑时关联的网关绑定ID。
+     */
+    private Long gatewayBindId;
+
+    /**
+     * 本次绑定/解绑时关联的网关设备ID。
+     */
+    private Long gatewayDeviceId;
+
+    /**
+     * 本次绑定/解绑时关联的网关MAC。
+     */
+    private String gatewayMac;
+
+    /**
+     * 绑定来源：1自有后台，2翼数同步，3工厂导入，4历史迁移。
+     */
+    private Integer bindSource;
+
+    /**
+     * 控制通道：SELF_GATEWAY / BEANCOMM / MOBILE_BLE / MANUAL。
+     */
+    private String controlChannel;
+
     /**
      * 操作人ID
      */
@@ -109,4 +135,4 @@ public class DeviceBindRecordDO extends BaseDO {
     private String remark;
 
 
-}
+}
