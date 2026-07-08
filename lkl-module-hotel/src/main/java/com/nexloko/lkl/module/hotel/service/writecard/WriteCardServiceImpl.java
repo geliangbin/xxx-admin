@@ -1588,11 +1588,12 @@ public class WriteCardServiceImpl implements WriteCardService {
         // 6. 查询门锁实际识别到的房间，必须 storeId + roomMac。
         // 注意：这里的“门锁所在房间号”要显示真实房间号 h_room.num；
         // 上方“卡片所属房间”显示房间别名 h_room.nickNum，两者不能再混用。
-        fillLockRoomDisplay(respVO, storeId, raw.getRoomMac());
+        RoomDO lockBoundRoom = fillLockRoomDisplay(respVO, storeId, raw);
 
-        // 7. 解析读卡识别到的楼栋 / 楼层
-        // 这里不要再使用 cardRecord.getStoreId()，统一使用请求里的 storeId
-        fillReadBuildAndFloor(respVO, storeId, raw, cardRecord, room, room == null);
+        // 7. 解析刷卡信息中的楼栋 / 楼层
+        // 关键修正：刷卡信息主展示优先取“门锁 MAC 当前后台绑定房间”的楼栋楼层；
+        // cmd 里的楼栋楼层作为“门锁上报值”保留，用于判断门锁内部数据是否和后台绑定不一致。
+        fillReadBuildAndFloor(respVO, storeId, raw, cardRecord, room, lockBoundRoom, room == null);
 
         // 8. 房间不存在：保持旧逻辑，返回房间 /、退房时间 /，然后继续解析卡片权限和状态
         if (room == null) {
@@ -1603,6 +1604,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
             fillCardPermission(respVO, cardRecord);
             refreshCardStatusWhenRoomNotExists(respVO, cardRecord, raw);
+            fillAnalysisConsistency(respVO);
 
             log.info("[卡片分析] 卡片分析完成：房间不存在 storeId={}, cardNumber={}, cardRecordId={}, cardTypeCode={}, cardType1={}, status={}",
                     storeId,
@@ -1634,6 +1636,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         // 12. 卡片状态判断
         refreshCardStatusWhenRoomExists(respVO, cardRecord, raw);
+        fillAnalysisConsistency(respVO);
 
         log.info("[卡片分析] 卡片分析完成 storeId={}, cardNumber={}, cardRecordId={}, roomId={}, cardTypeCode={}, cardType1={}, status={}",
                 storeId,
@@ -1904,45 +1907,112 @@ public class WriteCardServiceImpl implements WriteCardService {
     /**
      * 填充最后一次刷卡开门时，门锁实际所在房间。
      *
-     * 字段约定：
-     * - lockRoomNo：真实房间号，对应 h_room.num；
-     * - lockRoomAlias：房间别名，对应 h_room.nickNum；
-     * - lockRoomName：兼容旧前端字段，从本版本开始也放真实房间号，避免继续把别名当房号。
+     * 这里必须区分两套来源：
+     * 1. cmd 里面的 roomCode：门锁刷卡日志里“锁内存储/上报的房号”，这是本次刷卡现场证据；
+     * 2. h_room_device_bind：后台当前设备绑定关系，这是后台配置证据。
+     *
+     * 原 lock-server 只通过 roomMac 查 h_room.device_id -> nickNum，迁移到当前项目后如果仍只看绑定关系，
+     * 会把“门锁内部房号/楼层和后台绑定不一致”的问题隐藏掉。
      */
-    private void fillLockRoomDisplay(CardAnalysisRespVO respVO, Long storeId, String lockMac) {
+    private RoomDO fillLockRoomDisplay(CardAnalysisRespVO respVO, Long storeId, CardRawParseDTO raw) {
         if (respVO == null) {
-            return;
+            return null;
         }
 
-        if (storeId == null || StrUtil.isBlank(lockMac)) {
-            respVO.setLockRoomNo("/");
-            respVO.setLockRoomAlias("/");
-            respVO.setLockRoomName("/");
-            return;
+        String lockMac = raw == null ? null : raw.getRoomMac();
+        String lockStoredRoomNo = normalizeDisplayText(formatRoomCode(raw == null ? null : raw.getRoomCode()));
+        boolean hasLockStoredRoomNo = isValidRoomDisplay(lockStoredRoomNo);
+
+        respVO.setLockStoredRoomNo(hasLockStoredRoomNo ? lockStoredRoomNo : "/");
+
+        RoomDO boundRoom = null;
+        if (storeId != null && StrUtil.isNotBlank(lockMac)) {
+            boundRoom = roomMapper.selectByStoreIdAndDeviceId(storeId, lockMac);
         }
 
-        RoomDO lockRoom = roomMapper.selectByStoreIdAndDeviceId(storeId, lockMac);
-        if (lockRoom == null) {
-            respVO.setLockRoomNo("/");
-            respVO.setLockRoomAlias("/");
-            respVO.setLockRoomName("/");
-            log.info("[卡片分析][门锁所在房间未匹配] storeId={}, lockMac={}", storeId, lockMac);
-            return;
+        String boundRoomNo = "/";
+        String boundRoomAlias = "/";
+        if (boundRoom != null) {
+            boundRoomNo = resolveRoomNo(boundRoom);
+            boundRoomAlias = resolveRoomAlias(boundRoom);
+        }
+        respVO.setLockBoundRoomNo(boundRoomNo);
+        respVO.setLockBoundRoomAlias(boundRoomAlias);
+
+        /*
+         * 展示优先级：
+         * - 有刷卡日志房号时，优先显示锁内房号。这才是本次刷卡时门锁自己上报的数据；
+         * - 没有刷卡日志房号时，再兜底显示后台绑定房间；
+         * - 两者都没有，显示 /，前端会提示“未匹配到门锁房间”。
+         */
+        String displayRoomNo;
+        String displayRoomAlias;
+        String source;
+        if (hasLockStoredRoomNo) {
+            displayRoomNo = lockStoredRoomNo;
+            displayRoomAlias = Objects.equals(normalizeCompareText(lockStoredRoomNo), normalizeCompareText(boundRoomNo)) ? boundRoomAlias : "/";
+            source = "LOCK_LOG";
+        } else if (isValidRoomDisplay(boundRoomNo)) {
+            displayRoomNo = boundRoomNo;
+            displayRoomAlias = boundRoomAlias;
+            source = "DB_BIND";
+        } else {
+            displayRoomNo = "/";
+            displayRoomAlias = "/";
+            source = "NONE";
         }
 
-        String lockRoomNo = resolveRoomNo(lockRoom);
-        String lockRoomAlias = resolveRoomAlias(lockRoom);
+        respVO.setLockRoomNo(displayRoomNo);
+        respVO.setLockRoomAlias(displayRoomAlias);
+        respVO.setLockRoomName(displayRoomNo);
+        respVO.setLockRoomSource(source);
 
-        respVO.setLockRoomNo(lockRoomNo);
-        respVO.setLockRoomAlias(lockRoomAlias);
-        respVO.setLockRoomName(lockRoomNo);
-
-        log.info("[卡片分析][门锁所在房间匹配] storeId={}, lockMac={}, roomId={}, lockRoomNo={}, lockRoomAlias={}",
+        log.info("[卡片分析][门锁所在房间解析] storeId={}, lockMac={}, lockStoredRoomNo={}, boundRoomNo={}, boundRoomAlias={}, displayRoomNo={}, source={}",
                 storeId,
                 lockMac,
-                lockRoom.getId(),
-                lockRoomNo,
-                lockRoomAlias);
+                respVO.getLockStoredRoomNo(),
+                boundRoomNo,
+                boundRoomAlias,
+                displayRoomNo,
+                source);
+        return boundRoom;
+    }
+
+    private boolean isValidRoomDisplay(String value) {
+        String text = normalizeDisplayText(value);
+        if (StrUtil.isBlank(text) || "/".equals(text)) {
+            return false;
+        }
+        String normalized = text.replaceAll("[^0-9A-Za-z]", "").toUpperCase();
+        return StrUtil.isNotBlank(normalized)
+                && !normalized.matches("0+")
+                && !normalized.matches("F+");
+    }
+
+    private String normalizeDisplayText(String value) {
+        if (StrUtil.isBlank(value)) {
+            return "/";
+        }
+        String text = value.trim();
+        if (StrUtil.isBlank(text)
+                || "null".equalsIgnoreCase(text)
+                || "undefined".equalsIgnoreCase(text)) {
+            return "/";
+        }
+        return text;
+    }
+
+    private String normalizeCompareText(String value) {
+        String text = normalizeDisplayText(value);
+        if ("/".equals(text)) {
+            return "";
+        }
+        return text.replace("房", "")
+                .replace("栋", "")
+                .replace("层", "")
+                .replace(" ", "")
+                .trim()
+                .toUpperCase();
     }
 
     /**
@@ -2021,6 +2091,69 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
 
+    /**
+     * 计算卡片信息与刷卡信息的一致性。
+     *
+     * 这一步不是为了拦截返回，而是为了让前端明确提示：
+     * - 卡片绑定房间和实际刷卡门锁房间是否一致；
+     * - 卡片楼栋/楼层和门锁日志楼栋/楼层是否一致；
+     * - 卡片基准ID和门锁基准ID是否一致。
+     */
+    private void fillAnalysisConsistency(CardAnalysisRespVO respVO) {
+        if (respVO == null) {
+            return;
+        }
+
+        boolean roomMismatch = isComparableMismatch(respVO.getRoomNo(), respVO.getLockRoomNo());
+        boolean buildMismatch = isComparableMismatch(respVO.getCardBuild(), respVO.getBuild());
+        boolean floorMismatch = isComparableMismatch(respVO.getCardFloor(), respVO.getFloor());
+        boolean baseIdMismatch = isComparableMismatch(respVO.getCardBaseId(), respVO.getBaseId());
+
+        respVO.setRoomMismatch(roomMismatch);
+        respVO.setBuildMismatch(buildMismatch);
+        respVO.setFloorMismatch(floorMismatch);
+        respVO.setBaseIdMismatch(baseIdMismatch);
+
+        List<String> warnings = new ArrayList<>();
+        if (roomMismatch) {
+            warnings.add("卡片绑定房间与本次刷卡门锁房间不一致");
+        }
+        if (buildMismatch) {
+            warnings.add("卡片楼栋与本次刷卡门锁楼栋不一致");
+        }
+        if (floorMismatch) {
+            warnings.add("卡片楼层与本次刷卡门锁楼层不一致");
+        }
+        if (baseIdMismatch) {
+            warnings.add("卡片基准ID与门锁当前基准ID不一致");
+        }
+        if (Boolean.TRUE.equals(respVO.getLockBuildBindMismatch())) {
+            warnings.add("门锁上报楼栋与后台绑定楼栋不一致，请检查门锁初始化/设备绑定关系");
+        }
+        if (Boolean.TRUE.equals(respVO.getLockFloorBindMismatch())) {
+            warnings.add("门锁上报楼层与后台绑定楼层不一致，请检查门锁初始化/设备绑定关系");
+        }
+        if (isValidRoomDisplay(respVO.getLockStoredRoomNo())
+                && isValidRoomDisplay(respVO.getLockBoundRoomNo())
+                && !Objects.equals(normalizeCompareText(respVO.getLockStoredRoomNo()), normalizeCompareText(respVO.getLockBoundRoomNo()))) {
+            warnings.add("门锁日志房号与后台设备绑定房间不一致，请检查门锁初始化/设备绑定关系");
+        }
+
+        respVO.setAnalysisWarning(warnings.isEmpty() ? null : String.join("；", warnings));
+    }
+
+    private boolean isComparableMismatch(String left, String right) {
+        String l = normalizeCompareText(left);
+        String r = normalizeCompareText(right);
+        if (StrUtil.isBlank(l) || StrUtil.isBlank(r)) {
+            return false;
+        }
+        if (l.contains("未识别") || r.contains("未识别")) {
+            return false;
+        }
+        return !Objects.equals(l, r);
+    }
+
     private String formatRoomCode(String roomCode) {
         if (StrUtil.isBlank(roomCode)) {
             return roomCode;
@@ -2044,30 +2177,64 @@ public class WriteCardServiceImpl implements WriteCardService {
                                        Long storeId,
                                        CardRawParseDTO raw,
                                        CardRecordDO cardRecord,
-                                       RoomDO room,
+                                       RoomDO cardRoom,
+                                       RoomDO lockBoundRoom,
                                        boolean roomNotExists) {
         boolean appendUnit = !roomNotExists;
 
-        String buildText = null;
-        String floorText = null;
-
-        // 1. 先解析“最后一次刷卡开门记录”里的楼栋楼层。
-        //    这部分来自 cmd，属于刷卡信息本身。
+        /*
+         * 一、先解析 cmd 中门锁本次上报的楼栋楼层。
+         *
+         * 注意：这里对齐原 lock-server 的逻辑：
+         * - cmd.buildCode 是楼栋编码/楼栋下标，优先按后台楼栋 code 匹配；
+         * - cmd.floorCode 是该楼栋下的“楼层下标”，不是楼层 bit 掩码。
+         *
+         * v6 之前把 cmd.floorCode 优先当 bit 掩码处理，容易把“门锁上报值”和“后台真实绑定值”混在一起。
+         */
+        String reportedBuildText = null;
+        String reportedFloorText = null;
         if (raw != null && isReadablePermissionValue(raw.getBuildCode()) && isReadablePermissionValue(raw.getFloorCode())) {
-            buildText = resolveBuildTextByMask(storeId, raw.getBuildCode(), appendUnit);
-            floorText = resolveFloorTextByMask(storeId, raw.getBuildCode(), raw.getFloorCode(), appendUnit);
+            reportedBuildText = resolveReadBuildTextByCodeOrIndex(storeId, raw.getBuildCode(), appendUnit);
+            reportedFloorText = resolveReadFloorTextByBuildCodeAndFloorIndex(storeId, raw.getBuildCode(), raw.getFloorCode(), appendUnit);
+        }
+        respVO.setLockReportedBuild(StrUtil.blankToDefault(reportedBuildText, "/"));
+        respVO.setLockReportedFloor(StrUtil.blankToDefault(reportedFloorText, "/"));
 
-            // 兼容旧协议/旧数据：有些门锁回包不是 bit 掩码，而是十六进制下标。
-            if (StrUtil.isBlank(buildText)) {
-                buildText = resolveBuildTextByIndex(storeId, raw.getBuildCode(), appendUnit);
-            }
-            if (StrUtil.isBlank(floorText)) {
-                floorText = resolveFloorTextByIndex(storeId, raw.getBuildCode(), raw.getFloorCode(), appendUnit);
+        /*
+         * 二、再取门锁 MAC 在后台当前绑定房间的楼栋楼层。
+         *
+         * 你截图里的场景就是：门锁 MAC 在房间管理里绑定 805 / 8楼，
+         * 但 cmd 日志上报 7楼。主展示应显示后台真实绑定 8楼，同时保留“门锁上报 7楼”的异常提示。
+         */
+        String boundBuildText = null;
+        String boundFloorText = null;
+        if (lockBoundRoom != null) {
+            RoomAnalysisContextDTO lockRoomContext = roomMapper.selectRoomAnalysisContext(lockBoundRoom.getId(), storeId);
+            if (lockRoomContext != null) {
+                if (StrUtil.isNotBlank(lockRoomContext.getBuildCode())) {
+                    boundBuildText = appendUnit ? appendUnitIfAbsent(lockRoomContext.getBuildCode(), "栋") : lockRoomContext.getBuildCode();
+                }
+                if (lockRoomContext.getFloorNumber() != null) {
+                    boundFloorText = appendUnit ? appendUnitIfAbsent(String.valueOf(lockRoomContext.getFloorNumber()), "层") : String.valueOf(lockRoomContext.getFloorNumber());
+                }
             }
         }
+        respVO.setLockBoundBuild(StrUtil.blankToDefault(boundBuildText, "/"));
+        respVO.setLockBoundFloor(StrUtil.blankToDefault(boundFloorText, "/"));
 
-        // 2. 如果刷卡信息本身没识别出来，兜底解析“卡片内容”里的权限位。
-        //    你截图里“校验密码失败 / 门锁基准ID=00000000”的场景，通常就会走到这里。
+        String buildText = boundBuildText;
+        String floorText = boundFloorText;
+
+        // 三、后台绑定房间没匹配到时，才用门锁本次上报值作为主展示。
+        if (StrUtil.isBlank(buildText)) {
+            buildText = reportedBuildText;
+        }
+        if (StrUtil.isBlank(floorText)) {
+            floorText = reportedFloorText;
+        }
+
+        // 四、如果 cmd 本身没有有效值，再兜底解析 cmd1 的卡片内容权限位。
+        // cmd1 这里才是 bit 掩码：cardBuildMask / cardFloorMask。
         if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && raw != null
                 && isReadablePermissionValue(raw.getCardBuildMask())
                 && isReadablePermissionValue(raw.getCardFloorMask())) {
@@ -2079,10 +2246,9 @@ public class WriteCardServiceImpl implements WriteCardService {
             }
         }
 
-        // 3. 如果 cmd/cmd1 都没解析出来，最后兜底到制卡记录绑定的房间。
-        //    房卡本身已经绑定 805 房间时，至少可以显示该房间对应的楼栋楼层。
-        if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && room != null) {
-            RoomAnalysisContextDTO roomContext = roomMapper.selectRoomAnalysisContext(room.getId(), storeId);
+        // 五、最后才兜底到卡片绑定房间。
+        if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && cardRoom != null) {
+            RoomAnalysisContextDTO roomContext = roomMapper.selectRoomAnalysisContext(cardRoom.getId(), storeId);
             if (roomContext != null) {
                 if (StrUtil.isBlank(buildText) && StrUtil.isNotBlank(roomContext.getBuildCode())) {
                     buildText = appendUnit ? appendUnitIfAbsent(roomContext.getBuildCode(), "栋") : roomContext.getBuildCode();
@@ -2096,17 +2262,32 @@ public class WriteCardServiceImpl implements WriteCardService {
         respVO.setBuild(StrUtil.blankToDefault(buildText, "未识别到对应的楼栋"));
         respVO.setFloor(StrUtil.blankToDefault(floorText, "未识别到对应的楼层"));
 
-        log.info("[卡片分析][楼栋楼层解析完成] storeId={}, cardRecordId={}, roomId={}, "
-                        + "cmdBuildCode={}, cmdFloorCode={}, cardBuildMask={}, cardFloorMask={}, resultBuild={}, resultFloor={}",
+        // 六、额外判断“门锁上报楼栋楼层”和“后台绑定楼栋楼层”是否不一致。
+        boolean lockBuildBindMismatch = isComparableMismatch(respVO.getLockReportedBuild(), respVO.getLockBoundBuild());
+        boolean lockFloorBindMismatch = isComparableMismatch(respVO.getLockReportedFloor(), respVO.getLockBoundFloor());
+        respVO.setLockBuildBindMismatch(lockBuildBindMismatch);
+        respVO.setLockFloorBindMismatch(lockFloorBindMismatch);
+
+        log.info("[卡片分析][楼栋楼层解析完成] storeId={}, cardRecordId={}, cardRoomId={}, lockBoundRoomId={}, "
+                        + "cmdBuildCode={}, cmdFloorCode={}, cardBuildMask={}, cardFloorMask={}, "
+                        + "reportedBuild={}, reportedFloor={}, boundBuild={}, boundFloor={}, resultBuild={}, resultFloor={}, "
+                        + "lockBuildBindMismatch={}, lockFloorBindMismatch={}",
                 storeId,
                 cardRecord == null ? null : cardRecord.getId(),
-                room == null ? null : room.getId(),
+                cardRoom == null ? null : cardRoom.getId(),
+                lockBoundRoom == null ? null : lockBoundRoom.getId(),
                 raw == null ? null : raw.getBuildCode(),
                 raw == null ? null : raw.getFloorCode(),
                 raw == null ? null : raw.getCardBuildMask(),
                 raw == null ? null : raw.getCardFloorMask(),
+                respVO.getLockReportedBuild(),
+                respVO.getLockReportedFloor(),
+                respVO.getLockBoundBuild(),
+                respVO.getLockBoundFloor(),
                 respVO.getBuild(),
-                respVO.getFloor());
+                respVO.getFloor(),
+                respVO.getLockBuildBindMismatch(),
+                respVO.getLockFloorBindMismatch());
     }
 
     /**
@@ -2122,6 +2303,68 @@ public class WriteCardServiceImpl implements WriteCardService {
             return false;
         }
         return !normalized.matches("0+") && !normalized.matches("F+");
+    }
+
+    /**
+     * 解析 cmd 中门锁上报的楼栋。
+     *
+     * 对齐原 lock-server：先把 buildCodeHex 按 16 进制转成数字，优先匹配后台楼栋 code；
+     * 匹配不到时，再按楼栋列表下标兜底。
+     */
+    private String resolveReadBuildTextByCodeOrIndex(Long storeId, String buildCodeHex, boolean appendUnit) {
+        BuildDO build = resolveBuildByCodeOrIndex(storeId, buildCodeHex);
+        if (build == null) {
+            return null;
+        }
+        String text = StrUtil.blankToDefault(build.getCode(), build.getName());
+        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "栋") : text);
+    }
+
+    /**
+     * 解析 cmd 中门锁上报的楼层。
+     *
+     * 对齐原 lock-server：floorCodeHex 是当前楼栋下的 1-based 下标，不是 bit 掩码。
+     */
+    private String resolveReadFloorTextByBuildCodeAndFloorIndex(Long storeId,
+                                                               String buildCodeHex,
+                                                               String floorIndexHex,
+                                                               boolean appendUnit) {
+        BuildDO build = resolveBuildByCodeOrIndex(storeId, buildCodeHex);
+        if (build == null || build.getId() == null) {
+            return null;
+        }
+        List<FloorDO> floors = floorMapper.selectListByStoreIdAndBuildId(storeId, build.getId());
+        if (CollUtil.isEmpty(floors)) {
+            return null;
+        }
+        Integer index = parseHexIndex(floorIndexHex);
+        if (index == null || index < 1 || index > floors.size()) {
+            return null;
+        }
+        FloorDO floor = floors.get(index - 1);
+        if (floor == null) {
+            return null;
+        }
+        String text = floor.getFloorNumber() == null ? floor.getName() : String.valueOf(floor.getFloorNumber());
+        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "层") : text);
+    }
+
+    private BuildDO resolveBuildByCodeOrIndex(Long storeId, String buildCodeHex) {
+        if (storeId == null || StrUtil.isBlank(buildCodeHex)) {
+            return null;
+        }
+        Integer codeNumber = parseHexIndex(buildCodeHex);
+        if (codeNumber == null) {
+            return null;
+        }
+
+        List<BuildDO> byCode = buildMapper.selectListByStoreIdAndCode(storeId, String.valueOf(codeNumber));
+        if (CollUtil.isNotEmpty(byCode)) {
+            return byCode.get(0);
+        }
+
+        // 兼容部分旧数据：buildCode 有时按楼栋列表 1-based 下标返回。
+        return resolveBuildByIndex(storeId, buildCodeHex);
     }
 
     /**
