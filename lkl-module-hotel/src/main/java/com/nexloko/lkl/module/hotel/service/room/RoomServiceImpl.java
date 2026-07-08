@@ -38,6 +38,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
+import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -72,7 +73,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     private static final String ROOM_CLEAN_STATE_DIRTY = "脏房";
 
     private static final Integer ROOM_STATUS_ENABLED = 1;
-
 
 
     @Resource
@@ -766,7 +766,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         int rows = roomMapper.update(updateObj, new LambdaUpdateWrapper<RoomDO>()
                 .eq(RoomDO::getId, roomId)
                 .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted,false));
+                .eq(RoomDO::getDeleted, false));
 
         if (rows <= 0) {
             log.warn("[updateRoom] 修改房间失败，未更新到数据，roomId={}, storeId={}", roomId, storeId);
@@ -776,8 +776,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         log.info("[updateRoom] 修改房间成功，roomId={}, storeId={}, floorId={}, num={}, nickNum={}",
                 roomId, storeId, updateReqVO.getFloorId(), updateReqVO.getNum(), updateReqVO.getNickNum());
     }
-
-
 
 
     // ==================== 删除 ====================
@@ -1119,7 +1117,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
     // ==================== 新增/修改公共校验 ====================
 
     /**
@@ -1367,8 +1364,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 roomId, storeId, deviceMac, exists.getRoomId());
         throw exception(ROOM_DEVICE_ID_DUPLICATE);
     }
-
-
 
 
     // ==================== 导入校验 ====================
@@ -1966,10 +1961,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
-
-
-
     @Override
     public List<RoomStatusRespVO> getRoomStatusListByStoreId(Long storeId) {
         if (storeId == null) {
@@ -2002,7 +1993,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         // ---------------------------
-        // 1. 批量收集当前页/当前列表中的有效入住单ID
+        // 1. 批量收集当前门店下的有效入住单ID
         // ---------------------------
         Set<Long> orderIds = joinList.stream()
                 .map(RoomStatusJoinRespVO::getLiveOrderId)
@@ -2262,6 +2253,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
 
     //新增相关校验方法
+
     /**
      * 校验楼层必须存在，并且必须属于当前门店 + 当前楼栋
      *
@@ -2662,6 +2654,44 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (!success) {
             throw exception(ErrorCodeConstants.ROOM_CLEAN_STATE_UPDATE_FAILED);
         }
+    }
+
+
+    //设备自增id
+    @Override
+    public String messageCode(Long id) {
+
+        String number = "";
+
+        //先查询
+        RoomDO room = getOne(new LambdaQueryWrapper<RoomDO>().eq(RoomDO::getId, id));
+        if (room != null) {
+
+            if (room.getDeviceNumber() == null) {
+                number = "000001";
+            } else {
+
+                Integer num = Integer.valueOf(room.getDeviceNumber());
+
+                if (num == 999999) {
+                    number = "01";
+
+                    num = Integer.valueOf(number);
+                }
+
+                num++;
+
+                number = String.valueOf(num);
+                while (number.length() < 6) {
+                    number = "0" + number;
+                }
+
+            }
+
+            roomMapper.updateRoomDeviceNumber(number, id);
+        }
+
+        return number;
     }
 
 }

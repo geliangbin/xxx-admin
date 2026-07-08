@@ -18,7 +18,7 @@ import java.util.List;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
-@Tag(name = "管理后台 - 楼层")
+@Tag(name = "企业端 - 楼层")
 @RestController
 @RequestMapping("/hotel/build/floor")
 @Validated

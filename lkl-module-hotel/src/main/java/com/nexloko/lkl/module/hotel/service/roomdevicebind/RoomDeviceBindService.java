@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.roomdevicebind;
 import java.util.*;
 import javax.validation.*;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
@@ -79,4 +80,16 @@ public interface RoomDeviceBindService {
      * 查询全局当前已绑定设备列表。
      */
     List<RoomDeviceBindInfoRespVO> getGlobalBoundDeviceList();
+
+    List<RoomDeviceBindDO> listActiveByRoomId(Long roomId);
+
+    /**
+     * 根据门店ID和房间ID获取主门锁详情
+     *
+     * @param storeId 门店ID
+     * @param roomId 房间ID
+     * @return 门锁详情，包含设备信息
+     */
+    AppLockDetailRespVO getLockDetail(Long storeId, Long roomId);
+
 }

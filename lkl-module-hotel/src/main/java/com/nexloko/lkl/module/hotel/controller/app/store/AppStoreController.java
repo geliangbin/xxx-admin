@@ -22,7 +22,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
  * <p>
  * 提供小程序门店相关接口
  */
-@Tag(name = "小程序 - 门店")
+@Tag(name = "企业端 - 门店")
 @RestController
 @RequestMapping("/hotel/store")
 @Validated

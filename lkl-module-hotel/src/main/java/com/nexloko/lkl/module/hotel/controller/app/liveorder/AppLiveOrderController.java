@@ -5,6 +5,8 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomCheckInReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
@@ -21,7 +23,7 @@ import javax.validation.Valid;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
-@Tag(name = "管理后台 - 入住单")
+@Tag(name = "企业端 - 订单管理")
 @RestController
 @RequestMapping("/hotel/live/order")
 @Validated
@@ -157,5 +159,29 @@ public class AppLiveOrderController {
                                          @RequestParam("storeId") Long storeId) {
         liveOrderService.checkOut(orderId, storeId);
         return success("退房成功");
+    }
+
+    /**
+     * 根据入住单ID分页查询房间门锁日志
+     *
+     * @param id 入住单ID
+     * @param reqVO 查询条件
+     * @return 门锁日志分页
+     */
+    @GetMapping("/locklog/page/{id}")
+    @Operation(summary = "根据入住单ID分页查询房间门锁日志")
+    @Parameters({
+            @Parameter(name = "id", description = "入住单ID", required = true),
+            @Parameter(name = "storeId", description = "当前门店ID", required = true)
+    })
+    public CommonResult<PageResult<RoomLockLogPageRespVO>> getRoomLockLogPage(@PathVariable("id") Long id,
+                                                                              @Valid RoomLockLogPageReqVO reqVO) {
+        return success(liveOrderService.getRoomLockLogPage(id, reqVO));
+    }
+
+    @PostMapping("/addGuestQrcode")
+    @Operation(summary = "生成入住单二维码用于添加同住人")
+    public CommonResult<LiveOrderQrcodeRespVO> addGuestQrcode(@Valid @RequestBody LiveOrderQrcodeReqVO reqVO) {
+        return success(liveOrderService.addGuestQrcode(reqVO));
     }
 }

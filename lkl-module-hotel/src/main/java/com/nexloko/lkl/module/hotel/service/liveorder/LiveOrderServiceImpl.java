@@ -3,6 +3,10 @@ package com.nexloko.lkl.module.hotel.service.liveorder;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.NumberUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.extra.qrcode.QrCodeUtil;
+import cn.hutool.extra.qrcode.QrConfig;
+import cn.hutool.http.HttpUtil;
+import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
@@ -16,6 +20,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.liveorder.bo.LiveOrderCheck
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.dto.GuestCheckoutContextRespDTO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
@@ -25,27 +31,29 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.operationlog.OperationLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
-import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
-import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.io.ByteArrayOutputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -91,7 +99,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private static final Integer ORDER_STATUS_CHECKED_OUT = 2;
 
 
-
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -130,6 +137,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
      * 入住中
      */
     private static final Integer ORDER_STATUS_LIVING = 1;
+
+
+    @Value("${wx.miniapp.appid}")
+    private String wxMiniAppAppId;
+
+    @Value("${wx.miniapp.secret}")
+    private String wxMiniAppSecret;
 
     @Override
     public Long createLiveOrder(LiveOrderSaveReqVO createReqVO) {
@@ -216,7 +230,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
         chatRecordMapper.insert(record);
     }
-
 
 
     /**
@@ -368,10 +381,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
     @Override
-        public void deleteLiveOrderListByIds(List<Long> ids) {
+    public void deleteLiveOrderListByIds(List<Long> ids) {
         // 删除
         liveOrderMapper.deleteByIds(ids);
-        }
+    }
 
 
     /**
@@ -386,8 +399,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
 
-
-
     @Override
     public LiveOrderDO getLiveOrder(Long id) {
         return liveOrderMapper.selectById(id);
@@ -397,7 +408,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     public PageResult<LiveOrderDO> getLiveOrderPage(LiveOrderPageReqVO pageReqVO) {
         return liveOrderMapper.selectPage(pageReqVO);
     }
-
 
 
     /**
@@ -504,7 +514,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional()
     public RoomDetailRespVO getRoomDetailByLiveOrderId(Long liveOrderId, Long storeId) {
         if (liveOrderId == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);
@@ -1604,9 +1614,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
 
-
-
-
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void checkOut(Long orderId, Long storeId) {
@@ -1873,7 +1880,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 storeId,
                 context.getOrderId(),
                 OperationType.REMOVE_GUEST.toString(),
-                "客人：" + context.getGuestName() + " 离店，离店时间为：..." +LocalDateTime.now()
+                "客人：" + context.getGuestName() + " 离店，离店时间为：..." + LocalDateTime.now()
         );
 
         long remainCount = guestsMapper.countNotCheckedOutByOrderIdAndStoreId(
@@ -1975,8 +1982,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
         operationLogMapper.insert(logDO);
     }
-
-
 
 
     /**
@@ -2199,8 +2204,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
 
-
-
     /**
      * 校验续住时间
      */
@@ -2227,7 +2230,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_CONTINUE_STAY_TIME_INVALID);
         }
     }
-
 
 
     /**
@@ -2324,7 +2326,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
         return "您好，您的续住申请已处理完成，新的退房时间为：" + extendStayTime;
     }
-
 
 
     /**
@@ -2570,7 +2571,107 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         return room;
     }
 
+    @Override
+    public LiveOrderQrcodeRespVO addGuestQrcode(LiveOrderQrcodeReqVO reqVO) {
+        LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
+        String pagePath = "subpackages/store/pages/live/qrcodeAddGuest/qrcodeAddGuest";
+        String scene = "orderId=" + reqVO.getOrderId() + "&storeId=" + reqVO.getStoreId();
+
+        respVO.setContent(pagePath + "?" + scene);
+
+        // 获取环境版本，默认正式版
+        String envVersion = reqVO.getEnvVersion();
+        if (envVersion == null || envVersion.isEmpty()) {
+            envVersion = "release";
+        }
+
+        try {
+            // 获取 access_token
+            String accessToken = getWxAccessToken();
+            if (accessToken == null) {
+                log.error("[generateQrcode] 获取accessToken失败，请检查 wx.miniapp.appid 和 wx.miniapp.secret 配置");
+                return respVO;
+            }
+
+            log.info("[generateQrcode] 开始生成小程序码，orderId={}, envVersion={}", reqVO.getOrderId(), envVersion);
+
+            // 调用微信接口生成小程序码
+            String url = "https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=" + accessToken;
+
+            JSONObject params = new JSONObject();
+            params.put("scene", scene);
+            params.put("page", pagePath);
+            params.put("env_version", envVersion);
+            params.put("width", 300);
+            params.put("check_path", false);
+
+            log.info("[generateQrcode] 请求参数: {}", params.toString());
+
+            okhttp3.RequestBody body = okhttp3.RequestBody.create(
+                    okhttp3.MediaType.parse("application/json; charset=utf-8"),
+                    params.toString()
+            );
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .post(body)
+                    .build();
+
+            try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
+                if (response.body() != null) {
+                    String result = response.body().string();
+
+                    if (result != null && result.startsWith("{")) {
+                        // 返回的是JSON，说明出错了
+                        JSONObject errorJson = JSONObject.parseObject(result);
+                        log.error("[generateQrcode] 微信接口返回错误: {}, errcode={}, errmsg={}",
+                                result, errorJson.getInteger("errcode"), errorJson.getString("errmsg"));
+                    } else {
+                        // 返回的是图片二进制数据
+                        String base64 = cn.hutool.core.codec.Base64.encode(result.getBytes("ISO-8859-1"));
+                        respVO.setQrcodeBase64("data:image/png;base64," + base64);
+                        log.info("[generateQrcode] 小程序码生成成功，orderId={}, base64长度={}",
+                                reqVO.getOrderId(), base64.length());
+                    }
+                }
+            }
+
+        } catch (Exception e) {
+            log.error("[generateQrcode] 小程序码生成失败，orderId={}", reqVO.getOrderId(), e);
+        }
+
+        return respVO;
+    }
 
 
+
+    private String getWxAccessToken() {
+        String url = String.format(
+                "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=%s&secret=%s",
+                wxMiniAppAppId, wxMiniAppSecret
+        );
+
+        try {
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .get()
+                    .build();
+
+            try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
+                if (response.body() != null) {
+                    String body = response.body().string();
+                    JSONObject result = JSONObject.parseObject(body);
+                    if (result.containsKey("access_token")) {
+                        return result.getString("access_token");
+                    }
+                    log.error("[getWxAccessToken] 获取失败: {}", body);
+                }
+            }
+        } catch (Exception e) {
+            log.error("[getWxAccessToken] 获取accessToken异常", e);
+        }
+
+        return null;
+    }
 
 }

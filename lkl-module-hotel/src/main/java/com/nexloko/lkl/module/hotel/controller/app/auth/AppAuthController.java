@@ -22,7 +22,7 @@ import javax.validation.Valid;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
-@Tag(name = "小程序 - 认证")
+@Tag(name = "企业端 - 认证")
 @RestController
 @RequestMapping("/hotel/auth")
 @Validated
