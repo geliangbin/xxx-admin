@@ -14,7 +14,7 @@ public class SelfIotBindReqVO {
     private Long buildId;
     private Long floorId;
 
-    /** 已存在 h_device 时可传；不传则按 deviceMac 查，不存在自动创建。 */
+    /** 已存在 h_device 时可传；不传则按 deviceMac 查。设备不存在不再自动创建，必须先进入设备主表。 */
     private Long deviceId;
     @NotBlank private String deviceMac;
     private String deviceSn;

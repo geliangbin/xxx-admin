@@ -20,6 +20,7 @@ public class SelfIotRoomDeviceRespVO {
     private String productName;
     private Integer deviceType;
     private String deviceTypeName;
+    /** 绑定槽位：GATEWAY / MASTER_LOCK / POWER_SWITCH 等，仅用于房间绑定，不再作为“设备型号角色”展示。 */
     private String bindRole;
     private String bindRoleName;
     private Integer positionNo;
@@ -34,7 +35,11 @@ public class SelfIotRoomDeviceRespVO {
     private Boolean gateway;
     private Boolean subDevice;
     private Boolean canControl;
+    private Boolean canConfig;
     private Boolean canUpgrade;
+    private Boolean canUnbind;
+    private Boolean externalSourceLocked;
+    private String manageMessage;
     private List<String> controlActions;
     private Integer onlineStatus;
     private String workStatus;

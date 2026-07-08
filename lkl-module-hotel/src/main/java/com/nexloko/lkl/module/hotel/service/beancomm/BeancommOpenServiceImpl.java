@@ -86,13 +86,14 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     /** 日志展示使用北京时间，避免页面继续看到 UTC HEX。 */
     private static final DateTimeFormatter BEIJING_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /**
-     * 插卡取电/干接点透传开门当前默认使用图片协议中的 10B A4 干接点开门帧。
+     * 干接点透传开门当前默认使用图片协议中的 10B A4 干接点开门帧。
      * 原 20 字节完整 A4 指令逻辑保留在 resolvePlugCardPassthroughDataLegacyFullA4(...)，不删除，便于回退或对比。
      */
     private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_OPEN_10 = "A4_DRY_CONTACT_OPEN_10";
     private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_FULL_LEGACY = "A4_FULL_20_LEGACY";
 
     private static final Set<String> READ_ONLY_TYPES = new HashSet<>(Arrays.asList(
+            // 纯状态类设备只展示；plug_card 虽然页面按 Mesh 网关展示名称，但房间详情仍需要保留通电/断电、普通/应急开门操作。
             "gateway", "door_sensor", "human_sensor", "sensor", "body_sensor"
     ));
 
@@ -200,7 +201,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         int commandBytes = countHexBytes(a4Command.commandHex);
         if (commandBytes != PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
             throw ServiceExceptionUtil.exception0(1_002_090_130,
-                    "插卡取电/干接点透传开门指令必须是 10 字节：实际 " + commandBytes + " 字节，data=" + a4Command.commandHex);
+                    "干接点透传开门指令必须是 10 字节：实际 " + commandBytes + " 字节，data=" + a4Command.commandHex);
         }
         String traceId = buildPassthroughTraceId(ctx, a4Command.commandHex);
 
@@ -210,7 +211,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         BeancommRoomControlReqDTO request = new BeancommRoomControlReqDTO();
         fillRoomLocate(request, ctx);
         request.setAction(ACTION_PASSTHROUGH);
-        // 透传目标是当前房间已有的插卡取电/干接点设备，mac 必须使用该 RCU 设备自己的 MAC。
+        // 透传目标是当前房间已有的干接点设备，mac 必须使用该 RCU 设备自己的 MAC。
         request.setMac(ctx.deviceMac);
         request.setPayload(requestPayload);
 
@@ -224,6 +225,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         // 会晚于服务器响应时间。下发日志没有门锁回包里的真实事件 UTC，因此这里记录“后台触发下发的时间”，
         // 它一定早于 RCU 网关返回后写入 MongoDB 的响应时间；真正的门锁执行时间以后以 B4/B5 回包为准。
         LocalDateTime commandTriggerTime = nowBeijingTime();
+        String targetName = getBeancommDeviceTypeName(ctx) + "透传";
 
         BeancommOpenResponse<Object> openResp;
         try {
@@ -240,7 +242,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(openResp));
         log.info("[BeancommOpenService][controlPlugCardPassthrough][回传消息][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, message={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(changeMessage));
-        saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, "插卡取电/干接点透传", commandTriggerTime);
+        saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, targetName, commandTriggerTime);
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
@@ -261,7 +263,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         responsePayload.put("beancommResponse", openResp);
         responsePayload.put("changeMessage", changeMessage);
         respVO.setPayload(responsePayload);
-        respVO.setMessage("插卡取电/干接点透传" + commandName + "10B指令已自动生成并下发，RCU网关已返回成功");
+        respVO.setMessage(targetName + commandName + "10B指令已自动生成并下发，RCU网关已返回成功");
 
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
@@ -503,6 +505,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_POWER_SWITCH)
+                // 历史 plug_card 旧数据不能再被兼容旧接口当成“取电开关”控制。
+                .and(w -> w.isNull(RoomDeviceBindDO::getBeancommDeviceType)
+                        .or().ne(RoomDeviceBindDO::getBeancommDeviceType, BEANCOMM_TYPE_PLUG_CARD))
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo)
                 .last("LIMIT 1");
@@ -592,9 +597,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         String type = StrUtil.blankToDefault(ctx.bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
         String role = StrUtil.blankToDefault(ctx.bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
         boolean typeOk = BEANCOMM_TYPE_PLUG_CARD.equals(type) || BEANCOMM_TYPE_DRY_CONTACT.equals(type);
-        boolean roleOk = BIND_ROLE_POWER_SWITCH.equals(role) || BIND_ROLE_DRY_CONTACT.equals(role);
+        boolean roleOk = BIND_ROLE_DRY_CONTACT.equals(role) || BIND_ROLE_POWER_SWITCH.equals(role);
         if (!typeOk && !roleOk) {
-            throw ServiceExceptionUtil.exception0(1_002_090_128, "现阶段透传只支持插卡取电/干接点设备");
+            throw ServiceExceptionUtil.exception0(1_002_090_128, "现阶段透传只支持 plug_card/Mesh网关/干接点设备");
         }
     }
 
@@ -629,7 +634,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         if (COMMAND_CLOSE.equals(normalized) || "close_lock".equals(normalized) || "关门".equals(normalized) || "透传关门".equals(normalized)) {
             throw ServiceExceptionUtil.exception0(1_002_090_129, "透传关门已隐藏且不再下发；当前只支持普通开门/应急开门");
         }
-        throw ServiceExceptionUtil.exception0(1_002_090_129, "插卡取电/干接点透传动作只支持普通开门/应急开门");
+        throw ServiceExceptionUtil.exception0(1_002_090_129, "透传动作只支持普通开门/应急开门");
     }
 
     private String getPlugCardOpenCommandName(String command) {
@@ -641,7 +646,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     }
 
     /**
-     * 插卡取电/干接点透传开门：默认生成图片协议中的 10 字节 A4 帧。
+     * 干接点透传开门：默认生成图片协议中的 10 字节 A4 帧。
      *
      * 10B 格式：
      * A4(1B) + 指令序号(3B) + 有效期UTC时间(4B) + 功能模式(1B) + 校验位(1B)
@@ -661,7 +666,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             validUtcTime = LockUtil2.getFutureUTCTime(validSeconds);
 
             result.commandHex = buildPlugCardA4Open10Command(messageId, validUtcTime, functionMode);
-            // 日志“设备”列展示真实门锁 MAC；RCU / 插卡取电 MAC 只作为透传通道。
+            // 日志“设备”列展示真实门锁 MAC；RCU / 干接点 MAC 只作为透传通道。
             result.lockMac = resolveRoomDoorLockMacForLog(ctx);
             result.messageId = messageId;
             result.functionMode = functionMode;
@@ -678,12 +683,12 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             log.error("[BeancommOpenService][resolvePlugCardPassthroughData][10字节A4开门指令生成失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, messageId={}, functionMode={}, validUtc={}]",
                     ctx.store.getId(), ctx.room.getId(), ctx.bind.getId(), command, getPlugCardOpenCommandName(command), ctx.deviceMac, messageId, functionMode, validUtcTime, e);
             throw ServiceExceptionUtil.exception0(1_002_090_123,
-                    "插卡取电/干接点透传" + getPlugCardOpenCommandName(command) + "10B指令生成失败：" + e.getMessage());
+                    getBeancommDeviceTypeName(ctx) + "透传" + getPlugCardOpenCommandName(command) + "10B指令生成失败：" + e.getMessage());
         }
     }
 
     /**
-     * 原插卡取电/干接点透传完整 A4 逻辑：20 字节 / 40 HEX。
+     * 原干接点透传完整 A4 逻辑：20 字节 / 40 HEX。
      * 按用户要求保留，不删除；当前不再作为默认 payload.data 下发，新逻辑改为图片协议中的 10B A4 干接点开门帧。
      */
     private DoorLockA4Command resolvePlugCardPassthroughDataLegacyFullA4(DeviceControlContext ctx, String command) {
@@ -715,7 +720,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             log.error("[BeancommOpenService][resolvePlugCardPassthroughDataLegacyFullA4][完整A4指令生成失败][storeId={}, roomId={}, bindId={}, command={}, storeCode={}, plugCardMac={}, lockMac={}, messageId={}, baseId={}, functionMode={}, validUtc={}]",
                     ctx.store.getId(), ctx.room.getId(), ctx.bind.getId(), command, storeCode, ctx.deviceMac, lockMac, messageId, baseId, functionMode, validUtcTime, e);
             throw ServiceExceptionUtil.exception0(1_002_090_123,
-                    (COMMAND_CLOSE.equals(command) ? "插卡取电/干接点透传完整A4关门指令生成失败：" : "插卡取电/干接点透传完整A4开门指令生成失败：") + e.getMessage());
+                    (COMMAND_CLOSE.equals(command) ? "干接点透传完整A4关门指令生成失败：" : "干接点透传完整A4开门指令生成失败：") + e.getMessage());
         }
     }
 
@@ -848,7 +853,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
         String type = StrUtil.blankToDefault(ctx.bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
         Map<String, String> typeNameMap = new HashMap<>();
-        typeNameMap.put("plug_card", "插卡取电");
+        typeNameMap.put("plug_card", "Mesh网关");
         typeNameMap.put("dry_contact", "干接点");
         typeNameMap.put("zero_fire_switch", "零火开关");
         typeNameMap.put("single_fire_switch", "单火开关");
@@ -939,7 +944,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     /**
      * 门锁日志展示使用的真实门锁 MAC。
      *
-     * <p>注意：RCU 透传时 /room/control 的 request.mac 必须仍然是插卡取电/干接点/门锁模块等 RCU 设备 MAC，
+     * <p>注意：RCU 透传时 /room/control 的 request.mac 必须仍然是干接点/门锁模块等 RCU 设备 MAC，
      * 但门锁日志里的“设备”列应该展示房间主门锁 MAC，不能展示网关或取电开关 MAC。</p>
      */
     private String resolveRoomDoorLockMacForLog(DeviceControlContext ctx) {

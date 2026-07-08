@@ -336,7 +336,21 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         Object plugCard = getChangeValue(notifyDTO.getChange(), CHANGE_PLUG_CARD);
         Object onOff = getChangeValue(notifyDTO.getChange(), CHANGE_ON_OFF);
 
-        log.info("[BeancommCallback][plugCardStatus][收到插卡取电状态通知][hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, plugCard={}, onOff={}, change={}, rawBody={}]",
+        if (isPureMeshGatewayNotify(notifyDTO)) {
+            log.info("[BeancommCallback][meshGatewayStatus][收到纯Mesh网关状态通知，仅记录控制台，不写POWER门锁日志][hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, plugCard={}, onOff={}, change={}, rawBody={}]",
+                    notifyDTO.getHotelId(),
+                    notifyDTO.getRoomUuid(),
+                    notifyDTO.getRoomNo(),
+                    notifyDTO.getType(),
+                    notifyDTO.getMac(),
+                    JsonUtils.toJsonString(plugCard),
+                    JsonUtils.toJsonString(onOff),
+                    JsonUtils.toJsonString(notifyDTO.getChange()),
+                    rawBody);
+            return;
+        }
+
+        log.info("[BeancommCallback][plugCardStatus][收到取电开关状态通知][hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, plugCard={}, onOff={}, change={}, rawBody={}]",
                 notifyDTO.getHotelId(),
                 notifyDTO.getRoomUuid(),
                 notifyDTO.getRoomNo(),
@@ -347,9 +361,26 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                 JsonUtils.toJsonString(notifyDTO.getChange()),
                 rawBody);
 
-        // 插卡取电/通电状态也要落 Mongo 门锁日志，后续告警中心才能判断：
+        // 真正取电开关/通电状态才落 Mongo 门锁日志，后续告警中心才能判断：
         // 1）非入住期通电提醒；2）非入住期外开后持续通电超过 1 小时的疑似飞房。
         saveBeancommPlugCardStatusLog(notifyDTO, plugCard, onOff, rawBody);
+    }
+
+    private boolean isPureMeshGatewayNotify(BeancommDeviceNotifyDTO notifyDTO) {
+        if (notifyDTO == null) {
+            return false;
+        }
+        String type = StrUtil.blankToDefault(notifyDTO.getType(), "").trim().toLowerCase(Locale.ROOT);
+        // plug_card 虽然页面按“Mesh网关”展示名称，但它仍承载通电/断电、普通/应急开门能力，
+        // 回调里的 plug_card / on_off 状态必须继续写 POWER 日志，供页面状态刷新和飞房/非法通电规则使用。
+        if ("plug_card".equals(type)) {
+            return false;
+        }
+        String text = StrUtil.blankToDefault(notifyDTO.getDeviceName(), "")
+                + " " + StrUtil.blankToDefault(notifyDTO.getNickName(), "")
+                + " " + type;
+        return "gateway".equals(type)
+                || StrUtil.containsAnyIgnoreCase(text, "Mesh网关", "Mesh 网关", "mesh网关", "mesh gateway");
     }
 
     private void saveBeancommPlugCardStatusLog(BeancommDeviceNotifyDTO notifyDTO,

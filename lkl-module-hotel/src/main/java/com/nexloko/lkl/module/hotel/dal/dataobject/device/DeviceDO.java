@@ -27,6 +27,9 @@ public class DeviceDO extends BaseDO {
 
     private String productName;
 
+    /** 匹配到的设备型号ID，对应 h_device_model.id */
+    private Long modelId;
+
     private Integer deviceType;
 
     private Integer deviceSource;

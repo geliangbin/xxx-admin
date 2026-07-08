@@ -42,7 +42,7 @@ import java.util.*;
  * 2. 房间：翼数没有楼栋，只有楼层，所以自动匹配用 store + floor + roomNo；
  * 3. 多楼栋下如果出现同楼层同房号，自动同步会标记冲突，必须人工绑定；
  * 4. 设备：同步 room/info 返回的全部带有效 MAC 的翼数设备；无 MAC 的设备不展示、不入库；
- * 5. 设备绑定：网关映射 GATEWAY，插卡取电映射 POWER_SWITCH，其它设备映射 OTHER；同房同 MAC 更新，新 MAC 新增；
+ * 5. 设备绑定：翼数 plug_card 在当前业务中按 Mesh 网关处理，映射 GATEWAY；其它开关/灯/窗帘等按设备类型展示；同房同 MAC 更新，新 MAC 新增；
  * 6. 控制：房间详情只通过我方 storeId + roomId 查映射，再请求翼数开放平台。
  */
 @Slf4j
@@ -51,7 +51,14 @@ import java.util.*;
 public class BeancommSyncServiceImpl implements BeancommSyncService {
 
     private static final String BEANCOMM_DEVICE_TYPE_GATEWAY = "gateway";
+    /**
+     * 翼数接口返回的 plug_card 在现场实际表示 Mesh 网关，不再按“插卡取电/取电开关”落库与展示。
+     *
+     * 注意：beancomm_device_type 仍保留翼数原始值 plug_card，方便后续排查对方接口原始数据；
+     * 我方 bind_role/device_type/product_name/beancomm_device_name 统一按 Mesh 网关处理。
+     */
     private static final String BEANCOMM_DEVICE_TYPE_PLUG_CARD = "plug_card";
+    private static final String BEANCOMM_MESH_GATEWAY_NAME = "Mesh网关";
 
     private static final String BIND_ROLE_GATEWAY = RoomDeviceBindRoleEnum.GATEWAY.getRole();
     private static final String BIND_ROLE_POWER_SWITCH = RoomDeviceBindRoleEnum.POWER_SWITCH.getRole();
@@ -337,7 +344,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 Integer positionNo = null;
 
                 item.setBindRole(bindRole);
-                item.setBindRoleName(resolveBindRoleName(bindRole));
+                item.setBindRoleName(resolveSyncItemRoleName(remoteDevice, bindRole));
                 item.setPositionNo(positionNo);
 
                 if (StrUtil.isBlank(remoteDevice.getMac())) {
@@ -360,7 +367,14 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 RoomDeviceBindDO existsSameDevice = selectSameRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
                 RoomDeviceBindDO targetBind = existsSameDevice;
                 if (targetBind != null) {
-                    positionNo = targetBind.getPositionNo() == null ? positionNo : targetBind.getPositionNo();
+                    boolean roleChanged = !Objects.equals(StrUtil.trimToEmpty(targetBind.getBindRole()), StrUtil.trimToEmpty(bindRole));
+                    if (roleChanged || targetBind.getPositionNo() == null) {
+                        // 旧数据可能已经把 plug_card 落成 POWER_SWITCH；重新同步时要改为 GATEWAY，
+                        // 同时重新计算网关序号，避免和房间已有网关的 active_room_role_position 唯一索引冲突。
+                        positionNo = nextAvailablePositionNo(reqVO.getStoreId(), room.getId(), bindRole, roleCounter);
+                    } else {
+                        positionNo = targetBind.getPositionNo();
+                    }
                     item.setPositionNo(positionNo);
                 } else {
                     positionNo = nextAvailablePositionNo(reqVO.getStoreId(), room.getId(), bindRole, roleCounter);
@@ -368,9 +382,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 }
 
                 item.setSyncStatus(targetBind == null ? "CREATED" : "UPDATED");
+                boolean roleWillChange = targetBind != null && !Objects.equals(StrUtil.trimToEmpty(targetBind.getBindRole()), StrUtil.trimToEmpty(bindRole));
                 item.setMessage(previewOnly
-                        ? (targetBind == null ? "预览：该MAC是新设备，将新增我方设备绑定" : "预览：该MAC已同步过，将更新原绑定")
-                        : (targetBind == null ? "已新增我方设备绑定" : "已更新原有设备绑定"));
+                        ? (targetBind == null ? "预览：该MAC是新设备，将新增我方设备绑定" : (roleWillChange ? "预览：该MAC已同步过，将按最新翼数类型替换原绑定角色" : "预览：该MAC已同步过，将更新原绑定"))
+                        : (targetBind == null ? "已新增我方设备绑定" : (roleWillChange ? "已按最新翼数类型替换原绑定角色" : "已更新原有设备绑定")));
                 item.setBindId(targetBind == null ? null : targetBind.getId());
                 result.setSyncedCount(result.getSyncedCount() + 1);
                 result.getItems().add(item);
@@ -893,7 +908,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         item.setBeancommRoomUuid(room.getBeancommRoomUuid());
         if (remoteDevice != null) {
             item.setBeancommDeviceType(remoteDevice.getType());
-            item.setBeancommDeviceName(remoteDevice.getName());
+            item.setBeancommDeviceName(resolveLocalProductName(remoteDevice, remoteDevice.getBindRole()));
             item.setBeancommMac(remoteDevice.getMac());
             item.setBeancommDlocId(remoteDevice.getDlocId());
             item.setBeancommNaddr(remoteDevice.getNaddr());
@@ -918,7 +933,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         // beancommMac：翼数开放平台用，小写，控制接口必须优先使用它，避免对方按大小写精确匹配导致 34001 未找到设备。
         String localMac = normalizeLocalMac(remoteDevice.getMac());
         String beancommMac = normalizeBeancommMac(remoteDevice.getMac());
-        String productName = firstNotBlank(remoteDevice.getName(), resolveBindRoleName(bindRole));
+        String productName = resolveLocalProductName(remoteDevice, bindRole);
         String statusJson = firstNotBlank(remoteDevice.getStatusJson(), remoteDevice.getRawJson());
 
         if (StrUtil.isBlank(beancommMac)) {
@@ -948,7 +963,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             bind.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
             bind.setOperatorName(operator);
             bind.setOperatorPhone(null);
-            bind.setRemark("翼数同步自动绑定" + resolveBindRoleName(bindRole));
+            bind.setRemark("翼数同步自动绑定" + productName);
             // active_xxx 是数据库生成列，禁止 Java 手动赋值。
             fillBeancommDeviceFields(bind, remoteDevice, statusJson);
             bind.setCreator(operator);
@@ -970,6 +985,9 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .set("device_sn", localMac)
                 .set("device_type", deviceType)
                 .set("product_name", productName)
+                .set("bind_role", bindRole)
+                .set("position_no", positionNo)
+                .set("primary_flag", BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0)
                 .set("beancomm_mac", beancommMac)
                 .set("beancomm_dloc_id", remoteDevice.getDlocId())
                 .set("beancomm_device_type", remoteDevice.getType())
@@ -980,7 +998,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .set("beancomm_last_status", statusJson)
                 .set("beancomm_raw_json", remoteDevice.getRawJson())
                 .set("beancomm_sync_status", 1)
-                .set("beancomm_sync_msg", "同步" + resolveBindRoleName(bindRole) + "成功")
+                .set("beancomm_sync_msg", "同步" + productName + "成功")
                 .set("beancomm_sync_time", now)
                 .set("updater", operator)
                 .set("update_time", now)
@@ -991,6 +1009,9 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         exists.setDeviceSn(localMac);
         exists.setDeviceType(deviceType);
         exists.setProductName(productName);
+        exists.setBindRole(bindRole);
+        exists.setPositionNo(positionNo);
+        exists.setPrimaryFlag(BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0);
         exists.setBeancommMac(beancommMac);
         exists.setBeancommDlocId(remoteDevice.getDlocId());
         exists.setBeancommDeviceType(remoteDevice.getType());
@@ -1021,10 +1042,23 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
         DeviceDO exists = deviceMapper.selectByDeviceMac(normalizedMac);
         if (exists != null) {
-            // 被同步绑定成功后，把设备管理表标记为已绑定，方便设备列表展示。
-            deviceMapper.updateBindStatus(exists.getId(), 1, operator);
-            log.info("[BeancommSyncService][getOrCreateBeancommLocalDevice][复用设备][deviceId={}, mac={}, deviceType={}, bindRole={}]",
-                    exists.getId(), normalizedMac, exists.getDeviceType(), bindRole);
+            // 被同步绑定成功后，把设备管理表标记为已绑定，并按最新翼数类型修正本地设备类型/名称。
+            // 这一步用于修复历史已经把 plug_card 存成“插卡取电/取电开关”的旧数据。
+            deviceMapper.update(null, new UpdateWrapper<DeviceDO>()
+                    .set("device_type", deviceType == null ? 99 : deviceType)
+                    .set("device_name", productName)
+                    .set("product_name", productName)
+                    .set("hardware_config", remoteDevice == null ? null : remoteDevice.getRawJson())
+                    .set("function_desc", "翼数同步自动更新，绑定角色：" + resolveBindRoleName(bindRole))
+                    .set("last_broadcast", remoteDevice == null ? null : remoteDevice.getRawJson())
+                    .set("last_broadcast_time", now)
+                    .set("bind_status", 1)
+                    .set("online_status", parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline()))
+                    .set("updater", operator)
+                    .set("update_time", now)
+                    .eq("id", exists.getId()));
+            log.info("[BeancommSyncService][getOrCreateBeancommLocalDevice][复用并修正设备][deviceId={}, mac={}, oldDeviceType={}, newDeviceType={}, bindRole={}, productName={}]",
+                    exists.getId(), normalizedMac, exists.getDeviceType(), deviceType, bindRole, productName);
             return exists.getId();
         }
 
@@ -1082,14 +1116,14 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         bind.setBeancommMac(normalizeBeancommMac(remoteDevice.getMac()));
         bind.setBeancommDlocId(remoteDevice.getDlocId());
         bind.setBeancommDeviceType(remoteDevice.getType());
-        bind.setBeancommDeviceName(firstNotBlank(remoteDevice.getName(), remoteDevice.getType()));
+        bind.setBeancommDeviceName(resolveLocalProductName(remoteDevice, bind.getBindRole()));
         bind.setBeancommNaddr(remoteDevice.getNaddr());
         bind.setBeancommSwitchNum(remoteDevice.getSwitchNum());
         bind.setBeancommOnlineStatus(remoteDevice.getOnline());
         bind.setBeancommLastStatus(statusJson);
         bind.setBeancommRawJson(remoteDevice.getRawJson());
         bind.setBeancommSyncStatus(1);
-        bind.setBeancommSyncMsg("同步" + resolveBindRoleName(bind.getBindRole()) + "成功");
+        bind.setBeancommSyncMsg("同步" + resolveLocalProductName(remoteDevice, bind.getBindRole()) + "成功");
         bind.setBeancommSyncTime(LocalDateTime.now());
     }
 
@@ -1183,6 +1217,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             return null;
         }
 
+        if (isMeshGatewayDevice(bind.getBeancommDeviceType(), firstNotBlank(bind.getBeancommDeviceName(), bind.getProductName()))) {
+            return BEANCOMM_MESH_GATEWAY_NAME;
+        }
+
         String roleName = resolveBindRoleName(bind.getBindRole());
         boolean otherRole = RoomDeviceBindRoleEnum.OTHER.getRole().equalsIgnoreCase(StrUtil.trimToEmpty(bind.getBindRole()))
                 || "其他".equals(roleName);
@@ -1206,7 +1244,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             case "gateway":
                 return "网关";
             case "plug_card":
-                return "插卡取电";
+                return BEANCOMM_MESH_GATEWAY_NAME;
             case "curtain":
                 return "窗帘";
             case "temp_controller":
@@ -1237,6 +1275,13 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         return roleEnum == null ? bindRole : roleEnum.getName();
     }
 
+    private String resolveSyncItemRoleName(RemoteDeviceInfo remoteDevice, String bindRole) {
+        if (remoteDevice != null && isMeshGatewayDevice(remoteDevice.getType(), remoteDevice.getName())) {
+            return BEANCOMM_MESH_GATEWAY_NAME;
+        }
+        return resolveBindRoleName(bindRole);
+    }
+
     private Integer nextPositionNo(Map<String, Integer> counter, String bindRole) {
         Integer current = counter.get(bindRole);
         if (current == null) {
@@ -1249,12 +1294,30 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
     private boolean isGatewayDevice(String type, String name) {
         return BEANCOMM_DEVICE_TYPE_GATEWAY.equalsIgnoreCase(type)
+                || isMeshGatewayDevice(type, name)
                 || StrUtil.containsAnyIgnoreCase(name, "网关", "gateway");
     }
 
-    private boolean isPlugCardDevice(String type, String name) {
+    private boolean isMeshGatewayDevice(String type, String name) {
         return BEANCOMM_DEVICE_TYPE_PLUG_CARD.equalsIgnoreCase(type)
-                || StrUtil.containsAnyIgnoreCase(name, "插卡", "取电", "取电开关", "plug");
+                || StrUtil.containsAnyIgnoreCase(name, "Mesh网关", "Mesh 网关", "mesh网关", "mesh gateway", "插卡取电");
+    }
+
+    private boolean isPlugCardDevice(String type, String name) {
+        // plug_card 已按 Mesh 网关处理；只有明确叫“取电开关/电源开关”的设备才按 POWER_SWITCH。
+        return !isMeshGatewayDevice(type, name)
+                && StrUtil.containsAnyIgnoreCase(name, "取电开关", "电源开关", "power_switch", "power switch");
+    }
+
+    private String resolveLocalProductName(RemoteDeviceInfo remoteDevice, String bindRole) {
+        if (remoteDevice != null && isMeshGatewayDevice(remoteDevice.getType(), remoteDevice.getName())) {
+            return BEANCOMM_MESH_GATEWAY_NAME;
+        }
+        return firstNotBlank(
+                remoteDevice == null ? null : remoteDevice.getName(),
+                remoteDevice == null ? null : resolveBeancommDeviceTypeName(remoteDevice.getType()),
+                resolveBindRoleName(bindRole)
+        );
     }
 
     private void updateStoreSyncStatus(Long storeId, Integer status, String message) {

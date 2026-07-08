@@ -48,6 +48,16 @@ public class DeviceBindRecordDO extends BaseDO {
      */
     private Integer actionType;
     /**
+     * 原绑定ID，换绑/解绑时记录旧 h_room_device_bind.id。
+     */
+    private Long oldBindId;
+
+    /**
+     * 新绑定ID，绑定/换绑时记录新 h_room_device_bind.id。
+     */
+    private Long newBindId;
+
+    /**
      * 原门店ID
      */
     private Long oldStoreId;

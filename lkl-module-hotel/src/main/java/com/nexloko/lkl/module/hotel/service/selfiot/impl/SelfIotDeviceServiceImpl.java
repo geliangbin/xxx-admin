@@ -101,6 +101,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             throw new IllegalArgumentException("房间不存在，或房间不属于当前门店");
         }
 
+        RoomDeviceBindDO roomBeancommBind = roomDeviceBindMapper.selectActiveBeancommByRoom(reqVO.getStoreId(), reqVO.getRoomId());
+        if (roomBeancommBind != null) {
+            throw new IllegalArgumentException("当前房间存在翼数同步设备，只允许查看状态，不允许在自有后台继续绑定/换绑设备");
+        }
+
         Integer deviceType = reqVO.getDeviceType();
         String protocolVersion = normalizeVersion(reqVO.getProtocolVersion());
         String hardwareVersion = normalizeVersion(reqVO.getHardwareVersion());
@@ -112,6 +117,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (reqVO.getModelId() != null && !Objects.equals(reqVO.getModelId(), model.getId())) {
             throw new IllegalArgumentException("前端传入的modelId与协议/硬件型号不一致，请刷新型号后重试");
         }
+        validateModelForRoomBind(model);
 
         String expectedRole = resolveBindRole(deviceType);
         String bindRole = StrUtil.blankToDefault(reqVO.getBindRole(), expectedRole);
@@ -135,6 +141,15 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (!hasStorePermission(oldDeviceBind.getStoreId())) {
                 throw new IllegalArgumentException("该设备已被其它门店绑定，当前账号无权限查看或换绑");
             }
+            if (isBeancommBind(oldDeviceBind)) {
+                throw new IllegalArgumentException("该设备来自翼数同步，只允许查看状态，不能在自有后台换绑");
+            }
+            if (Objects.equals(oldDeviceBind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+                Long childCount = roomDeviceBindMapper.countActiveChildrenByGatewayBindId(oldDeviceBind.getId());
+                if (childCount != null && childCount > 0) {
+                    throw new IllegalArgumentException("该网关原房间下面还有 " + childCount + " 个子设备，请先解绑子设备后再换绑网关");
+                }
+            }
             if (!Boolean.TRUE.equals(reqVO.getForceRebind())) {
                 throw new IllegalArgumentException("该设备已绑定到其它房间，请确认是否换绑：bindId=" + oldDeviceBind.getId());
             }
@@ -151,12 +166,15 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
 
         RoomDeviceBindDO gatewayBind = null;
-        boolean gatewayDevice = Objects.equals(deviceType, DEVICE_TYPE_GATEWAY);
+        boolean gatewayDevice = isGatewayModel(model);
         if (!gatewayDevice) {
             gatewayBind = resolveGatewayBind(reqVO);
+            if (isBeancommBind(gatewayBind)) {
+                throw new IllegalArgumentException("当前房间网关来自翼数同步，自有后台不能继续绑定子设备");
+            }
         }
 
-        DeviceDO device = createOrUpdateDevice(reqVO, model, mac);
+        DeviceDO device = loadAndValidateDevice(reqVO, model, mac);
         RoomDeviceBindDO bind = buildBind(reqVO, room, model, device, bindRole, gatewayBind);
         roomDeviceBindMapper.insert(bind);
         deviceMapper.updateBindStatus(device.getId(), 1, operatorName());
@@ -178,19 +196,15 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     public Boolean unbindDevice(SelfIotUnbindReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
+        if (reqVO.getStoreId() != null && !Objects.equals(reqVO.getStoreId(), bind.getStoreId())) {
+            throw new IllegalArgumentException("解绑门店与设备绑定门店不一致，请刷新页面后重试");
+        }
+        assertSelfManaged(bind, "解绑");
 
         if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             Long childCount = roomDeviceBindMapper.countActiveChildrenByGatewayBindId(bind.getId());
-            if (childCount != null && childCount > 0 && !Boolean.TRUE.equals(reqVO.getForceUnbindChildren())) {
-                throw new IllegalArgumentException("该网关下面还有 " + childCount + " 个子设备，请先解绑子设备，或确认联动解绑");
-            }
             if (childCount != null && childCount > 0) {
-                for (RoomDeviceBindDO child : roomDeviceBindMapper.selectActiveChildrenByGatewayBindId(bind.getId())) {
-                    roomDeviceBindMapper.logicDeleteById(child.getId(), operatorName());
-                    deviceMapper.updateBindStatus(child.getDeviceId(), 0, operatorName());
-                    saveRecord(child, null, 2, "随网关联动解绑子设备");
-                    insertEvent(null, child, bind.getDeviceMac(), "unbind", "随网关解绑子设备", JsonUtils.toJsonString(reqVO), LocalDateTime.now());
-                }
+                throw new IllegalArgumentException("该网关下面还有 " + childCount + " 个子设备，请先解绑子设备，子设备清空后才能解绑主设备");
             }
         }
 
@@ -210,6 +224,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     public SelfIotCommandRespVO control(SelfIotControlReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "控制");
         if (!Objects.equals(bind.getStoreId(), reqVO.getStoreId()) || !Objects.equals(bind.getRoomId(), reqVO.getRoomId())) {
             throw new IllegalArgumentException("设备绑定不属于当前门店/房间");
         }
@@ -229,6 +244,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     public SelfIotCommandRespVO applyConfig(SelfIotConfigApplyReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "配置");
         SelfIotDeviceConfigDO config = selfIotDeviceConfigMapper.selectByDeviceAndType(bind.getDeviceId(), reqVO.getConfigType());
         if (config == null) {
             config = new SelfIotDeviceConfigDO();
@@ -268,6 +284,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     public SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "升级");
         SelfIotFirmwareDO firmware = firmwareMapper.selectEnabledById(reqVO.getFirmwareId());
         if (firmware == null) {
             throw new IllegalArgumentException("固件不存在或已停用");
@@ -338,40 +355,42 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         return gatewayBind;
     }
 
-    private DeviceDO createOrUpdateDevice(SelfIotBindReqVO reqVO, DeviceModelDO model, String mac) {
+    private DeviceDO loadAndValidateDevice(SelfIotBindReqVO reqVO, DeviceModelDO model, String mac) {
         DeviceDO device = reqVO.getDeviceId() == null ? deviceMapper.selectByDeviceMac(mac) : deviceMapper.selectById(reqVO.getDeviceId());
-        if (device != null && StrUtil.isNotBlank(device.getDeviceMac()) && !Objects.equals(normalizeMac(device.getDeviceMac()), mac)) {
-            throw new IllegalArgumentException("deviceId 与 deviceMac 不一致");
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
+            throw new IllegalArgumentException("设备主数据不存在，请先在设备管理/工厂测试中录入该设备MAC，再进行房间绑定：" + mac);
         }
-        if (device != null && device.getDeviceType() != null && device.getDeviceType() != 99
-                && !Objects.equals(device.getDeviceType(), reqVO.getDeviceType())) {
-            throw new IllegalArgumentException("设备主数据类型与本次绑定类型不一致，请先修正 h_device");
+        if (StrUtil.isNotBlank(device.getDeviceMac()) && !Objects.equals(normalizeMac(device.getDeviceMac()), mac)) {
+            throw new IllegalArgumentException("deviceId 与 deviceMac 不一致，请刷新设备数据后重试");
         }
-        if (device == null) {
-            device = new DeviceDO();
-            device.setDeviceMac(mac);
-            device.setDeviceSource(5);
-            device.setActivationStatus(2);
-            device.setBindStatus(1);
-            device.setOnlineStatus(0);
-            device.setStatus(1);
-            device.setDeleted(false);
+        if (device.getStatus() != null && device.getStatus() != 1) {
+            throw new IllegalArgumentException("设备状态不是正常状态，不能绑定。当前状态=" + device.getStatus());
         }
+        if (!Objects.equals(device.getDeviceType(), reqVO.getDeviceType())) {
+            throw new IllegalArgumentException("设备主数据类型与本次绑定型号不一致。设备主数据=" + typeName(device.getDeviceType())
+                    + "，本次选择=" + typeName(reqVO.getDeviceType()));
+        }
+        String reqProtocol = normalizeVersion(reqVO.getProtocolVersion());
+        String reqHardware = normalizeVersion(reqVO.getHardwareVersion());
+        String deviceProtocol = normalizeVersion(device.getProtocolVersion());
+        String deviceHardware = normalizeVersion(device.getHardwareVersion());
+        if (!Objects.equals(deviceProtocol, reqProtocol) || !Objects.equals(deviceHardware, reqHardware)) {
+            throw new IllegalArgumentException("设备主数据型号与本次选择不匹配。设备主数据=协议"
+                    + firstNonBlank(deviceProtocol, "空") + "/硬件" + firstNonBlank(deviceHardware, "空")
+                    + "，本次选择=协议" + reqProtocol + "/硬件" + reqHardware);
+        }
+
+        device.setModelId(model.getId());
         device.setDeviceSn(firstNonBlank(reqVO.getDeviceSn(), device.getDeviceSn()));
         device.setDeviceName(firstNonBlank(reqVO.getDeviceName(), device.getDeviceName()));
         device.setProductName(firstNonBlank(reqVO.getProductName(), model.getProductName()));
-        device.setDeviceType(reqVO.getDeviceType());
-        device.setProtocolVersion(normalizeVersion(reqVO.getProtocolVersion()));
-        device.setHardwareVersion(normalizeVersion(reqVO.getHardwareVersion()));
+        device.setProtocolVersion(reqProtocol);
+        device.setHardwareVersion(reqHardware);
         device.setFirmwareVersion(firstNonBlank(reqVO.getFirmwareVersion(), device.getFirmwareVersion()));
         device.setHardwareConfig(model.getHardwareConfig());
         device.setFunctionDesc(model.getFunctionDesc());
         device.setBindStatus(1);
-        if (device.getId() == null) {
-            deviceMapper.insert(device);
-        } else {
-            deviceMapper.updateById(device);
-        }
+        deviceMapper.updateById(device);
         return device;
     }
 
@@ -397,7 +416,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             bind.setGatewayMac(gatewayBind.getDeviceMac());
         }
         bind.setBindSource(BIND_SOURCE_SELF);
-        bind.setControlChannel(CHANNEL_SELF_GATEWAY);
+        bind.setControlChannel(StrUtil.blankToDefault(model.getControlChannelDefault(), CHANNEL_SELF_GATEWAY));
         bind.setBindTime(LocalDateTime.now());
         bind.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
         bind.setOperatorName(operatorName());
@@ -530,12 +549,14 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         record.setProductName(source.getProductName());
         record.setActionType(actionType);
         if (oldBind != null) {
+            record.setOldBindId(oldBind.getId());
             record.setOldStoreId(oldBind.getStoreId());
             record.setOldRoomId(oldBind.getRoomId());
             record.setOldBuildId(oldBind.getBuildId());
             record.setOldFloorId(oldBind.getFloorId());
         }
         if (newBind != null) {
+            record.setNewBindId(newBind.getId());
             record.setNewStoreId(newBind.getStoreId());
             record.setNewRoomId(newBind.getRoomId());
             record.setNewBuildId(newBind.getBuildId());
@@ -584,11 +605,16 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         resp.setBindSource(bind.getBindSource());
         resp.setBindSourceName(sourceName(bind.getBindSource()));
         resp.setControlChannel(bind.getControlChannel());
+        boolean externalLocked = isBeancommBind(bind);
         resp.setGateway(Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY));
         resp.setSubDevice(!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY));
+        resp.setExternalSourceLocked(externalLocked);
+        resp.setManageMessage(externalLocked ? "翼数同步设备只展示状态，不允许在自有后台绑定、解绑、配置、升级或控制" : null);
         resp.setCanControl(canControl(bind));
-        resp.setCanUpgrade(true);
-        resp.setControlActions(resolveActions(bind.getDeviceType()));
+        resp.setCanConfig(canConfig(bind));
+        resp.setCanUpgrade(canUpgrade(bind));
+        resp.setCanUnbind(canUnbind(bind));
+        resp.setControlActions(externalLocked ? Collections.emptyList() : resolveActions(bind.getDeviceType()));
         if (status != null) {
             resp.setGatewayDeviceId(status.getGatewayDeviceId() == null ? resp.getGatewayDeviceId() : status.getGatewayDeviceId());
             resp.setGatewayMac(firstNonBlank(status.getGatewayMac(), resp.getGatewayMac()));
@@ -613,6 +639,56 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             }
         }
         return resp;
+    }
+
+    private void validateModelForRoomBind(DeviceModelDO model) {
+        if (model == null) {
+            throw new IllegalArgumentException("设备型号不能为空");
+        }
+        Integer level = model.getDeviceLevel() == null ? inferDeviceLevel(model.getDeviceType()) : model.getDeviceLevel();
+        Integer roomBindable = model.getRoomBindable() == null ? (Objects.equals(level, 3) ? 0 : 1) : model.getRoomBindable();
+        if (Objects.equals(roomBindable, 0)) {
+            throw new IllegalArgumentException("该设备型号不允许绑定到房间：" + model.getProductName() + " / 硬件" + model.getHardwareVersion());
+        }
+        if (Objects.equals(level, 1) && !Objects.equals(model.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw new IllegalArgumentException("主设备当前只允许网关类型，请检查设备型号配置：" + model.getProductName());
+        }
+        if (Objects.equals(model.getDeviceType(), DEVICE_TYPE_GATEWAY) && !Objects.equals(level, 1)) {
+            throw new IllegalArgumentException("网关型号必须配置为主设备，请检查 h_device_model.device_level");
+        }
+    }
+
+    private boolean isGatewayModel(DeviceModelDO model) {
+        Integer level = model.getDeviceLevel() == null ? inferDeviceLevel(model.getDeviceType()) : model.getDeviceLevel();
+        return Objects.equals(model.getDeviceType(), DEVICE_TYPE_GATEWAY) && Objects.equals(level, 1);
+    }
+
+    private int inferDeviceLevel(Integer deviceType) {
+        if (Objects.equals(deviceType, DEVICE_TYPE_GATEWAY)) {
+            return 1;
+        }
+        if (Objects.equals(deviceType, DEVICE_TYPE_CARD_READER)) {
+            return 3;
+        }
+        return 2;
+    }
+
+    private void assertSelfManaged(RoomDeviceBindDO bind, String operationName) {
+        if (isBeancommBind(bind)) {
+            throw new IllegalArgumentException("翼数同步设备只展示状态，不允许在自有后台" + operationName);
+        }
+    }
+
+    private boolean canUnbind(RoomDeviceBindDO bind) {
+        return !isBeancommBind(bind);
+    }
+
+    private boolean canConfig(RoomDeviceBindDO bind) {
+        return !isBeancommBind(bind) && Objects.equals(bind.getControlChannel(), CHANNEL_SELF_GATEWAY);
+    }
+
+    private boolean canUpgrade(RoomDeviceBindDO bind) {
+        return !isBeancommBind(bind) && Objects.equals(bind.getControlChannel(), CHANNEL_SELF_GATEWAY);
     }
 
     private boolean canControl(RoomDeviceBindDO bind) {
