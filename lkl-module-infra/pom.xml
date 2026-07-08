@@ -44,6 +44,11 @@
         </dependency>
 
         <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+        </dependency>
+
+        <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-generator</artifactId>
         </dependency>

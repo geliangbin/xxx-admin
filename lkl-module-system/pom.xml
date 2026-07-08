@@ -57,6 +57,11 @@
 
         <dependency>
             <groupId>com.nexloko</groupId>
+            <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.nexloko</groupId>
             <artifactId>lkl-spring-boot-starter-redis</artifactId>
         </dependency>
 

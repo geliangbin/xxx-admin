@@ -2,12 +2,11 @@ package com.nexloko.lkl.module.system.service.logger;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.common.biz.system.logger.dto.OperateLogCreateReqDTO;
 import com.nexloko.lkl.module.system.api.logger.dto.OperateLogPageReqDTO;
 import com.nexloko.lkl.module.system.controller.admin.logger.vo.operatelog.OperateLogPageReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.logger.OperateLogDO;
-import com.nexloko.lkl.module.system.dal.mysql.logger.OperateLogMapper;
+import com.nexloko.lkl.module.system.dal.mongo.logger.OperateLogMongoRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -31,15 +30,20 @@ public class OperateLogServiceImpl implements OperateLogService {
     private static final String HOTEL_CHAT_RECORD_URI = "/hotel/chat-record";
 
     @Resource
-    private OperateLogMapper operateLogMapper;
+    private OperateLogMongoRepository operateLogMongoRepository;
 
     @Override
     public void createOperateLog(OperateLogCreateReqDTO createReqDTO) {
         if (shouldSkipCreateOperateLog(createReqDTO)) {
             return;
         }
-        OperateLogDO log = BeanUtils.toBean(createReqDTO, OperateLogDO.class);
-        operateLogMapper.insert(log);
+        try {
+            operateLogMongoRepository.insert(createReqDTO);
+        } catch (Exception ex) {
+            // 操作日志属于审计流水，写入失败不能影响主业务请求。
+            log.error("[createOperateLog][操作日志写入 MongoDB 失败，type({}) subType({}) bizId({})]",
+                    createReqDTO.getType(), createReqDTO.getSubType(), createReqDTO.getBizId(), ex);
+        }
     }
 
     /**
@@ -58,17 +62,17 @@ public class OperateLogServiceImpl implements OperateLogService {
 
     @Override
     public OperateLogDO getOperateLog(Long id) {
-        return operateLogMapper.selectById(id);
+        return operateLogMongoRepository.selectById(id);
     }
 
     @Override
     public PageResult<OperateLogDO> getOperateLogPage(OperateLogPageReqVO pageReqVO) {
-        return operateLogMapper.selectPage(pageReqVO);
+        return operateLogMongoRepository.selectPage(pageReqVO);
     }
 
     @Override
     public PageResult<OperateLogDO> getOperateLogPage(OperateLogPageReqDTO pageReqDTO) {
-        return operateLogMapper.selectPage(pageReqDTO);
+        return operateLogMongoRepository.selectPage(pageReqDTO);
     }
 
 }
