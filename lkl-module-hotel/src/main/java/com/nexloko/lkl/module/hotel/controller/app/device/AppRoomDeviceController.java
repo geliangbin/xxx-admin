@@ -53,7 +53,7 @@ public class AppRoomDeviceController {
     }
 
 
-    @PutMapping("/bind")
+    @PostMapping("/bind")
     @Operation(summary = "房间绑定设备")
     public CommonResult<Boolean> bindDevice(@Valid @RequestBody RoomBindDeviceReqVO reqVO) {
         roomService.bindDevice(reqVO);

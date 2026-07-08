@@ -33,7 +33,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @PermitAll
 @Validated
 @RestController
-@RequestMapping("/internal/chat")
+@RequestMapping("/hotel/chat")
 public class AppInternalChatController {
 
     private static final Logger log = LoggerFactory.getLogger(AppInternalChatController.class);
