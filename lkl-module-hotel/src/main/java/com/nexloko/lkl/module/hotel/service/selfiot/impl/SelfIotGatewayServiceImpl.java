@@ -1,15 +1,20 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
 import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotOtaTaskDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.*;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotOtaTaskMapper;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

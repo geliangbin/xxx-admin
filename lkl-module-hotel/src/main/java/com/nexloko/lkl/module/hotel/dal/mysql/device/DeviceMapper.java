@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.dal.mysql.device;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -52,9 +53,10 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .likeIfPresent(DeviceDO::getDeviceName, query.getDeviceName())
                 .likeIfPresent(DeviceDO::getProductName, query.getProductName())
                 .eqIfPresent(DeviceDO::getDeviceType, query.getDeviceType())
+                .eqIfPresent(DeviceDO::getModelId, query.getModelId())
                 .eqIfPresent(DeviceDO::getDeviceSource, query.getDeviceSource())
-                .eqIfPresent(DeviceDO::getProtocolVersion, query.getProtocolVersion())
-                .eqIfPresent(DeviceDO::getHardwareVersion, query.getHardwareVersion())
+                .eqIfPresent(DeviceDO::getProtocolVersion, normalizeVersion(query.getProtocolVersion()))
+                .eqIfPresent(DeviceDO::getHardwareVersion, normalizeVersion(query.getHardwareVersion()))
                 .eqIfPresent(DeviceDO::getFirmwareVersion, query.getFirmwareVersion())
                 .eqIfPresent(DeviceDO::getActivationStatus, query.getActivationStatus())
                 .eqIfPresent(DeviceDO::getLockStatus, query.getLockStatus())
@@ -67,6 +69,17 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .betweenIfPresent(DeviceDO::getCreateTime, query.getCreateTime())
                 .eq(DeviceDO::getDeleted, false)
                 .orderByDesc(DeviceDO::getId);
+
+        // 绑定弹窗使用 keyword 做模糊搜索：输入一段 MAC、SN、设备名称或产品名称，都可以从 h_device 中查到候选设备。
+        // 注意：MAC 先统一去掉冒号/横杠/空格并转大写，避免用户输入格式不同导致查不到。
+        if (StrUtil.isNotBlank(query.getKeyword())) {
+            String keyword = query.getKeyword().trim();
+            String macKeyword = normalizeMac(keyword);
+            wrapper.and(w -> w.like(StrUtil.isNotBlank(macKeyword), DeviceDO::getDeviceMac, macKeyword)
+                    .or().like(DeviceDO::getDeviceSn, keyword)
+                    .or().like(DeviceDO::getDeviceName, keyword)
+                    .or().like(DeviceDO::getProductName, keyword));
+        }
 
         if (includeBindStatus) {
             wrapper.eqIfPresent(DeviceDO::getBindStatus, query.getBindStatus());
@@ -110,5 +123,11 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .toUpperCase();
     }
 
+    static String normalizeVersion(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.trim().replace("0x", "").replace("0X", "").toUpperCase();
+    }
 
 }

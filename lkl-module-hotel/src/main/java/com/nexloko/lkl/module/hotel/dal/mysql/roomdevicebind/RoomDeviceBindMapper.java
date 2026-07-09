@@ -123,8 +123,8 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
-                .orderByAsc(RoomDeviceBindDO::getBindRole)
-                .orderByAsc(RoomDeviceBindDO::getPositionNo));
+                // 房间详情中必须先看到网关/主设备，再看门锁、取电开关等子设备，操作路径更直观。
+                .last("ORDER BY CASE WHEN device_type = 7 OR bind_role = 'GATEWAY' THEN 0 ELSE 1 END ASC, position_no ASC, device_type ASC, id ASC"));
     }
 
     default List<RoomDeviceBindDO> selectActiveListByStoreId(Long storeId) {

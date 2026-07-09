@@ -1100,4 +1100,44 @@ public interface ErrorCodeConstants {
 
     ErrorCode CARD_API_ERROR = new ErrorCode(1_023_006_211, "开卡接口异常");
 
+
+    // ========== 自有设备管理 / 房间设备绑定 1-002-091-xxx ==========
+    ErrorCode SELF_IOT_BIND_REQ_EMPTY = new ErrorCode(1_002_091_001, "绑定参数不能为空");
+    ErrorCode SELF_IOT_DEVICE_MAC_EMPTY = new ErrorCode(1_002_091_002, "设备MAC不能为空");
+    ErrorCode SELF_IOT_ROOM_NOT_EXISTS_OR_STORE_NOT_MATCH = new ErrorCode(1_002_091_003, "房间不存在，或房间不属于当前门店");
+    ErrorCode SELF_IOT_EXTERNAL_ROOM_LOCKED = new ErrorCode(1_002_091_004, "当前房间存在外部同步设备，本页仅展示设备信息和在线状态");
+    ErrorCode SELF_IOT_MODEL_NOT_MAINTAINED = new ErrorCode(1_002_091_005, "设备型号未维护或已停用");
+    ErrorCode SELF_IOT_MODEL_ID_NOT_MATCH = new ErrorCode(1_002_091_006, "前端传入的型号ID与协议/硬件型号不一致，请刷新型号后重试");
+    ErrorCode SELF_IOT_BIND_ROLE_NOT_MATCH = new ErrorCode(1_002_091_007, "设备类型与绑定角色不匹配");
+    ErrorCode SELF_IOT_OTHER_STORE_BIND_FORBIDDEN = new ErrorCode(1_002_091_008, "该设备已被其它门店绑定，当前账号无权限查看或换绑");
+    ErrorCode SELF_IOT_EXTERNAL_DEVICE_OPERATION_DENIED = new ErrorCode(1_002_091_009, "外部同步设备仅展示设备信息和在线状态，不能在本页执行该操作");
+    ErrorCode SELF_IOT_GATEWAY_HAS_CHILDREN = new ErrorCode(1_002_091_010, "该网关下面仍有子设备，请先解绑子设备");
+    ErrorCode SELF_IOT_DEVICE_ALREADY_BIND = new ErrorCode(1_002_091_011, "该设备已绑定到其它房间，请确认是否换绑");
+    ErrorCode SELF_IOT_ROOM_TYPE_ALREADY_BIND = new ErrorCode(1_002_091_012, "当前房间已存在同类型设备，请先处理原绑定");
+    ErrorCode SELF_IOT_GATEWAY_EXTERNAL_LOCKED = new ErrorCode(1_002_091_013, "当前房间网关为外部同步设备，本页不能继续绑定子设备");
+    ErrorCode SELF_IOT_UNBIND_STORE_NOT_MATCH = new ErrorCode(1_002_091_014, "解绑门店与设备绑定门店不一致，请刷新页面后重试");
+    ErrorCode SELF_IOT_BIND_NOT_BELONG_ROOM = new ErrorCode(1_002_091_015, "设备绑定不属于当前门店或当前房间");
+    ErrorCode SELF_IOT_FIRMWARE_NOT_EXISTS = new ErrorCode(1_002_091_016, "固件不存在或已停用");
+    ErrorCode SELF_IOT_FIRMWARE_TYPE_NOT_MATCH = new ErrorCode(1_002_091_017, "固件设备类型与当前设备不匹配");
+    ErrorCode SELF_IOT_FIRMWARE_HARDWARE_NOT_MATCH = new ErrorCode(1_002_091_018, "固件硬件版本与当前设备不匹配");
+    ErrorCode SELF_IOT_GATEWAY_REQUIRED = new ErrorCode(1_002_091_019, "请先给当前房间绑定网关，再绑定子设备");
+    ErrorCode SELF_IOT_GATEWAY_MAC_NOT_MATCH = new ErrorCode(1_002_091_020, "选择的网关MAC与网关绑定记录不一致");
+    ErrorCode SELF_IOT_DEVICE_MASTER_NOT_EXISTS = new ErrorCode(1_002_091_021, "设备主数据不存在，请先录入该设备MAC，再进行房间绑定");
+    ErrorCode SELF_IOT_DEVICE_ID_MAC_NOT_MATCH = new ErrorCode(1_002_091_022, "设备ID与设备MAC不一致，请刷新设备数据后重试");
+    ErrorCode SELF_IOT_DEVICE_DISABLED = new ErrorCode(1_002_091_023, "设备状态不是正常状态，不能绑定");
+    ErrorCode SELF_IOT_DEVICE_TYPE_NOT_MATCH = new ErrorCode(1_002_091_024, "设备主数据类型与本次绑定型号不一致");
+    ErrorCode SELF_IOT_DEVICE_MODEL_NOT_MATCH = new ErrorCode(1_002_091_025, "设备主数据型号与本次选择不匹配");
+    ErrorCode SELF_IOT_COMMAND_GATEWAY_REQUIRED = new ErrorCode(1_002_091_026, "当前设备没有关联房间网关，无法远程控制");
+    ErrorCode SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS = new ErrorCode(1_002_091_027, "关联网关已解绑或不存在，无法远程控制");
+    ErrorCode SELF_IOT_COMMAND_GATEWAY_OFFLINE = new ErrorCode(1_002_091_028, "房间网关离线，无法下发指令");
+    ErrorCode SELF_IOT_BIND_NOT_EXISTS = new ErrorCode(1_002_091_029, "设备绑定不存在或已解绑");
+    ErrorCode SELF_IOT_MODEL_EMPTY = new ErrorCode(1_002_091_030, "设备型号不能为空");
+    ErrorCode SELF_IOT_MODEL_NOT_ROOM_BINDABLE = new ErrorCode(1_002_091_031, "该设备型号不允许绑定到房间");
+    ErrorCode SELF_IOT_MASTER_MODEL_INVALID = new ErrorCode(1_002_091_032, "主设备当前只允许网关类型，请检查设备型号配置");
+    ErrorCode SELF_IOT_GATEWAY_MODEL_LEVEL_INVALID = new ErrorCode(1_002_091_033, "网关型号必须配置为主设备，请检查设备型号配置");
+    ErrorCode SELF_IOT_ACTION_NOT_SUPPORTED = new ErrorCode(1_002_091_034, "当前设备类型不支持该动作");
+    ErrorCode SELF_IOT_STORE_FORBIDDEN = new ErrorCode(1_002_091_035, "无当前门店权限");
+
+    ErrorCode SELF_IOT_CONTROL_ONLY_GATEWAY = new ErrorCode(1_002_091_036, "只有房间网关允许执行远程控制；门锁、取电开关等子设备只展示状态");
+
 }

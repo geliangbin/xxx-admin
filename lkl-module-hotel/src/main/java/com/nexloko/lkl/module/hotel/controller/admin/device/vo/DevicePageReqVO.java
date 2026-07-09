@@ -15,6 +15,9 @@ public class DevicePageReqVO extends PageParam {
     @Schema(description = "设备MAC地址，统一大写且去掉冒号/横杠/空格，全局唯一")
     private String deviceMac;
 
+    @Schema(description = "绑定弹窗模糊搜索关键字：支持 MAC / SN / 设备名称 / 产品名称")
+    private String keyword;
+
     @Schema(description = "设备SN/二维码编号")
     private String deviceSn;
 
@@ -26,6 +29,9 @@ public class DevicePageReqVO extends PageParam {
 
     @Schema(description = "设备类型：1门锁，2干接点模块，3门锁模块，4取电开关，5蓝牙485模块，6发卡器，7网关，8梯禁，9门禁，99未知", example = "2")
     private Integer deviceType;
+
+    @Schema(description = "设备型号ID，对应 h_device_model.id")
+    private Long modelId;
 
     @Schema(description = "设备来源：1工厂测试，2锁测试，3后台导入，4历史迁移")
     private Integer deviceSource;

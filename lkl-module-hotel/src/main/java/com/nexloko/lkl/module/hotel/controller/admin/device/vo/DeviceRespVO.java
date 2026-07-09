@@ -31,6 +31,10 @@ public class DeviceRespVO {
     @ExcelProperty("产品名称：门锁/取电开关/网关/门禁等")
     private String productName;
 
+    @Schema(description = "设备型号ID，对应 h_device_model.id")
+    @ExcelProperty("设备型号ID")
+    private Long modelId;
+
     @Schema(description = "设备类型：1门锁，2干接点模块，3门锁模块，4取电开关，5蓝牙485模块，6发卡器，7网关，8梯禁，9门禁，99未知", requiredMode = Schema.RequiredMode.REQUIRED, example = "2")
     @ExcelProperty("设备类型：1门锁，2干接点模块，3门锁模块，4取电开关，5蓝牙485模块，6发卡器，7网关，8梯禁，9门禁，99未知")
     private Integer deviceType;

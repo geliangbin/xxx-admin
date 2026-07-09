@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -50,6 +51,8 @@ public class SelfIotRoomDeviceRespVO {
     private String firmwareVersion;
     private Map<String, Object> lastProperty;
     private Map<String, Object> lastEvent;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime lastReportTime;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime lastSeenTime;
 }
