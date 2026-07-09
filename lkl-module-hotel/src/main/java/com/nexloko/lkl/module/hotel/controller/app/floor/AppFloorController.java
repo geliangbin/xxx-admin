@@ -1,16 +1,16 @@
 package com.nexloko.lkl.module.hotel.controller.app.floor;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.service.app.floor.AppFloorService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
@@ -34,6 +34,13 @@ public class AppFloorController {
     public CommonResult<List<FloorDO>> getFloorList(@Valid FloorPageReqVO pageReqVO) {
         List<FloorDO> floorListByStoreId = floorService.getFloorList(pageReqVO);
         return success(floorListByStoreId);
+    }
+
+    @PostMapping("/create")
+    @Operation(summary = "新增酒店楼层")
+    @PreAuthorize("@ss.hasPermission('hotel:floor:create')")
+    public CommonResult<Long> createFloor(@Valid @RequestBody FloorCreateReqVO reqVO) {
+        return success(floorService.createFloor(reqVO));
     }
 
 }

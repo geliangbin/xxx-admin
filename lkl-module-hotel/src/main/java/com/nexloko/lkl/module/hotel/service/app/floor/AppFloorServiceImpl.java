@@ -1,5 +1,8 @@
 package com.nexloko.lkl.module.hotel.service.app.floor;
 
+import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
@@ -8,6 +11,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -52,6 +56,65 @@ public class AppFloorServiceImpl implements AppFloorService {
 
         return floorMapper.selectList(reqVO);
     }
+
+    /**
+     * 新增楼层
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createFloor(FloorCreateReqVO reqVO) {
+        validateStoreId(reqVO.getStoreId());
+        validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
+        validateFloorUniqueForCreate(reqVO.getStoreId(), reqVO.getBuildId(), reqVO.getFloorNumber());
+
+        FloorDO floor = BeanUtils.toBean(reqVO, FloorDO.class);
+        floor.setStoreId(reqVO.getStoreId());
+
+        if (StrUtil.isBlank(floor.getBitNumber())) {
+            floor.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
+        }
+
+        floorMapper.insert(floor);
+        return floor.getId();
+    }
+
+    /**
+     * 构建默认楼层映射编号
+     *
+     * 1  -> 01
+     * 8  -> 08
+     * 10 -> 10
+     * -1 -> B01
+     */
+    private String buildDefaultBitNumber(Integer floorNumber) {
+        if (floorNumber == null) {
+            return "";
+        }
+
+        int abs = Math.abs(floorNumber);
+        String numberText = String.valueOf(abs);
+
+        if (abs < 10) {
+            numberText = "0" + abs;
+        }
+
+        if (floorNumber < 0) {
+            return "B" + numberText;
+        }
+
+        return numberText;
+    }
+
+    /**
+     * 新增时校验楼层唯一
+     */
+    private void validateFloorUniqueForCreate(Long storeId, Long buildId, Integer floorNumber) {
+        FloorDO floor = floorMapper.selectByStoreIdAndBuildIdAndFloorNumber(storeId, buildId, floorNumber);
+        if (floor != null) {
+            throw exception(FLOOR_DUPLICATE);
+        }
+    }
+
     /**
      * 校验门店 ID
      */
