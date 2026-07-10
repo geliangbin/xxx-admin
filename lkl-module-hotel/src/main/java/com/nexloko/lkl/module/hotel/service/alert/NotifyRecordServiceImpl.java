@@ -23,6 +23,7 @@ import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.template.WxMpTemplateData;
 import me.chanjar.weixin.mp.bean.template.WxMpTemplateMessage;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -30,9 +31,7 @@ import org.springframework.validation.annotation.Validated;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+import java.util.*;
 
 @Service
 @Validated
@@ -85,20 +84,61 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         boolean hasSuccess = false;
         boolean hasFailed = false;
         boolean hasSkipped = false;
+        // 同一个告警事件对同一个公众号 openid 只发送一次，避免重复接收人或历史脏数据造成重复通知。
+        Set<String> sentOpenids = new HashSet<>();
 
         for (AlertReceiverDO receiver : receivers) {
             if (!matchReceiver(receiver, eventDO)) {
                 continue;
             }
             hasMatchedReceiver = true;
-            List<WxUserBindDO> binds = wxUserBindMapper.selectActiveByStoreAndPhone(eventDO.getStoreId(), cleanPhone(receiver.getPhone()));
+            List<WxUserBindDO> binds = wxUserBindMapper.selectActiveByStoreAndReceiver(
+                    eventDO.getStoreId(), receiver.getUserId(), cleanPhone(receiver.getPhone()));
             if (binds == null || binds.isEmpty()) {
                 createReceiverRecord(eventDO, ruleDO, receiver, null, NotifyStatusEnum.SKIPPED, "接收人未关注/未绑定微信服务号");
                 hasSkipped = true;
                 continue;
             }
+            boolean receiverHasValidOpenid = false;
             for (WxUserBindDO bind : binds) {
-                NotifyRecordDO record = createReceiverRecord(eventDO, ruleDO, receiver, bind.getOpenid(), NotifyStatusEnum.WAITING, null);
+                if (bind == null || StrUtil.isBlank(bind.getOpenid())) {
+                    continue;
+                }
+                String openid = StrUtil.trim(bind.getOpenid());
+                receiverHasValidOpenid = true;
+                if (!sentOpenids.add(openid)) {
+                    continue;
+                }
+
+                // 业务方法被重复调用时，不为同一事件和同一 openid 再创建第二条推送记录。
+                NotifyRecordDO oldRecord = notifyRecordMapper.selectByAlertEventIdAndOpenid(eventDO.getId(), openid);
+                if (oldRecord != null) {
+                    if (NotifyStatusEnum.SUCCESS.equals(oldRecord.getSendStatus())) {
+                        hasSuccess = true;
+                    } else if (NotifyStatusEnum.FAILED.equals(oldRecord.getSendStatus())) {
+                        hasFailed = true;
+                    } else {
+                        hasSkipped = true;
+                    }
+                    continue;
+                }
+
+                NotifyRecordDO record;
+                try {
+                    record = createReceiverRecord(eventDO, ruleDO, receiver, openid, NotifyStatusEnum.WAITING, null);
+                } catch (DuplicateKeyException duplicate) {
+                    // 多实例/并发触发时，数据库唯一键保证同一事件只给同一 OpenID 建立一条推送任务。
+                    NotifyRecordDO concurrentRecord = notifyRecordMapper.selectByAlertEventIdAndOpenid(eventDO.getId(), openid);
+                    if (concurrentRecord != null && NotifyStatusEnum.SUCCESS.equals(concurrentRecord.getSendStatus())) {
+                        hasSuccess = true;
+                    } else if (concurrentRecord != null && NotifyStatusEnum.FAILED.equals(concurrentRecord.getSendStatus())) {
+                        hasFailed = true;
+                    } else {
+                        hasSkipped = true;
+                    }
+                    log.info("[notifyAlertEvent][并发通知已被唯一键去重 eventId={} openid={}]", eventDO.getId(), openid);
+                    continue;
+                }
                 Integer status = sendWechat(record, eventDO, ruleDO);
                 if (NotifyStatusEnum.SUCCESS.equals(status)) {
                     hasSuccess = true;
@@ -107,6 +147,10 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
                 } else if (NotifyStatusEnum.SKIPPED.equals(status)) {
                     hasSkipped = true;
                 }
+            }
+            if (!receiverHasValidOpenid) {
+                createReceiverRecord(eventDO, ruleDO, receiver, null, NotifyStatusEnum.SKIPPED, "接收人绑定记录缺少 openid");
+                hasSkipped = true;
             }
         }
 
@@ -436,6 +480,11 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             return null;
         }
         String cleaned = phone.replaceAll("\\D", "");
+        if (cleaned.length() == 13 && cleaned.startsWith("86") && cleaned.charAt(2) == '1') {
+            cleaned = cleaned.substring(2);
+        } else if (cleaned.length() == 15 && cleaned.startsWith("0086") && cleaned.charAt(4) == '1') {
+            cleaned = cleaned.substring(4);
+        }
         return cleaned.trim().length() == 0 ? null : cleaned.trim();
     }
 }

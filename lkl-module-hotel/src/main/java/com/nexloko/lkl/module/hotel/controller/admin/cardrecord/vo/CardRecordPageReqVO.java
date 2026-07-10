@@ -55,7 +55,7 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "命令")
     private String cmd;
 
-    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=待生效）", example = "1")
+    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认）", example = "1")
     private Integer status;
 
     @Schema(description = "更新人，兼容旧查询字段")
@@ -64,7 +64,7 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "操作人查询关键字，匹配创建人或更新人")
     private String operator;
 
-    @Schema(description = "卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）", example = "房卡")
+    @Schema(description = "卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）", example = "制作房卡")
     private String cardType;
 
     @Schema(description = "卡内容（json格式），仅保留给历史接口兼容，列表页面不展示")

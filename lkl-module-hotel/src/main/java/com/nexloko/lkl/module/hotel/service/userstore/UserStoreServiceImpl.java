@@ -10,12 +10,15 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.userstore.UserStoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
+import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.util.*;
@@ -96,6 +99,9 @@ public class UserStoreServiceImpl implements UserStoreService {
 
     @Resource
     private RoleService roleService;
+
+    @Resource
+    private WxOfficialAccountService wxOfficialAccountService;
 
     /**
      * 查询所有门店简单列表
@@ -236,6 +242,7 @@ public class UserStoreServiceImpl implements UserStoreService {
             userStoreMapper.deletePhysicalByUserId(targetUserId);
             log.info("[assignUserStores][目标用户是平台端角色，无需保存门店授权，已清空旧授权，operatorUserId={}, targetUserId={}]",
                     loginUserId, targetUserId);
+            scheduleWxBindingSyncAfterCommit(targetUserId);
             return;
         }
 
@@ -278,6 +285,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         if (CollUtil.isEmpty(storeIds)) {
             log.info("[assignUserStores][清空用户门店授权，operatorUserId={}, targetUserId={}]",
                     loginUserId, targetUserId);
+            scheduleWxBindingSyncAfterCommit(targetUserId);
             return;
         }
 
@@ -301,6 +309,7 @@ public class UserStoreServiceImpl implements UserStoreService {
 
         log.info("[assignUserStores][保存用户门店授权成功，operatorUserId={}, targetUserId={}, storeIds={}]",
                 loginUserId, targetUserId, storeIds);
+        scheduleWxBindingSyncAfterCommit(targetUserId);
     }
 
     /**
@@ -623,6 +632,41 @@ public class UserStoreServiceImpl implements UserStoreService {
                     return respVO;
                 })
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 门店授权事务提交成功以后再同步微信绑定。
+     *
+     * <p>这样既能确保同步查询到最终授权数据，也能避免微信同步异常把门店授权事务标记为回滚。</p>
+     */
+    private void scheduleWxBindingSyncAfterCommit(Long userId) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    syncWxBindingsQuietly(userId);
+                }
+            });
+            return;
+        }
+        syncWxBindingsQuietly(userId);
+    }
+
+    /**
+     * 门店授权保存后，同步已经完成公众号绑定的用户。
+     *
+     * <p>微信绑定同步失败不能影响门店授权主流程，因此这里只记录日志；管理员还可以在
+     * “飞房预警 -> 微信绑定”页面点击“同步门店”再次执行。</p>
+     */
+    private void syncWxBindingsQuietly(Long userId) {
+        try {
+            int storeCount = wxOfficialAccountService.syncUserStoreBindings(userId);
+            log.info("[syncWxBindingsQuietly][微信服务号多店绑定同步完成 userId={} storeCount={}]", userId, storeCount);
+        } catch (Exception ex) {
+            log.warn("[syncWxBindingsQuietly][微信服务号多店绑定同步失败，不影响门店授权 userId={} reason={}]",
+                    userId, ex.getMessage(), ex);
+        }
     }
 
 }

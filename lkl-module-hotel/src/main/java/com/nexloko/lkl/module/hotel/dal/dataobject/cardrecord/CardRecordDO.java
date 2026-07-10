@@ -79,7 +79,7 @@ public class CardRecordDO extends BaseDO {
      * 操作人
      */
     /**
-     * 卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）
+     * 卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）
      */
     @TableField("cardType")
     private String cardType;

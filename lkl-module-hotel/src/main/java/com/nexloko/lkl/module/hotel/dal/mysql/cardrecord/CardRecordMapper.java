@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.cardrecord;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -368,11 +369,19 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         }
         if (reqVO.getValidTime() != null && reqVO.getValidTime().length == 2
                 && reqVO.getValidTime()[0] != null && reqVO.getValidTime()[1] != null) {
-            wrapper.between(CardRecordDO::getValidTime, reqVO.getValidTime()[0], reqVO.getValidTime()[1]);
+            LocalDateTime validTimeEnd = reqVO.getValidTime()[1];
+            if (LocalTime.MIN.equals(validTimeEnd.toLocalTime())) {
+                validTimeEnd = validTimeEnd.with(LocalTime.of(23, 59, 59));
+            }
+            wrapper.between(CardRecordDO::getValidTime, reqVO.getValidTime()[0], validTimeEnd);
         }
         if (reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2
                 && reqVO.getCreateTime()[0] != null && reqVO.getCreateTime()[1] != null) {
-            wrapper.between(CardRecordDO::getCreateTime, reqVO.getCreateTime()[0], reqVO.getCreateTime()[1]);
+            LocalDateTime createTimeEnd = reqVO.getCreateTime()[1];
+            if (LocalTime.MIN.equals(createTimeEnd.toLocalTime())) {
+                createTimeEnd = createTimeEnd.with(LocalTime.of(23, 59, 59));
+            }
+            wrapper.between(CardRecordDO::getCreateTime, reqVO.getCreateTime()[0], createTimeEnd);
         }
         if (StrUtil.isNotBlank(reqVO.getBaseId())) {
             wrapper.eq(CardRecordDO::getBaseId, reqVO.getBaseId());
@@ -387,7 +396,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
             wrapper.eq(CardRecordDO::getUpdater, reqVO.getUpdater());
         }
         if (StrUtil.isNotBlank(reqVO.getCardType())) {
-            wrapper.eq(CardRecordDO::getCardType, reqVO.getCardType());
+            appendCardTypeFilter(wrapper, StrUtil.trim(reqVO.getCardType()));
         }
         if (StrUtil.isNotBlank(reqVO.getCardContent())) {
             wrapper.eq(CardRecordDO::getCardContent, reqVO.getCardContent());
@@ -411,6 +420,88 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
         wrapper.orderByDesc(CardRecordDO::getId);
         return selectJoinPage(reqVO, CardRecordDO.class, wrapper);
+    }
+
+
+    /**
+     * 发卡记录“卡类型/权限”筛选统一口径。
+     *
+     * 协议口径：
+     * C1=制作房卡，C2=楼层卡，C3=楼栋卡，C4=通卡，CB=离线制客房卡，CC=多卡开门，CD=临时制卡。
+     *
+     * 业务口径：
+     * 普通卡/应急卡是房卡开门权限，历史数据可能保存在 permission 字段；
+     * 楼层卡、楼栋卡、通卡、离线制客房卡、多卡开门、临时制卡等是 cardType 字段。
+     *
+     * 核心修复：
+     * 1. 普通卡/应急卡只允许匹配真正房卡记录，不能把通卡、楼层卡、楼栋卡带出来；
+     * 2. 通卡兼容“通卡”和旧页面保存的“全通卡”；
+     * 3. 离线制客房卡兼容代码里历史保存的“离线制作房卡”和协议文档里的“离线制客房卡”。
+     */
+    default void appendCardTypeFilter(MPJLambdaWrapper<CardRecordDO> wrapper, String cardType) {
+        if (StrUtil.isBlank(cardType)) {
+            return;
+        }
+
+        String type = StrUtil.trim(cardType);
+
+        if (!isRoomPermissionCardType(type)) {
+            Collection<String> aliases = getCardTypeAliases(type);
+            if (CollUtil.isNotEmpty(aliases)) {
+                wrapper.in(CardRecordDO::getCardType, aliases);
+            } else {
+                wrapper.eq(CardRecordDO::getCardType, type);
+            }
+            return;
+        }
+
+        wrapper.and(q -> q.eq(CardRecordDO::getCardType, type)
+                .or(roomCard -> roomCard.eq(CardRecordDO::getPermission, type)
+                        .and(roomCardType -> roomCardType
+                                .isNull(CardRecordDO::getCardType)
+                                .or()
+                                .eq(CardRecordDO::getCardType, "")
+                                .or()
+                                .in(CardRecordDO::getCardType, getRoomCardTypeAliases())
+                        )
+                )
+        );
+    }
+
+    /**
+     * 房卡权限型卡种。
+     * 普通卡/应急卡既可能保存在 cardType，也可能保存在历史数据 permission 字段。
+     */
+    default boolean isRoomPermissionCardType(String cardType) {
+        return "普通卡".equals(cardType) || "应急卡".equals(cardType);
+    }
+
+    /**
+     * 真正房卡 cardType 的历史别名。
+     * 普通卡/应急卡用 permission 兜底时，只能在这些房卡别名里兜底，避免把通卡/楼层卡/楼栋卡误查出来。
+     */
+    default Collection<String> getRoomCardTypeAliases() {
+        return Arrays.asList("房卡", "普通房卡", "制作房卡", "离线制作房卡", "离线制客房卡", "临时制卡");
+    }
+
+    /**
+     * 协议卡类型和系统历史卡类型别名映射。
+     */
+    default Collection<String> getCardTypeAliases(String cardType) {
+        if (StrUtil.isBlank(cardType)) {
+            return Collections.emptyList();
+        }
+
+        switch (StrUtil.trim(cardType)) {
+            case "通卡":
+            case "全通卡":
+                return Arrays.asList("通卡", "全通卡");
+            case "离线制客房卡":
+            case "离线制作房卡":
+                return Arrays.asList("离线制客房卡", "离线制作房卡");
+            default:
+                return Collections.singletonList(StrUtil.trim(cardType));
+        }
     }
 
 

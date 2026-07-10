@@ -3,9 +3,10 @@ package com.nexloko.lkl.module.hotel.service.alert;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindUserRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxManualBindReqVO;
@@ -22,27 +23,24 @@ import com.nexloko.lkl.module.hotel.dal.mysql.alert.WxUserBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.dept.DeptMapper;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.permission.RoleService;
 import lombok.extern.slf4j.Slf4j;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.result.WxMpQrCodeTicket;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception0;
@@ -52,8 +50,13 @@ import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUt
 @Slf4j
 public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
-    /** 微信临时二维码最长有效期：30 天。 */
-    private static final int QR_EXPIRE_SECONDS = 2592000;
+    /** 专属绑定二维码有效期：10 分钟，降低二维码被转发、冒用的风险。 */
+    private static final int QR_EXPIRE_SECONDS = 600;
+
+    /** 与用户门店授权模块保持一致：这些平台角色默认拥有全部有效门店权限。 */
+    private static final Set<String> PLATFORM_ROLE_CODES = new HashSet<>(Arrays.asList(
+            "super_admin", "platform_admin", "platform_staff"
+    ));
 
     @Resource
     private WxMpService wxMpService;
@@ -76,6 +79,10 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     private AdminUserMapper adminUserMapper;
     @Resource
     private UserStoreMapper userStoreMapper;
+    @Resource
+    private PermissionService permissionService;
+    @Resource
+    private RoleService roleService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -123,31 +130,16 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Transactional(rollbackFor = Exception.class)
     public Long manualBind(WxManualBindReqVO reqVO) {
         WxBindUserRespVO user = validateAndGetBindableUser(reqVO.getStoreId(), reqVO.getUserId(), reqVO.getPhone());
-        ensureAlertReceiver(user);
-        WxUserBindDO exists = wxUserBindMapper.selectByOpenidAndStoreId(reqVO.getOpenid(), reqVO.getStoreId());
-        if (exists == null) {
-            WxUserBindDO bind = WxUserBindDO.builder()
-                    .openid(StrUtil.trim(reqVO.getOpenid()))
-                    .storeId(reqVO.getStoreId())
-                    .userId(user.getUserId())
-                    .phone(cleanPhone(user.getPhone()))
-                    .nickname(reqVO.getNickname())
-                    .subscribeStatus(1)
-                    .bindStatus(1)
-                    .bindScene("MANUAL")
-                    .bindTime(LocalDateTime.now())
-                    .build();
-            wxUserBindMapper.insert(bind);
-            return bind.getId();
+        List<WxUserBindDO> binds = syncAllAuthorizedStores(
+                StrUtil.trim(reqVO.getOpenid()), user, "MANUAL", true, reqVO.getNickname(), reqVO.getStoreId());
+        WxUserBindDO anchor = findBindByStoreId(binds, reqVO.getStoreId());
+        if (anchor == null && !binds.isEmpty()) {
+            anchor = binds.get(0);
         }
-        exists.setUserId(user.getUserId());
-        exists.setPhone(cleanPhone(user.getPhone()));
-        exists.setNickname(reqVO.getNickname());
-        exists.setSubscribeStatus(1);
-        exists.setBindStatus(1);
-        exists.setBindTime(LocalDateTime.now());
-        wxUserBindMapper.updateById(exists);
-        return exists.getId();
+        if (anchor == null) {
+            throw exception0(1_002_096_008, "当前用户没有可绑定门店，请先配置用户门店授权");
+        }
+        return anchor.getId();
     }
 
     @Override
@@ -158,14 +150,25 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataPermission(enable = false)
     public WxUserBindDO handleSubscribeOrScan(String openid, String eventKey) {
         if (StrUtil.isBlank(openid)) {
             return null;
         }
+        openid = StrUtil.trim(openid);
         String scene = normalizeScene(eventKey);
+
+        /*
+         * 直接搜索公众号并关注时，微信只会给出 openid，不会给出手机号。
+         * 因此：
+         * 1. 从未绑定过的新用户，不能凭关注事件自动猜出手机号；
+         * 2. 已经绑定过的用户重新关注时，可以根据历史 openid 恢复全部门店绑定；
+         * 3. 首次绑定仍应使用后台生成的专属二维码，或后续增加 H5/小程序手机号授权页。
+         */
         if (StrUtil.isBlank(scene)) {
-            return null;
+            return handleDirectSubscribe(openid);
         }
+
         WxBindQrCodeDO qrCode = wxBindQrCodeMapper.selectBySceneStr(scene);
         if (qrCode == null) {
             log.info("[handleSubscribeOrScan][未找到绑定二维码 scene={} openid={}]", scene, openid);
@@ -178,59 +181,81 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return null;
         }
 
+        /*
+         * 二维码只允许指定员工使用一次。微信可能重试同一条回调，所以同一 openid 的幂等重试允许通过；
+         * 其他 openid 再扫已使用二维码时直接拒绝，避免把别人的微信绑定到该员工手机号。
+         */
+        if (Integer.valueOf(1).equals(qrCode.getStatus())) {
+            WxUserBindDO usedBind = wxUserBindMapper.selectByOpenidAndStoreId(openid, qrCode.getStoreId());
+            if (usedBind == null || !scene.equals(usedBind.getBindScene())) {
+                log.warn("[handleSubscribeOrScan][二维码已被其他微信使用 scene={} openid={}]", scene, openid);
+                return null;
+            }
+        }
+
         WxBindUserRespVO user;
         try {
             user = validateAndGetBindableUser(qrCode.getStoreId(), qrCode.getUserId(), qrCode.getPhone());
         } catch (Exception ex) {
-            // 微信平台层面无法阻止用户关注服务号，但业务层面必须禁止写入绑定关系。
-            // 这样即使用户关注了，也不会参与飞房告警推送。
             log.warn("[handleSubscribeOrScan][手机号/用户未匹配，不写入绑定 openid={} scene={} storeId={} userId={} phone={} reason={}]",
                     openid, scene, qrCode.getStoreId(), qrCode.getUserId(), qrCode.getPhone(), ex.getMessage());
             return null;
         }
-        ensureAlertReceiver(user);
 
-        WxUserBindDO exists = wxUserBindMapper.selectByOpenidAndStoreId(openid, qrCode.getStoreId());
-        if (exists == null) {
-            WxUserBindDO bind = WxUserBindDO.builder()
-                    .openid(openid)
-                    .storeId(qrCode.getStoreId())
-                    .userId(user.getUserId())
-                    .phone(cleanPhone(user.getPhone()))
-                    .subscribeStatus(1)
-                    .bindStatus(1)
-                    .bindScene(scene)
-                    .bindTime(LocalDateTime.now())
-                    .build();
-            wxUserBindMapper.insert(bind);
-            qrCode.setStatus(1);
-            wxBindQrCodeMapper.updateById(qrCode);
-            return bind;
-        }
-        exists.setUserId(user.getUserId());
-        exists.setPhone(cleanPhone(user.getPhone()));
-        exists.setSubscribeStatus(1);
-        exists.setBindStatus(1);
-        exists.setBindScene(scene);
-        exists.setBindTime(LocalDateTime.now());
-        exists.setUnsubscribeTime(null);
-        wxUserBindMapper.updateById(exists);
+        List<WxUserBindDO> binds = syncAllAuthorizedStores(openid, user, scene, true, null, qrCode.getStoreId());
         qrCode.setStatus(1);
         wxBindQrCodeMapper.updateById(qrCode);
-        return exists;
+
+        WxUserBindDO anchor = findBindByStoreId(binds, qrCode.getStoreId());
+        return anchor != null ? anchor : (binds.isEmpty() ? null : binds.get(0));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataPermission(enable = false)
     public void markUnsubscribe(String openid) {
         if (StrUtil.isBlank(openid)) {
             return;
         }
-        wxUserBindMapper.update(null, new LambdaUpdateWrapper<WxUserBindDO>()
-                .set(WxUserBindDO::getSubscribeStatus, 0)
-                .set(WxUserBindDO::getUnsubscribeTime, LocalDateTime.now())
-                .eq(WxUserBindDO::getOpenid, openid)
-                .eq(WxUserBindDO::getDeleted, false));
+        wxUserBindMapper.updateSubscribeStatusByOpenid(
+                StrUtil.trim(openid), 0, LocalDateTime.now());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataPermission(enable = false)
+    public int syncUserStoreBindings(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        AdminUserDO adminUser = adminUserMapper.selectById(userId);
+        if (!isAdminUserEnabled(adminUser)) {
+            disableAllBindsByUserId(userId);
+            return 0;
+        }
+        String phone = cleanPhone(adminUser.getMobile());
+        List<WxUserBindDO> oldBinds = wxUserBindMapper.selectListByUserId(userId);
+        if ((oldBinds == null || oldBinds.isEmpty()) && StrUtil.isNotBlank(phone)) {
+            oldBinds = wxUserBindMapper.selectListByPhone(phone);
+        }
+        if (oldBinds == null || oldBinds.isEmpty()) {
+            return 0;
+        }
+
+        WxUserBindDO seed = selectCurrentBindSeed(oldBinds);
+        if (seed == null || StrUtil.isBlank(seed.getOpenid())) {
+            return 0;
+        }
+        WxBindUserRespVO user = buildBindUser(adminUser);
+        List<WxUserBindDO> synced = syncAllAuthorizedStores(
+                StrUtil.trim(seed.getOpenid()), user, "AUTH_SYNC",
+                Integer.valueOf(1).equals(seed.getSubscribeStatus()), seed.getNickname(), null);
+        return (int) synced.stream()
+                .filter(Objects::nonNull)
+                .map(WxUserBindDO::getStoreId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
     }
 
     /**
@@ -294,8 +319,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                 .map(UserStoreDO::getUserId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
+        Set<Long> platformUserIds = getPlatformRoleUserIds();
 
-        if (matchDeptIds.isEmpty() && userStoreUserIds.isEmpty()) {
+        if (matchDeptIds.isEmpty() && userStoreUserIds.isEmpty() && platformUserIds.isEmpty()) {
             return Collections.emptyList();
         }
 
@@ -316,6 +342,13 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                     wrapper.or();
                 }
                 wrapper.in(AdminUserDO::getId, userStoreUserIds);
+                hasPrevious = true;
+            }
+            if (!platformUserIds.isEmpty()) {
+                if (hasPrevious) {
+                    wrapper.or();
+                }
+                wrapper.in(AdminUserDO::getId, platformUserIds);
             }
         });
 
@@ -350,7 +383,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             vo.setDeptName(deptNameMap.get(user.getDeptId()));
             vo.setStoreId(store.getId());
             vo.setStoreName(store.getName());
-            vo.setMatchedBy(resolveMatchedBy(store, deptByStoreNameList, userStoreUserIds, user));
+            vo.setMatchedBy(resolveMatchedBy(store, deptByStoreNameList, userStoreUserIds, platformUserIds, user));
             result.add(vo);
         }
         return result;
@@ -359,6 +392,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     private String resolveMatchedBy(StoreDO store,
                                     List<DeptDO> deptByStoreNameList,
                                     Set<Long> userStoreUserIds,
+                                    Set<Long> platformUserIds,
                                     AdminUserDO user) {
         if (store != null && store.getDeptId() != null && store.getDeptId().equals(user.getDeptId())) {
             return "STORE_DEPT_ID";
@@ -372,6 +406,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         }
         if (userStoreUserIds != null && userStoreUserIds.contains(user.getId())) {
             return "USER_STORE";
+        }
+        if (platformUserIds != null && platformUserIds.contains(user.getId())) {
+            return "PLATFORM_ROLE";
         }
         return "UNKNOWN";
     }
@@ -421,8 +458,14 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         String phone = cleanPhone(user.getPhone());
         AlertReceiverDO receiver = alertReceiverMapper.selectOne(new LambdaQueryWrapper<AlertReceiverDO>()
                 .eq(AlertReceiverDO::getStoreId, user.getStoreId())
-                .eq(AlertReceiverDO::getPhone, phone)
+                .and(item -> {
+                    if (user.getUserId() != null) {
+                        item.eq(AlertReceiverDO::getUserId, user.getUserId()).or();
+                    }
+                    item.eq(AlertReceiverDO::getPhone, phone);
+                })
                 .eq(AlertReceiverDO::getDeleted, false)
+                .orderByDesc(AlertReceiverDO::getId)
                 .last("LIMIT 1"));
         String receiverName = StrUtil.blankToDefault(user.getNickname(), user.getUsername());
         if (receiver == null) {
@@ -435,7 +478,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                     .enableStatus(1)
                     .receiveEventTypes(null)
                     .receiveLevels(null)
-                    .remark("生成微信服务号绑定二维码时自动创建")
+                    .remark("微信服务号多店绑定时自动创建")
                     .build();
             alertReceiverMapper.insert(receiver);
             return;
@@ -445,17 +488,330 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             receiver.setUserId(user.getUserId());
             needUpdate = true;
         }
+        if (StrUtil.isNotBlank(phone) && !phone.equals(cleanPhone(receiver.getPhone()))) {
+            receiver.setPhone(phone);
+            needUpdate = true;
+        }
         if (StrUtil.isNotBlank(receiverName) && !receiverName.equals(receiver.getReceiverName())) {
             receiver.setReceiverName(receiverName);
             needUpdate = true;
         }
-        if (!Integer.valueOf(1).equals(receiver.getEnableStatus())) {
-            receiver.setEnableStatus(1);
-            needUpdate = true;
-        }
+        /*
+         * 已存在接收人可能是管理员手工禁用的，自动同步不能擅自重新启用。
+         */
         if (needUpdate) {
             alertReceiverMapper.updateById(receiver);
         }
+    }
+
+    /**
+     * 从历史记录中确定该人员当前使用的微信：
+     * 有效绑定优先，其次已关注优先，最后按绑定时间/创建时间/id 取最新。
+     * 同步授权时只同步这一条 OpenID，不能把历史旧微信重新激活。
+     */
+    private WxUserBindDO selectCurrentBindSeed(List<WxUserBindDO> binds) {
+        if (binds == null || binds.isEmpty()) {
+            return null;
+        }
+        Comparator<WxUserBindDO> comparator = Comparator
+                .comparing((WxUserBindDO item) -> Integer.valueOf(1).equals(item.getBindStatus()))
+                .thenComparing(item -> Integer.valueOf(1).equals(item.getSubscribeStatus()))
+                .thenComparing(WxUserBindDO::getBindTime, Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(WxUserBindDO::getCreateTime, Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(WxUserBindDO::getId, Comparator.nullsFirst(Comparator.naturalOrder()));
+        return binds.stream()
+                .filter(Objects::nonNull)
+                .filter(item -> StrUtil.isNotBlank(item.getOpenid()))
+                .max(comparator)
+                .orElse(null);
+    }
+
+    private WxUserBindDO handleDirectSubscribe(String openid) {
+        List<WxUserBindDO> oldBinds = wxUserBindMapper.selectListByOpenid(openid);
+        if (oldBinds == null || oldBinds.isEmpty()) {
+            log.info("[handleDirectSubscribe][首次直接关注只有 openid，无法自动获取手机号，等待专属二维码/H5绑定 openid={}]", openid);
+            return null;
+        }
+        wxUserBindMapper.updateSubscribeStatusByOpenid(openid, 1, null);
+        WxUserBindDO seed = oldBinds.stream()
+                .filter(Objects::nonNull)
+                .filter(item -> item.getUserId() != null)
+                .findFirst()
+                .orElse(oldBinds.get(0));
+        if (seed.getUserId() == null) {
+            seed.setSubscribeStatus(1);
+            seed.setUnsubscribeTime(null);
+            wxUserBindMapper.updateById(seed);
+            return seed;
+        }
+        AdminUserDO adminUser = adminUserMapper.selectById(seed.getUserId());
+        if (!isAdminUserEnabled(adminUser)) {
+            wxUserBindMapper.disableOutsideStores(openid, Collections.emptyList());
+            return seed;
+        }
+        List<WxUserBindDO> synced = syncAllAuthorizedStores(
+                openid, buildBindUser(adminUser), "DIRECT_SUBSCRIBE", true,
+                seed.getNickname(), null);
+        WxUserBindDO anchor = findBindByStoreId(synced, seed.getStoreId());
+        return anchor != null ? anchor : (synced.isEmpty() ? seed : synced.get(0));
+    }
+
+    /**
+     * 将一个公众号用户同步到该后台用户的全部授权门店。
+     */
+    private List<WxUserBindDO> syncAllAuthorizedStores(String openid,
+                                                        WxBindUserRespVO user,
+                                                        String bindScene,
+                                                        boolean subscribed,
+                                                        String nickname,
+                                                        Long anchorStoreId) {
+        if (StrUtil.isBlank(openid) || user == null || user.getUserId() == null || StrUtil.isBlank(user.getPhone())) {
+            return Collections.emptyList();
+        }
+        openid = StrUtil.trim(openid);
+        assertOpenidIdentityCompatible(openid, user);
+        // 一个后台人员只保留一个当前接收微信。新扫码会停用该人员历史上的其它 OpenID，避免重复通知。
+        wxUserBindMapper.disableOtherOpenids(user.getUserId(), cleanPhone(user.getPhone()), openid);
+        List<Long> storeIds = resolveAuthorizedStoreIds(user, anchorStoreId);
+        if (storeIds.isEmpty()) {
+            wxUserBindMapper.disableOutsideStores(openid, Collections.emptyList());
+            return Collections.emptyList();
+        }
+
+        if (subscribed) {
+            wxUserBindMapper.updateSubscribeStatusByOpenid(openid, 1, null);
+        }
+
+        List<WxUserBindDO> result = new ArrayList<>();
+        for (Long storeId : storeIds) {
+            StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+            if (store == null) {
+                continue;
+            }
+            WxBindUserRespVO storeUser = copyUserForStore(user, store);
+            ensureAlertReceiver(storeUser);
+            result.add(upsertStoreBind(openid, storeUser, bindScene, subscribed, nickname));
+        }
+        wxUserBindMapper.disableOutsideStores(openid, storeIds);
+        log.info("[syncAllAuthorizedStores][公众号多店绑定完成 openid={} userId={} phone={} storeIds={} subscribed={}]",
+                openid, user.getUserId(), cleanPhone(user.getPhone()), storeIds, subscribed);
+        return result;
+    }
+
+    private WxUserBindDO upsertStoreBind(String openid,
+                                          WxBindUserRespVO user,
+                                          String bindScene,
+                                          boolean subscribed,
+                                          String nickname) {
+        WxUserBindDO exists = wxUserBindMapper.selectByOpenidAndStoreId(openid, user.getStoreId());
+        LocalDateTime now = LocalDateTime.now();
+        if (exists == null) {
+            WxUserBindDO bind = WxUserBindDO.builder()
+                    .openid(openid)
+                    .storeId(user.getStoreId())
+                    .userId(user.getUserId())
+                    .phone(cleanPhone(user.getPhone()))
+                    .nickname(nickname)
+                    .subscribeStatus(subscribed ? 1 : 0)
+                    .bindStatus(1)
+                    .bindScene(bindScene)
+                    .bindTime(now)
+                    .unsubscribeTime(subscribed ? null : now)
+                    .build();
+            try {
+                wxUserBindMapper.insert(bind);
+                return bind;
+            } catch (DuplicateKeyException duplicate) {
+                // 微信可能重复推送 subscribe/SCAN 回调；由唯一键兜底后，重新读取并转入更新逻辑。
+                exists = wxUserBindMapper.selectByOpenidAndStoreId(openid, user.getStoreId());
+                if (exists == null) {
+                    throw duplicate;
+                }
+                log.info("[upsertStoreBind][并发绑定已由唯一键合并 openid={} storeId={}]", openid, user.getStoreId());
+            }
+        }
+        boolean wasDisabled = !Integer.valueOf(1).equals(exists.getBindStatus());
+        exists.setUserId(user.getUserId());
+        exists.setPhone(cleanPhone(user.getPhone()));
+        if (StrUtil.isNotBlank(nickname)) {
+            exists.setNickname(nickname);
+        }
+        exists.setSubscribeStatus(subscribed ? 1 : 0);
+        exists.setBindStatus(1);
+        if (StrUtil.isNotBlank(bindScene) && !"AUTH_SYNC".equals(bindScene)) {
+            exists.setBindScene(bindScene);
+        }
+        if (exists.getBindTime() == null || wasDisabled) {
+            exists.setBindTime(now);
+        }
+        exists.setUnsubscribeTime(subscribed ? null : now);
+        wxUserBindMapper.updateById(exists);
+        return exists;
+    }
+
+    private List<Long> resolveAuthorizedStoreIds(WxBindUserRespVO user, Long anchorStoreId) {
+        LinkedHashSet<Long> storeIds = new LinkedHashSet<>();
+        if (user != null && user.getUserId() != null) {
+            if (isPlatformRoleUser(user.getUserId())) {
+                List<StoreDO> allStores = storeMapper.selectSimpleList();
+                if (allStores != null) {
+                    allStores.stream()
+                            .filter(Objects::nonNull)
+                            .map(StoreDO::getId)
+                            .filter(Objects::nonNull)
+                            .forEach(storeIds::add);
+                }
+            } else {
+                List<Long> granted = userStoreMapper.selectStoreIdsByUserId(user.getUserId());
+                if (granted != null) {
+                    storeIds.addAll(granted);
+                }
+            }
+        }
+        // 兼容以部门作为主门店的历史授权方式。
+        if (user != null && user.getDeptId() != null) {
+            StoreDO deptStore = storeMapper.selectByDeptId(user.getDeptId());
+            if (deptStore != null && deptStore.getId() != null) {
+                storeIds.add(deptStore.getId());
+            }
+        }
+        // 首次扫码的锚点门店必须保留，避免历史授权数据未及时补齐时当前店反而绑定失败。
+        if (anchorStoreId != null) {
+            storeIds.add(anchorStoreId);
+        }
+        if (storeIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<StoreDO> validStores = storeMapper.selectListByIds(new ArrayList<>(storeIds));
+        if (validStores == null || validStores.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> validStoreIds = validStores.stream()
+                .filter(Objects::nonNull)
+                .map(StoreDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return storeIds.stream().filter(validStoreIds::contains).collect(Collectors.toList());
+    }
+
+    /**
+     * 一个公众号 OpenID 在同一个公众号内代表同一个微信用户，不能同时绑定到两个不同人员。
+     *
+     * <p>允许“后台账号迁移”：旧 userId 与新 userId 不同，但手机号相同，视为同一个人；
+     * 后续 upsert 会把有效门店记录更新到新 userId。其它身份冲突直接拒绝，避免串号。</p>
+     */
+    private void assertOpenidIdentityCompatible(String openid, WxBindUserRespVO targetUser) {
+        List<WxUserBindDO> oldBinds = wxUserBindMapper.selectListByOpenid(openid);
+        if (oldBinds == null || oldBinds.isEmpty()) {
+            return;
+        }
+        String targetPhone = cleanPhone(targetUser.getPhone());
+        for (WxUserBindDO oldBind : oldBinds) {
+            if (oldBind == null || !Integer.valueOf(1).equals(oldBind.getBindStatus())) {
+                continue;
+            }
+            boolean sameUser = targetUser.getUserId() != null && targetUser.getUserId().equals(oldBind.getUserId());
+            boolean samePhone = StrUtil.isNotBlank(targetPhone) && targetPhone.equals(cleanPhone(oldBind.getPhone()));
+            if (!sameUser && !samePhone) {
+                throw exception0(1_002_096_009,
+                        "该微信 openid 已绑定其他后台用户，不能再次绑定当前手机号；请先核对人员身份或解除旧绑定");
+            }
+        }
+    }
+
+    private boolean isAdminUserEnabled(AdminUserDO user) {
+        return user != null
+                && !Boolean.TRUE.equals(user.getDeleted())
+                && (user.getStatus() == null || Objects.equals(CommonStatusEnum.ENABLE.getStatus(), user.getStatus()));
+    }
+
+    private void disableAllBindsByUserId(Long userId) {
+        List<WxUserBindDO> binds = wxUserBindMapper.selectListByUserId(userId);
+        if (binds == null || binds.isEmpty()) {
+            return;
+        }
+        binds.stream()
+                .filter(Objects::nonNull)
+                .map(WxUserBindDO::getOpenid)
+                .filter(StrUtil::isNotBlank)
+                .map(StrUtil::trim)
+                .distinct()
+                .forEach(openid -> wxUserBindMapper.disableOutsideStores(openid, Collections.emptyList()));
+    }
+
+    private Set<Long> getPlatformRoleUserIds() {
+        List<RoleDO> allRoles = roleService.getRoleList();
+        if (allRoles == null || allRoles.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<Long> platformRoleIds = allRoles.stream()
+                .filter(Objects::nonNull)
+                .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
+                .filter(role -> PLATFORM_ROLE_CODES.contains(role.getCode()))
+                .map(RoleDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (platformRoleIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<Long> userIds = permissionService.getUserRoleIdListByRoleId(platformRoleIds);
+        return userIds == null ? Collections.emptySet() : userIds;
+    }
+
+    private boolean isPlatformRoleUser(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(userId);
+        if (roleIds == null || roleIds.isEmpty()) {
+            return false;
+        }
+        List<RoleDO> roles = roleService.getRoleList(roleIds);
+        if (roles == null || roles.isEmpty()) {
+            return false;
+        }
+        return roles.stream()
+                .filter(Objects::nonNull)
+                .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
+                .map(RoleDO::getCode)
+                .filter(Objects::nonNull)
+                .anyMatch(PLATFORM_ROLE_CODES::contains);
+    }
+
+    private WxBindUserRespVO buildBindUser(AdminUserDO adminUser) {
+        WxBindUserRespVO user = new WxBindUserRespVO();
+        user.setUserId(adminUser.getId());
+        user.setUsername(adminUser.getUsername());
+        user.setNickname(adminUser.getNickname());
+        user.setPhone(cleanPhone(adminUser.getMobile()));
+        user.setDeptId(adminUser.getDeptId());
+        return user;
+    }
+
+    private WxBindUserRespVO copyUserForStore(WxBindUserRespVO source, StoreDO store) {
+        WxBindUserRespVO target = new WxBindUserRespVO();
+        target.setUserId(source.getUserId());
+        target.setUsername(source.getUsername());
+        target.setNickname(source.getNickname());
+        target.setPhone(cleanPhone(source.getPhone()));
+        target.setDeptId(source.getDeptId());
+        target.setDeptName(source.getDeptName());
+        target.setStoreId(store.getId());
+        target.setStoreName(store.getName());
+        target.setMatchedBy(source.getMatchedBy());
+        return target;
+    }
+
+    private WxUserBindDO findBindByStoreId(List<WxUserBindDO> binds, Long storeId) {
+        if (binds == null || binds.isEmpty() || storeId == null) {
+            return null;
+        }
+        for (WxUserBindDO bind : binds) {
+            if (bind != null && storeId.equals(bind.getStoreId())) {
+                return bind;
+            }
+        }
+        return null;
     }
 
     private String buildScene(Long storeId, Long userId) {
@@ -478,6 +834,11 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return null;
         }
         String cleaned = phone.replaceAll("\\D", "");
+        if (cleaned.length() == 13 && cleaned.startsWith("86") && cleaned.charAt(2) == '1') {
+            cleaned = cleaned.substring(2);
+        } else if (cleaned.length() == 15 && cleaned.startsWith("0086") && cleaned.charAt(4) == '1') {
+            cleaned = cleaned.substring(4);
+        }
         return blankToNull(cleaned);
     }
 
