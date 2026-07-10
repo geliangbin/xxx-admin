@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.writecard;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
@@ -617,23 +618,87 @@ public class WriteCardServiceImpl implements WriteCardService {
         return writeCard;
     }
 
+    /**
+     * 自动同步本地发卡器设备信息。
+     *
+     * <p>注意：这个方法和 addWriteCard 的定位不同。</p>
+     *
+     * <ul>
+     *     <li>addWriteCard：后台【新增】按钮使用，MAC 已存在必须提示并拒绝创建；</li>
+     *     <li>syncWriteCardDevice：房态页 / 入住详情页自动初始化发卡器时使用，MAC 已存在时应该幂等刷新，不应该弹重复新增提示。</li>
+     * </ul>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean syncWriteCardDevice(WriteCardAddReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(WRITE_CARD_REQ_REQUIRED);
+        }
+
+        Long storeId = reqVO.getStoreId();
+        if (storeId == null) {
+            throw exception(WRITE_CARD_STORE_ID_REQUIRED);
+        }
+
+        String deviceMac = reqVO.getDeviceMac();
+        if (StrUtil.isBlank(deviceMac)) {
+            throw exception(WRITE_CARD_DEVICE_MAC_REQUIRED);
+        }
+
+        deviceMac = deviceMac.trim().toUpperCase();
+        String hardwareVersion = StrUtil.trimToEmpty(reqVO.getHardwareVersion());
+        String softwareVersion = StrUtil.trimToEmpty(reqVO.getSoftwareVersion());
+        LocalDateTime now = LocalDateTime.now();
+
+        List<WriteCardDO> existsList = writeCardMapper.selectListByDeviceMac(deviceMac);
+        if (CollUtil.isEmpty(existsList)) {
+            WriteCardDO writeCard = new WriteCardDO();
+            writeCard.setStoreId(storeId);
+            writeCard.setDeviceMac(deviceMac);
+            writeCard.setHardwareVersion(hardwareVersion);
+            writeCard.setSoftwareVersion(softwareVersion);
+            writeCard.setUpdateTime(now);
+
+            writeCardMapper.insert(writeCard);
+
+            log.info("[自动同步发卡器][不存在则新增][storeId={}, deviceMac={}, writeCardId={}]",
+                    storeId, deviceMac, writeCard.getId());
+            return true;
+        }
+
+        if (existsList.size() > 1) {
+            log.error("[自动同步发卡器][发现重复脏数据][deviceMac={}, count={}, records={}]",
+                    deviceMac, existsList.size(), existsList);
+            throw exception(WRITE_CARD_DEVICE_MAC_DUPLICATE_DIRTY);
+        }
+
+        WriteCardDO exist = existsList.get(0);
+
+        WriteCardDO updateObj = new WriteCardDO();
+        updateObj.setHardwareVersion(hardwareVersion);
+        updateObj.setSoftwareVersion(softwareVersion);
+        updateObj.setUpdateTime(now);
+
+        int updateRows = writeCardMapper.update(updateObj, new LambdaUpdateWrapper<WriteCardDO>()
+                .eq(WriteCardDO::getId, exist.getId())
+                .eq(WriteCardDO::getDeleted, false));
+
+        log.info("[自动同步发卡器][已存在则刷新][requestStoreId={}, existStoreId={}, writeCardId={}, deviceMac={}, updateRows={}]",
+                storeId, exist.getStoreId(), exist.getId(), deviceMac, updateRows);
+
+        return true;
+    }
+
 
     /**
-     * 添加写卡器
+     * 添加写卡器。
      *
-     * 推荐逻辑：
-     *
+     * 业务规则：
      * 1. 必须携带 storeId；
      * 2. 必须携带 deviceMac；
-     * 3. deviceMac 不再做全局唯一限制；
-     * 4. 只判断当前门店下是否已经存在该写卡器；
-     * 5. 当前门店不存在：新增；
-     * 6. 当前门店已存在：更新版本号和更新时间；
-     * 7. 其它门店是否存在同一个 deviceMac，不影响当前门店使用。
-     *
-     * 说明：
-     * 现在系统已经去掉多租户，只保留超级管理员 + 门店授权。
-     * 发卡器本质上是前台电脑连接的硬件设备，不能简单地全局绑定死某一个门店。
+     * 3. 新增时 deviceMac 全局唯一，任何门店已有相同 MAC 都不允许再次创建；
+     * 4. 如果历史数据已经存在多条相同 MAC，直接提示清理脏数据；
+     * 5. 新增接口只做新增，不再把“新增”静默变成“更新版本号”。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -655,72 +720,35 @@ public class WriteCardServiceImpl implements WriteCardService {
         deviceMac = deviceMac.trim().toUpperCase();
         reqVO.setDeviceMac(deviceMac);
 
-        LocalDateTime now = LocalDateTime.now();
-
         log.info("[添加写卡器][开始处理][storeId={}, deviceMac={}, hardwareVersion={}, softwareVersion={}]",
                 storeId, deviceMac, reqVO.getHardwareVersion(), reqVO.getSoftwareVersion());
 
-        /*
-         * 注意：
-         * 这里不要再根据 deviceMac 全局查询。
-         *
-         * 原来的写法：
-         * List<WriteCardDO> existsList = writeCardMapper.selectListByDeviceMac(deviceMac);
-         *
-         * 这个写法会导致：
-         * 当前门店是 37，但发卡器以前绑定过 36，就直接报错。
-         *
-         * 新写法：
-         * 只查当前门店下是否已经添加过这个发卡器。
-         */
-        List<WriteCardDO> existsList = writeCardMapper.selectListByStoreIdAndDeviceMac(storeId, deviceMac);
+        List<WriteCardDO> existsList = writeCardMapper.selectListByDeviceMac(deviceMac);
+        if (CollUtil.isNotEmpty(existsList)) {
+            if (existsList.size() > 1) {
+                log.error("[添加写卡器][发现全局重复写卡器脏数据][deviceMac={}, count={}, records={}]",
+                        deviceMac, existsList.size(), existsList);
+                throw exception(WRITE_CARD_DEVICE_MAC_DUPLICATE_DIRTY);
+            }
 
-        /*
-         * 当前门店下不存在该发卡器，直接新增
-         */
-        if (CollUtil.isEmpty(existsList)) {
-            WriteCardDO writeCard = BeanUtil.toBean(reqVO, WriteCardDO.class);
-            writeCard.setStoreId(storeId);
-            writeCard.setDeviceMac(deviceMac);
-            writeCard.setUpdateTime(now);
-
-            int insertRows = writeCardMapper.insert(writeCard);
-
-            log.info("[添加写卡器][新增成功][storeId={}, deviceMac={}, writeCardId={}, insertRows={}]",
-                    storeId, deviceMac, writeCard.getId(), insertRows);
-
-            return insertRows;
+            WriteCardDO exist = existsList.get(0);
+            log.warn("[添加写卡器][MAC已存在，拒绝新增][requestStoreId={}, existStoreId={}, writeCardId={}, deviceMac={}]",
+                    storeId, exist.getStoreId(), exist.getId(), deviceMac);
+            throw exception(WRITE_CARD_DEVICE_MAC_ALREADY_EXISTS);
         }
 
-        /*
-         * 当前门店下存在多条相同 deviceMac，说明当前门店自己的数据脏了
-         */
-        if (existsList.size() > 1) {
-            log.error("[添加写卡器][当前门店存在重复写卡器脏数据][storeId={}, deviceMac={}, count={}, records={}]",
-                    storeId, deviceMac, existsList.size(), existsList);
+        WriteCardDO writeCard = BeanUtil.toBean(reqVO, WriteCardDO.class);
+        writeCard.setStoreId(storeId);
+        writeCard.setDeviceMac(deviceMac);
+        writeCard.setUpdateTime(LocalDateTime.now());
 
-            throw exception(WRITE_CARD_DEVICE_MAC_DUPLICATE_DIRTY);
-        }
+        int insertRows = writeCardMapper.insert(writeCard);
 
-        /*
-         * 当前门店下已经存在该发卡器：
-         * 更新硬件版本、软件版本、更新时间即可。
-         */
-        WriteCardDO exist = existsList.get(0);
+        log.info("[添加写卡器][新增成功][storeId={}, deviceMac={}, writeCardId={}, insertRows={}]",
+                storeId, deviceMac, writeCard.getId(), insertRows);
 
-        WriteCardDO updateObj = new WriteCardDO();
-        updateObj.setHardwareVersion(reqVO.getHardwareVersion());
-        updateObj.setSoftwareVersion(reqVO.getSoftwareVersion());
-        updateObj.setUpdateTime(now);
-
-        int updateRows = writeCardMapper.updateByIdAndStoreId(exist.getId(), storeId, updateObj);
-
-        log.info("[添加写卡器][当前门店已存在，更新版本信息和更新时间][id={}, storeId={}, deviceMac={}, updateRows={}]",
-                exist.getId(), storeId, deviceMac, updateRows);
-
-        return updateRows;
+        return insertRows;
     }
-
 
     // =========================================================
     // 制卡核心逻辑

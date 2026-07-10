@@ -60,6 +60,19 @@ public class WriteCardController {
         }
 
         /**
+         * 自动同步本地发卡器信息。
+         *
+         * <p>房态页、入住详情页进入页面时会读取本地发卡器 MAC / 版本号。
+         * 这个接口专门用于这类自动同步场景：已存在相同 MAC 时只刷新版本和更新时间，
+         * 不提示“MAC 已存在”，避免把后台自动同步误当成手动新增。</p>
+         */
+        @PostMapping("/sync-device")
+        @Operation(summary = "自动同步本地发卡器信息")
+        public CommonResult<Boolean> syncWriteCardDevice(@Valid @RequestBody WriteCardAddReqVO reqVO) {
+            return success(writeCardService.syncWriteCardDevice(reqVO));
+        }
+
+        /**
          * 修改写卡器
          *
          * storeId 从 WriteCardUpdateReqVO 中获取。

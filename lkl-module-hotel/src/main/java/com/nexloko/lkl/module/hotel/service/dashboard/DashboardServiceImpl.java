@@ -1,0 +1,861 @@
+package com.nexloko.lkl.module.hotel.service.dashboard;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
+import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.alert.NotifyRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.message.MessageDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertEventMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.alert.NotifyRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.alert.AlertStatusEnum;
+import com.nexloko.lkl.module.hotel.enums.alert.NotifyStatusEnum;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.MenuDO;
+import com.nexloko.lkl.module.system.dal.mysql.permission.MenuMapper;
+import com.nexloko.lkl.module.system.enums.permission.MenuTypeEnum;
+import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
+
+import javax.annotation.Resource;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * 酒店首页驾驶舱 Service 实现。
+ *
+ * <p>实现原则：</p>
+ * <ul>
+ *     <li>首页所有数据必须带 storeId，不能做全库聚合。</li>
+ *     <li>首页只统计关键指标，不做重型报表，避免拖慢登录首屏。</li>
+ *     <li>列表只返回少量待办/异常项，复杂详情让用户跳转到业务页面处理。</li>
+ * </ul>
+ */
+@Service
+@Validated
+public class DashboardServiceImpl implements DashboardService {
+
+    /** 房间入住状态：入住中 */
+    private static final Integer ROOM_LIVE_OCCUPIED = 1;
+    /** 房间入住状态：空房 */
+    private static final Integer ROOM_LIVE_VACANT = 2;
+    /** 房间启用状态：启用 */
+    private static final String ROOM_ENABLED = "1";
+    /** 房间启用状态：停用 */
+    private static final String ROOM_DISABLED = "0";
+    /** 干净房 */
+    private static final String CLEAN_STATE_CLEAN = "干净房";
+    /** 脏房 */
+    private static final String CLEAN_STATE_DIRTY = "脏房";
+    /** 电量低阈值 */
+    private static final int LOW_POWER_THRESHOLD = 20;
+
+    @Resource
+    private StoreMapper storeMapper;
+    @Resource
+    private RoomMapper roomMapper;
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource
+    private DeviceMapper deviceMapper;
+    @Resource
+    private LiveOrderMapper liveOrderMapper;
+    @Resource
+    private CardRecordMapper cardRecordMapper;
+    @Resource
+    private ChatRecordMapper chatRecordMapper;
+    @Resource
+    private MessageMapper messageMapper;
+    @Resource
+    private RoomExtensionMapper roomExtensionMapper;
+    @Resource
+    private AlertEventMapper alertEventMapper;
+    @Resource
+    private NotifyRecordMapper notifyRecordMapper;
+    @Resource
+    private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
+    @Resource
+    private MenuMapper menuMapper;
+
+    @Override
+    public DashboardOverviewRespVO getOverview(Long storeId) {
+        DashboardOverviewRespVO resp = new DashboardOverviewRespVO();
+        if (storeId == null) {
+            return resp;
+        }
+
+        StoreDO store = storeMapper.selectByIdAndStoreId(storeId);
+        fillStore(resp, storeId, store);
+
+        List<RoomDO> rooms = selectRooms(storeId);
+        List<RoomDeviceBindDO> binds = selectBinds(storeId);
+        Map<Long, DeviceDO> deviceMap = selectDeviceMap(binds);
+        Map<Long, SelfIotDeviceStatusDO> statusMap = selectStatusMap(binds);
+        Set<Long> activeLiveRoomIds = selectActiveLiveRoomIds(storeId);
+        Map<String, String> routeMap = buildRouteMap();
+        resp.getRoutes().putAll(routeMap);
+
+        fillRoomSummary(resp, rooms, binds, deviceMap, statusMap, activeLiveRoomIds);
+        fillDeviceSummary(resp, binds, deviceMap, statusMap);
+        fillTodaySummary(resp, storeId);
+        fillRoomStatusChart(resp);
+        fillQuickEntries(resp, routeMap);
+        fillPendingTasks(resp, routeMap);
+        fillWarningRooms(resp, rooms, binds, deviceMap, statusMap, routeMap);
+        fillDeviceIssues(resp, binds, deviceMap, statusMap, rooms, routeMap);
+        return resp;
+    }
+
+    private void fillStore(DashboardOverviewRespVO resp, Long storeId, StoreDO store) {
+        DashboardOverviewRespVO.StoreCardVO vo = resp.getStore();
+        vo.setStoreId(storeId);
+        vo.setServerTime(LocalDateTime.now());
+        if (store == null) {
+            vo.setStoreName("当前门店");
+            return;
+        }
+        vo.setStoreName(store.getName());
+        vo.setStoreCode(store.getCode());
+        vo.setAddress(store.getFullAddress() != null ? store.getFullAddress() : store.getAddress());
+        vo.setContactPhone(store.getContactPhone() != null ? store.getContactPhone() : store.getCustomerPhone());
+        vo.setLogoUrl(store.getLogoUrl());
+    }
+
+    private List<RoomDO> selectRooms(Long storeId) {
+        return roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .orderByAsc(RoomDO::getBuildId)
+                .orderByAsc(RoomDO::getFloorId)
+                .orderByAsc(RoomDO::getNickNum)
+                .orderByAsc(RoomDO::getNum));
+    }
+
+    private List<RoomDeviceBindDO> selectBinds(Long storeId) {
+        return roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByAsc(RoomDeviceBindDO::getRoomId)
+                .orderByAsc(RoomDeviceBindDO::getDeviceType)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo));
+    }
+
+    private Map<Long, DeviceDO> selectDeviceMap(List<RoomDeviceBindDO> binds) {
+        Set<Long> deviceIds = binds.stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (deviceIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<DeviceDO> devices = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                .in(DeviceDO::getId, deviceIds));
+        return devices.stream().collect(Collectors.toMap(DeviceDO::getId, Function.identity(), (a, b) -> a));
+    }
+
+    /**
+     * 查询设备最近状态表。
+     *
+     * <p>门锁/网关每次属性上报后会刷新 h_self_iot_device_status，首页电量必须优先取这里的最新上报值，
+     * 不能只读 h_room.power 或 h_device.power，否则容易出现旧值、空值或 255% 这种协议占位值。</p>
+     */
+    private Map<Long, SelfIotDeviceStatusDO> selectStatusMap(List<RoomDeviceBindDO> binds) {
+        Set<Long> deviceIds = binds.stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (deviceIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<SelfIotDeviceStatusDO> statuses = selfIotDeviceStatusMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceStatusDO>()
+                .in(SelfIotDeviceStatusDO::getDeviceId, deviceIds)
+                .eq(SelfIotDeviceStatusDO::getDeleted, false));
+        return statuses.stream()
+                .filter(item -> item.getDeviceId() != null)
+                .collect(Collectors.toMap(SelfIotDeviceStatusDO::getDeviceId, Function.identity(), this::newerStatus));
+    }
+
+    private SelfIotDeviceStatusDO newerStatus(SelfIotDeviceStatusDO a, SelfIotDeviceStatusDO b) {
+        LocalDateTime aTime = a.getLastReportTime() == null ? a.getUpdateTime() : a.getLastReportTime();
+        LocalDateTime bTime = b.getLastReportTime() == null ? b.getUpdateTime() : b.getLastReportTime();
+        if (aTime == null) {
+            return b;
+        }
+        if (bTime == null) {
+            return a;
+        }
+        return bTime.isAfter(aTime) ? b : a;
+    }
+
+
+    /**
+     * 当前门店正在入住的房间 ID。
+     *
+     * <p>首页“入住中”和房态页点击后的筛选，都以有效入住单 h_live_order.status = 1 为准，
+     * 避免 h_room.live_status 未及时同步时出现首页数量和房态列表数量不一致。</p>
+     */
+    private Set<Long> selectActiveLiveRoomIds(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptySet();
+        }
+        List<LiveOrderDO> orders = liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getStatus, 1)
+                .eq(LiveOrderDO::getDeleted, false)
+                .isNotNull(LiveOrderDO::getRoomId));
+        if (orders == null || orders.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return orders.stream()
+                .map(LiveOrderDO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    private void fillRoomSummary(DashboardOverviewRespVO resp,
+                                 List<RoomDO> rooms,
+                                 List<RoomDeviceBindDO> binds,
+                                 Map<Long, DeviceDO> deviceMap,
+                                 Map<Long, SelfIotDeviceStatusDO> statusMap,
+                                 Set<Long> activeLiveRoomIds) {
+        DashboardOverviewRespVO.RoomSummaryVO vo = resp.getRoomSummary();
+        Map<Long, RoomDO> roomMap = rooms.stream()
+                .filter(item -> item.getId() != null)
+                .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (a, b) -> a));
+
+        long total = rooms.size();
+        long enabled = rooms.stream().filter(item -> ROOM_ENABLED.equals(String.valueOf(item.getStatus()))).count();
+        long disabled = rooms.stream().filter(item -> ROOM_DISABLED.equals(String.valueOf(item.getStatus()))).count();
+        Set<Long> activeRoomIds = activeLiveRoomIds == null ? Collections.emptySet() : activeLiveRoomIds;
+
+        // 首页“入住中”必须和房态页 liveStatus=1 的筛选规则一致：以当前有效入住单为准。
+        long occupied = rooms.stream()
+                .filter(item -> item.getId() != null && activeRoomIds.contains(item.getId()))
+                .count();
+
+        // 首页“可用空房”不是所有非入住房，而是可直接安排入住的房：未入住 + 启用 + 干净房。
+        // 点击后会带 liveStatus=0、useStatus=1、cleanState=干净房，房态页展示数量与这里保持一致。
+        long vacant = rooms.stream()
+                .filter(item -> item.getId() != null && !activeRoomIds.contains(item.getId()))
+                .filter(item -> ROOM_ENABLED.equals(String.valueOf(item.getStatus())))
+                .filter(item -> CLEAN_STATE_CLEAN.equals(item.getCleanState()))
+                .count();
+
+        long unknown = Math.max(0L, total - occupied - vacant);
+        long clean = rooms.stream().filter(item -> CLEAN_STATE_CLEAN.equals(item.getCleanState())).count();
+        long dirty = rooms.stream().filter(item -> CLEAN_STATE_DIRTY.equals(item.getCleanState())).count();
+
+        Map<Long, RoomDeviceBindDO> lockBindMap = binds.stream()
+                .filter(this::isMasterLockBind)
+                .filter(item -> item.getRoomId() != null)
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, Function.identity(), (a, b) -> a));
+
+        long lowPower = lockBindMap.values().stream()
+                .filter(bind -> {
+                    Integer power = resolvePower(bind, deviceMap, statusMap, roomMap.get(bind.getRoomId()));
+                    return power != null && power < LOW_POWER_THRESHOLD;
+                })
+                .map(RoomDeviceBindDO::getRoomId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
+
+        vo.setTotalRooms(total);
+        vo.setEnabledRooms(enabled);
+        vo.setDisabledRooms(disabled);
+        vo.setOccupiedRooms(occupied);
+        vo.setVacantRooms(vacant);
+        vo.setUnknownRooms(unknown);
+        vo.setCleanRooms(clean);
+        vo.setDirtyRooms(dirty);
+        vo.setRoomsWithoutLock(Math.max(0L, total - lockBindMap.size()));
+        vo.setLowPowerRooms(lowPower);
+        vo.setOccupancyRate(rate(occupied, total));
+        vo.setDirtyRate(rate(dirty, total));
+    }
+
+
+    /**
+     * 主门锁绑定判断。
+     *
+     * <p>新数据以 bind_role = MASTER_LOCK 为准；兼容旧数据中只写了 device_type=门锁的绑定。</p>
+     */
+    private boolean isMasterLockBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        return "MASTER_LOCK".equals(bind.getBindRole())
+                || Objects.equals(bind.getDeviceType(), DeviceTypeEnum.DOOR_LOCK.getType());
+    }
+
+    private void fillDeviceSummary(DashboardOverviewRespVO resp,
+                                   List<RoomDeviceBindDO> binds,
+                                   Map<Long, DeviceDO> deviceMap,
+                                   Map<Long, SelfIotDeviceStatusDO> statusMap) {
+        DashboardOverviewRespVO.DeviceSummaryVO vo = resp.getDeviceSummary();
+        long total = binds.size();
+        long online = 0;
+        long offline = 0;
+        long unknown = 0;
+        long gateway = 0;
+        long lock = 0;
+        long powerSwitch = 0;
+        long beancomm = 0;
+        long selfGateway = 0;
+
+        for (RoomDeviceBindDO bind : binds) {
+            Integer deviceType = bind.getDeviceType();
+            if (Objects.equals(deviceType, DeviceTypeEnum.GATEWAY.getType())) {
+                gateway++;
+            }
+            if (Objects.equals(deviceType, DeviceTypeEnum.DOOR_LOCK.getType())) {
+                lock++;
+            }
+            if (Objects.equals(deviceType, DeviceTypeEnum.POWER_SWITCH.getType())) {
+                powerSwitch++;
+            }
+            if (Objects.equals(bind.getBindSource(), 2) || "BEANCOMM".equalsIgnoreCase(bind.getControlChannel())) {
+                beancomm++;
+            }
+            if (Objects.equals(deviceType, DeviceTypeEnum.GATEWAY.getType()) && !Objects.equals(bind.getBindSource(), 2)) {
+                selfGateway++;
+            }
+
+            Integer status = resolveOnlineStatus(statusMap.get(bind.getDeviceId()), bind, deviceMap.get(bind.getDeviceId()));
+            if (Objects.equals(status, 1)) {
+                online++;
+            } else if (Objects.equals(status, 0)) {
+                offline++;
+            } else {
+                unknown++;
+            }
+        }
+
+        vo.setBoundDevices(total);
+        vo.setOnlineDevices(online);
+        vo.setOfflineDevices(offline);
+        vo.setUnknownDevices(unknown);
+        vo.setGatewayCount(gateway);
+        vo.setLockCount(lock);
+        vo.setPowerSwitchCount(powerSwitch);
+        vo.setBeancommDevices(beancomm);
+        vo.setSelfGatewayDevices(selfGateway);
+        vo.setOnlineRate(rate(online, total));
+    }
+
+    private void fillTodaySummary(DashboardOverviewRespVO resp, Long storeId) {
+        DashboardOverviewRespVO.TodaySummaryVO vo = resp.getTodaySummary();
+        LocalDateTime start = LocalDate.now().atStartOfDay();
+        LocalDateTime end = start.plusDays(1);
+        LocalDateTime now = LocalDateTime.now();
+
+        vo.setTodayCheckInCount(countLiveOrder(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .ge(LiveOrderDO::getLiveInAt, start)
+                .lt(LiveOrderDO::getLiveInAt, end)));
+
+        vo.setTodayCheckoutDueCount(countLiveOrder(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getStatus, 1)
+                .ge(LiveOrderDO::getLiveOutAt, start)
+                .lt(LiveOrderDO::getLiveOutAt, end)));
+
+        vo.setOverdueCheckoutCount(countLiveOrder(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getStatus, 1)
+                .lt(LiveOrderDO::getLiveOutAt, now)));
+
+        vo.setTodayCardCount(countCardRecord(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .ge(CardRecordDO::getCreateTime, start)
+                .lt(CardRecordDO::getCreateTime, end)));
+
+        vo.setEffectiveCardCount(countCardRecord(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getStatus, 1)));
+
+        vo.setPendingWriteCardCount(countCardRecord(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getStatus, 5)));
+
+        vo.setUnreadChatCount(countChatRecord(new LambdaQueryWrapper<ChatRecordDO>()
+                .eq(ChatRecordDO::getStoreId, storeId)
+                .eq(ChatRecordDO::getStatus, 0))
+                + countMessage(new LambdaQueryWrapper<MessageDO>()
+                .eq(MessageDO::getStoreId, storeId)
+                .eq(MessageDO::getStatus, 0)));
+
+        vo.setPendingWorkOrderCount(countRoomExtension(new LambdaQueryWrapper<RoomExtensionDO>()
+                .eq(RoomExtensionDO::getStoreId, storeId)
+                .eq(RoomExtensionDO::getStatus, 0)));
+
+        vo.setPendingAlertCount(countAlert(new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getStoreId, storeId)
+                .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)));
+
+        vo.setFailedNotifyCount(countNotify(new LambdaQueryWrapper<NotifyRecordDO>()
+                .eq(NotifyRecordDO::getStoreId, storeId)
+                .eq(NotifyRecordDO::getSendStatus, NotifyStatusEnum.FAILED)));
+    }
+
+    private void fillRoomStatusChart(DashboardOverviewRespVO resp) {
+        DashboardOverviewRespVO.RoomSummaryVO room = resp.getRoomSummary();
+        resp.getRoomStatusChart().add(new DashboardOverviewRespVO.NameValueVO("入住中", room.getOccupiedRooms()));
+        resp.getRoomStatusChart().add(new DashboardOverviewRespVO.NameValueVO("空房", room.getVacantRooms()));
+        resp.getRoomStatusChart().add(new DashboardOverviewRespVO.NameValueVO("脏房", room.getDirtyRooms()));
+        resp.getRoomStatusChart().add(new DashboardOverviewRespVO.NameValueVO("停用", room.getDisabledRooms()));
+        resp.getRoomStatusChart().add(new DashboardOverviewRespVO.NameValueVO("未绑锁", room.getRoomsWithoutLock()));
+    }
+
+    private void fillQuickEntries(DashboardOverviewRespVO resp, Map<String, String> routeMap) {
+        addQuickEntry(resp, "房态管理", "看入住、空房、脏房，直接办理入住/退房", "ep:house", getRoute(routeMap, "roomInfo"), "核心", "blue");
+        addQuickEntry(resp, "入住订单", "查询入住、续住、换房、退房", "ep:calendar", getRoute(routeMap, "liveOrder"), null, "green");
+        addQuickEntry(resp, "制卡中心", "制房卡、通卡、删卡、分析卡片", "ep:credit-card", getRoute(routeMap, "writeCard"), null, "gold");
+        addQuickEntry(resp, "设备管理", "绑定网关/门锁，查看在线和电量", "ep:cpu", getRoute(routeMap, "selfIotDevice"), null, "purple");
+        addQuickEntry(resp, "飞房告警", "处理非入住期开锁、通电、制卡等风险", "ep:warning", getRoute(routeMap, "flyRoom"), String.valueOf(resp.getTodaySummary().getPendingAlertCount()), "red");
+        addQuickEntry(resp, "客需消息", "查看客人聊天、送物、续住和换房消息", "ep:chat-dot-round", firstNotBlank(getRoute(routeMap, "chatRecord"), getRoute(routeMap, "roomExtension")), null, "purple");
+    }
+
+    private void addQuickEntry(DashboardOverviewRespVO resp, String title, String description, String icon,
+                               String routePath, String badgeText, String theme) {
+        if (isBlank(routePath)) {
+            return;
+        }
+        DashboardOverviewRespVO.QuickEntryVO vo = new DashboardOverviewRespVO.QuickEntryVO();
+        vo.setTitle(title);
+        vo.setDescription(description);
+        vo.setIcon(icon);
+        vo.setRoutePath(routePath);
+        vo.setBadgeText(badgeText);
+        vo.setTheme(theme);
+        resp.getQuickEntries().add(vo);
+    }
+
+    private void fillPendingTasks(DashboardOverviewRespVO resp, Map<String, String> routeMap) {
+        DashboardOverviewRespVO.TodaySummaryVO today = resp.getTodaySummary();
+        addTaskIfNeeded(resp, "ALERT", "待处理飞房/异常告警", "有未处理风险事件，请优先查看", getRoute(routeMap, "flyRoom"), 3, today.getPendingAlertCount());
+        addTaskIfNeeded(resp, "WORK_ORDER", "待处理客需/工单", "客人提交的续住、换房、送物、清洁等需求", firstNotBlank(getRoute(routeMap, "roomExtension"), getRoute(routeMap, "chatRecord")), 2, today.getPendingWorkOrderCount());
+        addTaskIfNeeded(resp, "CHAT", "未读聊天消息", "客人与前台沟通消息未读", getRoute(routeMap, "chatRecord"), 2, today.getUnreadChatCount());
+        addTaskIfNeeded(resp, "CHECKOUT", "今日应退房", "建议前台提前确认续住或退房", getRoute(routeMap, "liveOrder"), 1, today.getTodayCheckoutDueCount());
+        addTaskIfNeeded(resp, "OVERDUE", "已过退房时间", "入住单已过离店时间但仍未退房", getRoute(routeMap, "liveOrder"), 3, today.getOverdueCheckoutCount());
+        addTaskIfNeeded(resp, "CARD", "待写卡确认", "存在待写卡确认记录", getRoute(routeMap, "cardRecord"), 2, today.getPendingWriteCardCount());
+        if (resp.getPendingTasks().isEmpty()) {
+            DashboardOverviewRespVO.PendingTaskVO vo = new DashboardOverviewRespVO.PendingTaskVO();
+            vo.setType("OK");
+            vo.setTitle("今日暂无紧急待办");
+            vo.setContent("房态、客需、告警目前处于稳定状态");
+            vo.setRoutePath(getRoute(routeMap, "roomInfo"));
+            vo.setLevel(0);
+            vo.setCount(0L);
+            resp.getPendingTasks().add(vo);
+        }
+    }
+
+    private void addTaskIfNeeded(DashboardOverviewRespVO resp, String type, String title, String content,
+                                 String routePath, Integer level, Long count) {
+        if (count == null || count <= 0) {
+            return;
+        }
+        DashboardOverviewRespVO.PendingTaskVO vo = new DashboardOverviewRespVO.PendingTaskVO();
+        vo.setType(type);
+        vo.setTitle(title);
+        vo.setContent(content);
+        vo.setRoutePath(routePath);
+        vo.setLevel(level);
+        vo.setCount(count);
+        resp.getPendingTasks().add(vo);
+    }
+
+    private void fillWarningRooms(DashboardOverviewRespVO resp,
+                                  List<RoomDO> rooms,
+                                  List<RoomDeviceBindDO> binds,
+                                  Map<Long, DeviceDO> deviceMap,
+                                  Map<Long, SelfIotDeviceStatusDO> statusMap,
+                                  Map<String, String> routeMap) {
+        Set<Long> lockRoomIds = binds.stream()
+                .filter(this::isMasterLockBind)
+                .map(RoomDeviceBindDO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, RoomDeviceBindDO> roomLockBindMap = binds.stream()
+                .filter(this::isMasterLockBind)
+                .filter(item -> item.getRoomId() != null)
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, Function.identity(), (a, b) -> a));
+
+        for (RoomDO room : rooms) {
+            if (resp.getWarningRooms().size() >= 12) {
+                break;
+            }
+            RoomDeviceBindDO lockBind = roomLockBindMap.get(room.getId());
+            Integer power = lockBind == null ? normalizePower(parseInt(room.getPower())) : resolvePower(lockBind, deviceMap, statusMap, room);
+            String reason = null;
+            if (!lockRoomIds.contains(room.getId())) {
+                reason = "未绑定门锁";
+            } else if (CLEAN_STATE_DIRTY.equals(room.getCleanState())) {
+                reason = "脏房待清洁";
+            } else if (power != null && power < LOW_POWER_THRESHOLD) {
+                reason = "门锁低电量";
+            }
+            if (reason == null) {
+                continue;
+            }
+            DashboardOverviewRespVO.WarningRoomVO vo = new DashboardOverviewRespVO.WarningRoomVO();
+            vo.setRoomId(room.getId());
+            vo.setRoomNo(firstNotBlank(room.getNickNum(), room.getNum(), String.valueOf(room.getId())));
+            vo.setBuildName(room.getBuildId() == null ? null : "楼栋" + room.getBuildId());
+            vo.setFloorName(room.getFloorId() == null ? null : "楼层" + room.getFloorId());
+            vo.setCleanState(room.getCleanState());
+            vo.setLiveStatus(room.getLiveStatus());
+            vo.setPower(power == null ? null : String.valueOf(power));
+            vo.setHasMasterLock(lockRoomIds.contains(room.getId()));
+            vo.setReason(reason);
+            vo.setRoutePath(appendQuery(getRoute(routeMap, "roomInfo"), "roomId", room.getId()));
+            resp.getWarningRooms().add(vo);
+        }
+    }
+
+    private void fillDeviceIssues(DashboardOverviewRespVO resp,
+                                  List<RoomDeviceBindDO> binds,
+                                  Map<Long, DeviceDO> deviceMap,
+                                  Map<Long, SelfIotDeviceStatusDO> statusMap,
+                                  List<RoomDO> rooms,
+                                  Map<String, String> routeMap) {
+        Map<Long, RoomDO> roomMap = rooms.stream()
+                .filter(item -> item.getId() != null)
+                .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (a, b) -> a));
+
+        for (RoomDeviceBindDO bind : binds) {
+            if (resp.getDeviceIssues().size() >= 10) {
+                break;
+            }
+            DeviceDO device = deviceMap.get(bind.getDeviceId());
+            SelfIotDeviceStatusDO status = statusMap.get(bind.getDeviceId());
+            RoomDO room = roomMap.get(bind.getRoomId());
+            Integer onlineStatus = resolveOnlineStatus(status, bind, device);
+            Integer power = resolvePower(status, device, room);
+            String reason = null;
+            if (Objects.equals(onlineStatus, 0)) {
+                reason = "设备离线";
+            } else if (power != null && power < LOW_POWER_THRESHOLD) {
+                reason = "设备低电量";
+            }
+            if (reason == null) {
+                continue;
+            }
+            DashboardOverviewRespVO.DeviceIssueVO vo = new DashboardOverviewRespVO.DeviceIssueVO();
+            vo.setBindId(bind.getId());
+            vo.setRoomId(bind.getRoomId());
+            vo.setRoomNo(room == null ? null : firstNotBlank(room.getNickNum(), room.getNum(), String.valueOf(room.getId())));
+            vo.setDeviceMac(firstNotBlank(bind.getDeviceMac(), device == null ? null : device.getDeviceMac()));
+            vo.setDeviceName(firstNotBlank(bind.getBeancommDeviceName(), bind.getProductName(), device == null ? null : device.getDeviceName()));
+            vo.setDeviceType(bind.getDeviceType());
+            vo.setDeviceTypeName(DeviceTypeEnum.ofType(bind.getDeviceType()).getName());
+            vo.setOnlineStatus(onlineStatus);
+            vo.setPower(power);
+            vo.setReason(reason);
+            vo.setRoutePath(appendQuery(getRoute(routeMap, "selfIotDevice"), "roomId", bind.getRoomId()));
+            resp.getDeviceIssues().add(vo);
+        }
+    }
+
+
+    private Map<String, String> buildRouteMap() {
+        Map<String, String> routes = new LinkedHashMap<>();
+        List<MenuDO> menus = selectMenuListSafely();
+        putRoute(routes, menus, "roomInfo", "hotel/roominfo/index");
+        putRoute(routes, menus, "liveOrder", "hotel/liveorder/index");
+        putRoute(routes, menus, "writeCard", "hotel/writecard/index");
+        putRoute(routes, menus, "cardRecord", "hotel/cardrecord/index");
+        putRoute(routes, menus, "selfIotDevice", "hotel/selfIot/device/index");
+        putRoute(routes, menus, "flyRoom", "hotel/flyroom/index");
+        putRoute(routes, menus, "chatRecord", "hotel/chatrecord/index");
+        putRoute(routes, menus, "roomExtension", "hotel/roomextension/index");
+        return routes;
+    }
+
+    private List<MenuDO> selectMenuListSafely() {
+        try {
+            return menuMapper.selectList();
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private void putRoute(Map<String, String> routes, List<MenuDO> menus, String key, String... componentCandidates) {
+        String routePath = resolveMenuRoutePath(menus, componentCandidates);
+        if (!isBlank(routePath)) {
+            routes.put(key, routePath);
+        }
+    }
+
+    private String resolveMenuRoutePath(List<MenuDO> menus, String... componentCandidates) {
+        if (menus == null || menus.isEmpty()) {
+            return null;
+        }
+        Map<Long, MenuDO> menuMap = menus.stream()
+                .filter(item -> item.getId() != null)
+                .collect(Collectors.toMap(MenuDO::getId, Function.identity(), (a, b) -> a));
+
+        return menus.stream()
+                .filter(menu -> Objects.equals(menu.getType(), MenuTypeEnum.MENU.getType()))
+                .filter(menu -> !Objects.equals(menu.getStatus(), CommonStatusEnum.DISABLE.getStatus()))
+                .filter(menu -> componentMatches(menu.getComponent(), componentCandidates))
+                .sorted(Comparator
+                        .comparing((MenuDO menu) -> menu.getSort() == null ? Integer.MAX_VALUE : menu.getSort())
+                        .thenComparing(menu -> menu.getId() == null ? Long.MAX_VALUE : menu.getId()))
+                .map(menu -> buildMenuFullPath(menu, menuMap))
+                .filter(path -> !isBlank(path))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean componentMatches(String component, String... candidates) {
+        String value = normalizeComponent(component);
+        if (isBlank(value) || candidates == null) {
+            return false;
+        }
+        for (String candidate : candidates) {
+            String normalizedCandidate = normalizeComponent(candidate);
+            if (value.equals(normalizedCandidate) || value.endsWith("/" + normalizedCandidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String normalizeComponent(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.trim().replace('\\', '/');
+        int queryIndex = text.indexOf('?');
+        if (queryIndex >= 0) {
+            text = text.substring(0, queryIndex);
+        }
+        while (text.startsWith("/")) {
+            text = text.substring(1);
+        }
+        if (text.startsWith("../views/")) {
+            text = text.substring("../views/".length());
+        }
+        if (text.startsWith("src/views/")) {
+            text = text.substring("src/views/".length());
+        }
+        if (text.startsWith("views/")) {
+            text = text.substring("views/".length());
+        }
+        if (text.endsWith(".vue")) {
+            text = text.substring(0, text.length() - 4);
+        }
+        return text;
+    }
+
+    private String buildMenuFullPath(MenuDO menu, Map<Long, MenuDO> menuMap) {
+        if (menu == null || isBlank(menu.getPath())) {
+            return null;
+        }
+        String path = menu.getPath().trim();
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            return path;
+        }
+        if (path.startsWith("/")) {
+            return normalizeRoutePath(path);
+        }
+        Long parentId = menu.getParentId();
+        if (parentId == null || Objects.equals(parentId, MenuDO.ID_ROOT)) {
+            return normalizeRoutePath("/" + path);
+        }
+        String parentPath = buildMenuFullPath(menuMap.get(parentId), menuMap);
+        if (isBlank(parentPath) || parentPath.startsWith("http://") || parentPath.startsWith("https://")) {
+            return normalizeRoutePath("/" + path);
+        }
+        return normalizeRoutePath(parentPath + "/" + path);
+    }
+
+    private String normalizeRoutePath(String path) {
+        if (isBlank(path)) {
+            return null;
+        }
+        String text = path.trim();
+        int queryIndex = text.indexOf('?');
+        String query = queryIndex >= 0 ? text.substring(queryIndex) : "";
+        if (queryIndex >= 0) {
+            text = text.substring(0, queryIndex);
+        }
+        text = text.replaceAll("/++", "/");
+        if (!text.startsWith("/")) {
+            text = "/" + text;
+        }
+        if (text.length() > 1 && text.endsWith("/")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return text + query;
+    }
+
+    private String appendQuery(String routePath, String key, Object value) {
+        if (isBlank(routePath) || value == null) {
+            return routePath;
+        }
+        String separator = routePath.contains("?") ? "&" : "?";
+        return routePath + separator + key + "=" + value;
+    }
+
+    private String getRoute(Map<String, String> routeMap, String key) {
+        return routeMap == null ? null : routeMap.get(key);
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private Long countLiveOrder(LambdaQueryWrapper<LiveOrderDO> wrapper) {
+        return liveOrderMapper.selectCount(wrapper);
+    }
+
+    private Long countCardRecord(LambdaQueryWrapper<CardRecordDO> wrapper) {
+        return cardRecordMapper.selectCount(wrapper);
+    }
+
+    private Long countChatRecord(LambdaQueryWrapper<ChatRecordDO> wrapper) {
+        return chatRecordMapper.selectCount(wrapper);
+    }
+
+    private Long countMessage(LambdaQueryWrapper<MessageDO> wrapper) {
+        return messageMapper.selectCount(wrapper);
+    }
+
+    private Long countRoomExtension(LambdaQueryWrapper<RoomExtensionDO> wrapper) {
+        return roomExtensionMapper.selectCount(wrapper);
+    }
+
+    private Long countAlert(LambdaQueryWrapper<AlertEventDO> wrapper) {
+        return alertEventMapper.selectCount(wrapper);
+    }
+
+    private Long countNotify(LambdaQueryWrapper<NotifyRecordDO> wrapper) {
+        return notifyRecordMapper.selectCount(wrapper);
+    }
+
+    private BigDecimal rate(long numerator, long denominator) {
+        if (denominator <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return BigDecimal.valueOf(numerator)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(denominator), 1, RoundingMode.HALF_UP);
+    }
+
+    private Integer resolveOnlineStatus(SelfIotDeviceStatusDO status, RoomDeviceBindDO bind, DeviceDO device) {
+        if (status != null && status.getOnlineStatus() != null) {
+            return status.getOnlineStatus();
+        }
+        if (device != null && device.getOnlineStatus() != null) {
+            return device.getOnlineStatus();
+        }
+        String beancommStatus = bind == null ? null : bind.getBeancommOnlineStatus();
+        if (beancommStatus == null) {
+            return null;
+        }
+        String text = beancommStatus.trim().toLowerCase(Locale.ROOT);
+        if ("online".equals(text) || "1".equals(text) || "在线".equals(text)) {
+            return 1;
+        }
+        if ("offline".equals(text) || "0".equals(text) || "离线".equals(text)) {
+            return 0;
+        }
+        return null;
+    }
+
+    /**
+     * 设备电量统一解析。
+     *
+     * <p>优先级：最近一次属性上报表 h_self_iot_device_status.power > 设备表 h_device.power > 房间冗余字段 h_room.power。
+     * 协议层 0xFF/255 表示未知电量，不能展示为 255%。首页只展示 0-100 的有效百分比。</p>
+     */
+    private Integer resolvePower(RoomDeviceBindDO bind,
+                                 Map<Long, DeviceDO> deviceMap,
+                                 Map<Long, SelfIotDeviceStatusDO> statusMap,
+                                 RoomDO room) {
+        if (bind == null) {
+            return normalizePower(parseInt(room == null ? null : room.getPower()));
+        }
+        return resolvePower(statusMap.get(bind.getDeviceId()), deviceMap.get(bind.getDeviceId()), room);
+    }
+
+    private Integer resolvePower(SelfIotDeviceStatusDO status, DeviceDO device, RoomDO room) {
+        if (status != null && status.getPower() != null) {
+            return normalizePower(status.getPower());
+        }
+        Integer devicePower = device == null ? null : normalizePower(device.getPower());
+        if (devicePower != null) {
+            return devicePower;
+        }
+        return normalizePower(parseInt(room == null ? null : room.getPower()));
+    }
+
+    private Integer normalizePower(Integer power) {
+        if (power == null) {
+            return null;
+        }
+        // 设备协议约定 FF 为未知值
+        if (power == 255) {
+            return null;
+        }
+        if (power < 0 || power > 100) {
+            return null;
+        }
+        return power;
+    }
+
+    private Integer parseInt(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            String text = value.replace("%", "").trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            return Integer.parseInt(text);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty() && !"null".equalsIgnoreCase(value.trim())) {
+                return value;
+            }
+        }
+        return null;
+    }
+}

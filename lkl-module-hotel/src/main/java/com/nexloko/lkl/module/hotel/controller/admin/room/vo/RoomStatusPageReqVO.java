@@ -28,4 +28,7 @@ public class RoomStatusPageReqVO extends PageParam {
 
     @Schema(description = "启用状态：1=启用，0=停用", example = "1")
     private String status;
+
+    @Schema(description = "清洁状态：干净房 / 脏房", example = "脏房")
+    private String cleanState;
 }

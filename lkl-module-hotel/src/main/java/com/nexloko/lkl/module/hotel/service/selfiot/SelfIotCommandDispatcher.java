@@ -24,3 +24,5 @@ public interface SelfIotCommandDispatcher {
     boolean dispatch(SelfIotCommandDO command);
 
 }
+
+

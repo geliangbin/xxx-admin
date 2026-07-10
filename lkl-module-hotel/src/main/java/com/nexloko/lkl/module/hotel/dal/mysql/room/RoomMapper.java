@@ -617,6 +617,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
                 .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
                 .eq(StrUtil.isNotBlank(reqVO.getStatus()), RoomDO::getStatus, reqVO.getStatus())
+                .eq(StrUtil.isNotBlank(reqVO.getCleanState()), RoomDO::getCleanState, reqVO.getCleanState())
                 .and(StrUtil.isNotBlank(keyword), query -> query
                         .like(RoomDO::getNickNum, keyword)
                         .or()

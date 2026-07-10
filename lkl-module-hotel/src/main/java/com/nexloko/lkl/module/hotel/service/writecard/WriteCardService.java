@@ -140,6 +140,17 @@ public interface WriteCardService {
      */
     Integer addWriteCard(WriteCardAddReqVO reqVO);
 
+    /**
+     * 自动同步本地发卡器设备信息。
+     *
+     * <p>这个方法给房态页 / 入住详情页初始化发卡器时使用，必须是幂等逻辑：
+     * 已存在相同 MAC 时只刷新版本号和更新时间，不把后台自动同步当成一次“新增发卡器”操作。</p>
+     *
+     * @param reqVO 本地发卡器信息
+     * @return 是否处理成功
+     */
+    Boolean syncWriteCardDevice(WriteCardAddReqVO reqVO);
+
 
 
     /**

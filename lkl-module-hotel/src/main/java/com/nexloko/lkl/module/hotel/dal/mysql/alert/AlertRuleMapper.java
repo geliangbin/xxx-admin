@@ -15,15 +15,33 @@ import java.util.List;
 public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
 
     default PageResult<AlertRuleDO> selectPage(AlertRulePageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<AlertRuleDO>()
+        LambdaQueryWrapperX<AlertRuleDO> wrapper = new LambdaQueryWrapperX<AlertRuleDO>()
                 .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
-                .eqIfPresent(AlertRuleDO::getStoreId, reqVO.getStoreId())
                 .likeIfPresent(AlertRuleDO::getRuleName, reqVO.getRuleName())
                 .eqIfPresent(AlertRuleDO::getEventType, reqVO.getEventType())
                 .eqIfPresent(AlertRuleDO::getEnableStatus, reqVO.getEnableStatus())
                 .eqIfPresent(AlertRuleDO::getEventLevel, reqVO.getEventLevel())
-                .betweenIfPresent(AlertRuleDO::getCreateTime, reqVO.getCreateTime())
-                .orderByDesc(AlertRuleDO::getId));
+                .betweenIfPresent(AlertRuleDO::getCreateTime, reqVO.getCreateTime());
+
+        /*
+         * 预警规则支持两类：
+         * 1. store_id 为空或历史脏值 0：全局规则，所有酒店都应该能看到并生效；
+         * 2. store_id 等于当前酒店：当前酒店自己的覆盖/补充规则。
+         *
+         * 页面顶部切换酒店后仍会传当前 storeId。这里不能简单使用 store_id = storeId，
+         * 否则全局规则会被过滤掉，导致某些酒店进入“预警规则”页时显示空数据。
+         */
+        if (reqVO.getStoreId() != null) {
+            wrapper.and(w -> w.isNull(AlertRuleDO::getStoreId)
+                    .or()
+                    .eq(AlertRuleDO::getStoreId, 0L)
+                    .or()
+                    .eq(AlertRuleDO::getStoreId, reqVO.getStoreId()));
+        }
+
+        wrapper.orderByDesc(AlertRuleDO::getStoreId)
+                .orderByDesc(AlertRuleDO::getId);
+        return selectPage(reqVO, wrapper);
     }
 
     default List<AlertRuleDO> selectEnabledByStoreId(Long storeId) {
@@ -31,7 +49,11 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
                 .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
                 .eq(AlertRuleDO::getEnableStatus, 1)
                 .eq(AlertRuleDO::getDeleted, false)
-                .and(storeId != null, w -> w.isNull(AlertRuleDO::getStoreId).or().eq(AlertRuleDO::getStoreId, storeId))
+                .and(storeId != null, w -> w.isNull(AlertRuleDO::getStoreId)
+                        .or()
+                        .eq(AlertRuleDO::getStoreId, 0L)
+                        .or()
+                        .eq(AlertRuleDO::getStoreId, storeId))
                 .orderByDesc(AlertRuleDO::getStoreId)
                 .orderByAsc(AlertRuleDO::getId);
         return selectList(wrapper);

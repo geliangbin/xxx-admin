@@ -800,7 +800,7 @@ public interface ErrorCodeConstants {
 
     ErrorCode WRITE_CARD_NOT_BELONG_STORE = new ErrorCode(1_020_006_008, "当前写卡器不属于当前门店，禁止操作");
 
-    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_EXISTS = new ErrorCode(1_020_006_009, "当前写卡器设备MAC已存在，不能重复添加"
+    ErrorCode WRITE_CARD_DEVICE_MAC_ALREADY_EXISTS = new ErrorCode(1_020_006_009, "发卡器 MAC 已存在，请勿重复添加"
     );
 
     ErrorCode OPERATION_LOG_PAGE_REQ_REQUIRED = new ErrorCode(1_020_010_001, "操作日志分页请求参数不能为空");

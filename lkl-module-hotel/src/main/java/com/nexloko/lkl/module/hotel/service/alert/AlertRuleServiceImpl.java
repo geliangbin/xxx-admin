@@ -65,6 +65,15 @@ public class AlertRuleServiceImpl implements AlertRuleService {
         if (!AlertEventTypeEnum.isPdfEnabled(rule.getEventType())) {
             throw exception0(1_002_120_001, "当前只允许配置 PDF 中明确要求的飞房/设备告警规则，事件类型 {} 不允许新增或启用", rule.getEventType());
         }
+
+        /*
+         * store_id 为空表示全局规则：所有酒店都能看到并生效。
+         * 前端清空下拉框时可能传 0 或负数，这里统一归一化为空，避免出现“看起来是全局、实际不生效”的脏数据。
+         */
+        if (rule.getStoreId() != null && rule.getStoreId() <= 0) {
+            rule.setStoreId(null);
+        }
+
         if (rule.getEnableStatus() == null) rule.setEnableStatus(1);
         if (rule.getEventLevel() == null) rule.setEventLevel(2);
         if (rule.getTimeWindowMinutes() == null || rule.getTimeWindowMinutes() <= 0) rule.setTimeWindowMinutes(5);

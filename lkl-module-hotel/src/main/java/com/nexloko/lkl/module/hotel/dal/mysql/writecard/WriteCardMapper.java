@@ -273,6 +273,7 @@ public interface WriteCardMapper extends BaseMapperX<WriteCardDO> {
     default List<WriteCardDO> selectListByDeviceMacLimit2(String deviceMac) {
         return selectList(new LambdaQueryWrapper<WriteCardDO>()
                 .eq(WriteCardDO::getDeviceMac, deviceMac)
+                .eq(WriteCardDO::getDeleted, false)
                 .last("LIMIT 2"));
     }
 
@@ -314,6 +315,7 @@ public interface WriteCardMapper extends BaseMapperX<WriteCardDO> {
     default List<WriteCardDO> selectListByDeviceMac(String deviceMac) {
         return selectList(new LambdaQueryWrapper<WriteCardDO>()
                 .eq(WriteCardDO::getDeviceMac, deviceMac)
+                .eq(WriteCardDO::getDeleted, false)
                 .orderByAsc(WriteCardDO::getId));
     }
 
@@ -337,7 +339,8 @@ public interface WriteCardMapper extends BaseMapperX<WriteCardDO> {
      */
     default Long selectCountByDeviceMac(String deviceMac) {
         return selectCount(new LambdaQueryWrapper<WriteCardDO>()
-                .eq(WriteCardDO::getDeviceMac, deviceMac));
+                .eq(WriteCardDO::getDeviceMac, deviceMac)
+                .eq(WriteCardDO::getDeleted, false));
     }
 
 }
