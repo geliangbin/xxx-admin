@@ -1,9 +1,11 @@
 package com.nexloko.lkl.module.hotel.controller.app.floor.vo;
 
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusRespVO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - 酒店楼层 Response VO")
 @Data
@@ -38,4 +40,7 @@ public class FloorRespVO {
 
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
+
+    @Schema(description = "房间列表")
+    private List<RoomStatusRespVO> roomCOList;
 }
