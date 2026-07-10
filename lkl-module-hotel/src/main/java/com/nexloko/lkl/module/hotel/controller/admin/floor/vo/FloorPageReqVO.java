@@ -48,4 +48,7 @@ public class FloorPageReqVO extends PageParam {
 
     @Schema(description = "备注")
     private String remark;
+
+    @Schema(description = "房间号搜索关键词", example = "101")
+    private String nickNum;
 }

@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.admin.room.vo;
 
+import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeRespVO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import java.util.*;
@@ -111,5 +112,17 @@ public class RoomRespVO {
     @Schema(description = "基准id", example = "26841")
     @ExcelProperty("基准id")
     private String baseId;
+
+    @Schema(description = "楼层名", example = "1楼")
+    private String floorName;
+
+    @Schema(description = "房型名", example = "大床房")
+    private String typeName;
+
+    @Schema(description = "房型编码", example = "big_bed")
+    private String typeCode;
+
+    @Schema(description = "房型别名列表")
+    private List<RoomTypeRespVO> roomTypeList;
 
 }

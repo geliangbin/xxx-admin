@@ -4,8 +4,13 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
+import com.nexloko.lkl.module.hotel.service.floor.FloorService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
+import com.nexloko.lkl.module.hotel.service.roomtype.RoomTypeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -31,6 +36,12 @@ public class AppRoomController {
 
     @Resource
     private RoomService roomService;
+
+    @Resource
+    private FloorService floorService;
+
+    @Resource
+    private RoomTypeService roomTypeService;
 
     @GetMapping("/page")
     @Operation(summary = "根据门店ID获得房态列表")
@@ -97,6 +108,38 @@ public class AppRoomController {
 //    @PreAuthorize("@ss.hasPermission('hotel:room:create')")
     public CommonResult<Long> createRoom(@Valid @RequestBody RoomSaveReqVO createReqVO) {
         return success(roomService.createRoom(createReqVO));
+    }
+
+    @GetMapping("/get")
+    @Operation(summary = "获得房间")
+    @Parameters({
+            @Parameter(name = "id", description = "房间编号", required = true, example = "1024"),
+            @Parameter(name = "storeId", description = "门店 ID", required = true, example = "35")
+    })
+    public CommonResult<RoomRespVO> getRoom(@RequestParam("id") Long id,
+                                            @RequestParam("storeId") Long storeId) {
+        RoomDO room = roomService.getRoom(id, storeId);
+        RoomRespVO respVO = BeanUtils.toBean(room, RoomRespVO.class);
+        
+        if (room.getFloorId() != null) {
+            FloorDO floor = floorService.getFloor(room.getFloorId(), storeId);
+            if (floor != null) {
+                respVO.setFloorName(floor.getName());
+            }
+        }
+        
+        if (room.getTypeId() != null) {
+            RoomTypeDO roomType = roomTypeService.getRoomType(room.getTypeId(), storeId);
+            if (roomType != null) {
+                respVO.setTypeName(roomType.getName());
+                respVO.setTypeCode(roomType.getCode());
+            }
+        }
+        
+        List<RoomTypeDO> roomTypeList = roomTypeService.getRoomTypeListByStoreId(storeId);
+        respVO.setRoomTypeList(BeanUtils.toBean(roomTypeList, RoomTypeRespVO.class));
+        
+        return success(respVO);
     }
 
 }

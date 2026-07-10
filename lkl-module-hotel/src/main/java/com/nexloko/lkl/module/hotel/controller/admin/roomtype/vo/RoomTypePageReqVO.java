@@ -18,6 +18,9 @@ public class RoomTypePageReqVO extends PageParam {
     @NotNull(message = "所属门店不能为空")
     private Long storeId;
 
+    @Schema(description = "所属楼栋", example = "2273")
+    private Long buildId;
+
     @Schema(description = "名称", example = "豪华大床房")
     private String name;
 

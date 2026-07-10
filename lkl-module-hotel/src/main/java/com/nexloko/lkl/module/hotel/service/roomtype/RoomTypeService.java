@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.roomtype;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.roomtype.vo.RoomTypeWithRoomsRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 
 import javax.validation.Valid;
@@ -79,5 +80,13 @@ public interface RoomTypeService {
      * @return 房型列表
      */
     List<RoomTypeDO> getRoomTypeList(Long storeId);
+
+    /**
+     * 获得房型分页列表（包含房间信息）
+     *
+     * @param pageReqVO 分页查询
+     * @return 房型列表（包含房间信息）
+     */
+    List<RoomTypeWithRoomsRespVO> getRoomTypePageWithRooms(RoomTypePageReqVO pageReqVO);
 
 }

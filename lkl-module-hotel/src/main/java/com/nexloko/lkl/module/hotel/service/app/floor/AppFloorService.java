@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.app.floor;
 
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.floor.vo.FloorRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 
 import javax.validation.Valid;
@@ -19,9 +20,9 @@ import java.util.List;
 public interface AppFloorService {
 
     /**
-     * 获得楼层导出列表
+     * 获得楼层导出列表（包含房间信息）
      */
-    List<FloorDO> getFloorList(FloorPageReqVO reqVO);
+    List<FloorRespVO> getFloorList(FloorPageReqVO reqVO);
 
     /**
      * 创建楼层

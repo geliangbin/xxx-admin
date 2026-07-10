@@ -1,11 +1,15 @@
 package com.nexloko.lkl.module.hotel.service.app.floor;
 
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.floor.vo.FloorRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
@@ -15,7 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
@@ -47,14 +53,41 @@ public class AppFloorServiceImpl implements AppFloorService {
 
 
     @Override
-    public List<FloorDO> getFloorList(FloorPageReqVO reqVO) {
+    public List<FloorRespVO> getFloorList(FloorPageReqVO reqVO) {
         validateStoreId(reqVO.getStoreId());
 
         if (reqVO.getBuildId() != null) {
             validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
         }
 
-        return floorMapper.selectList(reqVO);
+        List<FloorDO> floors = floorMapper.selectList(reqVO);
+        
+        List<FloorRespVO> result = new ArrayList<>();
+        for (FloorDO floor : floors) {
+            FloorRespVO floorRespVO = BeanUtils.toBean(floor, FloorRespVO.class);
+            
+            LambdaQueryWrapper<RoomDO> queryWrapper = new LambdaQueryWrapper<RoomDO>()
+                    .eq(RoomDO::getFloorId, floor.getId())
+                    .eq(RoomDO::getStoreId, reqVO.getStoreId())
+                    .eq(RoomDO::getDeleted, false);
+            
+            if (StrUtil.isNotBlank(reqVO.getNickNum())) {
+                queryWrapper.like(RoomDO::getNickNum, reqVO.getNickNum());
+            }
+            
+            queryWrapper.orderByAsc(RoomDO::getNum);
+            
+            List<RoomDO> rooms = roomMapper.selectList(queryWrapper);
+            
+            List<RoomStatusRespVO> roomCOList = rooms.stream()
+                    .map(room -> BeanUtils.toBean(room, RoomStatusRespVO.class))
+                    .collect(Collectors.toList());
+            
+            floorRespVO.setRoomCOList(roomCOList);
+            result.add(floorRespVO);
+        }
+        
+        return result;
     }
 
     /**
