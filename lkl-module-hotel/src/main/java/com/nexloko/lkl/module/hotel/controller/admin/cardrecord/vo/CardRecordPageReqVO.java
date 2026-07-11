@@ -20,7 +20,7 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "入住单ID", example = "16955")
     private Long orderId;
 
-    @Schema(description = "订单号/入住单ID查询关键字", example = "DD202606110001")
+    @Schema(description = "完整订单号或入住单ID，精确匹配", example = "DD202606110001")
     private String orderKeyword;
 
     @Schema(hidden = true)
@@ -29,23 +29,54 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "房间ID", example = "23340")
     private Long roomId;
 
-    @Schema(description = "房间号查询关键字", example = "801")
+    @Schema(description = "完整房间号，精确匹配 nickNum/num/name", example = "801")
     private String roomNo;
 
     @Schema(hidden = true)
     private Collection<Long> roomIds;
 
-    @Schema(description = "卡号")
+    @Schema(description = "完整卡号，精确匹配")
     private String cardNumber;
 
     @Schema(description = "类型（nfc/写卡器）", example = "写卡器发卡")
     private String type;
 
-    @Schema(description = "有效截止时间：房卡可使用的截止时间，不是操作时间")
+    /**
+     * 新版时间参数全部拆成开始、结束两个普通参数。
+     *
+     * 原因：GET 请求中的数组参数会被 qs 序列化成 validTime[0]/validTime[1]，
+     * 不同网关、Spring 参数绑定器或代理层对该写法的兼容性不完全一致，容易只绑定到一个值。
+     * 拆成标量参数后，前后端含义固定，不会出现“页面选了一个范围，后端只收到一个时间点”的问题。
+     */
+    @Schema(description = "有效时间开始，包含该时间点")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime validTimeStart;
+
+    @Schema(description = "有效时间结束，包含该秒")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime validTimeEnd;
+
+    @Schema(description = "操作时间开始，包含该时间点")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime createTimeStart;
+
+    @Schema(description = "操作时间结束，包含该秒")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime createTimeEnd;
+
+    /**
+     * 兼容旧版前端。新版前端不再发送数组参数。
+     */
+    @Deprecated
+    @Schema(description = "旧版有效时间范围参数，仅兼容历史调用", hidden = true)
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] validTime;
 
-    @Schema(description = "操作时间/发卡记录创建时间")
+    /**
+     * 兼容旧版前端。新版前端不再发送数组参数。
+     */
+    @Deprecated
+    @Schema(description = "旧版操作时间范围参数，仅兼容历史调用", hidden = true)
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] createTime;
 
@@ -61,7 +92,7 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "更新人，兼容旧查询字段")
     private String updater;
 
-    @Schema(description = "操作人查询关键字，匹配创建人或更新人")
+    @Schema(description = "完整操作人账号，精确匹配创建人或更新人")
     private String operator;
 
     @Schema(description = "卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）", example = "制作房卡")

@@ -318,6 +318,17 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
     }
 
 
+    /**
+     * 发卡记录分页查询。
+     *
+     * 查询规则：
+     * 1. 所有条件之间使用 AND，绝不因为某个条件为空而放宽其它条件；
+     * 2. 订单号、订单ID、房间号、卡号、操作人全部按完整值精确匹配；
+     * 3. 时间范围使用“开始时间 >=、结束时间 < 下一秒”的半开区间，
+     *    既包含用户选择的结束秒，也不会漏掉数据库中带毫秒/微秒的数据；
+     * 4. 新版 start/end 标量参数优先，旧版数组参数仅作为兼容兜底；
+     * 5. 始终按 id 倒序，保证分页顺序稳定。
+     */
     default PageResult<CardRecordDO> selectPage(CardRecordPageReqVO reqVO) {
         MPJLambdaWrapper<CardRecordDO> wrapper = new MPJLambdaWrapper<CardRecordDO>()
                 .selectAll(CardRecordDO.class)
@@ -329,97 +340,217 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .leftJoin(RoomDO.class, RoomDO::getId, CardRecordDO::getRoomId)
                 .eq(CardRecordDO::getDeleted, false);
 
-        if (reqVO.getStoreId() != null) {
-            wrapper.eq(CardRecordDO::getStoreId, reqVO.getStoreId());
+        Long storeId = reqVO.getStoreId();
+        if (storeId != null) {
+            wrapper.eq(CardRecordDO::getStoreId, storeId);
         }
+
         if (reqVO.getOrderId() != null) {
             wrapper.eq(CardRecordDO::getOrderId, reqVO.getOrderId());
         }
         if (CollUtil.isNotEmpty(reqVO.getOrderIds())) {
             wrapper.in(CardRecordDO::getOrderId, reqVO.getOrderIds());
         }
+
+        String orderKeyword = normalizeExactText(reqVO.getOrderKeyword());
+        if (StrUtil.isNotBlank(orderKeyword) && CollUtil.isEmpty(reqVO.getOrderIds())) {
+            Long numericOrderId = parsePositiveLong(orderKeyword);
+            wrapper.and(q -> {
+                q.eq(LiveOrderDO::getCode, orderKeyword);
+                if (numericOrderId != null) {
+                    q.or().eq(CardRecordDO::getOrderId, numericOrderId);
+                }
+            });
+        }
+
         if (reqVO.getRoomId() != null) {
             wrapper.eq(CardRecordDO::getRoomId, reqVO.getRoomId());
         }
         if (CollUtil.isNotEmpty(reqVO.getRoomIds())) {
             wrapper.in(CardRecordDO::getRoomId, reqVO.getRoomIds());
         }
-        if (StrUtil.isNotBlank(reqVO.getRoomNo()) && CollUtil.isEmpty(reqVO.getRoomIds())) {
-            String roomNo = StrUtil.trim(reqVO.getRoomNo());
-            wrapper.and(q -> q.like(RoomDO::getNickNum, roomNo)
+
+        String roomNo = normalizeExactText(reqVO.getRoomNo());
+        if (StrUtil.isNotBlank(roomNo) && CollUtil.isEmpty(reqVO.getRoomIds())) {
+            wrapper.and(q -> q.eq(RoomDO::getNickNum, roomNo)
                     .or()
-                    .like(RoomDO::getNum, roomNo)
+                    .eq(RoomDO::getNum, roomNo)
                     .or()
-                    .like(RoomDO::getName, roomNo));
+                    .eq(RoomDO::getName, roomNo));
         }
-        if (StrUtil.isNotBlank(reqVO.getOrderKeyword()) && CollUtil.isEmpty(reqVO.getOrderIds())) {
-            String orderKeyword = StrUtil.trim(reqVO.getOrderKeyword());
-            wrapper.and(q -> {
-                q.like(LiveOrderDO::getCode, orderKeyword);
-                if (orderKeyword.matches("\\d+")) {
-                    q.or().eq(CardRecordDO::getOrderId, Long.valueOf(orderKeyword));
-                }
-            });
+
+        String cardNumber = normalizeCardNumber(reqVO.getCardNumber());
+        if (StrUtil.isNotBlank(cardNumber)) {
+            wrapper.eq(CardRecordDO::getCardNumber, cardNumber);
         }
-        if (StrUtil.isNotBlank(reqVO.getCardNumber())) {
-            wrapper.eq(CardRecordDO::getCardNumber, StrUtil.trim(reqVO.getCardNumber()));
+
+        String type = normalizeExactText(reqVO.getType());
+        if (StrUtil.isNotBlank(type)) {
+            wrapper.eq(CardRecordDO::getType, type);
         }
-        if (StrUtil.isNotBlank(reqVO.getType())) {
-            wrapper.eq(CardRecordDO::getType, reqVO.getType());
+
+        LocalDateTime validTimeStart = resolveRangeStart(
+                reqVO.getValidTimeStart(), reqVO.getValidTime());
+        LocalDateTime validTimeEndExclusive = resolveRangeEndExclusive(
+                reqVO.getValidTimeEnd(), reqVO.getValidTime());
+        appendValidTimeRange(wrapper, validTimeStart, validTimeEndExclusive);
+
+        LocalDateTime createTimeStart = resolveRangeStart(
+                reqVO.getCreateTimeStart(), reqVO.getCreateTime());
+        LocalDateTime createTimeEndExclusive = resolveRangeEndExclusive(
+                reqVO.getCreateTimeEnd(), reqVO.getCreateTime());
+        appendCreateTimeRange(wrapper, createTimeStart, createTimeEndExclusive);
+
+        String baseId = normalizeExactText(reqVO.getBaseId());
+        if (StrUtil.isNotBlank(baseId)) {
+            wrapper.eq(CardRecordDO::getBaseId, baseId);
         }
-        if (reqVO.getValidTime() != null && reqVO.getValidTime().length == 2
-                && reqVO.getValidTime()[0] != null && reqVO.getValidTime()[1] != null) {
-            LocalDateTime validTimeEnd = reqVO.getValidTime()[1];
-            if (LocalTime.MIN.equals(validTimeEnd.toLocalTime())) {
-                validTimeEnd = validTimeEnd.with(LocalTime.of(23, 59, 59));
-            }
-            wrapper.between(CardRecordDO::getValidTime, reqVO.getValidTime()[0], validTimeEnd);
+
+        String cmd = normalizeExactText(reqVO.getCmd());
+        if (StrUtil.isNotBlank(cmd)) {
+            wrapper.eq(CardRecordDO::getCmd, cmd);
         }
-        if (reqVO.getCreateTime() != null && reqVO.getCreateTime().length == 2
-                && reqVO.getCreateTime()[0] != null && reqVO.getCreateTime()[1] != null) {
-            LocalDateTime createTimeEnd = reqVO.getCreateTime()[1];
-            if (LocalTime.MIN.equals(createTimeEnd.toLocalTime())) {
-                createTimeEnd = createTimeEnd.with(LocalTime.of(23, 59, 59));
-            }
-            wrapper.between(CardRecordDO::getCreateTime, reqVO.getCreateTime()[0], createTimeEnd);
-        }
-        if (StrUtil.isNotBlank(reqVO.getBaseId())) {
-            wrapper.eq(CardRecordDO::getBaseId, reqVO.getBaseId());
-        }
-        if (StrUtil.isNotBlank(reqVO.getCmd())) {
-            wrapper.eq(CardRecordDO::getCmd, reqVO.getCmd());
-        }
+
         if (reqVO.getStatus() != null) {
             wrapper.eq(CardRecordDO::getStatus, reqVO.getStatus());
         }
-        if (StrUtil.isNotBlank(reqVO.getUpdater())) {
-            wrapper.eq(CardRecordDO::getUpdater, reqVO.getUpdater());
-        }
-        if (StrUtil.isNotBlank(reqVO.getCardType())) {
-            appendCardTypeFilter(wrapper, StrUtil.trim(reqVO.getCardType()));
-        }
-        if (StrUtil.isNotBlank(reqVO.getCardContent())) {
-            wrapper.eq(CardRecordDO::getCardContent, reqVO.getCardContent());
-        }
-        if (StrUtil.isNotBlank(reqVO.getPermission())) {
-            wrapper.eq(CardRecordDO::getPermission, reqVO.getPermission());
-        }
-        if (StrUtil.isNotBlank(reqVO.getFloorArr())) {
-            wrapper.eq(CardRecordDO::getFloorArr, reqVO.getFloorArr());
-        }
-        if (StrUtil.isNotBlank(reqVO.getBuildArr())) {
-            wrapper.eq(CardRecordDO::getBuildArr, reqVO.getBuildArr());
+
+        String updater = normalizeExactText(reqVO.getUpdater());
+        if (StrUtil.isNotBlank(updater)) {
+            wrapper.eq(CardRecordDO::getUpdater, updater);
         }
 
-        String operator = StrUtil.trimToNull(reqVO.getOperator());
+        String cardType = normalizeExactText(reqVO.getCardType());
+        if (StrUtil.isNotBlank(cardType)) {
+            appendCardTypeFilter(wrapper, cardType);
+        }
+
+        String cardContent = normalizeExactText(reqVO.getCardContent());
+        if (StrUtil.isNotBlank(cardContent)) {
+            wrapper.eq(CardRecordDO::getCardContent, cardContent);
+        }
+
+        String permission = normalizeExactText(reqVO.getPermission());
+        if (StrUtil.isNotBlank(permission)) {
+            wrapper.eq(CardRecordDO::getPermission, permission);
+        }
+
+        String floorArr = normalizeExactText(reqVO.getFloorArr());
+        if (StrUtil.isNotBlank(floorArr)) {
+            wrapper.eq(CardRecordDO::getFloorArr, floorArr);
+        }
+
+        String buildArr = normalizeExactText(reqVO.getBuildArr());
+        if (StrUtil.isNotBlank(buildArr)) {
+            wrapper.eq(CardRecordDO::getBuildArr, buildArr);
+        }
+
+        String operator = normalizeExactText(reqVO.getOperator());
         if (StrUtil.isNotBlank(operator)) {
-            wrapper.and(q -> q.like(CardRecordDO::getCreator, operator)
+            wrapper.and(q -> q.eq(CardRecordDO::getCreator, operator)
                     .or()
-                    .like(CardRecordDO::getUpdater, operator));
+                    .eq(CardRecordDO::getUpdater, operator));
         }
 
         wrapper.orderByDesc(CardRecordDO::getId);
         return selectJoinPage(reqVO, CardRecordDO.class, wrapper);
+    }
+
+    /**
+     * 有效时间范围。结束值已经转换成排他上界。
+     */
+    default void appendValidTimeRange(MPJLambdaWrapper<CardRecordDO> wrapper,
+                                      LocalDateTime start,
+                                      LocalDateTime endExclusive) {
+        if (start != null && endExclusive != null && !start.isBefore(endExclusive)) {
+            wrapper.eq(CardRecordDO::getId, -1L);
+            return;
+        }
+        if (start != null) {
+            wrapper.ge(CardRecordDO::getValidTime, start);
+        }
+        if (endExclusive != null) {
+            wrapper.lt(CardRecordDO::getValidTime, endExclusive);
+        }
+    }
+
+    /**
+     * 操作时间范围。结束值已经转换成排他上界。
+     */
+    default void appendCreateTimeRange(MPJLambdaWrapper<CardRecordDO> wrapper,
+                                       LocalDateTime start,
+                                       LocalDateTime endExclusive) {
+        if (start != null && endExclusive != null && !start.isBefore(endExclusive)) {
+            wrapper.eq(CardRecordDO::getId, -1L);
+            return;
+        }
+        if (start != null) {
+            wrapper.ge(CardRecordDO::getCreateTime, start);
+        }
+        if (endExclusive != null) {
+            wrapper.lt(CardRecordDO::getCreateTime, endExclusive);
+        }
+    }
+
+    /**
+     * 新版开始参数优先；没有时兼容旧版数组第一个值。
+     */
+    default LocalDateTime resolveRangeStart(LocalDateTime explicitStart, LocalDateTime[] legacyRange) {
+        if (explicitStart != null) {
+            return explicitStart.withNano(0);
+        }
+        if (legacyRange == null || legacyRange.length < 1 || legacyRange[0] == null) {
+            return null;
+        }
+        return legacyRange[0].withNano(0);
+    }
+
+    /**
+     * 将用户选择的结束时间转换为排他上界：
+     * - 结束值为 00:00:00 时，按“选择了该自然日”处理，排他上界为下一天 00:00:00；
+     * - 其它时间加一秒，确保数据库中该结束秒内的毫秒/微秒记录也被包含。
+     */
+    default LocalDateTime resolveRangeEndExclusive(LocalDateTime explicitEnd, LocalDateTime[] legacyRange) {
+        LocalDateTime end = explicitEnd;
+        if (end == null && legacyRange != null && legacyRange.length >= 2) {
+            end = legacyRange[1];
+        }
+        if (end == null) {
+            return null;
+        }
+
+        LocalDateTime normalized = end.withNano(0);
+        if (LocalTime.MIN.equals(normalized.toLocalTime())) {
+            return normalized.plusDays(1);
+        }
+        return normalized.plusSeconds(1);
+    }
+
+    /**
+     * 文本条件只做首尾空白清理，不做模糊扩展。
+     */
+    default String normalizeExactText(String value) {
+        return StrUtil.trimToNull(value);
+    }
+
+    /**
+     * 卡号在系统内统一按大写精确查询，避免用户输入小写字母导致查不到。
+     */
+    default String normalizeCardNumber(String value) {
+        String normalized = StrUtil.trimToNull(value);
+        return normalized == null ? null : normalized.toUpperCase(Locale.ROOT);
+    }
+
+    default Long parsePositiveLong(String value) {
+        if (StrUtil.isBlank(value) || !value.matches("\\d+")) {
+            return null;
+        }
+        try {
+            long result = Long.parseLong(value);
+            return result > 0 ? result : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
 

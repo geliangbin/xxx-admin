@@ -91,106 +91,12 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     @Override
     public PageResult<CardRecordDO> getCardRecordPage(CardRecordPageReqVO pageReqVO) {
-        prepareQueryIds(pageReqVO);
-
-        if (isKeywordQueryNoMatch(pageReqVO)) {
-            return PageResult.empty();
-        }
-
+        // 查询条件由 Mapper 在同一条 SQL 中统一组合。
+        // 不再先使用 like 查询订单/房间并转换成 ID 集合，避免模糊匹配扩大结果范围，
+        // 也避免“预查询结果”和最终分页 SQL 的条件口径不一致。
         PageResult<CardRecordDO> pageResult = cardRecordMapper.selectPage(pageReqVO);
         fillDisplayFields(pageResult.getList());
         return pageResult;
-    }
-
-    /**
-     * 将前端传入的“订单号/订单ID”“房间号”转换成 h_card_record 可查询的 orderId / roomId 集合。
-     */
-    private void prepareQueryIds(CardRecordPageReqVO pageReqVO) {
-        List<Long> roomIds = queryRoomIds(pageReqVO.getStoreId(), pageReqVO.getRoomNo());
-        if (roomIds != null) {
-            pageReqVO.setRoomIds(roomIds);
-        }
-
-        List<Long> orderIds = queryOrderIds(pageReqVO.getStoreId(), pageReqVO.getOrderKeyword());
-        if (orderIds != null) {
-            pageReqVO.setOrderIds(orderIds);
-        }
-    }
-
-    /**
-     * 有关键字查询，并且已经确认没有匹配 ID 时，直接返回空分页，避免查出全部数据。
-     */
-    private boolean isKeywordQueryNoMatch(CardRecordPageReqVO pageReqVO) {
-        return (StrUtil.isNotBlank(pageReqVO.getRoomNo()) && CollUtil.isEmpty(pageReqVO.getRoomIds()))
-                || (StrUtil.isNotBlank(pageReqVO.getOrderKeyword()) && CollUtil.isEmpty(pageReqVO.getOrderIds()));
-    }
-
-    private List<Long> queryRoomIds(Long storeId, String roomNo) {
-        String keyword = StrUtil.trimToNull(roomNo);
-        if (StrUtil.isBlank(keyword)) {
-            return null;
-        }
-
-        List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
-                .eq(storeId != null, RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getDeleted, false)
-                .and(q -> q.like(RoomDO::getNickNum, keyword)
-                        .or()
-                        .like(RoomDO::getNum, keyword)
-                        .or()
-                        .like(RoomDO::getName, keyword)));
-
-        if (CollUtil.isEmpty(rooms)) {
-            return Collections.emptyList();
-        }
-
-        return rooms.stream()
-                .map(RoomDO::getId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .collect(Collectors.toList());
-    }
-
-    private List<Long> queryOrderIds(Long storeId, String orderKeyword) {
-        String keyword = StrUtil.trimToNull(orderKeyword);
-        if (StrUtil.isBlank(keyword)) {
-            return null;
-        }
-
-        Long numericOrderId = parsePositiveLong(keyword);
-
-        List<LiveOrderDO> orders = liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
-                .eq(storeId != null, LiveOrderDO::getStoreId, storeId)
-                .eq(LiveOrderDO::getDeleted, false)
-                .and(q -> {
-                    q.like(LiveOrderDO::getCode, keyword);
-                    if (numericOrderId != null) {
-                        q.or().eq(LiveOrderDO::getId, numericOrderId);
-                    }
-                }));
-
-        if (CollUtil.isEmpty(orders)) {
-            return Collections.emptyList();
-        }
-
-        return orders.stream()
-                .map(LiveOrderDO::getId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .collect(Collectors.toList());
-    }
-
-    private Long parsePositiveLong(String value) {
-        if (StrUtil.isBlank(value) || !value.matches("\\d+")) {
-            return null;
-        }
-
-        try {
-            Long result = Long.valueOf(value);
-            return result > 0 ? result : null;
-        } catch (NumberFormatException ex) {
-            return null;
-        }
     }
 
     /**
