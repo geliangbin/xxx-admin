@@ -162,8 +162,10 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         if (CollUtil.isEmpty(roomTypeList) || roomTypeList.size() != ids.size()) {
             throw exception(ROOM_TYPE_NOT_EXISTS);
         }
+        //4. 校验房型是否已经被房间使用
+        validateRoomTypesCanDelete(ids, storeId);
 
-        // 4. 批量删除时必须带 storeId
+        // 5. 批量删除时必须带 storeId
         try {
             int deleteCount = roomTypeMapper.deleteByIdsAndStoreId(ids, storeId);
             if (deleteCount <= 0) {
@@ -377,6 +379,34 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         }
 
         Long roomCount = roomMapper.selectCountByStoreIdAndTypeId(storeId, roomTypeId);
+
+        if (roomCount != null && roomCount > 0) {
+            throw exception(ROOM_TYPE_HAS_RELATED_ROOM);
+        }
+    }
+
+    /**
+     * 校验房型是否允许删除
+     *
+     * 删除房型前必须校验：
+     * 1. 当前门店下是否有房间绑定了这个房型；
+     * 2. 必须使用 storeId + typeId 一起查；
+     * 3. 不能只根据 typeId 查，否则多门店数据会互相影响；
+     * 4. 如果有关联房间，不允许删除房型。
+     *
+     * @param roomTypeIds 房型 ID
+     * @param storeId 当前门店 ID
+     */
+    private void validateRoomTypesCanDelete(List<Long> roomTypeIds, Long storeId) {
+        if (roomTypeIds == null) {
+            throw exception(ROOM_TYPE_ID_REQUIRED);
+        }
+
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        Long roomCount = roomMapper.selectCountByStoreIdAndTypeIds(storeId, roomTypeIds);
 
         if (roomCount != null && roomCount > 0) {
             throw exception(ROOM_TYPE_HAS_RELATED_ROOM);

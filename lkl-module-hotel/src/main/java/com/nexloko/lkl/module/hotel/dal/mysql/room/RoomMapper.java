@@ -1132,6 +1132,26 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getTypeId, typeId));
     }
 
+    /**
+     * 根据门店 ID + 房型 ID 统计房间数量
+     *
+     * 注意：
+     * 1. 必须带 storeId；
+     * 2. 必须带 typeId；
+     * 3. deleted = 0 和 tenant_id 通常会由 MyBatis Plus / 租户插件自动追加；
+     * 4. 如果你的项目没有自动追加 deleted，需要手动加 deleted 条件。
+     *
+     * @param storeId 门店 ID
+     * @param typeIds 房型 ID
+     * @return 房间数量
+     */
+    default Long selectCountByStoreIdAndTypeIds(Long storeId, List<Long> typeIds) {
+        return selectCount(new LambdaQueryWrapperX<RoomDO>()
+                .eq(RoomDO::getStoreId, storeId)
+                .in(RoomDO::getTypeId, typeIds));
+    }
+
+
 
     /**
      * 根据房间 ID + 门店 ID 更新入住状态

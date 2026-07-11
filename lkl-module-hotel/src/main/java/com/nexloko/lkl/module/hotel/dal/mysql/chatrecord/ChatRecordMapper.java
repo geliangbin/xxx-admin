@@ -15,6 +15,7 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderContinueStayContextRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
 import org.apache.ibatis.annotations.Mapper;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.*;
@@ -25,7 +26,7 @@ import org.springframework.util.StringUtils;
 /**
  * 送物聊天记录 Mapper
  *
- * @author 耐克斯
+ * @author 耐克�?
  */
 @Mapper
 public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
@@ -48,8 +49,37 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
                 .orderByDesc(ChatRecordDO::getId));
     }
 
+    @Select("<script>" +
+            "SELECT " +
+            "  cr.phone AS phone, " +
+            "  COUNT(*) AS totalMessageCount, " +
+            "  COALESCE(SUM(CASE WHEN cr.type = 1 AND cr.status = 0 THEN 1 ELSE 0 END), 0) AS unreadCount, " +
+            "  MAX(cr.create_time) AS lastMessageTime, " +
+            "  (SELECT text FROM h_chat_record cr2 WHERE cr2.phone = cr.phone AND cr2.store_id = #{storeId} AND cr2.deleted = 0 ORDER BY cr2.create_time DESC LIMIT 1) AS lastMessageText, " +
+            "  (SELECT status FROM h_chat_record cr3 WHERE cr3.phone = cr.phone AND cr3.store_id = #{storeId} AND cr3.deleted = 0 ORDER BY cr3.create_time DESC LIMIT 1) AS lastMessageStatus, " +
+            "  MAX(lo.id) AS orderId, " +
+            "  MAX(lo.code) AS orderCode, " +
+            "  MAX(r.id) AS roomId, " +
+            "  MAX(r.nickNum) AS roomNo " +
+            "FROM h_chat_record cr " +
+            "LEFT JOIN h_live_order lo ON cr.order_id = lo.id AND lo.deleted = 0 " +
+            "LEFT JOIN h_room r ON lo.room_id = r.id AND r.deleted = 0 " +
+            "WHERE cr.deleted = 0 AND cr.store_id = #{storeId} " +
+            "  AND cr.phone IS NOT NULL AND cr.phone != '' " +
+            "<if test='orderId != null'> AND cr.order_id = #{orderId} </if>" +
+            "<if test='phone != null and phone != \"\"'> AND cr.phone LIKE CONCAT('%', #{phone}, '%') </if>" +
+            "<if test='keyword != null and keyword != \"\"'> AND (cr.phone LIKE CONCAT('%', #{keyword}, '%') OR cr.text LIKE CONCAT('%', #{keyword}, '%')) </if>" +
+            "GROUP BY cr.phone " +
+            "ORDER BY lastMessageTime DESC " +
+            "LIMIT 100" +
+            "</script>")
+    List<ChatPhoneStatRespVO> selectPhoneStatWithUnreadNew(@Param("storeId") Long storeId,
+                                                           @Param("orderId") Long orderId,
+                                                           @Param("phone") String phone,
+                                                           @Param("keyword") String keyword);
+
     /**
-     * 查询续住聊天上下文
+     * 查询续住聊天上下�?
      */
     default LiveOrderContinueStayContextRespVO selectContinueStayChatContext(Long storeId,
                                                                              Long chatId,
@@ -80,81 +110,36 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
 
 
     /**
-     * 按手机号统计会话信息，包含消息总数和未读数量
+     * 按手机号统计会话信息，包含消息总数和未读数�?
      *
-     * 推荐逻辑：
-     * 1. totalMessageCount 统计当前手机号下所有消息
-     * 2. unreadCount 只统计客户发送且未读的消息
-     * 3. lastMessageTime 取当前手机号最后一条消息时间
+     * 推荐逻辑�?
+     * 1. totalMessageCount 统计当前手机号下所有消�?
+     * 2. unreadCount 只统计客户发送且未读的消�?
+     * 3. lastMessageTime 取当前手机号最后一条消息时�?
      * 4. 所有统计都必须限制 store_id
      *
      * @param reqVO 查询条件
-     * @return 手机号会话统计列表
+     * @return 手机号会话统计列�?
      */
     default List<ChatPhoneStatRespVO> selectPhoneStatWithUnread(ChatSessionReqVO reqVO) {
         if (reqVO == null || reqVO.getStoreId() == null) {
             return Collections.emptyList();
         }
 
-        QueryWrapper<ChatRecordDO> wrapper = new QueryWrapper<>();
-
-        wrapper.select(
-                "phone AS phone",
-                "COUNT(*) AS totalMessageCount",
-                "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS unreadCount",
-                "MAX(create_time) AS lastMessageTime"
+        return selectPhoneStatWithUnreadNew(
+                reqVO.getStoreId(),
+                reqVO.getOrderId(),
+                reqVO.getPhone(),
+                reqVO.getKeyword()
         );
-
-        // 核心：必须限制当前门店
-        wrapper.eq("store_id", reqVO.getStoreId());
-
-        // 只统计有手机号的会话
-        wrapper.isNotNull("phone");
-        wrapper.ne("phone", "");
-
-        // 可选：按订单过滤
-        if (reqVO.getOrderId() != null) {
-            wrapper.eq("order_id", reqVO.getOrderId());
-        }
-
-        // 可选：按手机号过滤
-        if (StringUtils.hasText(reqVO.getPhone())) {
-            wrapper.like("phone", reqVO.getPhone());
-        }
-
-        // 可选：关键词搜索
-        if (StringUtils.hasText(reqVO.getKeyword())) {
-            wrapper.and(w -> w
-                    .like("phone", reqVO.getKeyword())
-                    .or()
-                    .like("text", reqVO.getKeyword())
-            );
-        }
-
-        wrapper.groupBy("phone");
-        wrapper.orderByDesc("lastMessageTime");
-
-        List<Map<String, Object>> maps = this.selectMaps(wrapper);
-        if (maps == null || maps.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        return maps.stream()
-                .map(ChatRecordMapper::toChatPhoneStatRespVO)
-                .collect(Collectors.toList());
     }
 
-
-
-
-
-
     /**
-     * Map 转 ChatPhoneStatRespVO
+     * Map ChatPhoneStatRespVO
      *
-     * 因为 selectMaps 返回的是 Map，
-     * 聚合字段 COUNT、SUM、MAX 的类型在不同数据库驱动下可能不同，
-     * 所以这里统一做安全转换。
+     * 因为 selectMaps 返回的是 Map
+     * 聚合字段 COUNT、SUM、MAX 的类型在不同数据库驱动下可能不同
+     * 所以这里统一做安全转换
      */
     static ChatPhoneStatRespVO toChatPhoneStatRespVO(Map<String, Object> map) {
         ChatPhoneStatRespVO vo = new ChatPhoneStatRespVO();
@@ -162,7 +147,33 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
         vo.setTotalMessageCount(toInteger(map.get("totalMessageCount")));
         vo.setUnreadCount(toInteger(map.get("unreadCount")));
         vo.setLastMessageTime(toLocalDateTime(map.get("lastMessageTime")));
+        vo.setRoomNo(toStringValue(map.get("roomNo")));
+        vo.setOrderCode(toStringValue(map.get("orderCode")));
+        vo.setLastMessageText(toStringValue(map.get("lastMessageText")));
+        vo.setLastMessageStatus(toInteger(map.get("lastMessageStatus")));
+        vo.setOrderId(toLong(map.get("orderId")));
+        vo.setRoomId(toLong(map.get("roomId")));
         return vo;
+    }
+
+    static Long toLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Long) {
+            return (Long) value;
+        }
+        if (value instanceof Integer) {
+            return ((Integer) value).longValue();
+        }
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        String str = String.valueOf(value);
+        if (!StringUtils.hasText(str)) {
+            return null;
+        }
+        return Long.parseLong(str);
     }
 
     static String toStringValue(Object value) {
@@ -208,7 +219,7 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
 
 
     /**
-     * 查询续住聊天上下文（MPJ 联表）
+     * 查询续住聊天上下文（MPJ 联表�?
      */
     default LiveOrderContinueStayContextRespVO selectContinueStayChatContext(Long chatId) {
         MPJLambdaWrapper<ChatRecordDO> wrapper = new MPJLambdaWrapper<ChatRecordDO>()
@@ -236,7 +247,7 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
     }
 
     /**
-     * 将续住相关聊天置为已读/已处理
+     * 将续住相关聊天置为已�?已处�?
      */
     default int markContinueStayChatProcessed(Long chatId,
                                               Long orderId,
@@ -267,7 +278,7 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
                                               LocalDateTime now) {
 
         LambdaUpdateWrapper<ChatRecordDO> wrapper = new LambdaUpdateWrapper<ChatRecordDO>()
-                // 下面 set 字段按你表实际字段调整
+                // 下面 set 字段按你表实际字段调�?
                 .set(ChatRecordDO::getStatus, 1)
                 .set(ChatRecordDO::getUpdater, operator)
                 .set(ChatRecordDO::getUpdateTime, now)

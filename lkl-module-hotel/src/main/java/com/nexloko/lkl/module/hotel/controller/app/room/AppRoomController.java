@@ -43,12 +43,18 @@ public class AppRoomController {
     @Resource
     private RoomTypeService roomTypeService;
 
+    /**
+     * 房态
+     * @param pageReqVO
+     * @return
+     */
     @GetMapping("/page")
     @Operation(summary = "根据门店ID获得房态列表")
     @Parameter(name = "storeId", description = "门店ID", required = true, example = "1")
-    public CommonResult<List<RoomStatusRespVO>> getRoomStatusListByStoreId(@RequestParam("storeId") Long storeId) {
-        return success(roomService.getRoomStatusListByStoreId(storeId));
+    public CommonResult<PageResult<RoomStatusRespVO>> getRoomStatusPage(@Valid RoomStatusPageReqVO pageReqVO) {
+        return success(roomService.getRoomStatusPage(pageReqVO));
     }
+
 
     @PutMapping("/cleaned")
     @Operation(summary = "切换房间清洁状态")
