@@ -44,6 +44,18 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
         return selectPage(reqVO, wrapper);
     }
 
+
+    default AlertRuleDO selectByStoreIdAndEventType(Long storeId, String eventType) {
+        if (storeId == null || eventType == null) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<AlertRuleDO>()
+                .eq(AlertRuleDO::getStoreId, storeId)
+                .eq(AlertRuleDO::getEventType, eventType)
+                .eq(AlertRuleDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
     default List<AlertRuleDO> selectEnabledByStoreId(Long storeId) {
         LambdaQueryWrapper<AlertRuleDO> wrapper = new LambdaQueryWrapper<AlertRuleDO>()
                 .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())

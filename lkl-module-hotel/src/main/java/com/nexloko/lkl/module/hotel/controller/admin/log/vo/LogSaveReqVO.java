@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.controller.admin.log.vo;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -55,9 +57,13 @@ public class LogSaveReqVO {
     private String version;
 
     @Schema(description = "上报时间 / 历史兼容字段")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonAlias({"send_time"})
     private LocalDateTime sendTime;
 
     @Schema(description = "门锁发生时间，由门锁回包里的 UTC 时间解析得到")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonAlias({"lock_event_time", "eventTime"})
     private LocalDateTime lockEventTime;
 
     @Schema(description = "设备mac")
