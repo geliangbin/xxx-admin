@@ -75,4 +75,12 @@ public class WxOfficialAccountController {
     public CommonResult<Long> manualBind(@Valid @RequestBody WxManualBindReqVO reqVO) {
         return success(wxOfficialAccountService.manualBind(reqVO));
     }
+
+    @PostMapping("/sync-user-stores")
+    @Operation(summary = "按后台用户最新授权同步微信服务号多店绑定")
+    @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
+    public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
+        return success(wxOfficialAccountService.syncUserStoreBindings(userId));
+    }
+
 }

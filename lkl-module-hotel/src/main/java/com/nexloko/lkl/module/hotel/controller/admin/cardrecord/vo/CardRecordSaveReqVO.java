@@ -26,7 +26,7 @@ public class CardRecordSaveReqVO {
     @Schema(description = "卡号")
     private String cardNumber;
 
-    @Schema(description = "类型（nfc/写卡器）", example = "2")
+    @Schema(description = "类型（nfc/写卡器）", example = "楼层卡")
     private String type;
 
     @Schema(description = "截止时间/有效时间")
@@ -38,13 +38,13 @@ public class CardRecordSaveReqVO {
     @Schema(description = "命令")
     private String cmd;
 
-    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=待生效）", example = "1")
+    @Schema(description = "状态（0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认）", example = "1")
     private Integer status;
 
     @Schema(description = "操作人")
     private String updateBy;
 
-    @Schema(description = "卡类型（楼层卡、楼栋卡、全通卡、升级卡、测试卡）", example = "2")
+    @Schema(description = "卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）", example = "楼层卡")
     private String cardType;
 
     @Schema(description = "卡内容（json格式）")

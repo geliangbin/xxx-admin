@@ -562,6 +562,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         AppChatSessionReqVO query = new AppChatSessionReqVO();
         query.setStoreId(storeId);
         query.setOrderId(reqVO.getOrderId());
+        query.setRoomId(reqVO.getRoomId());
         query.setPhone(reqVO.getPhone());
         query.setKeyword(reqVO.getKeyword());
 
@@ -646,7 +647,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
     public PageResult<ChatRecordChatRespVO> getChatMessagesPage(ChatMessagePageReqVO reqVO) {
         validateParam(reqVO);
 
-        Long storeId = resolveStoreIdOrThrow(reqVO.getStoreId());
+        Long storeId = resolveStoreIdOrThrow(reqVO.resolveStoreId());
 
         Integer pageNo = reqVO.getPageNo();
         Integer pageSize = reqVO.getPageSize();
@@ -654,10 +655,18 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
         Page<ChatRecordDO> page = new Page<>(pageNo, pageSize);
 
+        Long orderId = reqVO.getOrderId();
+        if (orderId == null && hasText(reqVO.getPhone())) {
+            // 前端传 roomId 时，先通过 storeId + phone + roomId 精确定位当前入住订单，避免同手机号多房间串消息。
+            if (reqVO.getRoomId() != null) {
+                orderId = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(), reqVO.getRoomId()).getId();
+            }
+        }
+
         LambdaQueryWrapper<ChatRecordDO> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ChatRecordDO::getStoreId, storeId);
         wrapper.eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
-        wrapper.eq(reqVO.getOrderId() != null, ChatRecordDO::getOrderId, reqVO.getOrderId());
+        wrapper.eq(orderId != null, ChatRecordDO::getOrderId, orderId);
         wrapper.eq(reqVO.getRequestId() != null, ChatRecordDO::getRequestId, reqVO.getRequestId());
         wrapper.orderByDesc(ChatRecordDO::getCreateTime);
 
@@ -679,12 +688,19 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
             throw exception(CHAT_RECORD_PHONE_OR_ORDER_REQUIRED);
         }
 
+        Long orderId = reqVO.getOrderId();
+        if (orderId == null && hasText(reqVO.getPhone())) {
+            // 标记已读也必须精确到订单。否则同一个手机号住两个房间时，会把另一个房间的未读一起清掉。
+            LiveOrderDO liveOrder = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(), reqVO.getRoomId());
+            orderId = liveOrder.getId();
+        }
+
         LambdaUpdateWrapper<ChatRecordDO> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(ChatRecordDO::getStoreId, storeId)
                 .eq(ChatRecordDO::getType, 1)
                 .eq(ChatRecordDO::getStatus, 0)
                 .isNull(ChatRecordDO::getRequestId)
-                .eq(reqVO.getOrderId() != null, ChatRecordDO::getOrderId, reqVO.getOrderId())
+                .eq(orderId != null, ChatRecordDO::getOrderId, orderId)
                 .eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone())
                 .set(ChatRecordDO::getStatus, 1);
 
@@ -753,6 +769,8 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         validateGuestMessageRecord(record, storeId);
 
         record.setStoreId(storeId);
+        LiveOrderDO liveOrder = resolveLiveOrderForGuestMessageOrThrow(storeId, record.getOrderId(), record.getPhone(), null);
+        record.setOrderId(liveOrder.getId());
 
         if (record.getType() == null) {
             record.setType(1);
@@ -819,6 +837,9 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
         if (!hasText(record.getPhone())) {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
+        }
+        if (record.getOrderId() == null || record.getOrderId() <= 0) {
+            throw exception(CHAT_RECORD_PHONE_OR_ORDER_REQUIRED);
         }
 
         validateMessageContent(resolveMessageType(record.getMessageType()), record.getText(), record.getArguments(), null);
@@ -1146,49 +1167,74 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
             throw exception(CHAT_SEND_PHONE_EMPTY);
         }
 
-        // 情况一：前端已经传了 orderId
+        // 情况一：前端已经传了 orderId。此时也必须校验：当前门店 + 当前订单 + 当前手机号 + 当前房间 + 入住中。
         if (orderId != null) {
-            LiveOrderDO liveOrder = liveOrderMapper.selectOne(
-                    new LambdaQueryWrapper<LiveOrderDO>()
-                            .eq(LiveOrderDO::getId, orderId)
-                            .eq(LiveOrderDO::getStoreId, storeId)
-                            .last("LIMIT 1")
-            );
-
-            if (liveOrder == null) {
-                throw exception(CHAT_ORDER_NOT_EXISTS);
-            }
-
-            // 校验这个手机号是否属于这个入住订单
-            Long guestCount = guestsMapper.selectCount(
-                    new LambdaQueryWrapper<GuestsDO>()
-                            .eq(GuestsDO::getOrderId, orderId)
-                            .eq(GuestsDO::getPhone, phone)
-            );
-
-            if (guestCount == null || guestCount <= 0) {
-                throw exception(CHAT_ORDER_PHONE_NOT_MATCH);
-            }
-
-            return liveOrder;
+            return resolveLiveOrderForGuestMessageOrThrow(storeId, orderId, phone, reqVO.getRoomId());
         }
 
-        // 情况二：前端没传 orderId，后端根据 storeId + phone 自动查
-        return resolveCurrentLiveOrderByStoreIdAndPhone(storeId, phone);
+        // 情况二：前端没传 orderId，后端根据 storeId + phone(+roomId) 自动查。
+        // 如果同手机号在当前门店有多个入住中订单，会抛 CHAT_LIVE_ORDER_NOT_UNIQUE，要求前端传具体 orderId。
+        return resolveCurrentLiveOrderByStoreIdAndPhone(storeId, phone, reqVO.getRoomId());
     }
 
 
 
     /**
+     * 校验指定订单是否可以聊天。
+     *
+     * 只允许当前门店、当前手机号、当前房间下的入住中订单聊天；
+     * 已离店 / 已退房 / 未到入住时间的订单，都不能继续发送消息。
+     */
+    private LiveOrderDO resolveLiveOrderForGuestMessageOrThrow(Long storeId, Long orderId, String phone, Long roomId) {
+        if (orderId == null || orderId <= 0) {
+            throw exception(CHAT_ORDER_NOT_EXISTS);
+        }
+
+        LiveOrderDO liveOrder = liveOrderMapper.selectOne(
+                new LambdaQueryWrapper<LiveOrderDO>()
+                        .eq(LiveOrderDO::getId, orderId)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .last("LIMIT 1")
+        );
+
+        if (liveOrder == null) {
+            throw exception(CHAT_ORDER_NOT_EXISTS);
+        }
+
+        if (roomId != null && liveOrder.getRoomId() != null && !roomId.equals(liveOrder.getRoomId())) {
+            throw exception(CHAT_ROOM_NOT_MATCH);
+        }
+
+        Long guestCount = guestsMapper.selectCount(
+                new LambdaQueryWrapper<GuestsDO>()
+                        .eq(GuestsDO::getOrderId, orderId)
+                        .eq(GuestsDO::getStoreId, storeId)
+                        .eq(GuestsDO::getPhone, phone)
+        );
+
+        if (guestCount == null || guestCount <= 0) {
+            throw exception(CHAT_ORDER_PHONE_NOT_MATCH);
+        }
+
+        assertCurrentLivingOrder(liveOrder);
+        return liveOrder;
+    }
+
+    /**
      * 根据门店ID + 手机号查询当前入住中的订单。
      *
-     * 第一步：从 h_guests 根据 phone 查询客人关联的 orderId；
-     * 第二步：从 h_live_order 根据 orderId + storeId + 入住状态查询当前有效订单。
+     * 第一步：从 h_guests 根据 phone + storeId 查询客人关联的 orderId；
+     * 第二步：从 h_live_order 根据 orderId + storeId + roomId + 入住状态查询当前有效订单。
      */
     private LiveOrderDO resolveCurrentLiveOrderByStoreIdAndPhone(Long storeId, String phone) {
-        // 1. 先查住客表，拿到这个手机号对应的订单ID
+        return resolveCurrentLiveOrderByStoreIdAndPhone(storeId, phone, null);
+    }
+
+    private LiveOrderDO resolveCurrentLiveOrderByStoreIdAndPhone(Long storeId, String phone, Long roomId) {
+        // 1. 先查住客表，拿到这个手机号在当前门店对应的订单ID。
         List<GuestsDO> guestsList = guestsMapper.selectList(
                 new LambdaQueryWrapper<GuestsDO>()
+                        .eq(GuestsDO::getStoreId, storeId)
                         .eq(GuestsDO::getPhone, phone)
         );
 
@@ -1209,16 +1255,21 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        // 3. 根据订单ID + 门店ID 查询当前入住中的订单
-        List<LiveOrderDO> liveOrders = liveOrderMapper.selectList(
-                new LambdaQueryWrapper<LiveOrderDO>()
-                        .in(LiveOrderDO::getId, orderIds)
-                        .eq(LiveOrderDO::getStoreId, storeId)
-                        .eq(LiveOrderDO::getStatus, 1)
-                        .le(LiveOrderDO::getLiveInAt, now)
-                        .ge(LiveOrderDO::getLiveOutAt, now)
-                        .orderByDesc(LiveOrderDO::getCreateTime)
-        );
+        LambdaQueryWrapper<LiveOrderDO> wrapper = new LambdaQueryWrapper<LiveOrderDO>()
+                .in(LiveOrderDO::getId, orderIds)
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getStatus, 1)
+                .le(LiveOrderDO::getLiveInAt, now)
+                .ge(LiveOrderDO::getLiveOutAt, now);
+
+        if (roomId != null) {
+            wrapper.eq(LiveOrderDO::getRoomId, roomId);
+        }
+
+        wrapper.orderByDesc(LiveOrderDO::getCreateTime);
+
+        // 3. 根据订单ID + 门店ID + 房间ID 查询当前入住中的订单
+        List<LiveOrderDO> liveOrders = liveOrderMapper.selectList(wrapper);
 
         if (liveOrders == null || liveOrders.isEmpty()) {
             throw exception(CHAT_LIVE_ORDER_NOT_FOUND);
@@ -1229,6 +1280,19 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         }
 
         return liveOrders.get(0);
+    }
+
+    private void assertCurrentLivingOrder(LiveOrderDO liveOrder) {
+        LocalDateTime now = LocalDateTime.now();
+        if (liveOrder.getStatus() == null || !Integer.valueOf(1).equals(liveOrder.getStatus())) {
+            throw exception(CHAT_LIVE_ORDER_NOT_FOUND);
+        }
+        if (liveOrder.getLiveInAt() != null && liveOrder.getLiveInAt().isAfter(now)) {
+            throw exception(CHAT_LIVE_ORDER_NOT_FOUND);
+        }
+        if (liveOrder.getLiveOutAt() != null && liveOrder.getLiveOutAt().isBefore(now)) {
+            throw exception(CHAT_LIVE_ORDER_NOT_FOUND);
+        }
     }
 
 }

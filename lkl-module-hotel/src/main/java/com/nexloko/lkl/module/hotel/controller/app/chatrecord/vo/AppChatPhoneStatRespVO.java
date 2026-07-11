@@ -9,6 +9,24 @@ import java.time.LocalDateTime;
 @Schema(description = "企业端小程序 - 聊天会话统计 Response VO")
 public class AppChatPhoneStatRespVO {
 
+    @Schema(description = "门店ID", example = "1")
+    private Long storeId;
+
+    @Schema(description = "订单ID", example = "1001")
+    private Long orderId;
+
+    @Schema(description = "房间ID", example = "2001")
+    private Long roomId;
+
+    @Schema(description = "订单编号")
+    private String orderCode;
+
+    @Schema(description = "房间号")
+    private String nickNum;
+
+    @Schema(description = "最后一条消息内容")
+    private String lastText;
+
     @Schema(description = "手机号", example = "13800138000")
     private String phone;
 

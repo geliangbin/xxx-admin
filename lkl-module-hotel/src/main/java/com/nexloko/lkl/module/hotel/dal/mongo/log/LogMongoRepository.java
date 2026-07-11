@@ -879,6 +879,14 @@ public class LogMongoRepository {
         if (isEventLogCommand(cmd) || type != null && type == 2) {
             return normalizeEventTimeBeforeResponse(firstValidTime(legacySendTime), responseTime);
         }
+
+        // 5. C端小程序蓝牙开锁 / 对时 / 激活属于“下发类日志”。
+        // 这类日志没有门锁回包中的真实 UTC 事件时间，但页面需要看到“本次指令触发时间”，
+        // 所以用 profileapi 传来的 sendTime；老数据没有 sendTime 时，再用 lkl-admin 入库响应时间兜底。
+        // 注意：这里不会解析 A4 报文中的 validUtc，避免把“有效期截止时间”误当成门锁发生时间。
+        if (type != null && type == 1) {
+            return normalizeEventTimeBeforeResponse(firstValidTime(legacySendTime, responseTime), responseTime);
+        }
         return null;
     }
 

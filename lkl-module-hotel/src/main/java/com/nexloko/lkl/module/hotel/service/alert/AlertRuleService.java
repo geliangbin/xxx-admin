@@ -10,7 +10,7 @@ import java.util.List;
 public interface AlertRuleService {
     Long createRule(AlertRuleSaveReqVO reqVO);
     void updateRule(AlertRuleSaveReqVO reqVO);
-    void deleteRule(Long id);
+    void deleteRule(Long id, Long storeId);
     AlertRuleDO getRule(Long id);
     PageResult<AlertRuleDO> getRulePage(AlertRulePageReqVO reqVO);
     List<AlertRuleDO> getEnabledRules(Long storeId);

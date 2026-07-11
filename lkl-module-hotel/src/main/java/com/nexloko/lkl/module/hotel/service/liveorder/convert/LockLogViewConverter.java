@@ -484,6 +484,12 @@ public final class LockLogViewConverter {
         if (isEventLogCommand(log.getCmd()) || log.getType() != null && log.getType() == 2) {
             return normalizeEventTimeBeforeResponse(firstValidTime(log.getSendTime()), responseTime);
         }
+
+        // C端小程序蓝牙开锁 / 对时 / 激活是下发类日志，没有设备回包 UTC。
+        // 页面“门锁发生时间”不能空白，按本次指令触发时间展示：sendTime 优先，响应时间兜底。
+        if (log.getType() != null && log.getType() == 1) {
+            return normalizeEventTimeBeforeResponse(firstValidTime(log.getSendTime(), responseTime), responseTime);
+        }
         return null;
     }
 

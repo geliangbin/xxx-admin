@@ -53,8 +53,9 @@ public class AlertRuleController {
     @Operation(summary = "删除飞房/异常预警规则")
     @Parameter(name = "id", description = "规则ID", required = true)
     @PreAuthorize("@ss.hasPermission('hotel:alert-rule:delete')")
-    public CommonResult<Boolean> deleteRule(@RequestParam("id") Long id) {
-        alertRuleService.deleteRule(id);
+    public CommonResult<Boolean> deleteRule(@RequestParam("id") Long id,
+                                            @RequestParam(value = "storeId", required = false) Long storeId) {
+        alertRuleService.deleteRule(id, storeId);
         return success(true);
     }
 

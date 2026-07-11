@@ -27,6 +27,20 @@ public interface NotifyRecordMapper extends BaseMapperX<NotifyRecordDO> {
                 .orderByDesc(NotifyRecordDO::getId));
     }
 
+
+    default NotifyRecordDO selectByAlertEventIdAndOpenid(Long alertEventId, String openid) {
+        if (alertEventId == null || openid == null || openid.trim().isEmpty()) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<NotifyRecordDO>()
+                .eq(NotifyRecordDO::getAlertEventId, alertEventId)
+                .eq(NotifyRecordDO::getChannel, "WECHAT_MP")
+                .eq(NotifyRecordDO::getOpenid, openid.trim())
+                .eq(NotifyRecordDO::getDeleted, false)
+                .orderByDesc(NotifyRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
     default List<NotifyRecordDO> selectNeedRetry(LocalDateTime now, Integer limit) {
         return selectList(new LambdaQueryWrapper<NotifyRecordDO>()
                 .eq(NotifyRecordDO::getChannel, "WECHAT_MP")
