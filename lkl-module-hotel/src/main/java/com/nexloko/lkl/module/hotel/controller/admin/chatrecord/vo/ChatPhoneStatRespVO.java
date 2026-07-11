@@ -9,6 +9,24 @@ import java.time.LocalDateTime;
 @Schema(description = "管理后台 - 聊天会话统计 Response VO")
 public class ChatPhoneStatRespVO {
 
+    @Schema(description = "门店ID", example = "1")
+    private Long storeId;
+
+    @Schema(description = "订单ID", example = "1001")
+    private Long orderId;
+
+    @Schema(description = "房间ID", example = "2001")
+    private Long roomId;
+
+    @Schema(description = "订单编号")
+    private String orderCode;
+
+    @Schema(description = "房间号")
+    private String nickNum;
+
+    @Schema(description = "最后一条消息内容")
+    private String lastText;
+
     @Schema(description = "手机号", example = "13800138000")
     private String phone;
 
@@ -17,6 +35,9 @@ public class ChatPhoneStatRespVO {
 
     @Schema(description = "未读数量", example = "3")
     private Integer unreadCount;
+
+    @Schema(description = "未处理数量，和 unreadCount 保持同一业务口径，便于前端明确展示", example = "3")
+    private Integer pendingCount;
 
     @Schema(description = "最后消息时间")
     private LocalDateTime lastMessageTime;
