@@ -134,43 +134,56 @@ public class HotelChatWebSocket {
         removeCurrentSession();
     }
 
-    public static void pushToHotel(Long storeId, String messageJson) {
+    /**
+     * 向当前门店所有在线管理端推送事件。
+     *
+     * @return 实际找到的在线连接数量，便于日志和问题排查
+     */
+    public static int pushToHotel(Long storeId, String messageJson) {
         if (storeId == null || storeId <= 0) {
             log.warn("【客需聊天WS】pushToHotel失败，storeId为空，message={}", messageJson);
-            return;
+            return 0;
         }
-        push(hotelKey(storeId), messageJson);
+        return push(hotelKey(storeId), messageJson);
     }
 
-    public static void pushToGuest(Long storeId, Long orderId, String phone, String messageJson) {
+    public static int pushToGuest(Long storeId, Long orderId, String phone, String messageJson) {
         if (storeId == null || storeId <= 0 || orderId == null || orderId <= 0 || phone == null || phone.trim().length() == 0) {
             log.warn("【客需聊天WS】pushToGuest失败，参数不完整，storeId={}, orderId={}, phone={}, message={}",
                     storeId, orderId, phone, messageJson);
-            return;
+            return 0;
         }
-        push(guestKey(storeId, orderId, phone), messageJson);
+        return push(guestKey(storeId, orderId, phone), messageJson);
     }
 
-    private static void push(String key, String messageJson) {
+    private static int push(String key, String messageJson) {
         Set<HotelChatWebSocket> sessions = SESSION_MAP.get(key);
         if (sessions == null || sessions.isEmpty()) {
-            log.info("【客需聊天WS】当前无人在线，key={}, message={}", key, messageJson);
-            return;
+            log.info("【客需聊天WS】当前无人在线，key={}", key);
+            return 0;
         }
+
+        int delivered = 0;
         for (HotelChatWebSocket socket : sessions) {
-            socket.sendText(messageJson);
+            if (socket.sendText(messageJson)) {
+                delivered++;
+            }
         }
+        log.info("【客需聊天WS】推送完成，key={}, online={}, delivered={}", key, sessions.size(), delivered);
+        return delivered;
     }
 
-    private void sendText(String text) {
+    private boolean sendText(String text) {
         try {
             if (session != null && session.isOpen()) {
                 session.getAsyncRemote().sendText(text);
+                return true;
             }
         } catch (Exception e) {
-            log.warn("【客需聊天WS】发送消息失败，key={}, text={}", this.sessionKey, text, e);
+            log.warn("【客需聊天WS】发送消息失败，key={}", this.sessionKey, e);
             removeCurrentSession();
         }
+        return false;
     }
 
     private void startHeartbeat() {

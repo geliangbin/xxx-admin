@@ -820,19 +820,11 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
      * @param storeId 门店ID
      */
     private void markMessageAsRead(Long messageId, Long storeId) {
-        String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
-        Date now = new Date();
-
-        LambdaUpdateWrapper<ChatRecordDO> updateWrapper = Wrappers.lambdaUpdate(ChatRecordDO.class)
-                .eq(ChatRecordDO::getId, messageId)
-                .eq(ChatRecordDO::getStoreId, storeId)
-                .set(ChatRecordDO::getStatus, CHAT_RECORD_STATUS_READ)
-                .set(ChatRecordDO::getUpdater, currentUser)
-                .set(ChatRecordDO::getUpdateTime, now);
-
-        int rows = chatRecordMapper.update(null, updateWrapper);
-
-        if (rows <= 0) {
+        // 统一走 ChatRecordService：更新成功后会在事务提交后发送 MESSAGE_STATUS_CHANGED，
+        // 让其他在线管理端同步减少总未读数和当前房间未读数。
+        try {
+            chatRecordService.markMessageAsRead(messageId, storeId);
+        } catch (IllegalArgumentException ex) {
             throw exception(ROOM_EXTENSION_APPROVE_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH);
         }
     }
@@ -989,16 +981,11 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                                    Long storeId,
                                    String currentUser,
                                    Date now) {
-        LambdaUpdateWrapper<ChatRecordDO> updateWrapper = Wrappers.lambdaUpdate(ChatRecordDO.class)
-                .eq(ChatRecordDO::getId, messageId)
-                .eq(ChatRecordDO::getStoreId, storeId)
-                .set(ChatRecordDO::getStatus, CHAT_RECORD_STATUS_READ)
-                .set(ChatRecordDO::getUpdater, currentUser)
-                .set(ChatRecordDO::getUpdateTime, now);
-
-        int rows = chatRecordMapper.update(null, updateWrapper);
-
-        if (rows <= 0) {
+        // currentUser / now 保留在方法参数中用于兼容原调用链，实际审计字段与实时状态推送
+        // 统一由 ChatRecordService.markMessageAsRead 处理。
+        try {
+            chatRecordService.markMessageAsRead(messageId, storeId);
+        } catch (IllegalArgumentException ex) {
             throw exception(ROOM_EXTENSION_REJECT_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH);
         }
     }
