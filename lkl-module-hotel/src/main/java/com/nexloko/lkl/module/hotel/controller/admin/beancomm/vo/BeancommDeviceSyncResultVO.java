@@ -1,8 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -27,6 +29,13 @@ public class BeancommDeviceSyncResultVO {
 
     @Schema(description = "失败数量")
     private Integer failCount = 0;
+
+    @Schema(description = "本次执行时清理的旧设备绑定数量")
+    private Integer clearedCount = 0;
+
+    @Schema(description = "本次同步时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private LocalDateTime syncTime;
 
     @Schema(description = "明细")
     private List<BeancommDeviceSyncItemRespVO> items = new ArrayList<>();

@@ -1,8 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,6 +32,13 @@ public class BeancommRoomSyncResultVO {
 
     @Schema(description = "冲突数量")
     private Integer conflictCount = 0;
+
+    @Schema(description = "本次执行时清理的旧房间映射数量")
+    private Integer clearedCount = 0;
+
+    @Schema(description = "本次同步时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private LocalDateTime syncTime;
 
     @Schema(description = "匹配明细")
     private List<BeancommRoomMatchItemRespVO> items = new ArrayList<>();

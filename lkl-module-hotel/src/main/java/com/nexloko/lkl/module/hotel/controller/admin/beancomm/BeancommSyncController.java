@@ -57,8 +57,15 @@ public class BeancommSyncController {
         return success(beancommSyncService.bindHotel(reqVO));
     }
 
+    @PostMapping("/rebind-hotel")
+    @Operation(summary = "修改翼数酒店绑定并全量重新同步", description = "绑定变化时先清理当前门店旧的翼数房间映射和翼数设备绑定，再按新酒店最新数据重新同步")
+    @PreAuthorize("@ss.hasPermission('hotel:store:update') and @ss.hasPermission('hotel:room:update')")
+    public CommonResult<BeancommRebindSyncResultVO> rebindHotelAndSync(@Valid @RequestBody BeancommHotelBindReqVO reqVO) {
+        return success(beancommSyncService.rebindHotelAndSync(reqVO));
+    }
+
     @PostMapping("/rooms")
-    @Operation(summary = "同步翼数房间映射", description = "优先按楼层+房号自动匹配；多楼栋同楼层同房号时标记冲突，由人工绑定")
+    @Operation(summary = "同步翼数房间映射", description = "优先按已绑定UUID、楼层+房号自动匹配；多楼栋同楼层同房号时标记冲突，由人工绑定")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<BeancommRoomSyncResultVO> syncRooms(@Valid @RequestBody BeancommRoomSyncReqVO reqVO) {
         return success(beancommSyncService.syncRooms(reqVO));

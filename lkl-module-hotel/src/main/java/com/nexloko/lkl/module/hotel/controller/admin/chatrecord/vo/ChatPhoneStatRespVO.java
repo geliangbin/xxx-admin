@@ -51,8 +51,6 @@ public class ChatPhoneStatRespVO {
     @Schema(description = "房间号")
     private String roomNo;
 
-    @Schema(description = "订单号")
-    private String orderCode;
 
     @Schema(description = "最后消息内容")
     private String lastMessageText;
@@ -60,9 +58,5 @@ public class ChatPhoneStatRespVO {
     @Schema(description = "最后消息状态（0=未读，1=已读，2=已拒绝）")
     private Integer lastMessageStatus;
 
-    @Schema(description = "订单ID")
-    private Long orderId;
 
-    @Schema(description = "房间ID")
-    private Long roomId;
 }

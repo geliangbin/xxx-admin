@@ -149,29 +149,109 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Boolean bindHotel(BeancommHotelBindReqVO reqVO) {
+        bindHotelInternal(reqVO);
+        return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BeancommRebindSyncResultVO rebindHotelAndSync(BeancommHotelBindReqVO reqVO) {
+        HotelBindingChangeResult changeResult = bindHotelInternal(reqVO);
+
+        BeancommRoomSyncReqVO syncReqVO = new BeancommRoomSyncReqVO();
+        syncReqVO.setStoreId(reqVO.getStoreId());
+        syncReqVO.setPreviewOnly(false);
+        syncReqVO.setPage(1);
+        syncReqVO.setLimit(100);
+
+        BeancommRoomSyncResultVO roomResult = syncRooms(syncReqVO);
+        BeancommDeviceSyncResultVO deviceResult = syncRoomDevices(syncReqVO);
+
+        LocalDateTime completedAt = LocalDateTime.now();
+        boolean hasPartialFailure = roomResult.getUnmatchedCount() > 0
+                || roomResult.getConflictCount() > 0
+                || deviceResult.getFailCount() > 0;
+        updateStoreSyncStatus(reqVO.getStoreId(), hasPartialFailure ? 3 : 1,
+                "翼数全量同步完成：房间成功" + roomResult.getMatchedCount()
+                        + "，房间未匹配" + roomResult.getUnmatchedCount()
+                        + "，房间冲突" + roomResult.getConflictCount()
+                        + "，设备成功" + deviceResult.getSyncedCount()
+                        + "，设备失败" + deviceResult.getFailCount()
+                        + "，清理旧房间映射" + (changeResult.getClearedRoomCount() + roomResult.getClearedCount())
+                        + "，清理旧设备绑定" + (changeResult.getClearedDeviceBindCount() + deviceResult.getClearedCount()));
+
+        BeancommRebindSyncResultVO result = new BeancommRebindSyncResultVO();
+        result.setStoreId(reqVO.getStoreId());
+        result.setBeancommHotelId(changeResult.getHotelId());
+        result.setBeancommHotelName(changeResult.getHotelName());
+        result.setHotelChanged(changeResult.getHotelChanged());
+        result.setClearedRoomCount(changeResult.getClearedRoomCount());
+        result.setClearedDeviceBindCount(changeResult.getClearedDeviceBindCount());
+        result.setRoomResult(roomResult);
+        result.setDeviceResult(deviceResult);
+        result.setSyncTime(completedAt);
+        return result;
+    }
+
+    /**
+     * 保存门店与翼数酒店的绑定关系。
+     *
+     * <p>当 hotel_id 发生变化时，原房间 UUID 和原翼数设备都属于旧酒店，不能继续保留为有效数据。
+     * 因此会先清理当前门店旧的翼数映射，再由后续全量同步写入新酒店的最新数据。</p>
+     */
+    private HotelBindingChangeResult bindHotelInternal(BeancommHotelBindReqVO reqVO) {
         StoreDO store = checkStore(reqVO.getStoreId());
-        String hotelName = reqVO.getBeancommHotelName();
-        if (StrUtil.isBlank(hotelName)) {
-            List<BeancommHotelSimpleRespVO> hotels = listRemoteHotels();
-            for (BeancommHotelSimpleRespVO hotel : hotels) {
-                if (Objects.equals(hotel.getHotelId(), reqVO.getBeancommHotelId())) {
-                    hotelName = hotel.getHotelName();
-                    break;
-                }
-            }
+        BeancommHotelSimpleRespVO remoteHotel = findRemoteHotel(reqVO.getBeancommHotelId());
+        String hotelName = firstNotBlank(remoteHotel.getHotelName(), reqVO.getBeancommHotelName(), String.valueOf(reqVO.getBeancommHotelId()));
+
+        StoreDO occupiedStore = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
+                .eq(StoreDO::getBeancommHotelId, reqVO.getBeancommHotelId())
+                .eq(StoreDO::getDeleted, false)
+                .ne(StoreDO::getId, store.getId())
+                .last("LIMIT 1"));
+        if (occupiedStore != null) {
+            throw ServiceExceptionUtil.exception0(1_002_091_004,
+                    "该翼数酒店已绑定到其它门店：" + occupiedStore.getName() + "（门店ID=" + occupiedStore.getId() + "）");
         }
 
-        log.info("[BeancommSyncService][bindHotel][storeId={}, storeName={}, beancommHotelId={}, beancommHotelName={}]",
-                store.getId(), store.getName(), reqVO.getBeancommHotelId(), hotelName);
+        boolean hotelChanged = !Objects.equals(store.getBeancommHotelId(), reqVO.getBeancommHotelId());
+        BeancommClearResult clearResult = new BeancommClearResult();
+        if (hotelChanged && store.getBeancommHotelId() != null) {
+            clearResult = clearStoreBeancommData(store.getId(),
+                    "翼数酒店由 " + store.getBeancommHotelId() + " 修改为 " + reqVO.getBeancommHotelId());
+        }
+
+        log.info("[BeancommSyncService][bindHotel][storeId={}, storeName={}, oldHotelId={}, newHotelId={}, beancommHotelName={}, changed={}, clearedRooms={}, clearedDevices={}]",
+                store.getId(), store.getName(), store.getBeancommHotelId(), reqVO.getBeancommHotelId(), hotelName,
+                hotelChanged, clearResult.getRoomCount(), clearResult.getDeviceBindCount());
 
         int updateCount = storeMapper.update(null, new UpdateWrapper<StoreDO>()
                 .set("beancomm_hotel_id", reqVO.getBeancommHotelId())
                 .set("beancomm_hotel_name", hotelName)
                 .set("beancomm_sync_status", 1)
-                .set("beancomm_sync_msg", "已绑定翼数酒店")
+                .set("beancomm_sync_msg", hotelChanged ? "翼数酒店绑定已更新，正在按最新数据同步" : "翼数酒店绑定未变化，正在重新同步最新数据")
                 .set("beancomm_sync_time", LocalDateTime.now())
                 .eq("id", store.getId()));
-        return updateCount > 0;
+        if (updateCount <= 0) {
+            throw ServiceExceptionUtil.exception0(1_002_091_005, "保存翼数酒店绑定失败");
+        }
+
+        HotelBindingChangeResult result = new HotelBindingChangeResult();
+        result.setHotelId(reqVO.getBeancommHotelId());
+        result.setHotelName(hotelName);
+        result.setHotelChanged(hotelChanged);
+        result.setClearedRoomCount(clearResult.getRoomCount());
+        result.setClearedDeviceBindCount(clearResult.getDeviceBindCount());
+        return result;
+    }
+
+    private BeancommHotelSimpleRespVO findRemoteHotel(Long hotelId) {
+        for (BeancommHotelSimpleRespVO hotel : listRemoteHotels()) {
+            if (Objects.equals(hotel.getHotelId(), hotelId)) {
+                return hotel;
+            }
+        }
+        throw ServiceExceptionUtil.exception0(1_002_091_006, "翼数酒店不存在或当前账号无权访问，hotelId=" + hotelId);
     }
 
     @Override
@@ -179,14 +259,17 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     public BeancommRoomSyncResultVO syncRooms(BeancommRoomSyncReqVO reqVO) {
         StoreDO store = checkStoreWithHotel(reqVO.getStoreId());
         boolean previewOnly = Boolean.TRUE.equals(reqVO.getPreviewOnly());
+        LocalDateTime syncTime = LocalDateTime.now();
         log.info("[BeancommSyncService][syncRooms][开始][storeId={}, storeName={}, beancommHotelId={}, previewOnly={}, page={}, limit={}]",
                 store.getId(), store.getName(), store.getBeancommHotelId(), previewOnly, reqVO.getPage(), reqVO.getLimit());
 
+        // 房间同步按全量镜像处理：本次翼数列表是当前有效快照，旧映射不允许继续残留为有效数据。
         List<JsonNode> remoteRooms = listRemoteRooms(store.getBeancommHotelId(), reqVO.getPage(), reqVO.getLimit());
         List<RoomDO> localRooms = selectLocalRooms(reqVO.getStoreId());
         Map<Long, FloorInfo> floorMap = buildFloorInfoMap(reqVO.getStoreId());
         Map<Long, BuildInfo> buildMap = buildBuildInfoMap(reqVO.getStoreId());
 
+        Map<String, List<RoomDO>> existingUuidMap = buildExistingRoomUuidMap(localRooms);
         Map<String, List<RoomDO>> localFloorRoomMap = buildLocalFloorRoomMap(localRooms, floorMap);
         Map<String, List<RoomDO>> localRoomNoMap = buildLocalRoomNoMap(localRooms);
 
@@ -195,6 +278,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         result.setStoreId(reqVO.getStoreId());
         result.setBeancommHotelId(store.getBeancommHotelId());
         result.setRemoteRoomCount(remoteRooms.size());
+        result.setSyncTime(syncTime);
 
         Set<Long> matchedLocalRoomIds = new HashSet<>();
         for (JsonNode remoteRoom : remoteRooms) {
@@ -207,7 +291,14 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             item.setBeancommRoomName(remote.getRoomName());
             item.setRawJson(remoteRoom.toString());
 
-            RoomMatchResult matchResult = matchLocalRoom(localFloorRoomMap, localRoomNoMap, remote);
+            RoomMatchResult matchResult = matchLocalRoom(existingUuidMap, localFloorRoomMap, localRoomNoMap, remote);
+            if ("MATCHED".equals(matchResult.getStatus())
+                    && matchResult.getMatchedRoom() != null
+                    && matchedLocalRoomIds.contains(matchResult.getMatchedRoom().getId())) {
+                matchResult.setStatus("DUPLICATE");
+                matchResult.setMessage("翼数返回了重复房间，多个远端房间不能同时绑定同一个耐客斯房间");
+                matchResult.setMatchedRoom(null);
+            }
             item.setMatchStatus(matchResult.getStatus());
             item.setMessage(matchResult.getMessage());
 
@@ -231,7 +322,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             item.setLocalFloorNo(localFloor == null ? null : localFloor.getFloorNo());
             item.setLocalFloorName(localFloor == null ? null : localFloor.getDisplayName());
             item.setLocalRoomNo(firstNotBlank(localRoom.getNickNum(), localRoom.getNum(), localRoom.getName()));
-            item.setMessage(previewOnly ? "预览匹配成功，未落库；" + matchResult.getMessage() : "已匹配并回填翼数房间信息；" + matchResult.getMessage());
+            item.setBeancommSyncTime(previewOnly ? localRoom.getBeancommSyncTime() : syncTime);
+            item.setMessage(previewOnly
+                    ? "预览匹配成功，未落库；" + matchResult.getMessage()
+                    : "已按翼数最新数据更新房间映射；" + matchResult.getMessage());
 
             result.setMatchedCount(result.getMatchedCount() + 1);
             matchedLocalRoomIds.add(localRoom.getId());
@@ -246,19 +340,24 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                         .set("beancomm_floor_name", firstNotBlank(remote.getFloorName(), remote.getFloorNo()))
                         .set("beancomm_match_status", 1)
                         .set("beancomm_match_msg", matchResult.getMessage())
-                        .set("beancomm_sync_time", LocalDateTime.now())
+                        .set("beancomm_sync_time", syncTime)
                         .eq("id", localRoom.getId())
                         .eq("store_id", reqVO.getStoreId()));
             }
         }
 
+        int clearedCount = clearStaleLocalRoomMappings(reqVO.getStoreId(), localRooms, matchedLocalRoomIds, previewOnly, syncTime);
+        result.setClearedCount(clearedCount);
         if (!previewOnly) {
-            markUnmatchedLocalRooms(reqVO.getStoreId(), localRooms, matchedLocalRoomIds);
             updateStoreSyncStatus(reqVO.getStoreId(), result.getConflictCount() > 0 || result.getUnmatchedCount() > 0 ? 3 : 1,
-                    "房间同步完成：成功" + result.getMatchedCount() + "，未匹配" + result.getUnmatchedCount() + "，冲突" + result.getConflictCount());
+                    "房间全量同步完成：成功" + result.getMatchedCount()
+                            + "，未匹配" + result.getUnmatchedCount()
+                            + "，冲突" + result.getConflictCount()
+                            + "，清理旧映射" + result.getClearedCount());
         }
-        log.info("[BeancommSyncService][syncRooms][完成][storeId={}, previewOnly={}, remoteRoomCount={}, matched={}, unmatched={}, conflict={}]",
-                reqVO.getStoreId(), previewOnly, result.getRemoteRoomCount(), result.getMatchedCount(), result.getUnmatchedCount(), result.getConflictCount());
+        log.info("[BeancommSyncService][syncRooms][完成][storeId={}, previewOnly={}, remoteRoomCount={}, matched={}, unmatched={}, conflict={}, cleared={}]",
+                reqVO.getStoreId(), previewOnly, result.getRemoteRoomCount(), result.getMatchedCount(),
+                result.getUnmatchedCount(), result.getConflictCount(), result.getClearedCount());
         return result;
     }
 
@@ -270,17 +369,57 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         if (room == null) {
             throw ServiceExceptionUtil.exception0(1_002_091_201, "房间不存在或不属于当前门店");
         }
-        log.info("[BeancommSyncService][bindRoom][storeId={}, roomId={}, buildId={}, floorId={}, beancommFloor={}, beancommRoomNo={}, beancommRoomUuid={}]",
-                reqVO.getStoreId(), reqVO.getRoomId(), room.getBuildId(), room.getFloorId(), reqVO.getBeancommFloorNo(), reqVO.getBeancommRoomNo(), reqVO.getBeancommRoomUuid());
+
+        String newRoomUuid = normalizeRoomUuid(reqVO.getBeancommRoomUuid());
+        if (StrUtil.isBlank(newRoomUuid)) {
+            throw ServiceExceptionUtil.exception0(1_002_091_202, "翼数房间UUID不能为空");
+        }
+        LocalDateTime now = LocalDateTime.now();
+
+        // 同一个翼数 UUID 在当前门店只能对应一个耐客斯房间。人工改绑时，先清理旧房间映射和旧设备，
+        // 避免下次全量同步出现“一个远端房间绑定两个本地房间”的历史残留。
+        List<RoomDO> occupiedRooms = new ArrayList<>();
+        for (RoomDO candidate : selectLocalRooms(reqVO.getStoreId())) {
+            if (!Objects.equals(candidate.getId(), room.getId())
+                    && Objects.equals(normalizeRoomUuid(candidate.getBeancommRoomUuid()), newRoomUuid)) {
+                occupiedRooms.add(candidate);
+            }
+        }
+        for (RoomDO occupiedRoom : occupiedRooms) {
+            deactivateBeancommDeviceBinds(reqVO.getStoreId(), occupiedRoom.getId(),
+                    "翼数房间UUID已人工改绑到房间ID=" + room.getId());
+            roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                    .set("beancomm_room_uuid", null)
+                    .set("beancomm_room_no", null)
+                    .set("beancomm_room_name", null)
+                    .set("beancomm_floor_no", null)
+                    .set("beancomm_floor_name", null)
+                    .set("beancomm_match_status", 2)
+                    .set("beancomm_match_msg", "原翼数房间已人工改绑到其它耐客斯房间")
+                    .set("beancomm_sync_time", now)
+                    .eq("id", occupiedRoom.getId())
+                    .eq("store_id", reqVO.getStoreId()));
+        }
+
+        // 当前耐客斯房间原来绑定了另一个翼数 UUID 时，旧设备属于旧远端房间，必须先失效。
+        String oldRoomUuid = normalizeRoomUuid(room.getBeancommRoomUuid());
+        if (StrUtil.isNotBlank(oldRoomUuid) && !Objects.equals(oldRoomUuid, newRoomUuid)) {
+            deactivateBeancommDeviceBinds(reqVO.getStoreId(), room.getId(),
+                    "耐客斯房间已人工改绑新的翼数房间UUID");
+        }
+
+        log.info("[BeancommSyncService][bindRoom][storeId={}, roomId={}, buildId={}, floorId={}, oldRoomUuid={}, newRoomUuid={}, beancommFloor={}, beancommRoomNo={}, clearedOccupiedRooms={}]",
+                reqVO.getStoreId(), reqVO.getRoomId(), room.getBuildId(), room.getFloorId(), oldRoomUuid,
+                newRoomUuid, reqVO.getBeancommFloorNo(), reqVO.getBeancommRoomNo(), occupiedRooms.size());
         return roomMapper.update(null, new UpdateWrapper<RoomDO>()
-                .set("beancomm_room_uuid", reqVO.getBeancommRoomUuid())
+                .set("beancomm_room_uuid", newRoomUuid)
                 .set("beancomm_room_no", reqVO.getBeancommRoomNo())
                 .set("beancomm_room_name", reqVO.getBeancommRoomName())
                 .set("beancomm_floor_no", reqVO.getBeancommFloorNo())
                 .set("beancomm_floor_name", firstNotBlank(reqVO.getBeancommFloorName(), reqVO.getBeancommFloorNo()))
                 .set("beancomm_match_status", 1)
-                .set("beancomm_match_msg", "人工绑定翼数房间")
-                .set("beancomm_sync_time", LocalDateTime.now())
+                .set("beancomm_match_msg", "人工绑定翼数房间，后续全量同步优先按UUID更新")
+                .set("beancomm_sync_time", now)
                 .eq("id", reqVO.getRoomId())
                 .eq("store_id", reqVO.getStoreId())) > 0;
     }
@@ -296,6 +435,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     public BeancommDeviceSyncResultVO syncRoomDevices(BeancommRoomSyncReqVO reqVO) {
         StoreDO store = checkStoreWithHotel(reqVO.getStoreId());
         boolean previewOnly = Boolean.TRUE.equals(reqVO.getPreviewOnly());
+        LocalDateTime syncTime = LocalDateTime.now();
         log.info("[BeancommSyncService][syncRoomDevices][开始][storeId={}, storeName={}, beancommHotelId={}, previewOnly={}]",
                 store.getId(), store.getName(), store.getBeancommHotelId(), previewOnly);
 
@@ -303,6 +443,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .eq(RoomDO::getStoreId, reqVO.getStoreId())
                 .eq(RoomDO::getDeleted, false)
                 .isNotNull(RoomDO::getBeancommRoomUuid)
+                .ne(RoomDO::getBeancommRoomUuid, "")
                 .orderByAsc(RoomDO::getFloorId)
                 .orderByAsc(RoomDO::getNum)
                 .orderByAsc(RoomDO::getId));
@@ -314,26 +455,46 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         result.setStoreId(reqVO.getStoreId());
         result.setBeancommHotelId(store.getBeancommHotelId());
         result.setRoomCount(rooms.size());
+        result.setSyncTime(syncTime);
 
+        // 先完整读取所有房间的最新设备快照，并统一清理旧设备。
+        // 这样设备从 A 房移动到 B 房时，A 房旧绑定会先失效，B 房不会被误判为“已绑定其它房间”。
+        List<RoomDeviceSyncContext> contexts = new ArrayList<>();
         for (RoomDO room : rooms) {
             JsonNode roomInfo = getRemoteRoomInfo(store.getBeancommHotelId(), room);
             List<JsonNode> remoteDevices = filterSupportedDevices(extractDeviceArray(roomInfo));
             Map<String, JsonNode> statusMap = loadRoomStatusMapQuietly(store.getBeancommHotelId(), room);
-
-            if (CollUtil.isEmpty(remoteDevices)) {
-                BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, null);
-                item.setSyncStatus("DEVICE_NOT_FOUND");
-                item.setMessage("翼数房间下未找到带有效 MAC 的可同步设备；无 MAC 设备已自动过滤");
-                result.setFailCount(result.getFailCount() + 1);
-                result.getItems().add(item);
-                continue;
-            }
-
             List<RemoteDeviceInfo> remoteDeviceInfos = parseRemoteDeviceInfos(remoteDevices, statusMap);
+
+            RoomDeviceSyncContext context = new RoomDeviceSyncContext();
+            context.setRoom(room);
+            context.setRemoteDeviceInfos(remoteDeviceInfos);
+
             int staleCount = cleanupStaleRoomDevices(reqVO.getStoreId(), room, remoteDeviceInfos, previewOnly);
+            context.setStaleCount(staleCount);
+            contexts.add(context);
+            result.setClearedCount(result.getClearedCount() + staleCount);
             if (staleCount > 0) {
                 log.info("[BeancommSyncService][syncRoomDevices][清理旧设备][storeId={}, roomId={}, staleCount={}, previewOnly={}]",
                         reqVO.getStoreId(), room.getId(), staleCount, previewOnly);
+            }
+        }
+
+        for (RoomDeviceSyncContext context : contexts) {
+            RoomDO room = context.getRoom();
+            List<RemoteDeviceInfo> remoteDeviceInfos = context.getRemoteDeviceInfos();
+            if (CollUtil.isEmpty(remoteDeviceInfos)) {
+                BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, null);
+                item.setSyncStatus("DEVICE_NOT_FOUND");
+                item.setMessage(context.getStaleCount() > 0
+                        ? (previewOnly
+                            ? "预览：翼数房间下未返回带有效MAC的设备，执行后将清理该房间原有旧设备绑定"
+                            : "翼数房间下未返回带有效MAC的设备，原有旧设备绑定已按最新快照清理")
+                        : "翼数房间下未找到带有效MAC的可同步设备；无MAC设备已自动过滤");
+                item.setBeancommSyncTime(syncTime);
+                result.setFailCount(result.getFailCount() + 1);
+                result.getItems().add(item);
+                continue;
             }
 
             Map<String, Integer> roleCounter = new HashMap<>();
@@ -341,15 +502,15 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 BeancommDeviceSyncItemRespVO item = buildBaseDeviceItem(room, buildMap, floorMap, remoteDevice);
                 String bindRole = remoteDevice.getBindRole();
                 Integer deviceType = remoteDevice.getLocalDeviceType();
-                Integer positionNo = null;
+                Integer positionNo;
 
                 item.setBindRole(bindRole);
                 item.setBindRoleName(resolveSyncItemRoleName(remoteDevice, bindRole));
-                item.setPositionNo(positionNo);
 
                 if (StrUtil.isBlank(remoteDevice.getMac())) {
                     item.setSyncStatus("DEVICE_NOT_FOUND");
                     item.setMessage("找到了" + item.getBindRoleName() + "，但是翼数没有返回MAC，不能绑定控制");
+                    item.setBeancommSyncTime(syncTime);
                     result.setFailCount(result.getFailCount() + 1);
                     result.getItems().add(item);
                     continue;
@@ -358,35 +519,38 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 RoomDeviceBindDO existsOtherRoom = selectOtherRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
                 if (existsOtherRoom != null) {
                     item.setSyncStatus("CONFLICT");
-                    item.setMessage("该翼数设备MAC已绑定到其它房间，不能自动换绑，请人工确认：bindId=" + existsOtherRoom.getId());
+                    item.setMessage("该翼数设备MAC仍绑定在其它房间，不能自动覆盖，请人工确认：bindId=" + existsOtherRoom.getId());
+                    item.setBeancommSyncTime(existsOtherRoom.getBeancommSyncTime());
                     result.setFailCount(result.getFailCount() + 1);
                     result.getItems().add(item);
                     continue;
                 }
 
-                RoomDeviceBindDO existsSameDevice = selectSameRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
-                RoomDeviceBindDO targetBind = existsSameDevice;
+                RoomDeviceBindDO targetBind = selectSameRoomBindByMac(reqVO.getStoreId(), room.getId(), remoteDevice.getMac());
                 if (targetBind != null) {
                     boolean roleChanged = !Objects.equals(StrUtil.trimToEmpty(targetBind.getBindRole()), StrUtil.trimToEmpty(bindRole));
                     if (roleChanged || targetBind.getPositionNo() == null) {
-                        // 旧数据可能已经把 plug_card 落成 POWER_SWITCH；重新同步时要改为 GATEWAY，
-                        // 同时重新计算网关序号，避免和房间已有网关的 active_room_role_position 唯一索引冲突。
                         positionNo = nextAvailablePositionNo(reqVO.getStoreId(), room.getId(), bindRole, roleCounter);
                     } else {
                         positionNo = targetBind.getPositionNo();
                     }
-                    item.setPositionNo(positionNo);
                 } else {
                     positionNo = nextAvailablePositionNo(reqVO.getStoreId(), room.getId(), bindRole, roleCounter);
-                    item.setPositionNo(positionNo);
                 }
+                item.setPositionNo(positionNo);
 
+                boolean roleWillChange = targetBind != null
+                        && !Objects.equals(StrUtil.trimToEmpty(targetBind.getBindRole()), StrUtil.trimToEmpty(bindRole));
                 item.setSyncStatus(targetBind == null ? "CREATED" : "UPDATED");
-                boolean roleWillChange = targetBind != null && !Objects.equals(StrUtil.trimToEmpty(targetBind.getBindRole()), StrUtil.trimToEmpty(bindRole));
                 item.setMessage(previewOnly
-                        ? (targetBind == null ? "预览：该MAC是新设备，将新增我方设备绑定" : (roleWillChange ? "预览：该MAC已同步过，将按最新翼数类型替换原绑定角色" : "预览：该MAC已同步过，将更新原绑定"))
-                        : (targetBind == null ? "已新增我方设备绑定" : (roleWillChange ? "已按最新翼数类型替换原绑定角色" : "已更新原有设备绑定")));
+                        ? (targetBind == null
+                            ? "预览：最新快照中是新设备，将新增绑定"
+                            : (roleWillChange ? "预览：将按最新翼数类型替换原绑定角色" : "预览：将使用最新状态更新原绑定"))
+                        : (targetBind == null
+                            ? "已按最新快照新增设备绑定"
+                            : (roleWillChange ? "已按最新翼数类型替换原绑定角色" : "已按最新快照更新原设备绑定")));
                 item.setBindId(targetBind == null ? null : targetBind.getId());
+                item.setBeancommSyncTime(previewOnly && targetBind != null ? targetBind.getBeancommSyncTime() : syncTime);
                 result.setSyncedCount(result.getSyncedCount() + 1);
                 result.getItems().add(item);
 
@@ -395,18 +559,23 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                             bindRole, positionNo, deviceType, remoteDevice);
                     item.setBindId(saved.getId());
                     item.setSyncStatus(targetBind == null ? "CREATED" : "UPDATED");
+                    item.setBeancommSyncTime(syncTime);
                     log.info("[BeancommSyncService][syncRoomDevices][保存设备][storeId={}, roomId={}, bindId={}, role={}, positionNo={}, type={}, mac={}, action={}]",
-                            reqVO.getStoreId(), room.getId(), saved.getId(), bindRole, positionNo, remoteDevice.getType(), remoteDevice.getMac(), targetBind == null ? "CREATED" : "UPDATED");
+                            reqVO.getStoreId(), room.getId(), saved.getId(), bindRole, positionNo,
+                            remoteDevice.getType(), remoteDevice.getMac(), targetBind == null ? "CREATED" : "UPDATED");
                 }
             }
         }
 
         if (!previewOnly) {
             updateStoreSyncStatus(reqVO.getStoreId(), result.getFailCount() > 0 ? 3 : 1,
-                    "翼数全部设备同步完成：成功" + result.getSyncedCount() + "，失败" + result.getFailCount());
+                    "翼数设备全量同步完成：成功" + result.getSyncedCount()
+                            + "，失败" + result.getFailCount()
+                            + "，清理旧绑定" + result.getClearedCount());
         }
-        log.info("[BeancommSyncService][syncRoomDevices][完成][storeId={}, previewOnly={}, roomCount={}, success={}, fail={}]",
-                reqVO.getStoreId(), previewOnly, result.getRoomCount(), result.getSyncedCount(), result.getFailCount());
+        log.info("[BeancommSyncService][syncRoomDevices][完成][storeId={}, previewOnly={}, roomCount={}, success={}, fail={}, cleared={}]",
+                reqVO.getStoreId(), previewOnly, result.getRoomCount(), result.getSyncedCount(),
+                result.getFailCount(), result.getClearedCount());
         return result;
     }
 
@@ -473,6 +642,90 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         return result;
     }
 
+    private BeancommClearResult clearStoreBeancommData(Long storeId, String reason) {
+        List<RoomDO> rooms = selectLocalRooms(storeId);
+        int roomCount = 0;
+        for (RoomDO room : rooms) {
+            if (hasBeancommRoomMapping(room)) {
+                roomCount++;
+            }
+        }
+
+        int deviceBindCount = deactivateBeancommDeviceBinds(storeId, null, reason);
+        LocalDateTime now = LocalDateTime.now();
+        roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                .set("beancomm_room_uuid", null)
+                .set("beancomm_room_no", null)
+                .set("beancomm_room_name", null)
+                .set("beancomm_floor_no", null)
+                .set("beancomm_floor_name", null)
+                .set("beancomm_match_status", 0)
+                .set("beancomm_match_msg", reason + "，等待重新同步")
+                .set("beancomm_sync_time", now)
+                .eq("store_id", storeId)
+                .eq("deleted", false));
+
+        BeancommClearResult result = new BeancommClearResult();
+        result.setRoomCount(roomCount);
+        result.setDeviceBindCount(deviceBindCount);
+        return result;
+    }
+
+    /**
+     * 停用旧翼数设备绑定。只处理明确来自翼数同步的记录，不影响门锁、发卡器等其它本地设备绑定。
+     */
+    private int deactivateBeancommDeviceBinds(Long storeId, Long roomId, String reason) {
+        LambdaQueryWrapper<RoomDeviceBindDO> query = new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(roomId != null, RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(w -> w.eq(RoomDeviceBindDO::getBindSource, 2)
+                        .or().eq(RoomDeviceBindDO::getBeancommSyncStatus, 1)
+                        .or().isNotNull(RoomDeviceBindDO::getBeancommMac)
+                        .or().isNotNull(RoomDeviceBindDO::getBeancommDeviceType));
+        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectList(query);
+        if (CollUtil.isEmpty(binds)) {
+            return 0;
+        }
+
+        String operator = getOperatorName();
+        LocalDateTime now = LocalDateTime.now();
+        Set<Long> deviceIds = new HashSet<>();
+        int count = 0;
+        for (RoomDeviceBindDO bind : binds) {
+            int updated = roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
+                    .set("deleted", true)
+                    .set("beancomm_sync_status", 2)
+                    .set("beancomm_sync_msg", reason)
+                    .set("beancomm_online_status", "offline")
+                    .set("updater", operator)
+                    .set("update_time", now)
+                    .eq("id", bind.getId())
+                    .eq("deleted", false));
+            if (updated > 0) {
+                count++;
+                if (bind.getDeviceId() != null) {
+                    deviceIds.add(bind.getDeviceId());
+                }
+            }
+        }
+
+        // 只有设备已不存在其它有效房间绑定时，才把 h_device.bind_status 恢复为未绑定。
+        for (Long deviceId : deviceIds) {
+            if (roomDeviceBindMapper.selectActiveByDeviceId(deviceId) == null) {
+                deviceMapper.updateBindStatus(deviceId, 0, operator);
+            }
+        }
+        return count;
+    }
+
+    private boolean hasBeancommRoomMapping(RoomDO room) {
+        return room != null && (StrUtil.isNotBlank(room.getBeancommRoomUuid())
+                || StrUtil.isNotBlank(room.getBeancommRoomNo())
+                || StrUtil.isNotBlank(room.getBeancommFloorNo())
+                || Objects.equals(room.getBeancommMatchStatus(), 1));
+    }
+
     private StoreDO checkStore(Long storeId) {
         if (storeId == null) {
             throw ServiceExceptionUtil.exception0(1_002_091_001, "门店ID不能为空");
@@ -503,12 +756,42 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     }
 
     private List<JsonNode> listRemoteRooms(Long hotelId, Integer page, Integer limit) {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("hotel_id", hotelId);
-        req.put("page", page == null || page <= 0 ? 1 : page);
-        req.put("limit", limit == null || limit <= 0 ? 100 : limit);
-        BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/room/list", req, JsonNode.class);
-        return extractArray(resp.getData());
+        int currentPage = page == null || page <= 0 ? 1 : page;
+        int pageSize = limit == null || limit <= 0 ? 100 : Math.min(limit, 200);
+        List<JsonNode> result = new ArrayList<>();
+        Set<String> fingerprints = new HashSet<>();
+
+        // 对方接口存在分页，不能只取第一页。持续翻页直到空页、重复页或达到安全上限。
+        for (int loop = 0; loop < 100; loop++, currentPage++) {
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("hotel_id", hotelId);
+            req.put("page", currentPage);
+            req.put("limit", pageSize);
+            BeancommOpenResponse<JsonNode> resp = beancommOpenClient.post("/room/list", req, JsonNode.class);
+            List<JsonNode> rows = extractArray(resp.getData());
+            if (CollUtil.isEmpty(rows)) {
+                break;
+            }
+
+            int added = 0;
+            for (JsonNode row : rows) {
+                String fingerprint = firstNotBlank(
+                        normalizeRoomUuid(textValue(row, "room_uuid", "roomUuid", "uuid", "id")),
+                        buildFloorRoomKey(
+                                firstNotBlank(textValue(row, "floor", "floor_no", "floorNo"), textValue(row, "floor_name", "floorName")),
+                                textValue(row, "room_no", "roomNo", "room_number", "roomNumber", "name", "room_name")),
+                        row.toString());
+                if (fingerprints.add(fingerprint)) {
+                    result.add(row);
+                    added++;
+                }
+            }
+            if (added == 0) {
+                log.warn("[BeancommSyncService][listRemoteRooms][检测到重复分页，停止继续请求][hotelId={}, page={}]", hotelId, currentPage);
+                break;
+            }
+        }
+        return result;
     }
 
     private JsonNode getRemoteRoomInfo(Long hotelId, RoomDO room) {
@@ -653,12 +936,42 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         list.add(room);
     }
 
-    private RoomMatchResult matchLocalRoom(Map<String, List<RoomDO>> floorRoomMap,
+    private Map<String, List<RoomDO>> buildExistingRoomUuidMap(List<RoomDO> localRooms) {
+        Map<String, List<RoomDO>> map = new HashMap<>();
+        for (RoomDO room : localRooms) {
+            String key = normalizeRoomUuid(room.getBeancommRoomUuid());
+            if (StrUtil.isNotBlank(key)) {
+                addToIndex(map, key, room);
+            }
+        }
+        return map;
+    }
+
+    private RoomMatchResult matchLocalRoom(Map<String, List<RoomDO>> existingUuidMap,
+                                           Map<String, List<RoomDO>> floorRoomMap,
                                            Map<String, List<RoomDO>> roomNoMap,
                                            RemoteRoomInfo remote) {
         RoomMatchResult result = new RoomMatchResult();
-        String floorRoomKey = buildFloorRoomKey(remote.getFloorNo(), remote.getRoomNo());
 
+        // 人工绑定或上一次同步形成的 UUID 是最可靠的关系。翼数修改楼层/房号后，仍可沿用 UUID 找到原房间并更新最新信息。
+        String roomUuidKey = normalizeRoomUuid(remote.getRoomUuid());
+        if (StrUtil.isNotBlank(roomUuidKey)) {
+            List<RoomDO> uuidMatched = existingUuidMap.get(roomUuidKey);
+            if (CollUtil.isNotEmpty(uuidMatched) && uuidMatched.size() == 1) {
+                result.setStatus("MATCHED");
+                result.setMessage("按已绑定的翼数房间UUID匹配成功");
+                result.setMatchedRoom(uuidMatched.get(0));
+                return result;
+            }
+            if (CollUtil.isNotEmpty(uuidMatched) && uuidMatched.size() > 1) {
+                result.setStatus("DUPLICATE");
+                result.setMessage("多个耐客斯房间保存了相同的翼数房间UUID，请先修复重复绑定");
+                result.setMatchedRooms(uuidMatched);
+                return result;
+            }
+        }
+
+        String floorRoomKey = buildFloorRoomKey(remote.getFloorNo(), remote.getRoomNo());
         if (StrUtil.isNotBlank(floorRoomKey)) {
             List<RoomDO> floorRoomMatched = floorRoomMap.get(floorRoomKey);
             if (CollUtil.isNotEmpty(floorRoomMatched) && floorRoomMatched.size() == 1) {
@@ -698,19 +1011,44 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         return result;
     }
 
-    private void markUnmatchedLocalRooms(Long storeId, List<RoomDO> localRooms, Set<Long> matchedLocalRoomIds) {
+    /**
+     * 将本次全量快照中已经不存在的旧房间映射清空，并同步移除该房间旧的翼数设备绑定。
+     */
+    private int clearStaleLocalRoomMappings(Long storeId,
+                                            List<RoomDO> localRooms,
+                                            Set<Long> matchedLocalRoomIds,
+                                            boolean previewOnly,
+                                            LocalDateTime syncTime) {
+        int clearedCount = 0;
         for (RoomDO localRoom : localRooms) {
             if (matchedLocalRoomIds.contains(localRoom.getId())) {
                 continue;
             }
+            boolean hadMapping = hasBeancommRoomMapping(localRoom);
+            if (hadMapping) {
+                clearedCount++;
+            }
+            if (previewOnly) {
+                continue;
+            }
+            if (hadMapping) {
+                deactivateBeancommDeviceBinds(storeId, localRoom.getId(), "本次翼数房间全量同步未返回原房间，旧设备绑定已移除");
+            }
             roomMapper.update(null, new UpdateWrapper<RoomDO>()
+                    .set("beancomm_room_uuid", null)
+                    .set("beancomm_room_no", null)
+                    .set("beancomm_room_name", null)
+                    .set("beancomm_floor_no", null)
+                    .set("beancomm_floor_name", null)
                     .set("beancomm_match_status", 2)
-                    .set("beancomm_match_msg", "本次翼数房间列表未匹配到该我方房间")
-                    .set("beancomm_sync_time", LocalDateTime.now())
+                    .set("beancomm_match_msg", hadMapping
+                            ? "本次翼数房间列表未返回原映射，旧映射已清理"
+                            : "本次翼数房间列表未匹配到该耐客斯房间")
+                    .set("beancomm_sync_time", syncTime)
                     .eq("id", localRoom.getId())
-                    .eq("store_id", storeId)
-                    .and(w -> w.isNull("beancomm_room_uuid").or().eq("beancomm_room_uuid", "")));
+                    .eq("store_id", storeId));
         }
+        return clearedCount;
     }
 
     private List<RemoteDeviceInfo> parseRemoteDeviceInfos(List<JsonNode> remoteDevices,
@@ -742,20 +1080,16 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                                         RoomDO room,
                                         List<RemoteDeviceInfo> remoteDeviceInfos,
                                         boolean previewOnly) {
-        if (storeId == null || room == null || CollUtil.isEmpty(remoteDeviceInfos)) {
+        if (storeId == null || room == null) {
             return 0;
         }
         Set<String> remoteMacSet = new HashSet<>();
-        for (RemoteDeviceInfo remoteDevice : remoteDeviceInfos) {
+        for (RemoteDeviceInfo remoteDevice : remoteDeviceInfos == null ? Collections.<RemoteDeviceInfo>emptyList() : remoteDeviceInfos) {
             String mac = normalizeBeancommMac(remoteDevice.getMac());
             if (StrUtil.isNotBlank(mac)) {
                 remoteMacSet.add(mac);
             }
         }
-        if (remoteMacSet.isEmpty()) {
-            return 0;
-        }
-
         List<RoomDeviceBindDO> existingList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, room.getId())
@@ -789,7 +1123,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .set("update_time", now)
                     .eq("id", bind.getId())
                     .eq("deleted", false));
-            if (bind.getDeviceId() != null) {
+            if (bind.getDeviceId() != null && roomDeviceBindMapper.selectActiveByDeviceId(bind.getDeviceId()) == null) {
                 deviceMapper.updateBindStatus(bind.getDeviceId(), 0, operator);
             }
         }
@@ -957,6 +1291,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             bind.setDeviceType(deviceType);
             bind.setProductName(productName);
             bind.setBindRole(bindRole);
+            bind.setBindSource(2);
             bind.setPositionNo(positionNo);
             bind.setPrimaryFlag(BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0);
             bind.setBindTime(now);
@@ -986,6 +1321,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                 .set("device_type", deviceType)
                 .set("product_name", productName)
                 .set("bind_role", bindRole)
+                .set("bind_source", 2)
                 .set("position_no", positionNo)
                 .set("primary_flag", BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0)
                 .set("beancomm_mac", beancommMac)
@@ -1010,6 +1346,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         exists.setDeviceType(deviceType);
         exists.setProductName(productName);
         exists.setBindRole(bindRole);
+        exists.setBindSource(2);
         exists.setPositionNo(positionNo);
         exists.setPrimaryFlag(BIND_ROLE_GATEWAY.equals(bindRole) ? 1 : 0);
         exists.setBeancommMac(beancommMac);
@@ -1416,6 +1753,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         return floorKey + "#" + roomKey;
     }
 
+    private String normalizeRoomUuid(String roomUuid) {
+        return StrUtil.isBlank(roomUuid) ? null : roomUuid.trim().toLowerCase(Locale.ROOT);
+    }
+
     private String normalizeRoomNo(String roomNo) {
         if (roomNo == null) {
             return null;
@@ -1523,12 +1864,34 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
     }
 
     @Data
+    private static class HotelBindingChangeResult {
+        private Long hotelId;
+        private String hotelName;
+        private Boolean hotelChanged;
+        private Integer clearedRoomCount = 0;
+        private Integer clearedDeviceBindCount = 0;
+    }
+
+    @Data
+    private static class BeancommClearResult {
+        private Integer roomCount = 0;
+        private Integer deviceBindCount = 0;
+    }
+
+    @Data
     private static class RemoteRoomInfo {
         private String roomUuid;
         private String roomNo;
         private String roomName;
         private String floorNo;
         private String floorName;
+    }
+
+    @Data
+    private static class RoomDeviceSyncContext {
+        private RoomDO room;
+        private List<RemoteDeviceInfo> remoteDeviceInfos = new ArrayList<>();
+        private Integer staleCount = 0;
     }
 
     @Data

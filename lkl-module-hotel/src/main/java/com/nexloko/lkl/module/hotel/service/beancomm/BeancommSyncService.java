@@ -26,6 +26,9 @@ public interface BeancommSyncService {
     /** 绑定我方门店与翼数酒店 */
     Boolean bindHotel(BeancommHotelBindReqVO reqVO);
 
+    /** 修改/保存翼数酒店绑定，并立即执行房间与设备全量同步 */
+    BeancommRebindSyncResultVO rebindHotelAndSync(BeancommHotelBindReqVO reqVO);
+
     /** 同步翼数房间映射到我方房间 */
     BeancommRoomSyncResultVO syncRooms(BeancommRoomSyncReqVO reqVO);
 
