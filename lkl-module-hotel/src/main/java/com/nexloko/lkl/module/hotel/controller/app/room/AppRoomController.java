@@ -4,12 +4,15 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionApproveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionRejectReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.service.floor.FloorService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
+import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import com.nexloko.lkl.module.hotel.service.roomtype.RoomTypeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -42,6 +45,7 @@ public class AppRoomController {
 
     @Resource
     private RoomTypeService roomTypeService;
+
 
     /**
      * 房态

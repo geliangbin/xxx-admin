@@ -139,7 +139,12 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
                 "(SELECT lo.room_id FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS roomId",
                 "(SELECT lo.code FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS orderCode",
                 "(SELECT r.nickNum FROM h_room r WHERE r.id = (SELECT lo2.room_id FROM h_live_order lo2 WHERE lo2.id = h_chat_record.order_id AND lo2.store_id = h_chat_record.store_id AND lo2.deleted = 0 LIMIT 1) AND r.store_id = h_chat_record.store_id AND r.deleted = 0 LIMIT 1) AS nickNum",
-                "(SELECT cr2.text FROM h_chat_record cr2 WHERE cr2.store_id = h_chat_record.store_id AND cr2.order_id = h_chat_record.order_id AND cr2.phone = h_chat_record.phone AND cr2.deleted = 0 ORDER BY cr2.create_time DESC, cr2.id DESC LIMIT 1) AS lastText"
+                "(SELECT cr2.text FROM h_chat_record cr2 WHERE cr2.store_id = h_chat_record.store_id AND cr2.order_id = h_chat_record.order_id AND cr2.phone = h_chat_record.phone AND cr2.deleted = 0 ORDER BY cr2.create_time DESC, cr2.id DESC LIMIT 1) AS lastText",
+                "(SELECT CASE WHEN cr7.request_id IS NOT NULL THEN (SELECT re.status FROM h_room_extension re WHERE re.id = cr7.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) ELSE cr7.status END FROM h_chat_record cr7 WHERE cr7.store_id = h_chat_record.store_id AND cr7.order_id = h_chat_record.order_id AND cr7.phone = h_chat_record.phone AND cr7.deleted = 0 ORDER BY cr7.create_time DESC, cr7.id DESC LIMIT 1) AS lastMessageStatus",
+                "(SELECT cr4.id FROM h_chat_record cr4 WHERE cr4.store_id = h_chat_record.store_id AND cr4.order_id = h_chat_record.order_id AND cr4.phone = h_chat_record.phone AND cr4.deleted = 0 ORDER BY cr4.create_time DESC, cr4.id DESC LIMIT 1) AS chatId",
+                "(SELECT cr5.request_id FROM h_chat_record cr5 WHERE cr5.store_id = h_chat_record.store_id AND cr5.order_id = h_chat_record.order_id AND cr5.phone = h_chat_record.phone AND cr5.deleted = 0 ORDER BY cr5.create_time DESC, cr5.id DESC LIMIT 1) AS requestId",
+                "(SELECT re.type FROM h_room_extension re WHERE re.id = (SELECT cr6.request_id FROM h_chat_record cr6 WHERE cr6.store_id = h_chat_record.store_id AND cr6.order_id = h_chat_record.order_id AND cr6.phone = h_chat_record.phone AND cr6.deleted = 0 ORDER BY cr6.create_time DESC, cr6.id DESC LIMIT 1) AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS applyType",
+                "(SELECT cr8.message_type FROM h_chat_record cr8 WHERE cr8.store_id = h_chat_record.store_id AND cr8.order_id = h_chat_record.order_id AND cr8.phone = h_chat_record.phone AND cr8.deleted = 0 ORDER BY cr8.create_time DESC, cr8.id DESC LIMIT 1) AS messageType"
         );
 
         // 核心：必须限制当前门店；会话粒度必须是 storeId + orderId + phone，不能只按手机号聚合。
@@ -221,6 +226,10 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
         vo.setOrderId(toLong(map.get("orderId")));
         vo.setRoomId(toLong(map.get("roomId")));
         vo.setLastText(toStringValue(map.get("lastText")));
+        vo.setChatId(toLong(map.get("chatId")));
+        vo.setRequestId(toLong(map.get("requestId")));
+        vo.setApplyType(toInteger(map.get("applyType")));
+        vo.setMessageType(toInteger(map.get("messageType")));
         return vo;
     }
 

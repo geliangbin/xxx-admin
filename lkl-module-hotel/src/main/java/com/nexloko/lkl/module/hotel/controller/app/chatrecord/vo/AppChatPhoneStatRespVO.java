@@ -48,18 +48,23 @@ public class AppChatPhoneStatRespVO {
     @Schema(description = "房间号")
     private String roomNo;
 
-    @Schema(description = "订单号")
-    private String orderCode;
-
     @Schema(description = "最后消息内容")
     private String lastMessageText;
 
     @Schema(description = "最后消息状态（0=未读，1=已读，2=已拒绝）")
     private Integer lastMessageStatus;
 
-    @Schema(description = "订单ID")
-    private Long orderId;
 
-    @Schema(description = "房间ID")
-    private Long roomId;
+    @Schema(description = "最后一条消息的聊天记录ID")
+    private Long chatId;
+
+    @Schema(description = "工单申请ID（续房/换房申请ID）")
+    private Long requestId;
+
+    @Schema(description = "工单类型（1=续住，2=清洁，3=换房，4=送物，5=开发票，6=退房）")
+    private Integer applyType;
+
+    @Schema(description = "最后一条消息的类型（0=文本聊天，1=工单，2=文件，3=图片）")
+    private Integer messageType;
+
 }

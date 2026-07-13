@@ -574,35 +574,37 @@ public interface ErrorCodeConstants {
 
     ErrorCode CHAT_RECORD_TEXT_REQUIRED = new ErrorCode(1_002_024_009, "消息内容不能为空");
 
-    ErrorCode CHAT_RECORD_TYPE_REQUIRED = new ErrorCode(1_002_024_010, "消息发送方类型不能为空");
+    ErrorCode CHAT_RECORD_FILE_URL_REQUIRED = new ErrorCode(1_002_024_010, "文件地址不能为空");
 
-    ErrorCode CHAT_RECORD_MESSAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_011, "消息类型不能为空");
+    ErrorCode CHAT_RECORD_TYPE_REQUIRED = new ErrorCode(1_002_024_011, "消息发送方类型不能为空");
 
-    ErrorCode CHAT_RECORD_STATUS_REQUIRED = new ErrorCode(1_002_024_012, "消息状态不能为空");
+    ErrorCode CHAT_RECORD_MESSAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_012, "消息类型不能为空");
 
-    ErrorCode CHAT_RECORD_HOTEL_ID_RESOLVE_FAILED = new ErrorCode(1_002_024_013, "无法解析酒店ID");
+    ErrorCode CHAT_RECORD_STATUS_REQUIRED = new ErrorCode(1_002_024_014, "消息状态不能为空");
 
-    ErrorCode CHAT_RECORD_PHONE_OR_ORDER_REQUIRED = new ErrorCode(1_002_024_014, "手机号或订单ID至少传一个");
+    ErrorCode CHAT_RECORD_HOTEL_ID_RESOLVE_FAILED = new ErrorCode(1_002_024_015, "无法解析酒店ID");
 
-    ErrorCode CHAT_RECORD_BATCH_PARAM_INVALID = new ErrorCode(1_002_024_015, "批量参数不合法");
+    ErrorCode CHAT_RECORD_PHONE_OR_ORDER_REQUIRED = new ErrorCode(1_002_024_016, "手机号或订单ID至少传一个");
 
-    ErrorCode CHAT_RECORD_RELATION_INVALID = new ErrorCode(1_002_024_016, "聊天记录与当前订单或工单不匹配");
+    ErrorCode CHAT_RECORD_BATCH_PARAM_INVALID = new ErrorCode(1_002_024_017, "批量参数不合法");
 
-    ErrorCode CHAT_RECORD_UPDATE_FAILED = new ErrorCode(1_002_024_017, "聊天记录更新失败");
+    ErrorCode CHAT_RECORD_RELATION_INVALID = new ErrorCode(1_002_024_018, "聊天记录与当前订单或工单不匹配");
 
-    ErrorCode CHAT_QUICK_IMAGE_NOT_EXISTS = new ErrorCode(1_002_024_018, "酒店快捷图片不存在");
+    ErrorCode CHAT_RECORD_UPDATE_FAILED = new ErrorCode(1_002_024_019, "聊天记录更新失败");
 
-    ErrorCode CHAT_QUICK_IMAGE_ID_REQUIRED = new ErrorCode(1_002_024_019, "快捷图片ID不能为空");
+    ErrorCode CHAT_QUICK_IMAGE_NOT_EXISTS = new ErrorCode(1_002_024_020, "酒店快捷图片不存在");
 
-    ErrorCode CHAT_QUICK_IMAGE_NAME_REQUIRED = new ErrorCode(1_002_024_020, "快捷图片名称不能为空");
+    ErrorCode CHAT_QUICK_IMAGE_ID_REQUIRED = new ErrorCode(1_002_024_021, "快捷图片ID不能为空");
 
-    ErrorCode CHAT_QUICK_IMAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_021, "快捷图片类型不能为空");
+    ErrorCode CHAT_QUICK_IMAGE_NAME_REQUIRED = new ErrorCode(1_002_024_022, "快捷图片名称不能为空");
 
-    ErrorCode CHAT_QUICK_IMAGE_URL_REQUIRED = new ErrorCode(1_002_024_022, "快捷图片地址不能为空");
+    ErrorCode CHAT_QUICK_IMAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_023, "快捷图片类型不能为空");
 
-    ErrorCode CHAT_QUICK_IMAGE_NAME_EXISTS = new ErrorCode(1_002_024_023, "当前酒店下快捷图片名称已存在，请勿重复添加");
+    ErrorCode CHAT_QUICK_IMAGE_URL_REQUIRED = new ErrorCode(1_002_024_024, "快捷图片地址不能为空");
 
-    ErrorCode CHAT_QUICK_IMAGE_DISABLED = new ErrorCode(1_002_024_024, "快捷图片已停用，不能发送");
+    ErrorCode CHAT_QUICK_IMAGE_NAME_EXISTS = new ErrorCode(1_002_024_025, "当前酒店下快捷图片名称已存在，请勿重复添加");
+
+    ErrorCode CHAT_QUICK_IMAGE_DISABLED = new ErrorCode(1_002_024_026, "快捷图片已停用，不能发送");
 
 
     ErrorCode CARD_RECORD_ID_REQUIRED = new ErrorCode(1_002_025_002, "酒店制卡记录ID不能为空");

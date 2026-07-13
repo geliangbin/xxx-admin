@@ -5,11 +5,14 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomCheckInReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionApproveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionRejectReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
+import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -35,6 +38,10 @@ public class AppLiveOrderController {
 
     @Resource
     private RoomService roomService;
+
+
+    @Resource
+    private RoomExtensionService roomExtensionService;
 
 
     @PutMapping("/change-room")
@@ -183,5 +190,47 @@ public class AppLiveOrderController {
     @Operation(summary = "生成入住单二维码用于添加同住人")
     public CommonResult<LiveOrderQrcodeRespVO> addGuestQrcode(@Valid @RequestBody LiveOrderQrcodeReqVO reqVO) {
         return success(liveOrderService.addGuestQrcode(reqVO));
+    }
+
+    /**
+     * 完结续房申请
+     *
+     * 同时更改：
+     * 1. 续房申请表状态
+     * 2. 聊天消息表状态
+     *
+     * @param approveReqVO 完结续房申请参数
+     * @return 操作结果
+     */
+    @PostMapping("/approve")
+    @Operation(summary = "完结续房申请")
+//    @PreAuthorize("@ss.hasPermission('hotel:room-extension:approve')")
+    public CommonResult<Boolean> approveRoomExtension(@Valid @RequestBody RoomExtensionApproveReqVO approveReqVO) {
+        roomExtensionService.approve(
+                approveReqVO.getRequestId(),
+                approveReqVO.getChatId(),
+                approveReqVO.getStoreId()
+        );
+        return success(true);
+    }
+
+
+    /**
+     * 拒绝续房申请
+     *
+     * @param rejectReqVO 拒绝续房申请参数
+     * @return 是否成功
+     */
+    @PostMapping("/reject")
+    @Operation(summary = "拒绝续房申请")
+//    @PreAuthorize("@ss.hasPermission('hotel:room-extension:reject')")
+    public CommonResult<Boolean> rejectRoomExtension(@Valid @RequestBody RoomExtensionRejectReqVO rejectReqVO) {
+        roomExtensionService.rejectRequest(
+                rejectReqVO.getRequestId(),
+                rejectReqVO.getChatId(),
+                rejectReqVO.getStoreId(),
+                rejectReqVO.getReason()
+        );
+        return success(true);
     }
 }

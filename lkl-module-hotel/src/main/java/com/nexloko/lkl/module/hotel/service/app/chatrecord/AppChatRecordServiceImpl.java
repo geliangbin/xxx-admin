@@ -46,6 +46,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
     /** 文本消息 */
     private static final int MESSAGE_TYPE_TEXT = 0;
+    private static final int MESSAGE_TYPE_FILE = 2;
 
     /** 图片消息：PC 端只允许从当前酒店已上传的快捷图片中筛选发送，不再开放普通文件发送。 */
     private static final int MESSAGE_TYPE_IMAGE = 3;
@@ -699,7 +700,6 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         wrapper.eq(ChatRecordDO::getStoreId, storeId)
                 .eq(ChatRecordDO::getType, 1)
                 .eq(ChatRecordDO::getStatus, 0)
-                .isNull(ChatRecordDO::getRequestId)
                 .eq(orderId != null, ChatRecordDO::getOrderId, orderId)
                 .eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone())
                 .set(ChatRecordDO::getStatus, 1);
@@ -850,17 +850,25 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
     }
 
     /**
-     * 文本消息校验 text；图片消息必须来自当前酒店已上传的快捷图片。
+     * 文本消息校验 text；图片消息必须来自当前酒店已上传的快捷图片或提供arguments。
      *
      * 现在的业务边界：
      * 1. 住客小程序只发送文本；
      * 2. PC 客服端只发送文本 + 当前酒店图片库中的快捷图片；
      * 3. PC 端不再开放普通文件发送，也不再把图片写死在前端页面。
+     * 4. 小程序端支持上传图片文件（通过arguments传递fileUrl）。
      */
     private void validateMessageContent(int messageType, String text, String arguments, Long quickImageId) {
         if (messageType == MESSAGE_TYPE_IMAGE) {
-            if (quickImageId == null) {
+            if (quickImageId == null && !hasText(arguments)) {
                 throw exception(CHAT_QUICK_IMAGE_ID_REQUIRED);
+            }
+            return;
+        }
+
+        if (messageType == MESSAGE_TYPE_FILE) {
+            if (!hasText(arguments)) {
+                throw exception(CHAT_RECORD_FILE_URL_REQUIRED);
             }
             return;
         }
