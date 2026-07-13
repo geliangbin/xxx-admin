@@ -139,7 +139,6 @@ public class DashboardServiceImpl implements DashboardService {
             return;
         }
         vo.setStoreName(store.getName());
-        vo.setStoreCode(store.getCode());
         vo.setAddress(store.getFullAddress() != null ? store.getFullAddress() : store.getAddress());
         vo.setContactPhone(store.getContactPhone() != null ? store.getContactPhone() : store.getCustomerPhone());
         vo.setLogoUrl(store.getLogoUrl());

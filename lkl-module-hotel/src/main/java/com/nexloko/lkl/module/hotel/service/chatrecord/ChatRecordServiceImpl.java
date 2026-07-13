@@ -35,6 +35,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -57,6 +59,18 @@ public class ChatRecordServiceImpl implements ChatRecordService {
     private static final int MESSAGE_TYPE_IMAGE = 3;
 
     private static final String TEXT_IMAGE_PLACEHOLDER = "[图片]";
+
+    /** WebSocket 事件类型：新普通聊天消息。 */
+    private static final String EVENT_CHAT_MESSAGE_CREATED = "CHAT_MESSAGE_CREATED";
+
+    /** WebSocket 事件类型：新客需工单。 */
+    private static final String EVENT_WORK_ORDER_CREATED = "WORK_ORDER_CREATED";
+
+    /** WebSocket 事件类型：单条消息状态变化。 */
+    private static final String EVENT_MESSAGE_STATUS_CHANGED = "MESSAGE_STATUS_CHANGED";
+
+    /** WebSocket 事件类型：会话消息批量已读。 */
+    private static final String EVENT_SESSION_MESSAGES_READ = "SESSION_MESSAGES_READ";
 
     @Resource
     private ChatRecordMapper chatRecordMapper;
@@ -527,34 +541,44 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw new IllegalArgumentException("门店ID不能为空");
         }
 
+        // 先查询业务路由字段。状态事件需要 orderId + phone，其他在线管理端才能精确刷新对应房间。
+        ChatRecordDO record = chatRecordMapper.selectOne(
+                new LambdaQueryWrapper<ChatRecordDO>()
+                        .eq(ChatRecordDO::getId, id)
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .last("LIMIT 1")
+        );
+        if (record == null) {
+            throw new IllegalArgumentException("消息不存在或不属于当前门店");
+        }
+
         String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
         Date now = new Date();
 
         LambdaUpdateWrapper<ChatRecordDO> updateWrapper = new LambdaUpdateWrapper<>();
-
         updateWrapper
-                // 消息 ID
                 .eq(ChatRecordDO::getId, id)
-
-                // 门店隔离，防止跨门店更新
                 .eq(ChatRecordDO::getStoreId, storeId)
-
-                // 如果已经是已读，可以不用重复更新
-                // 如果你希望每次点击都刷新 updateTime，可以删掉这一行
                 .ne(ChatRecordDO::getStatus, 1)
-
-                // 设置为已读
                 .set(ChatRecordDO::getStatus, 1)
-
-                // 审计字段
                 .set(ChatRecordDO::getUpdater, currentUser)
                 .set(ChatRecordDO::getUpdateTime, now);
 
         int updateCount = chatRecordMapper.update(null, updateWrapper);
-
         if (updateCount <= 0) {
             throw new IllegalArgumentException("消息不存在、已处理，或不属于当前门店");
         }
+
+        pushStatusChangedAfterCommit(
+                EVENT_MESSAGE_STATUS_CHANGED,
+                id,
+                storeId,
+                record.getOrderId(),
+                record.getPhone(),
+                1,
+                updateCount,
+                "message"
+        );
     }
 
 
@@ -699,7 +723,20 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 .eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone())
                 .set(ChatRecordDO::getStatus, 1);
 
-        return chatRecordMapper.update(null, wrapper);
+        int updateCount = chatRecordMapper.update(null, wrapper);
+        if (updateCount > 0) {
+            pushStatusChangedAfterCommit(
+                    EVENT_SESSION_MESSAGES_READ,
+                    null,
+                    storeId,
+                    orderId,
+                    reqVO.getPhone(),
+                    1,
+                    updateCount,
+                    "session"
+            );
+        }
+        return updateCount;
     }
 
 
@@ -782,7 +819,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         chatRecordMapper.insert(record);
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
-        HotelChatWebSocket.pushToHotel(storeId, JSON.toJSONString(vo));
+        pushMessageCreatedAfterCommit(vo);
     }
 
     @Override
@@ -800,7 +837,66 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         }
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
-        HotelChatWebSocket.pushToHotel(storeId, JSON.toJSONString(vo));
+        pushMessageCreatedAfterCommit(vo);
+    }
+
+    /**
+     * 新消息/工单入库成功后推送。
+     *
+     * 在事务存在时必须等事务提交后再发 WebSocket，避免前端收到事件后立即查询，
+     * 却因为数据库尚未提交而查不到最新未读数量。
+     */
+    private void pushMessageCreatedAfterCommit(ChatRecordChatRespVO vo) {
+        if (vo == null || vo.getStoreId() == null) {
+            return;
+        }
+
+        JSONObject event = (JSONObject) JSON.toJSON(vo);
+        String eventType = vo.getRequestId() == null
+                ? EVENT_CHAT_MESSAGE_CREATED
+                : EVENT_WORK_ORDER_CREATED;
+        event.put("event", eventType);
+        event.put("eventType", eventType);
+        event.put("occurredAt", LocalDateTime.now().toString());
+
+        pushToHotelAfterCommit(vo.getStoreId(), event.toJSONString());
+    }
+
+    private void pushStatusChangedAfterCommit(String eventType,
+                                              Long id,
+                                              Long storeId,
+                                              Long orderId,
+                                              String phone,
+                                              Integer status,
+                                              Integer changedCount,
+                                              String scope) {
+        JSONObject event = new JSONObject();
+        event.put("event", eventType);
+        event.put("eventType", eventType);
+        event.put("id", id);
+        event.put("storeId", storeId);
+        event.put("hotelId", storeId);
+        event.put("orderId", orderId);
+        event.put("phone", phone);
+        event.put("status", status);
+        event.put("changedCount", changedCount);
+        event.put("scope", scope);
+        event.put("occurredAt", LocalDateTime.now().toString());
+        pushToHotelAfterCommit(storeId, event.toJSONString());
+    }
+
+    private void pushToHotelAfterCommit(final Long storeId, final String messageJson) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    HotelChatWebSocket.pushToHotel(storeId, messageJson);
+                }
+            });
+            return;
+        }
+        HotelChatWebSocket.pushToHotel(storeId, messageJson);
     }
 
     // ========================= private validate =========================

@@ -51,6 +51,7 @@ public class ChatPhoneStatRespVO {
     @Schema(description = "房间号")
     private String roomNo;
 
+
     @Schema(description = "最后消息内容")
     private String lastMessageText;
 

@@ -59,7 +59,6 @@ public class DashboardOverviewRespVO {
     public static class StoreCardVO {
         private Long storeId;
         private String storeName;
-        private String storeCode;
         private String address;
         private String contactPhone;
         private String logoUrl;

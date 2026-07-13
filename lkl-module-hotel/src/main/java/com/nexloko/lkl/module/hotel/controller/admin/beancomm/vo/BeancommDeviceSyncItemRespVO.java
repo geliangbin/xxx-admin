@@ -1,7 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
+import java.time.LocalDateTime;
 
 @Schema(description = "管理后台 - 翼数设备同步明细")
 @Data
@@ -81,6 +84,10 @@ public class BeancommDeviceSyncItemRespVO {
 
     @Schema(description = "说明")
     private String message;
+
+    @Schema(description = "本条设备同步时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private LocalDateTime beancommSyncTime;
 
     @Schema(description = "原始数据JSON")
     private String rawJson;
