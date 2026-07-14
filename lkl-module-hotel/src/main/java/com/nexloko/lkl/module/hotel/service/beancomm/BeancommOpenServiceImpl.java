@@ -87,14 +87,13 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     /** 日志展示使用北京时间，避免页面继续看到 UTC HEX。 */
     private static final DateTimeFormatter BEIJING_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /**
-     * 干接点透传开门当前默认使用图片协议中的 10B A4 干接点开门帧。
+     * 插卡取电/干接点透传开门当前默认使用图片协议中的 10B A4 干接点开门帧。
      * 原 20 字节完整 A4 指令逻辑保留在 resolvePlugCardPassthroughDataLegacyFullA4(...)，不删除，便于回退或对比。
      */
     private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_OPEN_10 = "A4_DRY_CONTACT_OPEN_10";
     private static final String PLUG_CARD_PASSTHROUGH_PROTOCOL_A4_FULL_LEGACY = "A4_FULL_20_LEGACY";
 
     private static final Set<String> READ_ONLY_TYPES = new HashSet<>(Arrays.asList(
-            // 纯状态类设备只展示；plug_card 虽然页面按 Mesh 网关展示名称，但房间详情仍需要保留通电/断电、普通/应急开门操作。
             "gateway", "door_sensor", "human_sensor", "sensor", "body_sensor"
     ));
 
@@ -505,10 +504,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         LambdaQueryWrapper<RoomDeviceBindDO> wrapper = new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
                 .eq(RoomDeviceBindDO::getRoomId, roomId)
-                .eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_POWER_SWITCH)
-                // 历史 plug_card 旧数据不能再被兼容旧接口当成“取电开关”控制。
-                .and(w -> w.isNull(RoomDeviceBindDO::getBeancommDeviceType)
-                        .or().ne(RoomDeviceBindDO::getBeancommDeviceType, BEANCOMM_TYPE_PLUG_CARD))
+                // 兼容历史错误数据：旧版本曾把 plug_card 写成 GATEWAY；升级后未重新同步前仍允许按原始 type 找到设备。
+                .and(w -> w.eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_POWER_SWITCH)
+                        .or().eq(RoomDeviceBindDO::getBeancommDeviceType, BEANCOMM_TYPE_PLUG_CARD))
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo)
                 .last("LIMIT 1");
@@ -600,7 +598,17 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         boolean typeOk = BEANCOMM_TYPE_PLUG_CARD.equals(type) || BEANCOMM_TYPE_DRY_CONTACT.equals(type);
         boolean roleOk = BIND_ROLE_DRY_CONTACT.equals(role) || BIND_ROLE_POWER_SWITCH.equals(role);
         if (!typeOk && !roleOk) {
-            throw ServiceExceptionUtil.exception0(1_002_090_128, "现阶段透传只支持 plug_card/Mesh网关/干接点设备");
+            throw ServiceExceptionUtil.exception0(1_002_090_128, "现阶段透传只支持插卡取电/干接点设备");
+        }
+
+        // 产品名称用于区分两类外观相同但业务能力不同的插卡取电设备：
+        // 1. “插卡取电”：只负责房间通断电，严禁下发普通开门/应急开门；
+        // 2. “门锁-插卡取电”：作为门锁干接点透传通道，允许下发普通开门/应急开门。
+        // 前端会隐藏按钮，这里仍必须做服务端校验，防止绕过页面直接调用接口。
+        String productName = StrUtil.blankToDefault(ctx.bind.getProductName(), "").trim();
+        if (!productName.contains("门锁")) {
+            throw ServiceExceptionUtil.exception0(1_002_090_131,
+                    "当前插卡取电设备的产品名称不包含“门锁”，不允许普通开门或应急开门：" + productName);
         }
     }
 
@@ -854,7 +862,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
         String type = StrUtil.blankToDefault(ctx.bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
         Map<String, String> typeNameMap = new HashMap<>();
-        typeNameMap.put("plug_card", "Mesh网关");
+        typeNameMap.put("plug_card", "插卡取电");
         typeNameMap.put("dry_contact", "干接点");
         typeNameMap.put("zero_fire_switch", "零火开关");
         typeNameMap.put("single_fire_switch", "单火开关");
