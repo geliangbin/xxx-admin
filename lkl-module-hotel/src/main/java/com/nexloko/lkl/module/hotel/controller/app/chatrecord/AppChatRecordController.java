@@ -175,11 +175,10 @@ public class AppChatRecordController {
     }
 
     @GetMapping("/sessions")
-    @Operation(summary = "获取会话列表（按手机号聚合）")
+    @Operation(summary = "获取会话列表（按手机号聚合，支持分页）")
     //@PreAuthorize("@ss.hasPermission('hotel:chat-record:query')")
-    public CommonResult<List<AppChatPhoneStatRespVO>> getSessions(@Valid AppChatSessionReqVO reqVO) {
-        // storeId 已经在 ChatSessionReqVO 中
-        return success(chatRecordService.getSessions(reqVO));
+    public CommonResult<PageResult<AppChatPhoneStatRespVO>> getSessions(@Valid AppChatSessionReqVO reqVO) {
+        return success(chatRecordService.getSessionsPage(reqVO));
     }
 
     @GetMapping("/messages")

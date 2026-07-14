@@ -141,6 +141,8 @@ public interface AppChatRecordService {
      */
     List<AppChatPhoneStatRespVO> getSessions(@Valid AppChatSessionReqVO reqVO);
 
+    PageResult<AppChatPhoneStatRespVO> getSessionsPage(@Valid AppChatSessionReqVO reqVO);
+
     /**
      * 分页查询指定手机号的聊天消息记录
      *

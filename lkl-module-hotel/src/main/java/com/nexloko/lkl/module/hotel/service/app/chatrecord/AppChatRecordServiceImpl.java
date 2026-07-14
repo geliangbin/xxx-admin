@@ -560,25 +560,16 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
         Long storeId = resolveStoreIdOrThrow(reqVO.getStoreId());
 
-        AppChatSessionReqVO query = new AppChatSessionReqVO();
-        query.setStoreId(storeId);
-        query.setOrderId(reqVO.getOrderId());
-        query.setRoomId(reqVO.getRoomId());
-        query.setPhone(reqVO.getPhone());
-        query.setKeyword(reqVO.getKeyword());
-
-        /*
-         * 注意：
-         * 这里是自定义 Mapper SQL：chatRecordMapper.selectPhoneStatWithUnread(query)
-         * 对应 XML / 注解 SQL 里面必须加：
-         *
-         * WHERE cr.store_id = #{storeId}
-         *
-         * 如果关联 h_live_order，也必须加：
-         * AND lo.store_id = #{storeId}
-         */
         ChatSessionReqVO chatSessionReqVO = new ChatSessionReqVO();
-        BeanUtils.copyProperties(query,chatSessionReqVO);
+        chatSessionReqVO.setStoreId(storeId);
+        chatSessionReqVO.setOrderId(reqVO.getOrderId());
+        chatSessionReqVO.setRoomId(reqVO.getRoomId());
+        chatSessionReqVO.setPhone(reqVO.getPhone());
+        chatSessionReqVO.setKeyword(reqVO.getKeyword());
+        chatSessionReqVO.setMessageType(reqVO.getMessageType());
+        chatSessionReqVO.setPageNo(reqVO.getPageNo());
+        chatSessionReqVO.setPageSize(reqVO.getPageSize());
+
         List<ChatPhoneStatRespVO> chatPhoneStatRespVOS = chatRecordMapper.selectPhoneStatWithUnread(chatSessionReqVO);
 
         return chatPhoneStatRespVOS.stream()
@@ -642,6 +633,22 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
     @Override
     public List<AppChatPhoneStatRespVO> getSessions(AppChatSessionReqVO reqVO) {
         return statChatByPhoneWithUnread(reqVO);
+    }
+
+    @Override
+    public PageResult<AppChatPhoneStatRespVO> getSessionsPage(AppChatSessionReqVO reqVO) {
+        List<AppChatPhoneStatRespVO> list = statChatByPhoneWithUnread(reqVO);
+        long total = list.size();
+        if (reqVO.getPageNo() != null && reqVO.getPageSize() != null) {
+            int start = (reqVO.getPageNo() - 1) * reqVO.getPageSize();
+            int end = Math.min(start + reqVO.getPageSize(), list.size());
+            if (start < list.size()) {
+                list = list.subList(start, end);
+            } else {
+                list = java.util.Collections.emptyList();
+            }
+        }
+        return new PageResult<>(list, total);
     }
 
     @Override

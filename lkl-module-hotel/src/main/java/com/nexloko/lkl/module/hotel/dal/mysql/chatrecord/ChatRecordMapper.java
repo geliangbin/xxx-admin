@@ -147,30 +147,24 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
                 "(SELECT cr8.message_type FROM h_chat_record cr8 WHERE cr8.store_id = h_chat_record.store_id AND cr8.order_id = h_chat_record.order_id AND cr8.phone = h_chat_record.phone AND cr8.deleted = 0 ORDER BY cr8.create_time DESC, cr8.id DESC LIMIT 1) AS messageType"
         );
 
-        // 核心：必须限制当前门店；会话粒度必须是 storeId + orderId + phone，不能只按手机号聚合。
         wrapper.eq("store_id", reqVO.getStoreId());
         wrapper.isNotNull("order_id");
 
-        // 只统计有手机号的会话
         wrapper.isNotNull("phone");
         wrapper.ne("phone", "");
 
-        // 可选：按订单过滤
         if (reqVO.getOrderId() != null) {
             wrapper.eq("order_id", reqVO.getOrderId());
         }
 
-        // 可选：按房间过滤。聊天表本身不冗余 room_id，所以通过入住单精确过滤。
         if (reqVO.getRoomId() != null) {
             wrapper.apply("EXISTS (SELECT 1 FROM h_live_order lo_filter WHERE lo_filter.id = h_chat_record.order_id AND lo_filter.store_id = h_chat_record.store_id AND lo_filter.room_id = {0} AND lo_filter.deleted = 0)", reqVO.getRoomId());
         }
 
-        // 可选：按手机号过滤
         if (StringUtils.hasText(reqVO.getPhone())) {
             wrapper.like("phone", reqVO.getPhone());
         }
 
-        // 可选：关键词搜索
         if (StringUtils.hasText(reqVO.getKeyword())) {
             wrapper.and(w -> w
                     .like("phone", reqVO.getKeyword())
@@ -183,6 +177,10 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
 
         wrapper.groupBy("store_id", "order_id", "phone");
         wrapper.orderByDesc("lastMessageTime");
+
+        if (reqVO.getMessageType() != null) {
+            wrapper.having("messageType = " + reqVO.getMessageType());
+        }
 
         List<Map<String, Object>> maps = this.selectMaps(wrapper);
         if (maps == null || maps.isEmpty()) {

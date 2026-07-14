@@ -26,6 +26,15 @@ public class AppChatSessionReqVO {
     @Schema(description = "关键字", example = "138")
     private String keyword;
 
+    @Schema(description = "消息类型（0=客户留言，1=工单）", example = "0")
+    private Integer messageType;
+
+    @Schema(description = "页码", example = "1")
+    private Integer pageNo;
+
+    @Schema(description = "每页数量", example = "10")
+    private Integer pageSize;
+
     public Long resolvestoreId() {
         return storeId != null ? storeId : storeId;
     }
