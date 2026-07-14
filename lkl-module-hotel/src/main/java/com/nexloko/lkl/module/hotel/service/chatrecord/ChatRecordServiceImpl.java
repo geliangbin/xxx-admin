@@ -1301,6 +1301,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .eq(GuestsDO::getOrderId, orderId)
                         .eq(GuestsDO::getStoreId, storeId)
                         .eq(GuestsDO::getPhone, phone)
+                        .eq(GuestsDO::getDeleted, false)
+                        .and(wrapper -> wrapper
+                                .eq(GuestsDO::getStatus, 1)
+                                .or()
+                                .isNull(GuestsDO::getStatus))
         );
 
         if (guestCount == null || guestCount <= 0) {
@@ -1327,6 +1332,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 new LambdaQueryWrapper<GuestsDO>()
                         .eq(GuestsDO::getStoreId, storeId)
                         .eq(GuestsDO::getPhone, phone)
+                        .eq(GuestsDO::getDeleted, false)
+                        .and(wrapper -> wrapper
+                                .eq(GuestsDO::getStatus, 1)
+                                .or()
+                                .isNull(GuestsDO::getStatus))
         );
 
         if (guestsList == null || guestsList.isEmpty()) {

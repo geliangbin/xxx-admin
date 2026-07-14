@@ -1716,7 +1716,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
 
     /**
-     * 新增入住人
+     * 新增入住人。
+     *
+     * 核心规则：
+     * 1. 当前仍在住（status=1/null）的相同手机号，继续判定为重复；
+     * 2. 相同手机号已经离店（status=2），允许重新入住，并恢复原入住人记录；
+     * 3. 重新入住后，入住人有效期以当前入住单 liveOutAt 为准；
+     * 4. 使用入住单行锁，防止并发点击产生两条相同的在住记录。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -1725,10 +1731,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_REQ_REQUIRED);
         }
 
-        // 1. 获取并校验核心参数
         Long storeId = reqVO.getStoreId();
         Long orderId = reqVO.getOrderId();
-
         if (storeId == null) {
             throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
         }
@@ -1736,15 +1740,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_ID_REQUIRED);
         }
 
-        // 2. 校验入住单
-        // 重点：这里不要再只用 orderId 查，要用 orderId + storeId 查
+        // 先锁定当前入住单。相同订单的新增/恢复入住人请求会串行执行，避免并发重复。
         LiveOrderDO liveOrder = validateLiveOrderCanAddGuest(orderId, storeId);
 
-        // 3. 参数清洗
         String name = StrUtil.trim(reqVO.getName());
         String phone = StrUtil.trim(reqVO.getPhone());
-        String idNumber = StrUtil.blankToDefault(StrUtil.trim(reqVO.getIdNumber()), null);
-        String remark = StrUtil.blankToDefault(StrUtil.trim(reqVO.getRemark()), null);
+        String requestIdNumber = StrUtil.blankToDefault(StrUtil.trim(reqVO.getIdNumber()), null);
+        String requestRemark = StrUtil.blankToDefault(StrUtil.trim(reqVO.getRemark()), null);
 
         if (StrUtil.isBlank(name)) {
             throw exception(LIVE_ORDER_GUEST_NAME_REQUIRED);
@@ -1753,52 +1755,92 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_GUEST_PHONE_REQUIRED);
         }
 
-        // 4. 查重校验
-        // 重点：查重也要加 storeId，避免跨门店误判
-        validateGuestDuplicate(orderId, storeId, phone, idNumber);
-
         LocalDateTime now = LocalDateTime.now();
+        String operator = SecurityFrameworkUtils.getLoginUsername();
+        if (StrUtil.isBlank(operator)) {
+            operator = SecurityFrameworkUtils.getLoginUserDisplayName();
+        }
+        if (StrUtil.isBlank(operator)) {
+            operator = "system";
+        }
 
-        // 5. 组装入住人 DO
-        // 重点：这里必须 setStoreId，否则 h_guests.store_id 会是 null
-        GuestsDO guest = GuestsDO.builder()
-                .storeId(storeId)
-                .orderId(orderId)
-                .name(name)
-                .phone(phone)
-                .idNumber(idNumber)
-                .liveInAt(now)
-                .liveOutAt(liveOrder.getLiveOutAt())
-                .status(1)
-                .isMain(0)
-                .remark(remark)
-                .build();
+        // 相同手机号存在已离店记录时，恢复该记录，而不是直接判定重复。
+        GuestsDO checkedOutGuest = guestsMapper
+                .selectLatestCheckedOutByOrderIdAndStoreIdAndPhoneForUpdate(orderId, storeId, phone);
 
-        // 6. 插入入住人
-        guestsMapper.insert(guest);
+        String effectiveIdNumber = requestIdNumber != null
+                ? requestIdNumber
+                : checkedOutGuest != null ? checkedOutGuest.getIdNumber() : null;
+        String effectiveRemark = requestRemark != null
+                ? requestRemark
+                : checkedOutGuest != null ? checkedOutGuest.getRemark() : null;
+        Integer requestedIsMain = Objects.equals(reqVO.getIsMain(), 1) ? 1 : 0;
+        Integer effectiveIsMain = checkedOutGuest != null && Objects.equals(checkedOutGuest.getIsMain(), 1)
+                ? 1
+                : requestedIsMain;
 
-        // 7. 写操作日志
-        // 重点：这里也必须 setStoreId，否则 createOperationLog 会报“请选择门店”
-        OperationLogDO log = new OperationLogDO();
-        log.setStoreId(storeId);
-        log.setOrderId(liveOrder.getId());
-        log.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
-        log.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
-        log.setOperationType(OperationType.ADD_GUEST.name());
-        log.setOperationDesc("新增同住人：" + name);
-        log.setCreateTime(now);
+        // 这里只校验“当前在住”的记录；status=2 的历史离店记录不参与重复判断。
+        validateGuestDuplicate(orderId, storeId, phone, effectiveIdNumber);
 
-        OperationLogSaveReqVO operationLogSaveReqVO = BeanUtils.toBean(log, OperationLogSaveReqVO.class);
+        Long guestId;
+        boolean reactivated = checkedOutGuest != null;
+        if (reactivated) {
+            int updateCount = guestsMapper.reactivateCheckedOutGuest(
+                    checkedOutGuest.getId(),
+                    orderId,
+                    storeId,
+                    name,
+                    phone,
+                    effectiveIdNumber,
+                    effectiveIsMain,
+                    effectiveRemark,
+                    now,
+                    liveOrder.getLiveOutAt(),
+                    operator
+            );
 
-        // 再保险：防止 BeanUtils 没映射到
+            if (updateCount <= 0) {
+                // 通常表示同一记录已被并发请求恢复，再次按重复入住处理。
+                throw exception(LIVE_ORDER_GUEST_PHONE_DUPLICATE);
+            }
+            guestId = checkedOutGuest.getId();
+        } else {
+            GuestsDO guest = GuestsDO.builder()
+                    .storeId(storeId)
+                    .orderId(orderId)
+                    .name(name)
+                    .phone(phone)
+                    .idNumber(effectiveIdNumber)
+                    .liveInAt(now)
+                    .liveOutAt(liveOrder.getLiveOutAt())
+                    .status(1)
+                    .isMain(effectiveIsMain)
+                    .remark(effectiveRemark)
+                    .build();
+            guestsMapper.insert(guest);
+            guestId = guest.getId();
+        }
+
+        OperationLogDO operationLog = new OperationLogDO();
+        operationLog.setStoreId(storeId);
+        operationLog.setOrderId(liveOrder.getId());
+        operationLog.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        operationLog.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
+        operationLog.setOperationType(OperationType.ADD_GUEST.name());
+        operationLog.setOperationDesc((reactivated ? "重新入住同住人：" : "新增同住人：") + name);
+        operationLog.setCreateTime(now);
+
+        OperationLogSaveReqVO operationLogSaveReqVO =
+                BeanUtils.toBean(operationLog, OperationLogSaveReqVO.class);
         operationLogSaveReqVO.setStoreId(storeId);
         operationLogSaveReqVO.setOrderId(liveOrder.getId());
         operationLogSaveReqVO.setOperationType(OperationType.ADD_GUEST.name());
-        operationLogSaveReqVO.setOperationDesc("新增同住人：" + name);
-
+        operationLogSaveReqVO.setOperationDesc((reactivated ? "重新入住同住人：" : "新增同住人：") + name);
         operationLogService.createOperationLog(operationLogSaveReqVO);
 
-        return guest.getId();
+        log.info("[addGuest] 入住人处理成功，storeId={}, orderId={}, guestId={}, phone={}, reactivated={}",
+                storeId, orderId, guestId, phone, reactivated);
+        return guestId;
     }
 
 
@@ -1997,9 +2039,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     /**
      * 续住
      */
-    /**
-     * 续住
-     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void continueStay(LiveOrderContinueStayReqVO reqVO) {
@@ -2055,6 +2094,17 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     storeId, orderId, roomId, oldLiveOutAt, reqVO.getExtendStayTime());
             throw exception(LIVE_ORDER_CONTINUE_STAY_FAILED);
         }
+
+        // 订单时间是有效期权威值，同时同步仍在住客人的预计离店时间，修复小程序因两表时间不一致而查不到订单。
+        int updateGuestCount = guestsMapper.extendActiveGuestsStay(
+                orderId,
+                storeId,
+                reqVO.getExtendStayTime(),
+                operator,
+                now
+        );
+        log.info("[continueStay] 已同步在住客人有效期，storeId={}, orderId={}, guestCount={}, newLiveOutAt={}",
+                storeId, orderId, updateGuestCount, reqVO.getExtendStayTime());
 
         // 6. 如果有续房工单，更新工单状态和续住时间：必须带 storeId
         if (workOrderContext != null) {
@@ -2115,9 +2165,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         log.info("[continueStay] 续住成功，storeId={}, orderId={}, roomId={}, oldLiveOutAt={}, newLiveOutAt={}",
                 storeId, orderId, roomId, oldLiveOutAt, reqVO.getExtendStayTime());
     }
-    /**
-     * 校验并获取订单
-     */
     /**
      * 校验并获取订单
      */
@@ -2364,17 +2411,18 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
         }
 
-        LiveOrderDO liveOrder = liveOrderMapper.selectByIdAndStoreId(orderId, storeId);
-        if (liveOrder == null) {
+        // 当前方法在 addGuest 的事务内调用，使用 FOR UPDATE 串行化同一入住单的客人变更。
+        LiveOrderDO liveOrder = liveOrderMapper.selectByIdAndStoreIdForUpdate(orderId, storeId);
+        if (liveOrder != null) {
+            return liveOrder;
+        }
+
+        // FOR UPDATE 查询本身只返回入住中订单；再普通查询一次，用于区分“不存在”和“状态不允许”。
+        LiveOrderDO existingOrder = liveOrderMapper.selectByIdAndStoreId(orderId, storeId);
+        if (existingOrder == null) {
             throw exception(LIVE_ORDER_NOT_EXISTS);
         }
-
-        // 只允许入住中的订单新增同住人
-        if (!Objects.equals(liveOrder.getStatus(), 1)) {
-            throw exception(LIVE_ORDER_STATUS_NOT_LIVING);
-        }
-
-        return liveOrder;
+        throw exception(LIVE_ORDER_STATUS_NOT_LIVING);
     }
 
     /**

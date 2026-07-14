@@ -219,23 +219,128 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
             return null;
         }
 
-        LambdaQueryWrapper<GuestsDO> wrapper = new LambdaQueryWrapper<GuestsDO>()
-                // 入住单ID
+        return this.selectOne(new LambdaQueryWrapper<GuestsDO>()
                 .eq(GuestsDO::getOrderId, orderId)
-
-                // 当前门店ID
                 .eq(GuestsDO::getStoreId, storeId)
-
-                // 手机号
                 .eq(GuestsDO::getPhone, StrUtil.trim(phone))
-
-                // 逻辑删除
                 .eq(GuestsDO::getDeleted, false)
+                // 只把当前仍在住的记录视为重复；已离店记录允许重新入住。
+                .and(wrapper -> wrapper
+                        .eq(GuestsDO::getStatus, 1)
+                        .or()
+                        .isNull(GuestsDO::getStatus))
+                .orderByDesc(GuestsDO::getId)
+                .last("LIMIT 1"));
+    }
 
-                // 只查一条
-                .last("LIMIT 1");
+    /**
+     * 查询同一入住单下最近一条已离店的手机号记录，并锁定该记录。
+     *
+     * 用于“离店后重新入住”：优先复用原入住人记录，避免同一个订单下不断产生
+     * 相同手机号的重复客人行；历史离店动作仍保留在操作日志中。
+     */
+    default GuestsDO selectLatestCheckedOutByOrderIdAndStoreIdAndPhoneForUpdate(Long orderId,
+                                                                                 Long storeId,
+                                                                                 String phone) {
+        if (orderId == null || storeId == null || StrUtil.isBlank(phone)) {
+            return null;
+        }
 
-        return this.selectOne(wrapper);
+        /*
+         * 注意：这里不能把 ORDER BY / LIMIT 和 FOR UPDATE 拼在同一条
+         * MyBatis-Plus Wrapper SQL 中。当前项目的 SQL 解析拦截器会把：
+         *
+         *   ORDER BY ... LIMIT 1 FOR UPDATE
+         *
+         * 错误重排成：
+         *
+         *   FOR UPDATE ORDER BY ... LIMIT 1
+         *
+         * 从而触发 MySQL 语法错误。
+         *
+         * 因此先锁住该订单、门店、手机号下全部已离店记录，再在 Java
+         * 内存中选择最近一条。相同手机号的历史记录通常很少，这种写法
+         * 能兼顾 SQL 兼容性与并发安全。
+         */
+        List<GuestsDO> checkedOutGuests = this.selectList(new LambdaQueryWrapper<GuestsDO>()
+                .eq(GuestsDO::getOrderId, orderId)
+                .eq(GuestsDO::getStoreId, storeId)
+                .eq(GuestsDO::getPhone, StrUtil.trim(phone))
+                .eq(GuestsDO::getStatus, 2)
+                .eq(GuestsDO::getDeleted, false)
+                .last("FOR UPDATE"));
+
+        if (checkedOutGuests == null || checkedOutGuests.isEmpty()) {
+            return null;
+        }
+
+        return checkedOutGuests.stream()
+                .max(Comparator
+                        .comparing(GuestsDO::getLiveOutAt,
+                                Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(GuestsDO::getId,
+                                Comparator.nullsFirst(Comparator.naturalOrder())))
+                .orElse(null);
+    }
+
+    /**
+     * 将已离店入住人恢复为当前在住状态。
+     *
+     * @return 影响行数；为 0 表示记录已被其他并发请求处理
+     */
+    default int reactivateCheckedOutGuest(Long guestId,
+                                          Long orderId,
+                                          Long storeId,
+                                          String name,
+                                          String phone,
+                                          String idNumber,
+                                          Integer isMain,
+                                          String remark,
+                                          LocalDateTime liveInAt,
+                                          LocalDateTime liveOutAt,
+                                          String operator) {
+        return this.update(null, new LambdaUpdateWrapper<GuestsDO>()
+                .set(GuestsDO::getName, name)
+                .set(GuestsDO::getPhone, phone)
+                .set(GuestsDO::getIdNumber, idNumber)
+                .set(GuestsDO::getIsMain, isMain)
+                .set(GuestsDO::getRemark, remark)
+                .set(GuestsDO::getLiveInAt, liveInAt)
+                .set(GuestsDO::getLiveOutAt, liveOutAt)
+                .set(GuestsDO::getStatus, 1)
+                .set(GuestsDO::getUpdateBy, operator)
+                .set(GuestsDO::getUpdater, operator)
+                .set(GuestsDO::getUpdateTime, liveInAt)
+                .eq(GuestsDO::getId, guestId)
+                .eq(GuestsDO::getOrderId, orderId)
+                .eq(GuestsDO::getStoreId, storeId)
+                .eq(GuestsDO::getStatus, 2)
+                .eq(GuestsDO::getDeleted, false));
+    }
+
+    /**
+     * 续住后同步当前订单下所有仍在住客人的预计离店时间。
+     *
+     * h_live_order.live_out_at 是订单有效期的权威值；这里同步 h_guests.live_out_at，
+     * 供后台展示、历史兼容代码及报表使用，避免两张表时间不一致。
+     */
+    default int extendActiveGuestsStay(Long orderId,
+                                       Long storeId,
+                                       LocalDateTime newLiveOutAt,
+                                       String operator,
+                                       LocalDateTime updateTime) {
+        return this.update(null, new LambdaUpdateWrapper<GuestsDO>()
+                .set(GuestsDO::getLiveOutAt, newLiveOutAt)
+                .set(GuestsDO::getUpdateBy, operator)
+                .set(GuestsDO::getUpdater, operator)
+                .set(GuestsDO::getUpdateTime, updateTime)
+                .eq(GuestsDO::getOrderId, orderId)
+                .eq(GuestsDO::getStoreId, storeId)
+                .eq(GuestsDO::getDeleted, false)
+                .and(wrapper -> wrapper
+                        .eq(GuestsDO::getStatus, 1)
+                        .or()
+                        .isNull(GuestsDO::getStatus)));
     }
 
     /**
@@ -515,11 +620,21 @@ public interface GuestsMapper extends BaseMapperX<GuestsDO> {
      * 根据入住单ID + 门店ID + 身份证号查询入住人
      */
     default GuestsDO selectByOrderIdAndStoreIdAndIdNumber(Long orderId, Long storeId, String idNumber) {
+        if (orderId == null || storeId == null || StrUtil.isBlank(idNumber)) {
+            return null;
+        }
+
         return selectOne(new LambdaQueryWrapper<GuestsDO>()
                 .eq(GuestsDO::getOrderId, orderId)
                 .eq(GuestsDO::getStoreId, storeId)
-                .eq(GuestsDO::getIdNumber, idNumber)
+                .eq(GuestsDO::getIdNumber, StrUtil.trim(idNumber))
                 .eq(GuestsDO::getDeleted, false)
+                // 与手机号规则一致：已离店记录不阻止重新入住。
+                .and(wrapper -> wrapper
+                        .eq(GuestsDO::getStatus, 1)
+                        .or()
+                        .isNull(GuestsDO::getStatus))
+                .orderByDesc(GuestsDO::getId)
                 .last("LIMIT 1"));
     }
 
