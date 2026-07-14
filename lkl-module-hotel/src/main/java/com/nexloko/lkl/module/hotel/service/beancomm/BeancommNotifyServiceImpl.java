@@ -1009,9 +1009,11 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             case "09": return "低于40%电量报警";
             case "0A": return "低于20%电量报警";
             case "0B": return "假锁预警";
-            case "0C": return "离合延时关闭电机";
-            case "0D": return "离合自动关闭电机";
+            case "0C": return "离合延时暂时关闭";
+            case "0D": return "离合自动关闭";
             case "0E": return "离合电机开启";
+            case "0F": return "门磁开关舌-开";
+            case "10": return "门磁开关舌-关";
             case "FF": return "非物理动作";
             default: return "未知物理动作";
         }
@@ -1094,7 +1096,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             return "楼栋开锁失败-通卡基准ID过期";
         }
         if ("E9".equalsIgnoreCase(code)) {
-            return "楼栋标识错误";
+            return "楼层标识错误";
         }
         if ("EA".equalsIgnoreCase(code)) {
             return "楼栋标识错误";
@@ -1118,13 +1120,13 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             return "扇区密码错误";
         }
         if ("F1".equalsIgnoreCase(code)) {
-            return "房号不匹配-营销制卡";
+            return "房号不匹配-离线制卡";
         }
         if ("F2".equalsIgnoreCase(code)) {
             return "房号对应MAC不匹配";
         }
         if ("F3".equalsIgnoreCase(code)) {
-            return "营销基准ID过期";
+            return "离线基准ID过期";
         }
         if ("F4".equalsIgnoreCase(code)) {
             return "未到入住时间";

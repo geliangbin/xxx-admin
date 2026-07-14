@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.RoomLockLogPageRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.service.log.LockLogProtocolDecoder;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -11,6 +12,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -58,7 +60,7 @@ public final class LockLogViewConverter {
         resp.setLogRoom(log.getRoom());
         resp.setDeviceId(log.getDeviceId());
         resp.setDeviceMac(log.getDeviceMac());
-        resp.setPhone(maskPhone(log.getPhone()));
+        resp.setPhone(displayUploadUser(log));
         resp.setCmd(log.getCmd());
         resp.setCmdName(cmdName(log.getCmd()));
         resp.setMessageId(log.getMessageId());
@@ -83,22 +85,34 @@ public final class LockLogViewConverter {
         resp.setSendCmd(displaySendCommand(log, platformSource));
 
         String category = category(log, text);
-        String actionMode = actionMode(log, text, platformSource);
         String dataChannel = dataChannel(log, text, platformSource);
-        String resultStatus = resultStatus(log, text, dataChannel);
+        LockLogProtocolDecoder.DecodeResult protocol = LockLogProtocolDecoder.decode(log);
 
         resp.setPlatformSource(platformSource);
         resp.setPlatformSourceName(platformSourceName(platformSource));
         resp.setCategory(category);
         resp.setCategoryName(categoryName(category));
-        resp.setActionMode(actionMode);
-        resp.setActionModeName(actionModeName(actionMode));
+
+        // 兼容旧字段：actionMode 现在只代表 B1/B5 的物理动作，A4 功能模式绝不再塞入此字段。
+        resp.setActionMode(protocol.getPhysicalActionMode());
+        resp.setActionModeName(protocol.getPhysicalActionModeName());
+        resp.setPhysicalActionMode(protocol.getPhysicalActionMode());
+        resp.setPhysicalActionCode(protocol.getPhysicalActionCode());
+        resp.setPhysicalActionModeName(protocol.getPhysicalActionModeName());
+        resp.setOperationMode(protocol.getOperationMode());
+        resp.setOperationModeCode(protocol.getOperationModeCode());
+        resp.setOperationModeName(protocol.getOperationModeName());
+        resp.setDataSourceCode(protocol.getDataSourceCode());
+        resp.setDataSourceName(protocol.getDataSourceName());
+        resp.setExecuteResultCode(protocol.getExecuteResultCode());
+        resp.setExecuteResultName(protocol.getExecuteResultName());
+
         resp.setDataChannel(dataChannel);
         resp.setDataChannelName(dataChannelName(dataChannel));
-        resp.setResultStatus(resultStatus);
-        resp.setResultStatusName(resultStatusName(resultStatus));
-        resp.setResultTagType(resultTagType(resultStatus));
-        resp.setRawData(normalizeDisplayText(maskStoreCodeText(rawData)));
+        resp.setResultStatus(protocol.getResultStatus());
+        resp.setResultStatusName(protocol.getResultStatusName());
+        resp.setResultTagType(protocol.getResultTagType());
+        resp.setRawData(normalizeDisplayText(maskStoreCodeText(StrUtil.blankToDefault(protocol.getRawHex(), rawData))));
         resp.setDetailText(normalizeDisplayText(maskStoreCodeText(detailText(log, text, rawData))));
         resp.setSummary(normalizeDisplayText(maskStoreCodeText(summary(resp, log, text))));
         return resp;
@@ -114,13 +128,14 @@ public final class LockLogViewConverter {
                                 String phone,
                                 String messageId,
                                 String keyword) {
-        return match(row, category, cmd, actionMode, dataChannel, null, resultStatus, deviceMac, phone, messageId, keyword);
+        return match(row, category, cmd, actionMode, null, dataChannel, null, resultStatus, deviceMac, phone, messageId, keyword);
     }
 
     public static boolean match(RoomLockLogPageRespVO row,
                                 String category,
                                 String cmd,
                                 String actionMode,
+                                String operationMode,
                                 String dataChannel,
                                 String platformSource,
                                 String resultStatus,
@@ -133,7 +148,8 @@ public final class LockLogViewConverter {
         }
         if (notEquals(category, row.getCategory())) return false;
         if (notEquals(cmd, row.getCmd())) return false;
-        if (notEquals(actionMode, row.getActionMode())) return false;
+        if (notEquals(actionMode, row.getPhysicalActionMode())) return false;
+        if (notEquals(operationMode, row.getOperationMode())) return false;
         if (notEquals(dataChannel, row.getDataChannel())) return false;
         if (notEquals(platformSource, row.getPlatformSource())) return false;
         if (notEquals(resultStatus, row.getResultStatus())) return false;
@@ -142,7 +158,8 @@ public final class LockLogViewConverter {
         if (!contains(row.getMessageId(), messageId)) return false;
 
         String text = joinText(row.getSummary(), row.getDetailText(), row.getRawData(), row.getCmd(), row.getCmdName(),
-                row.getMessageId(), row.getDeviceMac(), row.getPhone(), row.getPlatformSourceName(), row.getDataChannelName(), row.getActionModeName());
+                row.getMessageId(), row.getDeviceMac(), row.getPhone(), row.getPlatformSourceName(), row.getDataChannelName(),
+                row.getPhysicalActionModeName(), row.getOperationModeName(), row.getExecuteResultName());
         return contains(text, keyword);
     }
 
@@ -180,6 +197,7 @@ public final class LockLogViewConverter {
         String cmd = upper(log.getCmd());
         if (StrUtil.equals(cmd, "A0")) return "TIME_SYNC";
         if (StrUtil.equals(cmd, "A4")) return "OPEN_LOCK";
+        if (isOneOf(cmd, "A1", "A2", "A3")) return "CONFIG";
         if (StrUtil.equals(cmd, "B1") || StrUtil.equals(cmd, "B5")) return "PHYSICAL";
         if (StrUtil.equals(cmd, "B2") || StrUtil.equals(cmd, "B3")) return "CONFIG";
         if (StrUtil.equals(cmd, "B0") || StrUtil.equals(cmd, "B4")) return "CALLBACK";
@@ -191,75 +209,7 @@ public final class LockLogViewConverter {
         return "OTHER";
     }
 
-    private static String actionMode(LogDO log, String text, String platformSource) {
-        String cmd = upper(log.getCmd());
-        String functionMode = upper(log.getFunctionMode());
 
-        // 先处理真正的物理动作码，B1/B5 都复用这套定义。
-        String physicalAction = physicalActionMode(functionMode, text);
-        if (StrUtil.isNotBlank(physicalAction)) {
-            return physicalAction;
-        }
-
-        if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM) && StrUtil.equals(cmd, "A4")) {
-            if (StrUtil.equals(functionMode, "0E") || containsAny(text, "应急开门", "应急权限")) {
-                return "BEANCOMM_DRY_CONTACT_EMERGENCY_UNLOCK";
-            }
-            if (StrUtil.equals(functionMode, "0D") || containsAny(text, "普通开门", "普通权限", "干接点普通")) {
-                return "BEANCOMM_DRY_CONTACT_NORMAL_UNLOCK";
-            }
-            return "DRY_CONTACT_UNLOCK";
-        }
-        if (containsAny(text, "干接点开锁", "干接点普通", "干接点应急")) return "DRY_CONTACT_UNLOCK";
-        if (containsAny(text, "蓝牙开锁")) return "BLUETOOTH_UNLOCK";
-        if (containsAny(text, "扫码开锁", "二维码")) return "QRCODE_UNLOCK";
-        if (containsAny(text, "密码按键开锁", "密码开锁")) return "PASSWORD_UNLOCK";
-        if (containsAny(text, "客户卡刷卡", "房卡")) return "CARD_UNLOCK";
-        if (StrUtil.equals(cmd, "A4")) return "REMOTE_UNLOCK";
-        if (StrUtil.equals(cmd, "A0") || containsAny(text, "对时")) return "TIME_SYNC";
-        return "OTHER";
-    }
-
-    private static String physicalActionMode(String functionMode, String text) {
-        if (containsAny(text, "外开门")) return "OUTSIDE_OPEN";
-        if (containsAny(text, "内开门")) return "INSIDE_OPEN";
-        if (containsAny(text, "钥匙开门")) return "KEY_OPEN";
-        if (containsAny(text, "关门成功")) return "DOOR_CLOSE_SUCCESS";
-        if (containsAny(text, "反锁开启")) return "ANTI_LOCK_OPEN";
-        if (containsAny(text, "反锁关闭")) return "ANTI_LOCK_CLOSE";
-        if (containsAny(text, "斜舌出")) return "LATCH_OUT";
-        if (containsAny(text, "斜舌进去", "斜舌进")) return "LATCH_IN";
-        if (containsAny(text, "低于40%电量报警")) return "LOW_POWER_40_ALARM";
-        if (containsAny(text, "低于20%电量报警")) return "LOW_POWER_20_ALARM";
-        if (containsAny(text, "低电量", "电量报警")) return "LOW_POWER_ALARM";
-        if (containsAny(text, "假锁预警")) return "FAKE_LOCK_ALARM";
-        if (containsAny(text, "离合延时关闭")) return "CLUTCH_DELAY_CLOSE";
-        if (containsAny(text, "离合自动关闭")) return "CLUTCH_AUTO_CLOSE";
-        if (containsAny(text, "离合电机开启", "电机开启")) return "CLUTCH_OPEN";
-        if (containsAny(text, "非物理动作")) return "NON_PHYSICAL_ACTION";
-
-        if (StrUtil.isBlank(functionMode)) {
-            return null;
-        }
-        switch (functionMode) {
-            case "01": return "OUTSIDE_OPEN";
-            case "02": return "INSIDE_OPEN";
-            case "03": return "KEY_OPEN";
-            case "04": return "DOOR_CLOSE_SUCCESS";
-            case "05": return "ANTI_LOCK_OPEN";
-            case "06": return "ANTI_LOCK_CLOSE";
-            case "07": return "LATCH_OUT";
-            case "08": return "LATCH_IN";
-            case "09": return "LOW_POWER_40_ALARM";
-            case "0A": return "LOW_POWER_20_ALARM";
-            case "0B": return "FAKE_LOCK_ALARM";
-            case "0C": return "CLUTCH_DELAY_CLOSE";
-            case "0D": return "CLUTCH_AUTO_CLOSE";
-            case "0E": return "CLUTCH_OPEN";
-            case "FF": return "NON_PHYSICAL_ACTION";
-            default: return null;
-        }
-    }
 
     private static String dataChannel(LogDO log, String text, String platformSource) {
         String cmd = upper(log.getCmd());
@@ -278,18 +228,6 @@ public final class LockLogViewConverter {
         return "UNKNOWN";
     }
 
-    private static String resultStatus(LogDO log, String text, String dataChannel) {
-        if (isOneOf(dataChannel, "BACKEND_SEND", "BEANCOMM_SEND", "C_CLIENT_SEND")) {
-            return "NONE";
-        }
-
-        String executeResult = StrUtil.nullToEmpty(log.getExecuteResult());
-        if (containsAny(executeResult, "成功", "success", "SUCCESS", "true", "1")) return "SUCCESS";
-        if (containsAny(executeResult, "失败", "fail", "FAIL", "false", "0", "错误", "异常")) return "FAIL";
-        if (containsAny(text, "执行成功", "成功", "success")) return "SUCCESS";
-        if (containsAny(text, "执行失败", "失败", "错误", "异常", "fail")) return "FAIL";
-        return "UNKNOWN";
-    }
 
     private static String summary(RoomLockLogPageRespVO resp, LogDO log, String text) {
         if (StrUtil.isNotBlank(log.getDescription())) {
@@ -298,8 +236,9 @@ public final class LockLogViewConverter {
         StringBuilder sb = new StringBuilder();
         append(sb, resp.getPlatformSourceName());
         append(sb, resp.getCategoryName());
-        append(sb, resp.getActionModeName());
-        append(sb, resp.getResultStatusName());
+        append(sb, resp.getPhysicalActionModeName());
+        append(sb, resp.getOperationModeName());
+        append(sb, resp.getExecuteResultName());
         if (StrUtil.isNotBlank(log.getMessageId())) append(sb, "消息ID：" + log.getMessageId());
         if (StrUtil.isNotBlank(log.getContentStr())) append(sb, "原始数据：" + shortText(log.getContentStr(), 48));
         else if (StrUtil.isNotBlank(log.getContent())) append(sb, "内容：" + shortText(log.getContent(), 48));
@@ -316,6 +255,9 @@ public final class LockLogViewConverter {
     private static String cmdName(String cmd) {
         String value = upper(cmd);
         if (StrUtil.equals(value, "A0")) return "对时 A0";
+        if (StrUtil.equals(value, "A1")) return "功能指令 A1";
+        if (StrUtil.equals(value, "A2")) return "设置指令 A2";
+        if (StrUtil.equals(value, "A3")) return "升级卡 A3";
         if (StrUtil.equals(value, "A4")) return "开锁 A4";
         if (StrUtil.equals(value, "B0")) return "执行回调 B0";
         if (StrUtil.equals(value, "B1")) return "物理记录 B1";
@@ -337,34 +279,6 @@ public final class LockLogViewConverter {
         return "其它";
     }
 
-    private static String actionModeName(String actionMode) {
-        if (StrUtil.equals(actionMode, "OUTSIDE_OPEN")) return "外开门";
-        if (StrUtil.equals(actionMode, "INSIDE_OPEN")) return "内开门";
-        if (StrUtil.equals(actionMode, "KEY_OPEN")) return "钥匙开门";
-        if (StrUtil.equals(actionMode, "DOOR_CLOSE_SUCCESS")) return "关门成功";
-        if (StrUtil.equals(actionMode, "ANTI_LOCK_OPEN")) return "反锁开启";
-        if (StrUtil.equals(actionMode, "ANTI_LOCK_CLOSE")) return "反锁关闭";
-        if (StrUtil.equals(actionMode, "LATCH_OUT")) return "斜舌出";
-        if (StrUtil.equals(actionMode, "LATCH_IN")) return "斜舌进去";
-        if (StrUtil.equals(actionMode, "LOW_POWER_40_ALARM")) return "低于40%电量报警";
-        if (StrUtil.equals(actionMode, "LOW_POWER_20_ALARM")) return "低于20%电量报警";
-        if (StrUtil.equals(actionMode, "LOW_POWER_ALARM")) return "低电量报警";
-        if (StrUtil.equals(actionMode, "FAKE_LOCK_ALARM")) return "假锁预警";
-        if (StrUtil.equals(actionMode, "CLUTCH_OPEN")) return "离合电机开启";
-        if (StrUtil.equals(actionMode, "CLUTCH_DELAY_CLOSE")) return "离合延时关闭";
-        if (StrUtil.equals(actionMode, "CLUTCH_AUTO_CLOSE")) return "离合自动关闭";
-        if (StrUtil.equals(actionMode, "BEANCOMM_DRY_CONTACT_NORMAL_UNLOCK")) return "RCU普通干接点开锁";
-        if (StrUtil.equals(actionMode, "BEANCOMM_DRY_CONTACT_EMERGENCY_UNLOCK")) return "RCU应急干接点开锁";
-        if (StrUtil.equals(actionMode, "DRY_CONTACT_UNLOCK")) return "干接点开锁";
-        if (StrUtil.equals(actionMode, "BLUETOOTH_UNLOCK")) return "蓝牙开锁";
-        if (StrUtil.equals(actionMode, "REMOTE_UNLOCK")) return "下发开锁";
-        if (StrUtil.equals(actionMode, "QRCODE_UNLOCK")) return "扫码开锁";
-        if (StrUtil.equals(actionMode, "PASSWORD_UNLOCK")) return "密码开锁";
-        if (StrUtil.equals(actionMode, "CARD_UNLOCK")) return "房卡开锁";
-        if (StrUtil.equals(actionMode, "TIME_SYNC")) return "门锁对时";
-        if (StrUtil.equals(actionMode, "NON_PHYSICAL_ACTION")) return "非物理动作";
-        return "其它";
-    }
 
     private static String dataChannelName(String dataChannel) {
         if (StrUtil.equals(dataChannel, "BACKEND_SEND")) return "后台下发";
@@ -377,18 +291,7 @@ public final class LockLogViewConverter {
         return "未知";
     }
 
-    private static String resultStatusName(String resultStatus) {
-        if (StrUtil.equals(resultStatus, "SUCCESS")) return "成功";
-        if (StrUtil.equals(resultStatus, "FAIL")) return "失败";
-        if (StrUtil.equals(resultStatus, "NONE")) return "无";
-        return "未知";
-    }
 
-    private static String resultTagType(String resultStatus) {
-        if (StrUtil.equals(resultStatus, "SUCCESS")) return "success";
-        if (StrUtil.equals(resultStatus, "FAIL")) return "danger";
-        return "info";
-    }
 
     private static boolean isOneOf(String value, String... candidates) {
         if (candidates == null) return false;
@@ -713,6 +616,29 @@ public final class LockLogViewConverter {
         } catch (Exception ex) {
             return utcHex;
         }
+    }
+
+    /**
+     * 上传用户展示规则：
+     * 1. C端蓝牙上传仍按手机号脱敏；
+     * 2. 后台通过 RCU 下发的日志，展示真实后台用户名，避免“上传用户”为空或被手机号脱敏规则误伤。
+     */
+    private static String displayUploadUser(LogDO log) {
+        if (log == null) return null;
+        String value = StrUtil.trimToNull(log.getPhone());
+        if (StrUtil.isBlank(value)) return value;
+        if (isBackendBeancommSend(log)) {
+            return value;
+        }
+        return maskPhone(value);
+    }
+
+    private static boolean isBackendBeancommSend(LogDO log) {
+        if (log == null) return false;
+        return Objects.equals(log.getType(), 1)
+                && (StrUtil.equalsIgnoreCase(log.getLogScene(), "BEANCOMM_SEND")
+                || StrUtil.equalsIgnoreCase(log.getPlatformSource(), LockLogPlatformConstants.PLATFORM_BEANCOMM)
+                || containsAny(joinText(log.getSource(), log.getDescription(), log.getContentStr()), "RCU网关下发", "RCU下发"));
     }
 
     private static String maskPhone(String phone) {

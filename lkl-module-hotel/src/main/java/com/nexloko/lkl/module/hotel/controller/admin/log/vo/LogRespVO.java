@@ -45,6 +45,10 @@ public class LogRespVO {
     @ExcelProperty("命令头")
     private String cmd;
 
+    @Schema(description = "协议指令名称")
+    @ExcelProperty("协议指令")
+    private String cmdName;
+
     @Schema(description = "下发指令头")
     @ExcelProperty("下发指令头")
     private String sendCmd;
@@ -58,16 +62,76 @@ public class LogRespVO {
     private String logScene;
 
     @Schema(description = "平台来源：C_CLIENT=C端小程序，BEANCOMM=RCU网关，FACTORY_TEST=工厂测试")
-    @ExcelProperty("平台来源")
+    @ExcelProperty("平台来源编码")
     private String platformSource;
+
+    @Schema(description = "平台来源名称")
+    @ExcelProperty("平台来源")
+    private String platformSourceName;
 
     @Schema(description = "数据来源")
     @ExcelProperty("数据来源")
     private String source;
 
-    @Schema(description = "执行结果")
-    @ExcelProperty("执行结果")
+    @Schema(description = "执行结果原始字段")
     private String executeResult;
+
+    @Schema(description = "物理动作模式枚举，仅 B1/B5 有值")
+    private String physicalActionMode;
+
+    @Schema(description = "物理动作协议码，仅 B1/B5 有值")
+    @ExcelProperty("物理动作码")
+    private String physicalActionCode;
+
+    @Schema(description = "物理动作名称，仅 B1/B5 有值")
+    @ExcelProperty("物理动作模式")
+    private String physicalActionModeName;
+
+    @Schema(description = "操作模式/功能模式枚举")
+    private String operationMode;
+
+    @Schema(description = "操作模式/功能模式协议码")
+    @ExcelProperty("操作模式码")
+    private String operationModeCode;
+
+    @Schema(description = "操作模式/功能模式名称")
+    @ExcelProperty("操作模式")
+    private String operationModeName;
+
+    @Schema(description = "B0 数据来源码")
+    private String dataSourceCode;
+
+    @Schema(description = "B0 数据来源名称")
+    @ExcelProperty("B0数据来源")
+    private String dataSourceName;
+
+    @Schema(description = "协议执行结果码")
+    @ExcelProperty("执行结果码")
+    private String executeResultCode;
+
+    @Schema(description = "协议执行结果精确名称")
+    @ExcelProperty("执行结果")
+    private String executeResultName;
+
+    @Schema(description = "结果状态：SUCCESS、FAIL、PENDING、NOT_APPLICABLE、UNKNOWN")
+    private String resultStatus;
+
+    @Schema(description = "结果状态名称")
+    private String resultStatusName;
+
+    @Schema(description = "Element Plus 标签类型")
+    private String resultTagType;
+
+    @Schema(description = "数据通道编码")
+    private String dataChannel;
+
+    @Schema(description = "数据通道名称")
+    @ExcelProperty("数据通道")
+    private String dataChannelName;
+
+    @Schema(description = "原始协议报文")
+    @ExcelProperty("原始报文")
+    private String rawData;
 
     @Schema(description = "电量")
     @ExcelProperty("电量")

@@ -76,8 +76,32 @@ public class RoomLockLogPageRespVO {
     @Schema(description = "动作模式编码")
     private String actionMode;
 
-    @Schema(description = "动作模式名称")
+    @Schema(description = "动作模式名称（兼容字段，仅代表 B1/B5 物理动作）")
     private String actionModeName;
+
+    @Schema(description = "物理动作模式枚举，仅 B1/B5 有值")
+    private String physicalActionMode;
+
+    @Schema(description = "物理动作协议码，仅 B1/B5 有值，例如 01、04、FF")
+    private String physicalActionCode;
+
+    @Schema(description = "物理动作名称，仅 B1/B5 有值")
+    private String physicalActionModeName;
+
+    @Schema(description = "操作模式枚举；B1/B5 为操作模式，A1/A2/A4 为功能模式")
+    private String operationMode;
+
+    @Schema(description = "操作模式/功能模式协议码")
+    private String operationModeCode;
+
+    @Schema(description = "操作模式/功能模式名称")
+    private String operationModeName;
+
+    @Schema(description = "B0 数据来源码，例如 C0、C9")
+    private String dataSourceCode;
+
+    @Schema(description = "B0 数据来源名称")
+    private String dataSourceName;
 
     @Schema(description = "数据通道编码")
     private String dataChannel;
@@ -85,7 +109,13 @@ public class RoomLockLogPageRespVO {
     @Schema(description = "数据通道名称")
     private String dataChannelName;
 
-    @Schema(description = "执行结果编码")
+    @Schema(description = "协议执行结果码，例如 01、E4、F7")
+    private String executeResultCode;
+
+    @Schema(description = "协议执行结果精确名称")
+    private String executeResultName;
+
+    @Schema(description = "执行结果状态：SUCCESS、FAIL、PENDING、NOT_APPLICABLE、UNKNOWN")
     private String resultStatus;
 
     @Schema(description = "执行结果名称")

@@ -723,6 +723,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                         reqVO.getCategory(),
                         reqVO.getCmd(),
                         reqVO.getActionMode(),
+                        reqVO.getOperationMode(),
                         reqVO.getDataChannel(),
                         reqVO.getPlatformSource(),
                         reqVO.getResultStatus(),

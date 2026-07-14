@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDeviceControlReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
@@ -1150,6 +1151,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             logVO.setSendCmd(a4Command.commandHex);
             logVO.setMessageId(a4Command.messageId);
             logVO.setSource("RCU网关下发");
+            // 后台主动通过 RCU 下发开锁指令时，门锁日志列表的“上传用户”列应展示本次后台操作人。
+            // 这里使用 system_users.username（例如：admin），不要使用昵称，也不要留空。
+            logVO.setPhone(currentLoginUsername());
             logVO.setExecuteResult(openResp == null ? null : (openResp.getCode() == null ? "RCU网关返回" : "RCU网关返回code=" + openResp.getCode()));
             // 兼容旧字段 sendTime：这里保存后台触发下发时间，而不是 A4 validUtc。
             // A4 validUtc 是有效期截止时间，不能作为门锁发生时间，否则会出现“发生时间晚于响应时间”。
@@ -1170,6 +1174,20 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                     commandName,
                     a4Command.commandHex,
                     ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * 获取当前登录用户名，专门用于门锁日志“上传用户”展示。
+     *
+     * <p>业务要求：后台谁操作的，就写谁的具体用户名。
+     * 所以这里固定取 username，不取 nickname / displayName，避免页面显示成昵称或空值。</p>
+     */
+    private String currentLoginUsername() {
+        try {
+            return StrUtil.blankToDefault(SecurityFrameworkUtils.getLoginUsername(), "system");
+        } catch (Exception ex) {
+            return "system";
         }
     }
 

@@ -28,6 +28,8 @@ import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.RoomLockLogPageRespVO;
+import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
 
 @Tag(name = "管理后台 - 日志记录")
 @RestController
@@ -77,7 +79,7 @@ public class LogController {
     @PreAuthorize("@ss.hasPermission('lock:log:query')")
     public CommonResult<LogRespVO> getLog(@RequestParam("id") Long id) {
         LogDO log = logService.getLog(id);
-        return success(BeanUtils.toBean(log, LogRespVO.class));
+        return success(toRespVO(log));
     }
 
     @GetMapping("/page")
@@ -85,7 +87,13 @@ public class LogController {
     @PreAuthorize("@ss.hasPermission('lock:log:query')")
     public CommonResult<PageResult<LogRespVO>> getLogPage(@Valid LogPageReqVO pageReqVO) {
         PageResult<LogDO> pageResult = logService.getLogPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, LogRespVO.class));
+        List<LogRespVO> responseList = new ArrayList<>();
+        if (pageResult != null && pageResult.getList() != null) {
+            for (LogDO log : pageResult.getList()) {
+                responseList.add(toRespVO(log));
+            }
+        }
+        return success(new PageResult<>(responseList, pageResult == null ? 0L : pageResult.getTotal()));
     }
 
     @GetMapping("/export-excel")
@@ -95,10 +103,48 @@ public class LogController {
     public void exportLogExcel(@Valid LogPageReqVO pageReqVO,
               HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<LogDO> list = logService.getLogPage(pageReqVO).getList();
+        PageResult<LogDO> pageResult = logService.getLogPage(pageReqVO);
+        List<LogDO> list = pageResult == null || pageResult.getList() == null
+                ? Collections.emptyList() : pageResult.getList();
         // 导出 Excel
-        ExcelUtils.write(response, "日志记录.xls", "数据", LogRespVO.class,
-                        BeanUtils.toBean(list, LogRespVO.class));
+        List<LogRespVO> responseList = new ArrayList<>();
+        for (LogDO log : list) {
+            responseList.add(toRespVO(log));
+        }
+        ExcelUtils.write(response, "日志记录.xls", "数据", LogRespVO.class, responseList);
+    }
+
+    /**
+     * 基础日志字段与协议解析字段统一转换。
+     * 页面与 Excel 共用同一套解码结果，避免列表正确、导出又按旧逻辑展示。
+     */
+    private LogRespVO toRespVO(LogDO log) {
+        if (log == null) {
+            return null;
+        }
+        LogRespVO resp = BeanUtils.toBean(log, LogRespVO.class);
+        RoomLockLogPageRespVO view = LockLogViewConverter.convert(log, log.getRoom(), null);
+        resp.setCmdName(view.getCmdName());
+        resp.setPlatformSource(view.getPlatformSource());
+        resp.setPlatformSourceName(view.getPlatformSourceName());
+        resp.setPhysicalActionMode(view.getPhysicalActionMode());
+        resp.setPhysicalActionCode(view.getPhysicalActionCode());
+        resp.setPhysicalActionModeName(view.getPhysicalActionModeName());
+        resp.setOperationMode(view.getOperationMode());
+        resp.setOperationModeCode(view.getOperationModeCode());
+        resp.setOperationModeName(view.getOperationModeName());
+        resp.setDataSourceCode(view.getDataSourceCode());
+        resp.setDataSourceName(view.getDataSourceName());
+        resp.setExecuteResultCode(view.getExecuteResultCode());
+        resp.setExecuteResultName(view.getExecuteResultName());
+        resp.setResultStatus(view.getResultStatus());
+        resp.setResultStatusName(view.getResultStatusName());
+        resp.setResultTagType(view.getResultTagType());
+        resp.setDataChannel(view.getDataChannel());
+        resp.setDataChannelName(view.getDataChannelName());
+        resp.setRawData(view.getRawData());
+        resp.setLockEventTime(view.getLockEventTime());
+        return resp;
     }
 
 }

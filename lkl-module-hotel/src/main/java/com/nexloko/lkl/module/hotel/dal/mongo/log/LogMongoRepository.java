@@ -674,7 +674,7 @@ public class LogMongoRepository {
         put(document, "functionMode", reqVO.getFunctionMode());
         put(document, "content", reqVO.getContent());
         put(document, "baseId", reqVO.getBaseId());
-        put(document, "phone", reqVO.getPhone());
+        put(document, "phone", resolveUploadUser(reqVO));
         put(document, "description", reqVO.getDescription());
         return document;
     }
@@ -1046,6 +1046,32 @@ public class LogMongoRepository {
             sb.append(value);
         }
         return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /**
+     * 统一写入门锁日志“上传用户”。
+     *
+     * <p>如果调用方已明确传 phone/user，则原样保存；如果是后台 RCU 下发日志但调用方漏传，
+     * 则兜底使用当前登录 username，避免页面“上传用户”为空。</p>
+     */
+    private String resolveUploadUser(LogSaveReqVO reqVO) {
+        if (reqVO == null) {
+            return null;
+        }
+        String uploadUser = StrUtil.trimToNull(reqVO.getPhone());
+        if (StrUtil.isNotBlank(uploadUser)) {
+            return uploadUser;
+        }
+        String platformSource = LockLogPlatformConstants.normalizePlatformSource(
+                reqVO.getPlatformSource(), reqVO.getLogScene(), reqVO.getCmd(), reqVO.getSource(), reqVO.getDescription());
+        boolean beancommSend = StrUtil.equalsIgnoreCase(reqVO.getLogScene(), "BEANCOMM_SEND")
+                || (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)
+                && Integer.valueOf(1).equals(reqVO.getType())
+                && StrUtil.containsIgnoreCase(StrUtil.nullToDefault(reqVO.getSource(), ""), "RCU"));
+        if (beancommSend) {
+            return currentUsername();
+        }
+        return null;
     }
 
     private String currentUsername() {
