@@ -35,14 +35,14 @@ public interface RoomExtensionMapper extends BaseMapperX<RoomExtensionDO> {
                                              LocalDateTime now) {
 
         return update(null, new LambdaUpdateWrapper<RoomExtensionDO>()
-                // 下面 set 字段按照你表实际字段调整
                 .set(RoomExtensionDO::getStatus, 1)
-                .set(RoomExtensionDO::getEndTime, extendStayTime)
+                // endTime 是申请时的原离店时间，不能在审核时覆盖；目标时间只写 extendStayTime。
+                .set(RoomExtensionDO::getExtendStayTime, extendStayTime)
                 .set(RoomExtensionDO::getRemark, remark)
+                // updateBy 是页面展示的“处理人”，updater 是通用审计字段，两者同时维护。
+                .set(RoomExtensionDO::getUpdateBy, operator)
                 .set(RoomExtensionDO::getUpdater, operator)
                 .set(RoomExtensionDO::getUpdateTime, now)
-
-                // 核心条件：必须带 storeId
                 .eq(RoomExtensionDO::getId, workOrderId)
                 .eq(RoomExtensionDO::getStoreId, storeId)
                 .eq(RoomExtensionDO::getOrderId, orderId)
@@ -90,7 +90,10 @@ public interface RoomExtensionMapper extends BaseMapperX<RoomExtensionDO> {
                 .selectAs(LiveOrderDO::getLiveOutAt, LiveOrderContinueStayContextRespVO::getLiveOutAt)
 
                 .leftJoin(LiveOrderDO.class, LiveOrderDO::getId, RoomExtensionDO::getOrderId)
-                .eq(RoomExtensionDO::getId, workOrderId);
+                .eq(RoomExtensionDO::getId, workOrderId)
+                .eq(RoomExtensionDO::getType, 1)
+                .eq(RoomExtensionDO::getDeleted, false)
+                .eq(LiveOrderDO::getDeleted, false);
 
         return this.selectJoinOne(LiveOrderContinueStayContextRespVO.class, wrapper);
     }

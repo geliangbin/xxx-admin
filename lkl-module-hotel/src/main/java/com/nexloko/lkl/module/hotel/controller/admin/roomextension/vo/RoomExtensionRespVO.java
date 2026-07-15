@@ -18,7 +18,7 @@ public class RoomExtensionRespVO {
 
     @Schema(description = "类型（1=续住，2=预约清洁，3=换房，4=送物，5=开发票，6=退房）", example = "2")
     @ExcelProperty("类型（1=续住，2=预约清洁，3=换房，4=送物，5=开发票，6=退房）")
-    private Boolean type;
+    private Integer type;
 
     @Schema(description = "酒店id", example = "14625")
     @ExcelProperty("酒店id")
@@ -58,7 +58,7 @@ public class RoomExtensionRespVO {
 
     @Schema(description = "续住状态（0=待处理, 1=已通过, 2=已拒绝, 3=已取消）", example = "2")
     @ExcelProperty("续住状态（0=待处理, 1=已通过, 2=已拒绝, 3=已取消）")
-    private Boolean status;
+    private Integer status;
 
     @Schema(description = "处理人")
     @ExcelProperty("处理人")

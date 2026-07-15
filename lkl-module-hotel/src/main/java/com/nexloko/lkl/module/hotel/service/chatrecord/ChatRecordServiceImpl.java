@@ -552,6 +552,12 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw new IllegalArgumentException("消息不存在或不属于当前门店");
         }
 
+        // 已读消息按幂等成功处理。重复完结、网络重试、多个管理端同时处理时不再抛 500。
+        if (Objects.equals(record.getStatus(), 1)) {
+            log.info("【聊天记录】消息已经是已读状态，本次按幂等成功返回，id={}, storeId={}", id, storeId);
+            return;
+        }
+
         String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
         Date now = new Date();
 
@@ -566,7 +572,18 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         int updateCount = chatRecordMapper.update(null, updateWrapper);
         if (updateCount <= 0) {
-            throw new IllegalArgumentException("消息不存在、已处理，或不属于当前门店");
+            // 并发请求可能已经先一步改成已读，再查一次确认后按幂等成功返回。
+            ChatRecordDO latest = chatRecordMapper.selectOne(
+                    new LambdaQueryWrapper<ChatRecordDO>()
+                            .eq(ChatRecordDO::getId, id)
+                            .eq(ChatRecordDO::getStoreId, storeId)
+                            .last("LIMIT 1")
+            );
+            if (latest != null && Objects.equals(latest.getStatus(), 1)) {
+                log.info("【聊天记录】并发处理后消息已读，本次按幂等成功返回，id={}, storeId={}", id, storeId);
+                return;
+            }
+            throw new IllegalArgumentException("消息不存在、状态异常，或不属于当前门店");
         }
 
         pushStatusChangedAfterCommit(

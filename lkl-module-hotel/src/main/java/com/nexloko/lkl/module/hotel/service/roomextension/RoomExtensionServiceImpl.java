@@ -9,6 +9,7 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderContinueStayReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.roomextension.dto.RoomExtensionApproveDTO;
 import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.roomextension.vo.RoomExtensionSaveReqVO;
@@ -23,6 +24,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.service.chatrecord.ChatRecordService;
+import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -196,6 +198,12 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     private BillMapper billMapper;
 
     /**
+     * 统一复用入住单续住服务，避免“完结工单”和“入住单续住”维护两套互相不一致的逻辑。
+     */
+    @Resource
+    private LiveOrderService liveOrderService;
+
+    /**
      * 新增续房记录
      *
      * @param createReqVO 新增请求对象
@@ -320,102 +328,89 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         if (requestId == null) {
             throw new RuntimeException("申请ID不能为空");
         }
-
         if (chatId == null) {
             throw new RuntimeException("消息ID不能为空");
         }
-
         if (storeId == null) {
             throw new RuntimeException("门店ID不能为空");
         }
 
-        /**
-         * 1. 查询申请记录
-         *
-         * requestId 对应 h_room_extension.id
-         */
-        RoomExtensionDO roomExtension = roomExtensionMapper.selectOne(
+        // 不能使用 selectOne(...last("LIMIT 1 FOR UPDATE"))。
+        // 当前 MyBatis-Plus 的 selectOne 会在 SQL 尾部再次追加 LIMIT 1，
+        // 最终生成 "... FOR UPDATE LIMIT 1"，在 MySQL 中属于错误语法。
+        // requestId 是主键，本身最多只会命中一条，因此改用 selectList + FOR UPDATE。
+        List<RoomExtensionDO> lockedExtensions = roomExtensionMapper.selectList(
                 new LambdaQueryWrapper<RoomExtensionDO>()
                         .eq(RoomExtensionDO::getId, requestId)
                         .eq(RoomExtensionDO::getStoreId, storeId)
                         .eq(RoomExtensionDO::getDeleted, false)
-                        .last("LIMIT 1")
+                        .last("FOR UPDATE")
         );
+        RoomExtensionDO roomExtension = lockedExtensions.isEmpty() ? null : lockedExtensions.get(0);
 
         if (roomExtension == null) {
-            log.warn("【完结续房申请】申请不存在或门店不匹配，requestId={}, storeId={}",
-                    requestId, storeId);
+            log.warn("【完结续房申请】申请不存在或门店不匹配，requestId={}, storeId={}", requestId, storeId);
             throw new RuntimeException("申请不存在或无权限处理");
         }
 
-        /**
-         * 0 = 申请中
-         * 1 = 已处理 / 已通过
-         */
-        if (!Objects.equals(roomExtension.getStatus(), 0)) {
-            log.warn("【完结续房申请】申请已处理，requestId={}, storeId={}, currentStatus={}",
-                    requestId, storeId, roomExtension.getStatus());
-            throw new RuntimeException("申请已处理或不存在");
+        Integer status = roomExtension.getStatus();
+        if (Objects.equals(status, ROOM_EXTENSION_STATUS_REJECTED)
+                || Objects.equals(status, ROOM_EXTENSION_STATUS_CANCELLED)) {
+            log.warn("【完结续房申请】申请已拒绝或取消，requestId={}, storeId={}, status={}",
+                    requestId, storeId, status);
+            throw new RuntimeException("申请已拒绝或取消，不能再次完结");
+        }
+
+        Integer type = roomExtension.getType();
+
+        // 续住必须统一走 LiveOrderService.continueStay：同时更新订单、在住客人、工单、聊天和操作日志。
+        // 这里也兼容历史错误数据：NFC 回调曾提前把 status 改为 1，但订单时间仍未更新。
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_EXTEND_STAY)) {
+            approveContinueStayIdempotently(roomExtension, chatId, storeId);
+            log.info("【完结续房申请】续住处理完成，requestId={}, chatId={}, storeId={}",
+                    requestId, chatId, storeId);
+            return;
+        }
+
+        // 非续住工单已通过时按幂等成功处理，避免重复点击产生 500。
+        if (Objects.equals(status, ROOM_EXTENSION_STATUS_APPROVED)) {
+            chatRecordService.markMessageAsRead(chatId, storeId);
+            log.info("【完结续房申请】非续住申请已处理，本次按幂等成功返回，requestId={}, chatId={}, storeId={}",
+                    requestId, chatId, storeId);
+            return;
         }
 
         String updateBy = SecurityFrameworkUtils.getLoginUserDisplayName();
         Date now = new Date();
 
-        /**
-         * 2. 更新申请表状态 h_room_extension
-         */
-        LambdaUpdateWrapper<RoomExtensionDO> roomExtensionUpdateWrapper = new LambdaUpdateWrapper<>();
-        roomExtensionUpdateWrapper
-                .eq(RoomExtensionDO::getId, requestId)
-                .eq(RoomExtensionDO::getStoreId, storeId)
-                .eq(RoomExtensionDO::getDeleted, false)
-                .eq(RoomExtensionDO::getStatus, 0)
-                .set(RoomExtensionDO::getStatus, 1)
-                .set(RoomExtensionDO::getUpdateBy, updateBy)
-                .set(RoomExtensionDO::getUpdateTime, now);
-
-        int roomExtensionUpdated = roomExtensionMapper.update(null, roomExtensionUpdateWrapper);
-
-        log.info("【完结续房申请】更新 h_room_extension 完成，requestId={}, storeId={}, updated={}",
-                requestId, storeId, roomExtensionUpdated);
+        int roomExtensionUpdated = roomExtensionMapper.update(null,
+                new LambdaUpdateWrapper<RoomExtensionDO>()
+                        .eq(RoomExtensionDO::getId, requestId)
+                        .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getDeleted, false)
+                        .eq(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_PENDING)
+                        .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_APPROVED)
+                        .set(RoomExtensionDO::getUpdateBy, updateBy)
+                        .set(RoomExtensionDO::getUpdater, updateBy)
+                        .set(RoomExtensionDO::getUpdateTime, now));
 
         if (roomExtensionUpdated <= 0) {
-            throw new RuntimeException("申请已处理或不存在");
+            // 并发场景再次查询；若另一请求已完成，则仍按幂等成功。
+            RoomExtensionDO latest = roomExtensionMapper.selectById(requestId);
+            if (latest != null && Objects.equals(latest.getStoreId(), storeId)
+                    && Objects.equals(latest.getStatus(), ROOM_EXTENSION_STATUS_APPROVED)) {
+                chatRecordService.markMessageAsRead(chatId, storeId);
+                return;
+            }
+            throw new RuntimeException("申请状态已变化，请刷新后重试");
         }
 
-        /**
-         * 3. 更新消息表状态 h_chat_record
-         *
-         * 注意：
-         * 这里是更新待处理消息状态，不是插入通知消息。
-         */
         chatRecordService.markMessageAsRead(chatId, storeId);
 
-        /**
-         * 4. 根据申请类型执行业务逻辑
-         *
-         * type:
-         * 1 = 续住
-         * 2 = 预约清洁
-         * 3 = 换房
-         * 4 = 送物
-         * 5 = 开发票
-         * 6 = 退房
-         */
-        Integer type = roomExtension.getType();
-
-        log.info("【完结续房申请】开始处理业务逻辑，requestId={}, storeId={}, type={}, orderId={}",
-                requestId, storeId, type, roomExtension.getOrderId());
-
-        if (Objects.equals(type, 1)) {
-            this.handleExtendStay(roomExtension, storeId);
-        }
-
-        if (Objects.equals(type, 3)) {
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
             this.handleReplaceRoom(roomExtension, storeId);
         }
-
-        if (Objects.equals(type, 5)) {
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_INVOICE)) {
             this.handleBill(roomExtension, storeId, updateBy);
         }
 
@@ -424,74 +419,92 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     }
 
     /**
-     * 处理续房申请
+     * 幂等完结续住工单。
      *
-     * @param roomExtension 续房申请
-     * @param storeId       门店ID
+     * <p>订单的 live_out_at 是入住有效期权威值：</p>
+     * <ul>
+     *     <li>目标时间晚于订单时间：执行完整续住链路；</li>
+     *     <li>目标时间等于或早于订单时间：禁止回退订单，只补齐工单审核人和聊天状态；</li>
+     *     <li>status=1 但订单仍是旧时间：视为历史 NFC 回调污染，继续修复订单。</li>
+     * </ul>
      */
-    private void handleExtendStay(RoomExtensionDO roomExtension, Long storeId) {
-        Long orderId = roomExtension.getOrderId();
-
-        if (orderId == null) {
-            throw new RuntimeException("订单ID不能为空");
+    private void approveContinueStayIdempotently(RoomExtensionDO extension, Long chatId, Long storeId) {
+        if (extension.getOrderId() == null) {
+            throw new RuntimeException("续住申请订单ID不能为空");
         }
-
-        if (roomExtension.getExtendStayTime() == null) {
+        if (extension.getRoomId() == null) {
+            throw new RuntimeException("续住申请房间ID不能为空");
+        }
+        if (extension.getExtendStayTime() == null) {
             throw new RuntimeException("续住时间不能为空");
         }
 
-        Date now = new Date();
-
-        /**
-         * 1. 更新入住订单退房时间
-         */
-        LambdaUpdateWrapper<LiveOrderDO> liveOrderUpdateWrapper = new LambdaUpdateWrapper<>();
-        liveOrderUpdateWrapper
-                .eq(LiveOrderDO::getId, orderId)
+        // 同上：selectOne 会把 LIMIT 1 追加到 FOR UPDATE 后面，形成非法 SQL。
+        List<LiveOrderDO> lockedOrders = liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getId, extension.getOrderId())
                 .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getRoomId, extension.getRoomId())
                 .eq(LiveOrderDO::getDeleted, false)
-                .set(LiveOrderDO::getLiveOutAt, roomExtension.getExtendStayTime())
-                .set(LiveOrderDO::getUpdateTime, now);
+                .last("FOR UPDATE"));
+        LiveOrderDO order = lockedOrders.isEmpty() ? null : lockedOrders.get(0);
 
-        int liveOrderUpdated = liveOrderMapper.update(null, liveOrderUpdateWrapper);
-
-        log.info("【续房申请】更新订单退房时间完成，storeId={}, orderId={}, extendStayTime={}, updated={}",
-                storeId, orderId, roomExtension.getExtendStayTime(), liveOrderUpdated);
-
-        if (liveOrderUpdated <= 0) {
-            throw new RuntimeException("续房申请处理成功，但更新订单退房时间失败");
+        if (order == null) {
+            throw new RuntimeException("入住订单不存在、门店不匹配或房间不匹配");
+        }
+        if (!Objects.equals(order.getStatus(), 1)) {
+            throw new RuntimeException("当前订单不是入住中状态，不能续住");
+        }
+        if (order.getLiveOutAt() == null) {
+            throw new RuntimeException("当前订单离店时间为空，不能续住");
         }
 
-        /**
-         * 2. 发送续房成功通知消息
-         *
-         * 注意：
-         * 这里插入的是 MessageDO，对应消息通知表。
-         * 不能使用 chatRecordMapper。
-         * 不能强转 Collection。
-         */
-        MessageDO message = new MessageDO();
-        message.setType(1);
-        message.setStoreId(storeId);
-        message.setOrderId(roomExtension.getOrderId());
-        message.setPhone(roomExtension.getSubmitPhone());
-        message.setTitle("续房通知");
-        message.setContent("续房成功");
-        message.setCreateTime(LocalDateTime.now());
-        message.setStatus(0);
+        LocalDateTime target = extension.getExtendStayTime();
+        LocalDateTime current = order.getLiveOutAt();
 
-        int messageInserted = messageMapper.insert(message);
+        if (target.isAfter(current)) {
+            LiveOrderContinueStayReqVO reqVO = new LiveOrderContinueStayReqVO();
+            reqVO.setOrderId(extension.getOrderId());
+            reqVO.setStoreId(storeId);
+            reqVO.setRoomId(extension.getRoomId());
+            reqVO.setExtendStayTime(target);
+            reqVO.setRemark(extension.getRemark());
+            reqVO.setWorkOrderId(extension.getId());
+            reqVO.setChatId(chatId);
 
-        log.info("【续房申请】续房成功消息已发送，storeId={}, orderId={}, phone={}, inserted={}",
-                storeId,
-                roomExtension.getOrderId(),
-                roomExtension.getSubmitPhone(),
-                messageInserted);
-
-        if (messageInserted <= 0) {
-            throw new RuntimeException("续房成功，但通知消息发送失败");
+            liveOrderService.continueStay(reqVO);
+            return;
         }
+
+        String operator = SecurityFrameworkUtils.getLoginUserDisplayName();
+        LocalDateTime now = LocalDateTime.now();
+
+        // 当前订单已经达到或超过目标时间，说明本次是重复完结或历史数据补处理。
+        // 绝不把订单时间回退，只修复工单“处理人”和状态。
+        int updateCount = roomExtensionMapper.update(null,
+                new LambdaUpdateWrapper<RoomExtensionDO>()
+                        .eq(RoomExtensionDO::getId, extension.getId())
+                        .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getOrderId, extension.getOrderId())
+                        .eq(RoomExtensionDO::getRoomId, extension.getRoomId())
+                        .eq(RoomExtensionDO::getType, ROOM_EXTENSION_TYPE_EXTEND_STAY)
+                        .eq(RoomExtensionDO::getDeleted, false)
+                        .in(RoomExtensionDO::getStatus,
+                                ROOM_EXTENSION_STATUS_PENDING,
+                                ROOM_EXTENSION_STATUS_APPROVED)
+                        .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_APPROVED)
+                        .set(RoomExtensionDO::getUpdateBy, operator)
+                        .set(RoomExtensionDO::getUpdater, operator)
+                        .set(RoomExtensionDO::getUpdateTime, now));
+
+        if (updateCount <= 0) {
+            throw new RuntimeException("续住工单状态已变化，请刷新后重试");
+        }
+
+        chatRecordService.markMessageAsRead(chatId, storeId);
+        log.info("【续住幂等处理】订单有效期已达到目标值，不回退订单。requestId={}, orderId={}, current={}, target={}",
+                extension.getId(), extension.getOrderId(), current, target);
     }
+
     /**
      * 处理换房申请
      *
@@ -722,11 +735,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         return validIds;
     }
 
-
-
-
-
-
+    
 
     public RoomExtensionServiceImpl(RoomExtensionMapper roomExtensionMapper,
                                     ChatRecordMapper chatRecordMapper) {
@@ -754,16 +763,8 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     @Override
     public void approve(RoomExtensionApproveDTO dto) {
         this.validateApproveParam(dto);
-
-        Long requestId = dto.getRequestId();
-        Long chatId = dto.getChatId();
-        Long storeId = dto.getStoreId();
-
-        // 1. 更改续房申请状态
-        this.approveRequest(requestId, storeId);
-
-        // 2. 更改消息表状态
-        this.markMessageAsRead(chatId, storeId);
+        // 所有入口统一委托给同一套业务实现，避免 DTO 入口只改状态、不更新入住订单。
+        this.approve(dto.getRequestId(), dto.getChatId(), dto.getStoreId());
     }
 
     /**
@@ -788,47 +789,6 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
             throw exception(ROOM_EXTENSION_APPROVE_STORE_ID_REQUIRED);
         }
     }
-
-    /**
-     * 更新续房申请为已完结
-     *
-     * @param requestId 续房申请ID
-     * @param storeId 门店ID
-     */
-    private void approveRequest(Long requestId, Long storeId) {
-        String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
-        Date now = new Date();
-
-        LambdaUpdateWrapper<RoomExtensionDO> updateWrapper = Wrappers.lambdaUpdate(RoomExtensionDO.class)
-                .eq(RoomExtensionDO::getId, requestId)
-                .eq(RoomExtensionDO::getStoreId, storeId)
-                .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_APPROVED)
-                .set(RoomExtensionDO::getUpdateBy, currentUser)
-                .set(RoomExtensionDO::getUpdateTime, now);
-
-        int rows = roomExtensionMapper.update(null, updateWrapper);
-
-        if (rows <= 0) {
-            throw exception(ROOM_EXTENSION_APPROVE_REQUEST_NOT_EXISTS_OR_STORE_NOT_MATCH);
-        }
-    }
-
-    /**
-     * 更新聊天消息为已读 / 已处理
-     *
-     * @param messageId 消息ID
-     * @param storeId 门店ID
-     */
-    private void markMessageAsRead(Long messageId, Long storeId) {
-        // 统一走 ChatRecordService：更新成功后会在事务提交后发送 MESSAGE_STATUS_CHANGED，
-        // 让其他在线管理端同步减少总未读数和当前房间未读数。
-        try {
-            chatRecordService.markMessageAsRead(messageId, storeId);
-        } catch (IllegalArgumentException ex) {
-            throw exception(ROOM_EXTENSION_APPROVE_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH);
-        }
-    }
-
 
     /**
      * 拒绝续房申请
