@@ -51,4 +51,24 @@ public interface UserStoreService {
      */
     List<Long> getLoginAuthorizedStoreIds();
 
+    /**
+     * 判断指定用户是否属于平台层角色。
+     *
+     * <p>平台层角色的统一定义以 {@code RoleCodeEnum} 为准，包含：</p>
+     * <ul>
+     *     <li>super_admin</li>
+     *     <li>tenant_admin</li>
+     *     <li>crm_admin</li>
+     *     <li>platform_admin</li>
+     *     <li>platform_staff</li>
+     * </ul>
+     *
+     * <p>平台层用户默认拥有全部有效门店权限，不依赖
+     * {@code system_user_store} 中的逐店授权记录。</p>
+     *
+     * @param userId 用户 ID
+     * @return 是否平台层用户
+     */
+    boolean isPlatformRoleUser(Long userId);
+
 }

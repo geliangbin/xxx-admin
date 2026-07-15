@@ -17,6 +17,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.system.controller.admin.dept.vo.dept.DeptSaveReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
@@ -66,6 +67,15 @@ public class StoreServiceImpl implements StoreService {
     @Resource
     private UserStoreMapper userStoreMapper;
 
+    /**
+     * 用户门店权限统一服务。
+     *
+     * <p>平台角色判断、普通用户门店授权判断必须全部从这里进入，
+     * 禁止在本类再次通过配置用户 ID 或自行枚举角色进行判断。</p>
+     */
+    @Resource
+    private UserStoreService userStoreService;
+
     @Resource
     private DeptService deptService;
 
@@ -91,21 +101,6 @@ public class StoreServiceImpl implements StoreService {
      * 创建 / 修改门店时统一限制为 30 个字符。
      */
     private static final int SYSTEM_DEPT_NAME_MAX_LENGTH = 30;
-
-    /**
-     * 平台超级管理员用户 ID 列表。
-     *
-     * 配置示例：
-     *
-     * hotel:
-     *   platform-admin-user-ids: 1,156
-     *
-     * 注意：
-     * 关闭多租户后，不再通过 tenant.contact_user_id 判断管理员。
-     * 这里直接通过用户 ID 判断平台超级管理员。
-     */
-    @Value("${hotel.platform-admin-user-ids:1}")
-    private String platformAdminUserIds;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -324,11 +319,15 @@ public class StoreServiceImpl implements StoreService {
         }
 
         /*
-         * 平台超级管理员：
+         * 平台层角色：
          * 返回 null 表示不追加 store_id IN 条件。
+         *
+         * 这里必须按角色判断，不能再按配置中的用户 ID 判断。
+         * 否则通过“角色管理”新分配的 platform_admin 账号不会被识别，
+         * 最终会错误地去查询 system_user_store，导致门店列表为空。
          */
-        if (isPlatformAdmin(userId)) {
-            log.info("[getCurrentUserVisibleStoreIds][当前用户是平台超级管理员，可访问全部门店][userId={}]", userId);
+        if (userStoreService.isPlatformRoleUser(userId)) {
+            log.info("[getCurrentUserVisibleStoreIds][当前用户是平台层角色，可访问全部门店][userId={}]", userId);
             return null;
         }
 
@@ -339,7 +338,7 @@ public class StoreServiceImpl implements StoreService {
          * 注意：
          * 这里不再拼 tenant_id。
          */
-        List<Long> storeIds = userStoreMapper.selectStoreIdsByUserId(userId);
+        List<Long> storeIds = userStoreService.getAuthorizedStoreIds(userId);
 
         if (CollUtil.isEmpty(storeIds)) {
             log.warn("[getCurrentUserVisibleStoreIds][普通员工没有授权门店][userId={}]", userId);
@@ -418,57 +417,11 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_NOT_EXISTS);
         }
 
-        if (isPlatformAdmin(loginUserId)) {
-            return;
-        }
-
-        Long count = userStoreMapper.selectCountByUserIdAndStoreId(loginUserId, storeId);
-
-        if (count == null || count <= 0) {
+        if (!userStoreService.hasStorePermission(storeId)) {
             log.warn("[validateCurrentUserCanAccessStore][当前用户没有该门店访问权限][userId={}, storeId={}]",
                     loginUserId, storeId);
             throw exception(STORE_NOT_EXISTS);
         }
-    }
-
-    /**
-     * 判断当前用户是否平台超级管理员。
-     *
-     * 配置方式：
-     *
-     * hotel:
-     *   platform-admin-user-ids: 1,156
-     */
-    private boolean isPlatformAdmin(Long userId) {
-        if (userId == null) {
-            return false;
-        }
-
-        if (StrUtil.isBlank(platformAdminUserIds)) {
-            return false;
-        }
-
-        List<String> idStrList = StrUtil.split(platformAdminUserIds, ",");
-
-        for (String idStr : idStrList) {
-            String trimmed = StrUtil.trim(idStr);
-
-            if (StrUtil.isBlank(trimmed)) {
-                continue;
-            }
-
-            try {
-                Long adminUserId = Long.valueOf(trimmed);
-
-                if (Objects.equals(adminUserId, userId)) {
-                    return true;
-                }
-            } catch (NumberFormatException ex) {
-                log.warn("[isPlatformAdmin][平台管理员ID配置不合法][value={}]", trimmed);
-            }
-        }
-
-        return false;
     }
 
     /**

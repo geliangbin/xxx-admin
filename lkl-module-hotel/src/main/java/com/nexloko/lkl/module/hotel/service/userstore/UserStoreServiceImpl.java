@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.userstore;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -12,6 +13,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
 import lombok.extern.slf4j.Slf4j;
@@ -42,10 +44,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_A
  * 6. 门店端角色只能访问 system_user_store 表里授权的门店；
  * 7. tenantId 字段如果数据库还存在，只作为旧表结构兼容字段固定写入 DEFAULT_TENANT_ID。
  *
- * 平台端角色：
- * 1. super_admin
- * 2. platform_admin
- * 3. platform_staff
+ * 平台端角色统一以 {@link RoleCodeEnum} 的平台层定义为准。
  *
  * 门锁 / 门店系统角色：
  * 1. store_admin
@@ -68,25 +67,6 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 3. 关闭多租户后，这个值固定即可。
      */
     private static final Long DEFAULT_TENANT_ID = 1L;
-
-    /**
-     * 平台端角色编码集合。
-     *
-     * 只要用户拥有下面任意一个角色，就认为是平台端用户：
-     * 1. super_admin：超级管理员；
-     * 2. platform_admin：平台管理员；
-     * 3. platform_staff：平台员工。
-     *
-     * 平台端用户不依赖 system_user_store 授权表，
-     * 默认拥有所有门店权限。
-     *
-     * 同时，这三个角色也是当前系统中允许给指定用户分配门店的操作角色。
-     */
-    private static final Set<String> PLATFORM_ROLE_CODES = new HashSet<>(Arrays.asList(
-            "super_admin",
-            "platform_admin",
-            "platform_staff"
-    ));
 
     @Resource
     private UserStoreMapper userStoreMapper;
@@ -175,10 +155,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 5. 如果 storeIds 为空，表示清空授权。
      *
      * 重要规则：
-     * 1. 当前登录操作人必须是平台端角色：
-     *    - super_admin；
-     *    - platform_admin；
-     *    - platform_staff。
+     * 1. 当前登录操作人必须是 RoleCodeEnum 定义的平台层角色；
      *
      * 2. store_admin、store_manager、store_staff 等门锁 / 门店系统角色不能给别人授权门店；
      *
@@ -209,12 +186,7 @@ public class UserStoreServiceImpl implements UserStoreService {
          *
          * reqVO.getUserId() 是页面上被选择的目标用户。
          *
-         * 只有：
-         * 1. super_admin；
-         * 2. platform_admin；
-         * 3. platform_staff；
-         *
-         * 才允许给指定用户分配门店。
+         * 只有 RoleCodeEnum 定义的平台层角色，才允许给指定用户分配门店。
          */
         assertLoginUserCanAssignStore();
 
@@ -227,11 +199,6 @@ public class UserStoreServiceImpl implements UserStoreService {
 
         /*
          * 第三步：如果目标用户是平台端角色，不需要维护门店授权关系。
-         *
-         * 举例：
-         * 1. super_admin；
-         * 2. platform_admin；
-         * 3. platform_staff。
          *
          * 这些账号默认拥有所有门店权限。
          *
@@ -429,9 +396,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 业务规则：
      *
      * 只有平台端角色才允许给指定用户分配门店：
-     * 1. super_admin：超级管理员；
-     * 2. platform_admin：平台管理员；
-     * 3. platform_staff：平台员工。
+     * 平台层角色统一以 {@link RoleCodeEnum#isPlatformLayerRole(String)} 为准。
      *
      * 其它角色没有门店授权能力，例如：
      * 1. store_admin：门店管理员；
@@ -459,14 +424,18 @@ public class UserStoreServiceImpl implements UserStoreService {
     /**
      * 判断指定用户是否平台端角色。
      *
-     * 平台端角色包括：
+     * 平台端角色统一以 RoleCodeEnum 的平台层定义为准：
      * 1. super_admin；
-     * 2. platform_admin；
-     * 3. platform_staff。
+     * 2. tenant_admin；
+     * 3. crm_admin；
+     * 4. platform_admin；
+     * 5. platform_staff。
      *
      * 只要用户拥有任意一个平台端角色，就认为拥有所有门店权限。
      */
-    private boolean isPlatformRoleUser(Long userId) {
+    @Override
+    @DataPermission(enable = false)
+    public boolean isPlatformRoleUser(Long userId) {
         if (userId == null) {
             return false;
         }
@@ -495,13 +464,13 @@ public class UserStoreServiceImpl implements UserStoreService {
                 continue;
             }
 
-            String roleCode = role.getCode();
+            String roleCode = StrUtil.trim(role.getCode());
 
-            if (roleCode == null) {
+            if (StrUtil.isBlank(roleCode)) {
                 continue;
             }
 
-            if (PLATFORM_ROLE_CODES.contains(roleCode)) {
+            if (RoleCodeEnum.isPlatformLayerRole(roleCode)) {
                 return true;
             }
         }

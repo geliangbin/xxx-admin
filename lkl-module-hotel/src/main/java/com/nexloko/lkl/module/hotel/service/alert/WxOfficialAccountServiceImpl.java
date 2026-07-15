@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.dal.mysql.dept.DeptMapper;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
@@ -52,11 +53,6 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
     /** 专属绑定二维码有效期：10 分钟，降低二维码被转发、冒用的风险。 */
     private static final int QR_EXPIRE_SECONDS = 600;
-
-    /** 与用户门店授权模块保持一致：这些平台角色默认拥有全部有效门店权限。 */
-    private static final Set<String> PLATFORM_ROLE_CODES = new HashSet<>(Arrays.asList(
-            "super_admin", "platform_admin", "platform_staff"
-    ));
 
     @Resource
     private WxMpService wxMpService;
@@ -747,7 +743,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         Set<Long> platformRoleIds = allRoles.stream()
                 .filter(Objects::nonNull)
                 .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
-                .filter(role -> PLATFORM_ROLE_CODES.contains(role.getCode()))
+                .filter(role -> RoleCodeEnum.isPlatformLayerRole(StrUtil.trim(role.getCode())))
                 .map(RoleDO::getId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
@@ -774,8 +770,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                 .filter(Objects::nonNull)
                 .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
                 .map(RoleDO::getCode)
-                .filter(Objects::nonNull)
-                .anyMatch(PLATFORM_ROLE_CODES::contains);
+                .map(StrUtil::trim)
+                .filter(StrUtil::isNotBlank)
+                .anyMatch(RoleCodeEnum::isPlatformLayerRole);
     }
 
     private WxBindUserRespVO buildBindUser(AdminUserDO adminUser) {
