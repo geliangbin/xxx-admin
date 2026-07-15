@@ -10,7 +10,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLo
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogPageRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationTypeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.operationlog.OperationLogDO;
+import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -113,7 +115,29 @@ public class OperationLogController {
     public CommonResult<OperationLogRespVO> getOperationLog(@RequestParam("id") Long id,
                                                             @RequestParam(value = "storeId", required = false) Long storeId) {
         OperationLogDO operationLog = operationLogService.getOperationLog(id, storeId);
-        return success(BeanUtils.toBean(operationLog, OperationLogRespVO.class));
+        OperationLogRespVO respVO = BeanUtils.toBean(operationLog, OperationLogRespVO.class);
+        OperationType operationType = OperationType.resolveForLog(
+                respVO.getOperationType(), respVO.getOperationDesc(),
+                respVO.getOperatorName(), respVO.getCreator());
+        if (operationType != null) {
+            respVO.setOperationType(operationType.getCode());
+            respVO.setOperationTypeName(operationType.getName());
+            respVO.setOperationTypeCategory(operationType.getCategory());
+            respVO.setOperationTypeTagType(operationType.getTagType());
+        }
+        return success(respVO);
+    }
+
+    /**
+     * 获得全部入住订单操作类型。
+     *
+     * <p>前端下拉框和标签样式统一读取该接口，避免页面硬编码多套类型。</p>
+     */
+    @GetMapping("/type-list")
+    @Operation(summary = "获得入住订单操作类型列表")
+    @PreAuthorize("@ss.hasPermission('hotel:operation-log:query')")
+    public CommonResult<List<OperationTypeRespVO>> getOperationTypeList() {
+        return success(operationLogService.getOperationTypeList());
     }
 
     /**

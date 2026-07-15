@@ -111,6 +111,13 @@ public interface LiveOrderService {
      */
     void checkOut(Long orderId, Long storeId);
 
+    /**
+     * 定时任务自动退房。
+     *
+     * <p>与人工退房使用相同业务流程，但记录为 AUTO_CHECK_OUT，不能再混成普通 CHECKOUT。</p>
+     */
+    void autoCheckOut(Long orderId, Long storeId);
+
 
 
     /**

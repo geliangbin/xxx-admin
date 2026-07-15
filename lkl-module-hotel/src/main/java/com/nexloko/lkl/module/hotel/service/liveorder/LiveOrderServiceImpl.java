@@ -27,7 +27,6 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.operationlog.OperationLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
@@ -36,7 +35,6 @@ import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
@@ -85,8 +83,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private static final Integer ROOM_EXTENSION_STATUS_REJECTED = 2;
     private static final Integer ROOM_EXTENSION_STATUS_CANCELLED = 3;
 
-    private static final String OPERATION_TYPE_EXTEND = "EXTEND";
-
 
     /**
      * 客人状态：0未到 1已入住 2已离店
@@ -130,9 +126,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Resource
     private LogMongoRepository logMongoRepository;
 
-    @Resource
-    private OperationLogMapper operationLogMapper;
-
     /**
      * 入住中
      */
@@ -146,13 +139,30 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private String wxMiniAppSecret;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long createLiveOrder(LiveOrderSaveReqVO createReqVO) {
-        // 插入
+        if (createReqVO == null) {
+            throw exception(LIVE_ORDER_REQ_REQUIRED);
+        }
+        validateLiveTimeForCreate(createReqVO.getLiveInAt(), createReqVO.getLiveOutAt());
+        validateRoomBelongsToStore(createReqVO.getRoomId(), createReqVO.getStoreId());
+
         LiveOrderDO liveOrder = BeanUtils.toBean(createReqVO, LiveOrderDO.class);
         liveOrder.setCreator(SecurityFrameworkUtils.getLoginUsername());
         liveOrderMapper.insert(liveOrder);
 
-        // 返回
+        if (liveOrder.getId() == null) {
+            throw exception(LIVE_ORDER_CREATE_FAILED);
+        }
+
+        operationLogService.createOperationLog(
+                liveOrder.getStoreId(),
+                liveOrder.getId(),
+                OperationType.CREATE_ORDER,
+                "创建订单，房间ID：" + liveOrder.getRoomId()
+                        + "，入住时间：" + formatDateTime(liveOrder.getLiveInAt())
+                        + "，预计离店时间：" + formatDateTime(liveOrder.getLiveOutAt())
+        );
         return liveOrder.getId();
     }
 
@@ -177,8 +187,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
         }
 
-        // 4. 校验入住单存在，并且属于当前门店
-        validateLiveOrderExists(id, storeId);
+        // 4. 校验入住单存在，并且属于当前门店，同时保留修改前快照用于生成准确日志
+        LiveOrderDO beforeUpdate = validateLiveOrderExists(id, storeId);
 
         // 5. 如果传了房间 ID，校验房间必须属于当前门店
         if (updateReqVO.getRoomId() != null) {
@@ -203,6 +213,22 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         // 10. 判断更新结果
         if (rows <= 0) {
             throw exception(LIVE_ORDER_UPDATE_FAILED);
+        }
+
+        List<String> changes = buildOrderUpdateChanges(beforeUpdate, updateReqVO);
+        if (!changes.isEmpty()) {
+            boolean onlyStayTimeChanged = changes.stream().allMatch(item ->
+                    item.startsWith("入住时间：") || item.startsWith("离店时间："));
+            OperationType operationType = onlyStayTimeChanged
+                    ? OperationType.UPDATE_STAY_TIME
+                    : OperationType.UPDATE_ORDER;
+
+            operationLogService.createOperationLog(
+                    storeId,
+                    id,
+                    operationType,
+                    String.join("；", changes)
+            );
         }
     }
 
@@ -329,6 +355,58 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
     }
 
+    /**
+     * 对比修改前后的订单快照，生成真实发生变化的字段列表。
+     */
+    private List<String> buildOrderUpdateChanges(LiveOrderDO before, LiveOrderSaveReqVO after) {
+        List<String> changes = new ArrayList<String>();
+        if (before == null || after == null) {
+            return changes;
+        }
+
+        addChange(changes, "订单编号", before.getCode(), after.getCode());
+        addChange(changes, "房间ID", before.getRoomId(), after.getRoomId());
+        if (!Objects.equals(before.getStatus(), after.getStatus())) {
+            changes.add("订单状态：" + formatOrderStatus(before.getStatus())
+                    + " → " + formatOrderStatus(after.getStatus()));
+        }
+        if (!Objects.equals(before.getLiveInAt(), after.getLiveInAt())) {
+            changes.add("入住时间：" + formatDateTime(before.getLiveInAt())
+                    + " → " + formatDateTime(after.getLiveInAt()));
+        }
+        if (!Objects.equals(before.getLiveOutAt(), after.getLiveOutAt())) {
+            changes.add("离店时间：" + formatDateTime(before.getLiveOutAt())
+                    + " → " + formatDateTime(after.getLiveOutAt()));
+        }
+        addChange(changes, "原订单ID", before.getOriginalOrderId(), after.getOriginalOrderId());
+        addChange(changes, "换房替代标识", before.getIsReplaced(), after.getIsReplaced());
+        addChange(changes, "备注", before.getRemark(), after.getRemark());
+        return changes;
+    }
+
+    private void addChange(List<String> changes, String fieldName, Object oldValue, Object newValue) {
+        if (!Objects.equals(oldValue, newValue)) {
+            changes.add(fieldName + "：" + displayValue(oldValue) + " → " + displayValue(newValue));
+        }
+    }
+
+    private String displayValue(Object value) {
+        return value == null || StrUtil.isBlank(String.valueOf(value)) ? "--" : String.valueOf(value);
+    }
+
+    private String formatOrderStatus(Integer status) {
+        if (Objects.equals(status, 1)) {
+            return "入住中";
+        }
+        if (Objects.equals(status, 2)) {
+            return "已退房";
+        }
+        if (Objects.equals(status, 0)) {
+            return "未知";
+        }
+        return status == null ? "--" : String.valueOf(status);
+    }
+
 
     private LiveOrderDO validateLiveOrderExists(Long id, Long storeId) {
         if (id == null) {
@@ -373,16 +451,34 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteLiveOrder(Long id) {
-        // 校验存在
-        validateLiveOrderExists(id);
-        // 删除
+        LiveOrderDO liveOrder = validateLiveOrderExists(id);
+        operationLogService.createOperationLog(
+                liveOrder.getStoreId(),
+                liveOrder.getId(),
+                OperationType.DELETE_ORDER,
+                "删除订单，订单编号：" + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
+        );
         liveOrderMapper.deleteById(id);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteLiveOrderListByIds(List<Long> ids) {
-        // 删除
+        if (CollUtil.isEmpty(ids)) {
+            return;
+        }
+        for (Long id : ids) {
+            LiveOrderDO liveOrder = validateLiveOrderExists(id);
+            operationLogService.createOperationLog(
+                    liveOrder.getStoreId(),
+                    liveOrder.getId(),
+                    OperationType.DELETE_ORDER,
+                    "批量删除订单，订单编号："
+                            + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
+            );
+        }
         liveOrderMapper.deleteByIds(ids);
     }
 
@@ -1369,11 +1465,11 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
             // 5.4 给原订单记录换房日志
             //     这样从原订单详情进入时，可以看到该订单被换到了哪个房间
-            createChangeRoomLog(storeId, oldOrderId, desc, operator);
+            createChangeRoomLog(storeId, oldOrderId, OperationType.CHANGE_ROOM_OUT, desc);
 
             // 5.5 给新订单记录换房日志
             //     这样从新订单详情进入时，也能看到该订单来源于哪个原订单
-            createChangeRoomLog(storeId, newOrderId, desc, operator);
+            createChangeRoomLog(storeId, newOrderId, OperationType.CHANGE_ROOM_IN, desc);
 
             // 5.6 如果换房来源于工单或聊天消息，这里同步更新工单/聊天状态
             //     常见处理：
@@ -1576,15 +1672,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     private void createChangeRoomLog(Long storeId,
                                      Long orderId,
-                                     String desc,
-                                     String operator) {
-        OperationLogSaveReqVO logReqVO = new OperationLogSaveReqVO();
-        logReqVO.setStoreId(storeId);
-        logReqVO.setOrderId(orderId);
-        logReqVO.setOperatorName(operator);
-        logReqVO.setOperationType(OperationType.TRANSFER.name());
-        logReqVO.setOperationDesc(desc);
-        operationLogService.createOperationLog(logReqVO);
+                                     OperationType operationType,
+                                     String desc) {
+        operationLogService.createOperationLog(storeId, orderId, operationType, desc);
     }
 
     private void updateWorkOrderAfterChangeRoom(Long storeId,
@@ -1618,22 +1708,36 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void checkOut(Long orderId, Long storeId) {
+        doCheckOut(orderId, storeId, OperationType.MANUAL_CHECK_OUT);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void autoCheckOut(Long orderId, Long storeId) {
+        doCheckOut(orderId, storeId, OperationType.AUTO_CHECK_OUT);
+    }
+
+    private void doCheckOut(Long orderId, Long storeId, OperationType operationType) {
         if (orderId == null) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_ID_REQUIRED);
         }
-
         if (storeId == null) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_STORE_ID_REQUIRED);
         }
-
-        String username = SecurityFrameworkUtils.getLoginUserNickname();
-        if (username == null || username.trim().isEmpty()) {
-            username = "system";
+        if (operationType != OperationType.MANUAL_CHECK_OUT
+                && operationType != OperationType.AUTO_CHECK_OUT) {
+            throw exception(ErrorCodeConstants.OPERATION_LOG_TYPE_INVALID,
+                    operationType == null ? null : operationType.getCode());
         }
 
-        Long userId = SecurityFrameworkUtils.getLoginUserId();
-        if (userId == null) {
-            userId = 0L;
+        String username = operationType == OperationType.AUTO_CHECK_OUT
+                ? "system"
+                : SecurityFrameworkUtils.getLoginUsername();
+        if (StrUtil.isBlank(username)) {
+            username = SecurityFrameworkUtils.getLoginUserNickname();
+        }
+        if (StrUtil.isBlank(username)) {
+            username = "system";
         }
 
         LiveOrderCheckoutBO checkoutBO =
@@ -1642,57 +1746,35 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (checkoutBO == null) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_NOT_EXISTS);
         }
-
         if (!storeId.equals(checkoutBO.getStoreId())) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_STORE_NOT_MATCH);
         }
-
         if (ORDER_STATUS_CHECKED_OUT.equals(checkoutBO.getStatus())) {
-            log.info("[checkOut][订单已经是已退房状态，本次按幂等成功处理，orderId={}, storeId={}, roomId={}]",
-                    orderId, storeId, checkoutBO.getRoomId());
+            log.info("[doCheckOut][订单已经是已退房状态，本次按幂等成功处理，operationType={}, orderId={}, storeId={}, roomId={}]",
+                    operationType.getCode(), orderId, storeId, checkoutBO.getRoomId());
             return;
         }
-
         if (!ORDER_STATUS_LIVING.equals(checkoutBO.getStatus())) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_STATUS_INVALID_FOR_CHECKOUT);
         }
-
         if (checkoutBO.getRoomId() == null) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_ROOM_ID_EMPTY);
         }
 
         LocalDateTime now = LocalDateTime.now();
-
-        int liveOrderRows = liveOrderMapper.updateForCheckOut(
-                orderId,
-                storeId,
-                now,
-                username
-        );
-
+        int liveOrderRows = liveOrderMapper.updateForCheckOut(orderId, storeId, now, username);
         if (liveOrderRows <= 0) {
-            /*
-             * 并发幂等兜底：
-             * 可能出现前端倒计时、后台 Quartz、手动退房几乎同时触发。
-             * 当前线程前面查到 status = 1，但真正 update 时，订单已经被其它线程改成 status = 2。
-             * 这种情况不能当成业务失败，应该按退房成功处理，避免定时任务日志不断报错。
-             */
             LiveOrderCheckoutBO latestCheckoutBO =
                     liveOrderMapper.selectCheckoutContextByIdAndStoreId(orderId, storeId);
             if (latestCheckoutBO != null && ORDER_STATUS_CHECKED_OUT.equals(latestCheckoutBO.getStatus())) {
-                log.info("[checkOut][订单已被其它请求退房，本次按幂等成功处理，orderId={}, storeId={}, roomId={}]",
-                        orderId, storeId, latestCheckoutBO.getRoomId());
+                log.info("[doCheckOut][订单已被其它请求退房，本次按幂等成功处理，operationType={}, orderId={}, storeId={}, roomId={}]",
+                        operationType.getCode(), orderId, storeId, latestCheckoutBO.getRoomId());
                 return;
             }
             throw exception(ErrorCodeConstants.LIVE_ORDER_CHECKOUT_FAILED);
         }
 
-        guestsMapper.batchCheckOutByOrderIdAndStoreId(
-                orderId,
-                storeId,
-                now,
-                username
-        );
+        guestsMapper.batchCheckOutByOrderIdAndStoreId(orderId, storeId, now, username);
 
         int roomRows = roomMapper.updateAfterCheckOut(
                 checkoutBO.getRoomId(),
@@ -1700,18 +1782,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 username,
                 now
         );
-
         if (roomRows <= 0) {
             throw exception(ErrorCodeConstants.ROOM_UPDATE_FAILED);
         }
 
-        operationLogService.saveCheckOutLog(
-                orderId,
-                storeId,
-                userId,
-                username,
-                now
-        );
+        String desc = operationType == OperationType.AUTO_CHECK_OUT
+                ? "订单到达预计离店时间，系统自动退房，退房时间：" + formatDateTime(now)
+                : "人工办理退房，退房时间：" + formatDateTime(now);
+        operationLogService.createOperationLog(storeId, orderId, operationType, desc);
     }
 
 
@@ -1821,22 +1899,16 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             guestId = guest.getId();
         }
 
-        OperationLogDO operationLog = new OperationLogDO();
-        operationLog.setStoreId(storeId);
-        operationLog.setOrderId(liveOrder.getId());
-        operationLog.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
-        operationLog.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
-        operationLog.setOperationType(OperationType.ADD_GUEST.name());
-        operationLog.setOperationDesc((reactivated ? "重新入住同住人：" : "新增同住人：") + name);
-        operationLog.setCreateTime(now);
-
-        OperationLogSaveReqVO operationLogSaveReqVO =
-                BeanUtils.toBean(operationLog, OperationLogSaveReqVO.class);
-        operationLogSaveReqVO.setStoreId(storeId);
-        operationLogSaveReqVO.setOrderId(liveOrder.getId());
-        operationLogSaveReqVO.setOperationType(OperationType.ADD_GUEST.name());
-        operationLogSaveReqVO.setOperationDesc((reactivated ? "重新入住同住人：" : "新增同住人：") + name);
-        operationLogService.createOperationLog(operationLogSaveReqVO);
+        OperationType guestOperationType = reactivated
+                ? OperationType.REACTIVATE_GUEST
+                : OperationType.ADD_GUEST;
+        operationLogService.createOperationLog(
+                storeId,
+                liveOrder.getId(),
+                guestOperationType,
+                (reactivated ? "恢复同住人入住：" : "新增同住人：") + name
+                        + "，手机号：" + maskPhone(phone)
+        );
 
         log.info("[addGuest] 入住人处理成功，storeId={}, orderId={}, guestId={}, phone={}, reactivated={}",
                 storeId, orderId, guestId, phone, reactivated);
@@ -1919,11 +1991,11 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_GUEST_CHECKOUT_FAILED);
         }
 
-        saveOperationLog(
+        operationLogService.createOperationLog(
                 storeId,
                 context.getOrderId(),
-                OperationType.REMOVE_GUEST.toString(),
-                "客人：" + context.getGuestName() + " 离店，离店时间为：..." + LocalDateTime.now()
+                OperationType.GUEST_CHECK_OUT,
+                "同住人离店：" + context.getGuestName() + "，离店时间：" + formatDateTime(now)
         );
 
         long remainCount = guestsMapper.countNotCheckedOutByOrderIdAndStoreId(
@@ -1960,12 +2032,11 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 throw exception(LIVE_ORDER_ROOM_DIRTY_UPDATE_FAILED);
             }
 
-            saveOperationLog(
+            operationLogService.createOperationLog(
                     storeId,
                     context.getOrderId(),
-                    OperationType.CHECKOUT.toString(),
-                    "订单已全部离店，退房时间为："
-                            + DateUtils.parseDateToStr(DateUtils.YYYY_MM_DD_HH_MM_SS, now)
+                    OperationType.ALL_GUESTS_CHECK_OUT,
+                    "最后一位住客离店，系统同步完成整单退房，退房时间：" + formatDateTime(now)
             );
 
             log.info("[checkOutGuest][最后一位客人离店，整单退房完成，storeId={}, orderId={}, roomId={}]",
@@ -1974,56 +2045,6 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             log.warn("[checkOutGuest][入住单已被其他请求退房，本次不重复处理，storeId={}, orderId={}]",
                     storeId, context.getOrderId());
         }
-    }
-
-
-    /**
-     * 保存操作日志
-     */
-    private void saveOperationLog(Long orderId, String type, String desc) {
-        OperationLogDO log = new OperationLogDO();
-        log.setOrderId(orderId);
-        log.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
-        log.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
-        log.setOperationType(type);
-        log.setOperationDesc(desc);
-        log.setCreateTime(LocalDateTime.now());
-        operationLogMapper.insert(log);
-    }
-
-    private void saveOperationLog(Long storeId,
-                                  Long orderId,
-                                  String operationType,
-                                  String operationDesc) {
-        if (storeId == null) {
-            throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
-        }
-        if (orderId == null) {
-            throw exception(LIVE_ORDER_ID_REQUIRED);
-        }
-
-        LocalDateTime now = LocalDateTime.now();
-
-        Long userId = SecurityFrameworkUtils.getLoginUserId();
-
-        String operatorName = SecurityFrameworkUtils.getLoginUserDisplayName();
-        if (StrUtil.isBlank(operatorName)) {
-            operatorName = "system";
-        }
-
-        OperationLogDO logDO = new OperationLogDO();
-        logDO.setStoreId(storeId);
-        logDO.setOrderId(orderId);
-        logDO.setOperatorId(userId);
-        logDO.setOperatorName(operatorName);
-        logDO.setOperationType(operationType);
-        logDO.setOperationDesc(operationDesc);
-        logDO.setCreateTime(now);
-        logDO.setUpdateTime(now);
-        logDO.setCreator(operatorName);
-        logDO.setUpdater(operatorName);
-
-        operationLogMapper.insert(logDO);
     }
 
 
@@ -2155,7 +2176,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         OperationLogSaveReqVO logReqVO = new OperationLogSaveReqVO();
         logReqVO.setStoreId(storeId);
         logReqVO.setOrderId(orderId);
-        logReqVO.setOperationType(OPERATION_TYPE_EXTEND);
+        logReqVO.setOperationType(OperationType.EXTEND_STAY.getCode());
         logReqVO.setCreator(SecurityFrameworkUtils.getLoginUsername());
         logReqVO.setOperationDesc(
                 buildOperateLogDesc(oldLiveOutAt, reqVO.getExtendStayTime(), reqVO.getRemark())

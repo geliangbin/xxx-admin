@@ -22,7 +22,7 @@ import java.util.List;
  *
  * 处理策略：
  * 1. 查询 live_out_at <= 当前时间 且 status = 1 的入住单；
- * 2. 复用 liveOrderService.checkOut(orderId, storeId)；
+ * 2. 调用 liveOrderService.autoCheckOut(orderId, storeId)；
  * 3. checkOut 内部会同时更新：
  *    - h_live_order.status = 2
  *    - h_guests 离店状态
@@ -71,7 +71,7 @@ public class LiveOrderAutoCheckOutJob implements JobHandler {
             }
 
             try {
-                liveOrderService.checkOut(order.getId(), order.getStoreId());
+                liveOrderService.autoCheckOut(order.getId(), order.getStoreId());
                 successCount++;
             } catch (Exception ex) {
                 failCount++;

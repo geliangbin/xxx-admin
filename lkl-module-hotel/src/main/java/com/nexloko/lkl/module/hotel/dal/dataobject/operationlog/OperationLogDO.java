@@ -47,7 +47,7 @@ public class OperationLogDO extends BaseDO {
     @TableField("operator_name")
     private String operatorName;
     /**
-     * 操作类型: CREATE/ADD_GUEST/TRANSFER/EXTEND/CHECKOUT
+     * 操作类型：使用 OperationType 中定义的稳定业务编码
      */
     private String operationType;
     /**

@@ -24,8 +24,8 @@ public class OperationLogSaveReqVO extends BaseDO {
     @Schema(description = "操作人姓名", example = "王五")
     private String operatorName;
 
-    @Schema(description = "操作类型: CREATE/ADD_GUEST/TRANSFER/EXTEND/CHECKOUT", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @NotEmpty(message = "操作类型: CREATE/ADD_GUEST/TRANSFER/EXTEND/CHECKOUT不能为空")
+    @Schema(description = "操作类型编码，例如 CHECK_IN、ADD_GUEST、AUTO_CHECK_OUT", requiredMode = Schema.RequiredMode.REQUIRED, example = "CHECK_IN")
+    @NotEmpty(message = "操作类型不能为空")
     private String operationType;
 
     @Schema(description = "操作描述（含关键信息）", requiredMode = Schema.RequiredMode.REQUIRED)

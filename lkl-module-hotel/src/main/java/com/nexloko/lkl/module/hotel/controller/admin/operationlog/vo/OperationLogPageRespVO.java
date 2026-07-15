@@ -36,8 +36,17 @@ public class OperationLogPageRespVO {
     @Schema(description = "操作人姓名")
     private String operatorName;
 
-    @Schema(description = "操作类型")
+    @Schema(description = "操作类型编码")
     private String operationType;
+
+    @Schema(description = "操作类型名称")
+    private String operationTypeName;
+
+    @Schema(description = "操作类型分组")
+    private String operationTypeCategory;
+
+    @Schema(description = "前端标签类型")
+    private String operationTypeTagType;
 
     @Schema(description = "操作描述")
     private String operationDesc;

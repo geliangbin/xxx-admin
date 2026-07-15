@@ -1,6 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.operationlog;
 
-import cn.hutool.core.date.DateUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -12,19 +12,19 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogPageRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationTypeRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.operationlog.OperationLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
+import com.nexloko.lkl.module.hotel.enums.OperationType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -35,9 +35,6 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 public class OperationLogServiceImpl
         extends ServiceImpl<OperationLogMapper, OperationLogDO>
         implements OperationLogService {
-
-    private static final DateTimeFormatter DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private OperationLogMapper operationLogMapper;
@@ -52,7 +49,15 @@ public class OperationLogServiceImpl
     private LiveOrderMapper liveOrderMapper;
 
     /**
-     * 创建入住订单操作日志
+     * 创建入住订单操作日志。
+     *
+     * <p>所有入口统一在这里完成：</p>
+     * <ul>
+     *     <li>门店与订单归属校验；</li>
+     *     <li>操作类型合法性校验及历史编码标准化；</li>
+     *     <li>操作人账号、姓名统一填充；</li>
+     *     <li>requestId、approvalStatus、businessData 等扩展字段完整保存。</li>
+     * </ul>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -71,24 +76,66 @@ public class OperationLogServiceImpl
             throw exception(ErrorCodeConstants.OPERATION_LOG_ORDER_ID_REQUIRED);
         }
 
-        // 重点：操作日志关联的入住单，必须属于当前 storeId
+        OperationType operationType = requireOperationType(reqVO.getOperationType());
+
+        // 操作日志关联的入住单必须属于当前 storeId，禁止跨门店写日志。
         LiveOrderDO liveOrder = liveOrderMapper.selectByIdAndStoreId(orderId, storeId);
         if (liveOrder == null) {
             throw exception(ErrorCodeConstants.LIVE_ORDER_NOT_EXISTS);
         }
 
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        String loginUsername = StrUtil.trim(SecurityFrameworkUtils.getLoginUsername());
+        String loginDisplayName = StrUtil.trim(SecurityFrameworkUtils.getLoginUserDisplayName());
+
+        String operatorName = firstNotBlank(
+                reqVO.getOperatorName(),
+                loginDisplayName,
+                loginUsername,
+                operationType == OperationType.AUTO_CHECK_OUT ? "系统自动任务" : "system"
+        );
+        String operatorAccount = firstNotBlank(
+                loginUsername,
+                reqVO.getCreator(),
+                operationType == OperationType.AUTO_CHECK_OUT ? "system" : operatorName
+        );
+
         OperationLogDO logDO = new OperationLogDO();
         logDO.setStoreId(storeId);
         logDO.setOrderId(orderId);
-        logDO.setCreator(SecurityFrameworkUtils.getLoginUsername());
-        logDO.setOperatorName(SecurityFrameworkUtils.getLoginUserDisplayName());
-        logDO.setOperationType(reqVO.getOperationType());
+        logDO.setOperatorId(loginUserId != null ? loginUserId : reqVO.getOperatorId());
+        logDO.setOperatorName(operatorName);
+        logDO.setOperationType(operationType.getCode());
         logDO.setOperationDesc(reqVO.getOperationDesc());
         logDO.setBusinessData(reqVO.getBusinessData());
+        logDO.setRequestId(reqVO.getRequestId());
+        logDO.setApprovalStatus(reqVO.getApprovalStatus());
+        logDO.setCreator(operatorAccount);
+        logDO.setUpdater(operatorAccount);
 
-        operationLogMapper.insert(logDO);
+        int rows = operationLogMapper.insert(logDO);
+        if (rows <= 0 || logDO.getId() == null) {
+            throw exception(ErrorCodeConstants.OPERATION_LOG_CREATE_FAILED);
+        }
 
         return logDO.getId();
+    }
+
+    @Override
+    public Long createOperationLog(Long storeId,
+                                   Long orderId,
+                                   OperationType operationType,
+                                   String operationDesc) {
+        if (operationType == null) {
+            throw exception(ErrorCodeConstants.OPERATION_LOG_TYPE_REQUIRED);
+        }
+
+        OperationLogSaveReqVO reqVO = new OperationLogSaveReqVO();
+        reqVO.setStoreId(storeId);
+        reqVO.setOrderId(orderId);
+        reqVO.setOperationType(operationType.getCode());
+        reqVO.setOperationDesc(operationDesc);
+        return createOperationLog(reqVO);
     }
 
     /**
@@ -102,7 +149,9 @@ public class OperationLogServiceImpl
         // 如果修改了 orderId，也需要校验新 orderId 是否属于当前门店
         validateOrderBelongsToStore(updateReqVO.getOrderId(), updateReqVO.getStoreId());
 
+        OperationType operationType = requireOperationType(updateReqVO.getOperationType());
         OperationLogDO updateObj = BeanUtils.toBean(updateReqVO, OperationLogDO.class);
+        updateObj.setOperationType(operationType.getCode());
         operationLogMapper.updateById(updateObj);
     }
 
@@ -132,175 +181,6 @@ public class OperationLogServiceImpl
         return validateOperationLogExists(id, storeId);
     }
 
-//    @Override
-//    public PageResult<OperationLogPageRespVO> getOperationLogPage(OperationLogPageReqVO reqVO) {
-//        if (reqVO == null) {
-//            throw exception(OPERATION_LOG_PAGE_REQ_REQUIRED);
-//        }
-//
-//        Long storeId = reqVO.getStoreId();
-//        if (storeId == null) {
-//            throw exception(OPERATION_LOG_STORE_ID_REQUIRED);
-//        }
-//
-//        MPJLambdaWrapper<OperationLogDO> wrapper = JoinWrappers.lambda(OperationLogDO.class)
-//                // =========================
-//                // 主表字段：h_operation_log t
-//                // =========================
-//                .selectAs(OperationLogDO::getId, OperationLogPageRespVO::getId)
-//                .selectAs(OperationLogDO::getStoreId, OperationLogPageRespVO::getStoreId)
-//                .selectAs(OperationLogDO::getOrderId, OperationLogPageRespVO::getOrderId)
-//                .selectAs(OperationLogDO::getOperatorId, OperationLogPageRespVO::getOperatorId)
-//                .selectAs(OperationLogDO::getOperatorName, OperationLogPageRespVO::getOperatorName)
-//                .selectAs(OperationLogDO::getOperationType, OperationLogPageRespVO::getOperationType)
-//                .selectAs(OperationLogDO::getOperationDesc, OperationLogPageRespVO::getOperationDesc)
-//                .selectAs(OperationLogDO::getBusinessData, OperationLogPageRespVO::getBusinessData)
-//                .selectAs(OperationLogDO::getCreateTime, OperationLogPageRespVO::getCreateTime)
-//                .selectAs(OperationLogDO::getRequestId, OperationLogPageRespVO::getRequestId)
-//                .selectAs(OperationLogDO::getApprovalStatus, OperationLogPageRespVO::getApprovalStatus)
-//
-//                // =========================
-//                // 订单表字段：h_live_order t1
-//                // =========================
-//                .selectAs(LiveOrderDO::getCode, OperationLogPageRespVO::getOrderCode)
-//
-//                // =========================
-//                // 房间表字段：h_room t2
-//                // =========================
-//                .selectAs(RoomDO::getId, OperationLogPageRespVO::getRoomId)
-//                .selectAs(RoomDO::getNickNum, OperationLogPageRespVO::getNickNum)
-//
-//                // =========================
-//                // 联表
-//                //
-//                // t  = h_operation_log
-//                // t1 = h_live_order
-//                // t2 = h_room
-//                //
-//                // 基础关联：
-//                // t.order_id = t1.id
-//                // t1.room_id = t2.id
-//                // =========================
-//                .leftJoin(LiveOrderDO.class, LiveOrderDO::getId, OperationLogDO::getOrderId)
-//                .leftJoin(RoomDO.class, RoomDO::getId, LiveOrderDO::getRoomId)
-//
-//                // =========================
-//                // 当前门店强制隔离
-//                //
-//                // 重点：
-//                // 每一张表都必须属于当前门店。
-//                //
-//                // 最终 SQL 必须出现：
-//                // t.store_id = ?
-//                // t1.store_id = ?
-//                // t2.store_id = ?
-//                // =========================
-//                .eq(OperationLogDO::getStoreId, storeId)
-//                .eq(LiveOrderDO::getStoreId, storeId)
-//                .eq(RoomDO::getStoreId, storeId)
-//
-//                // =========================
-//                // 三张表之间 store_id 必须一致
-//                //
-//                // 重点：
-//                // 防止这种脏数据被查出来：
-//                //
-//                // operation_log.store_id = 35
-//                // live_order.store_id = 35
-//                // room.store_id = 2
-//                //
-//                // 或者：
-//                //
-//                // operation_log.store_id = 35
-//                // live_order.store_id = 2
-//                // room.store_id = 2
-//                // =========================
-//                .apply("t.store_id = t1.store_id")
-//                .apply("t1.store_id = t2.store_id")
-//                .apply("t.store_id = t2.store_id")
-//
-//                // =========================
-//                // 主表查询条件：h_operation_log t
-//                // =========================
-//                .eq(reqVO.getOrderId() != null,
-//                        OperationLogDO::getOrderId,
-//                        reqVO.getOrderId())
-//
-//                .eq(reqVO.getOperatorId() != null,
-//                        OperationLogDO::getOperatorId,
-//                        reqVO.getOperatorId())
-//
-//                .like(reqVO.getOperatorName() != null && !reqVO.getOperatorName().trim().isEmpty(),
-//                        OperationLogDO::getOperatorName,
-//                        reqVO.getOperatorName().trim())
-//
-//                .eq(reqVO.getOperationType() != null && !reqVO.getOperationType().trim().isEmpty(),
-//                        OperationLogDO::getOperationType,
-//                        reqVO.getOperationType().trim())
-//
-//                .like(reqVO.getOperationDesc() != null && !reqVO.getOperationDesc().trim().isEmpty(),
-//                        OperationLogDO::getOperationDesc,
-//                        reqVO.getOperationDesc().trim())
-//
-//                .eq(reqVO.getBusinessData() != null && !reqVO.getBusinessData().trim().isEmpty(),
-//                        OperationLogDO::getBusinessData,
-//                        reqVO.getBusinessData().trim())
-//
-//                .eq(reqVO.getRequestId() != null,
-//                        OperationLogDO::getRequestId,
-//                        reqVO.getRequestId())
-//
-//                .eq(reqVO.getApprovalStatus() != null,
-//                        OperationLogDO::getApprovalStatus,
-//                        reqVO.getApprovalStatus())
-//
-//                // =========================
-//                // 订单表查询条件：h_live_order t1
-//                // =========================
-//                .like(reqVO.getOrderCode() != null && !reqVO.getOrderCode().trim().isEmpty(),
-//                        LiveOrderDO::getCode,
-//                        reqVO.getOrderCode().trim())
-//
-//                // =========================
-//                // 房间表查询条件：h_room t2
-//                // =========================
-//                .eq(reqVO.getRoomId() != null,
-//                        RoomDO::getId,
-//                        reqVO.getRoomId())
-//
-//                .like(reqVO.getNickNum() != null && !reqVO.getNickNum().trim().isEmpty(),
-//                        RoomDO::getNickNum,
-//                        reqVO.getNickNum().trim())
-//
-//                // =========================
-//                // 时间范围：操作日志创建时间
-//                // =========================
-//                .ge(reqVO.getBeginTime() != null,
-//                        OperationLogDO::getCreateTime,
-//                        reqVO.getBeginTime())
-//
-//                .le(reqVO.getEndTime() != null,
-//                        OperationLogDO::getCreateTime,
-//                        reqVO.getEndTime())
-//
-//                .orderByDesc(OperationLogDO::getCreateTime);
-//
-//        Page<OperationLogPageRespVO> mpPage = operationLogMapper.selectJoinPage(
-//                new Page<>(reqVO.getPageNo(), reqVO.getPageSize()),
-//                OperationLogPageRespVO.class,
-//                wrapper
-//        );
-//
-//        mpPage.getRecords().forEach(item -> {
-//            if (item.getStoreName() == null) {
-//                item.setStoreName("");
-//            }
-//        });
-//
-//        return new PageResult<>(mpPage.getRecords(), mpPage.getTotal());
-//    }
-
-
     @Override
     public PageResult<OperationLogPageRespVO> getOperationLogPage(OperationLogPageReqVO reqVO) {
         if (reqVO == null) {
@@ -311,6 +191,8 @@ public class OperationLogServiceImpl
         if (storeId == null) {
             throw exception(OPERATION_LOG_STORE_ID_REQUIRED);
         }
+
+        List<String> queryOperationTypeCodes = resolveQueryOperationTypeCodes(reqVO.getOperationType());
 
         MPJLambdaWrapper<OperationLogDO> wrapper = JoinWrappers.lambda(OperationLogDO.class)
                 // =========================
@@ -404,9 +286,9 @@ public class OperationLogServiceImpl
                         OperationLogDO::getOperatorName,
                         reqVO.getOperatorName())
 
-                .eq(reqVO.getOperationType() != null,
+                .in(!queryOperationTypeCodes.isEmpty(),
                         OperationLogDO::getOperationType,
-                        reqVO.getOperationType())
+                        queryOperationTypeCodes)
 
                 .like(reqVO.getOperationDesc() != null,
                         OperationLogDO::getOperationDesc,
@@ -480,40 +362,13 @@ public class OperationLogServiceImpl
                 if (item.getNickNum() == null) {
                     item.setNickNum("");
                 }
+                decorateOperationType(item);
             });
         }
 
         return new PageResult<>(records, mpPage.getTotal());
     }
 
-
-    /**
-     * 保存退房日志
-     *
-     * 这里不直接保存 storeId。
-     * 因为操作日志通过 orderId 关联订单，而订单 h_live_order 上有 store_id。
-     * 后续分页查询时，通过订单表 store_id 过滤即可。
-     */
-    @Override
-    public void saveCheckOutLog(Long orderId,
-                                Long storeId,
-                                Long operatorId,
-                                String operatorName,
-                                LocalDateTime checkoutTime) {
-        OperationLogDO log = new OperationLogDO();
-        log.setStoreId(storeId);
-        log.setOrderId(orderId);
-        log.setOperatorId(operatorId);
-        log.setOperatorName(operatorName);
-        log.setOperationType("CHECKOUT");
-        log.setOperationDesc("退房时间为：" + DateUtil.format(checkoutTime, "yyyy-MM-dd HH:mm:ss"));
-        log.setCreator(operatorName);
-        log.setUpdater(operatorName);
-        log.setCreateTime(LocalDateTime.now());
-        log.setUpdateTime(LocalDateTime.now());
-
-        operationLogMapper.insert(log);
-    }
 
     /**
      * 校验操作日志是否存在，并且是否属于当前门店
@@ -592,6 +447,71 @@ public class OperationLogServiceImpl
         if (count == null || count <= 0) {
             throw exception(OPERATION_LOG_NOT_EXISTS);
         }
+    }
+
+    @Override
+    public List<OperationTypeRespVO> getOperationTypeList() {
+        List<OperationTypeRespVO> list = new java.util.ArrayList<OperationTypeRespVO>();
+        for (OperationType type : OperationType.sortedValues()) {
+            list.add(new OperationTypeRespVO(
+                    type.getCode(),
+                    type.getName(),
+                    type.getCategory(),
+                    type.getTagType(),
+                    type.getSort()
+            ));
+        }
+        return list;
+    }
+
+    private OperationType requireOperationType(String operationTypeCode) {
+        if (StrUtil.isBlank(operationTypeCode)) {
+            throw exception(ErrorCodeConstants.OPERATION_LOG_TYPE_REQUIRED);
+        }
+        OperationType operationType = OperationType.fromCode(operationTypeCode);
+        if (operationType == null) {
+            throw exception(ErrorCodeConstants.OPERATION_LOG_TYPE_INVALID, operationTypeCode);
+        }
+        return operationType;
+    }
+
+    private List<String> resolveQueryOperationTypeCodes(String operationTypeCode) {
+        if (StrUtil.isBlank(operationTypeCode)) {
+            return java.util.Collections.emptyList();
+        }
+        return requireOperationType(operationTypeCode).getCompatibleCodes();
+    }
+
+    private void decorateOperationType(OperationLogPageRespVO item) {
+        if (item == null) {
+            return;
+        }
+        OperationType operationType = OperationType.resolveForLog(
+                item.getOperationType(), item.getOperationDesc(), item.getOperatorName(), item.getCreator());
+        if (operationType == null) {
+            item.setOperationTypeName("未知操作（" + StrUtil.blankToDefault(item.getOperationType(), "空") + "）");
+            item.setOperationTypeCategory("其他");
+            item.setOperationTypeTagType("info");
+            return;
+        }
+
+        // 对历史 CREATE、EXTEND、CHECKOUT 等编码统一返回当前标准编码。
+        item.setOperationType(operationType.getCode());
+        item.setOperationTypeName(operationType.getName());
+        item.setOperationTypeCategory(operationType.getCategory());
+        item.setOperationTypeTagType(operationType.getTagType());
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StrUtil.isNotBlank(value)) {
+                return StrUtil.trim(value);
+            }
+        }
+        return null;
     }
 
 }

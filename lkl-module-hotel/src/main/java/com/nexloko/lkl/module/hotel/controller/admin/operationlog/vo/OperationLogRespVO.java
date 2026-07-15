@@ -28,9 +28,19 @@ public class OperationLogRespVO {
     @ExcelProperty("操作人姓名")
     private String operatorName;
 
-    @Schema(description = "操作类型: CREATE/ADD_GUEST/TRANSFER/EXTEND/CHECKOUT", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @ExcelProperty("操作类型: CREATE/ADD_GUEST/TRANSFER/EXTEND/CHECKOUT")
+    @Schema(description = "操作类型编码", requiredMode = Schema.RequiredMode.REQUIRED, example = "CHECK_IN")
+    @ExcelProperty("操作类型编码")
     private String operationType;
+
+    @Schema(description = "操作类型名称", example = "办理入住")
+    @ExcelProperty("操作类型")
+    private String operationTypeName;
+
+    @Schema(description = "操作类型分组", example = "订单")
+    private String operationTypeCategory;
+
+    @Schema(description = "前端标签类型", example = "success")
+    private String operationTypeTagType;
 
     @Schema(description = "操作描述（含关键信息）", requiredMode = Schema.RequiredMode.REQUIRED)
     @ExcelProperty("操作描述（含关键信息）")
@@ -55,4 +65,6 @@ public class OperationLogRespVO {
 
     @Schema(description = "门店ID", example = "1")
     private Long storeId;
+
+    private String creator;
 }

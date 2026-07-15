@@ -918,6 +918,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode OPERATION_LOG_TYPE_REQUIRED = new ErrorCode(1020010004, "操作日志类型不能为空");
 
+    ErrorCode OPERATION_LOG_TYPE_INVALID = new ErrorCode(1020010006, "不支持的操作日志类型：{}");
+
     ErrorCode OPERATION_LOG_DESC_REQUIRED = new ErrorCode(1020010005, "操作日志描述不能为空");
     ErrorCode OPERATION_LOG_STORE_NOT_MATCH = new ErrorCode(1020010007, "操作日志不属于当前门店");
 

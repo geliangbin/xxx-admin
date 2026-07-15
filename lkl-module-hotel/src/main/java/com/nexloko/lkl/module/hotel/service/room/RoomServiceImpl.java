@@ -1880,8 +1880,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             OperationLogSaveReqVO logReqVO = new OperationLogSaveReqVO();
             logReqVO.setStoreId(storeId);
             logReqVO.setOrderId(liveOrderId);
-            logReqVO.setOperationType(OperationType.CREATE.name());
-            logReqVO.setOperationDesc("创建入住单成功，新增入住人：" + StrUtil.trim(reqVO.getName()));
+            logReqVO.setOperationType(OperationType.CHECK_IN.getCode());
+            logReqVO.setOperationDesc("办理入住成功，主入住人：" + StrUtil.trim(reqVO.getName()));
 
             operationLogService.createOperationLog(logReqVO);
 
