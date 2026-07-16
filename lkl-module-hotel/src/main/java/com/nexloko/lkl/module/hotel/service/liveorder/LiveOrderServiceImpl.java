@@ -38,6 +38,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
+import com.nexloko.lkl.module.hotel.service.chatrecord.ChatRecordService;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
@@ -106,6 +107,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     @Resource
     private ChatRecordMapper chatRecordMapper;
+
+    @Resource
+    private ChatRecordService chatRecordService;
 
     @Resource
     private OperationLogService operationLogService;
@@ -2172,6 +2176,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                         storeId, reqVO.getChatId(), orderId, reqVO.getWorkOrderId());
                 throw exception(CHAT_RECORD_UPDATE_FAILED);
             }
+
+            // 续住审批链路这里是通过 Mapper 直接把 h_chat_record.status 改成 1。
+            // 直接改库不会触发 ChatRecordService 里的 WebSocket 状态事件，
+            // 导致 B 端处理成功后，PC 待处理面板仍保留本地缓存。
+            // 因此更新成功后再调用统一服务方法：数据库已是已读时会按幂等成功返回，
+            // 并补发 MESSAGE_STATUS_CHANGED 给 PC，通知其移除弹框。
+            chatRecordService.markMessageAsRead(reqVO.getChatId(), storeId);
         }
 
         // 8. 如果存在工单，则插入一条新的前台回复消息，通知小程序：必须写入 storeId

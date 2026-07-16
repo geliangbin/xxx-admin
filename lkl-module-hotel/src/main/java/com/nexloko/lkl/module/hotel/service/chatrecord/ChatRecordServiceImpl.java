@@ -553,8 +553,22 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         }
 
         // 已读消息按幂等成功处理。重复完结、网络重试、多个管理端同时处理时不再抛 500。
+        // 重要：即使数据库已经是已读，也必须继续推送 MESSAGE_STATUS_CHANGED。
+        // 场景：B 端小程序 / 其它管理端已经先把 h_chat_record.status 改成 1，
+        // PC 悬浮待处理面板仍可能保留本地 pendingList 缓存；如果这里直接 return，
+        // PC 收不到状态变更事件，就会出现“B端已同意，PC弹框还在”的问题。
         if (Objects.equals(record.getStatus(), 1)) {
-            log.info("【聊天记录】消息已经是已读状态，本次按幂等成功返回，id={}, storeId={}", id, storeId);
+            pushStatusChangedAfterCommit(
+                    EVENT_MESSAGE_STATUS_CHANGED,
+                    id,
+                    storeId,
+                    record.getOrderId(),
+                    record.getPhone(),
+                    1,
+                    0,
+                    "message-idempotent"
+            );
+            log.info("【聊天记录】消息已经是已读状态，本次按幂等成功返回并补发状态事件，id={}, storeId={}", id, storeId);
             return;
         }
 
