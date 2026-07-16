@@ -155,11 +155,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_CREATE_FAILED);
         }
 
+        LocalDateTime now = LocalDateTime.now();
         operationLogService.createOperationLog(
                 liveOrder.getStoreId(),
                 liveOrder.getId(),
                 OperationType.CREATE_ORDER,
-                "创建订单，房间ID：" + liveOrder.getRoomId()
+                "创建订单，创建时间：" + formatDateTime(now)
+                        + "，房间ID：" + liveOrder.getRoomId()
                         + "，入住时间：" + formatDateTime(liveOrder.getLiveInAt())
                         + "，预计离店时间：" + formatDateTime(liveOrder.getLiveOutAt())
         );
@@ -371,12 +373,12 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     + " → " + formatOrderStatus(after.getStatus()));
         }
         if (!Objects.equals(before.getLiveInAt(), after.getLiveInAt())) {
-            changes.add("入住时间：" + formatDateTime(before.getLiveInAt())
-                    + " → " + formatDateTime(after.getLiveInAt()));
+            changes.add("原入住时间：" + formatDateTime(before.getLiveInAt())
+                    + "，新入住时间：" + formatDateTime(after.getLiveInAt()));
         }
         if (!Objects.equals(before.getLiveOutAt(), after.getLiveOutAt())) {
-            changes.add("离店时间：" + formatDateTime(before.getLiveOutAt())
-                    + " → " + formatDateTime(after.getLiveOutAt()));
+            changes.add("原离店时间：" + formatDateTime(before.getLiveOutAt())
+                    + "，新离店时间：" + formatDateTime(after.getLiveOutAt()));
         }
         addChange(changes, "原订单ID", before.getOriginalOrderId(), after.getOriginalOrderId());
         addChange(changes, "换房替代标识", before.getIsReplaced(), after.getIsReplaced());
@@ -454,11 +456,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteLiveOrder(Long id) {
         LiveOrderDO liveOrder = validateLiveOrderExists(id);
+        LocalDateTime now = LocalDateTime.now();
         operationLogService.createOperationLog(
                 liveOrder.getStoreId(),
                 liveOrder.getId(),
                 OperationType.DELETE_ORDER,
-                "删除订单，订单编号：" + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
+                "删除订单，删除时间：" + formatDateTime(now)
+                        + "，订单编号：" + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
         );
         liveOrderMapper.deleteById(id);
     }
@@ -471,12 +475,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
         for (Long id : ids) {
             LiveOrderDO liveOrder = validateLiveOrderExists(id);
+            LocalDateTime now = LocalDateTime.now();
             operationLogService.createOperationLog(
                     liveOrder.getStoreId(),
                     liveOrder.getId(),
                     OperationType.DELETE_ORDER,
-                    "批量删除订单，订单编号："
-                            + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
+                    "批量删除订单，删除时间：" + formatDateTime(now)
+                            + "，订单编号：" + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId()))
             );
         }
         liveOrderMapper.deleteByIds(ids);
@@ -1460,7 +1465,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     newRoomId,
                     oldOrder.getCode(),
                     newOrderCode,
-                    oldOrderId
+                    oldOrderId,
+                    now
             );
 
             // 5.4 给原订单记录换房日志
@@ -1660,9 +1666,11 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                                        Long newRoomId,
                                        String oldOrderCode,
                                        String newOrderCode,
-                                       Long oldOrderId) {
+                                       Long oldOrderId,
+                                       LocalDateTime changeRoomTime) {
         return String.format(
-                "从 %s 房间换至 %s 房间（原订单号：%s，新订单号：%s）",
+                "换房时间：%s，从 %s 房间换至 %s 房间（原订单号：%s，新订单号：%s）",
+                formatDateTime(changeRoomTime),
                 StrUtil.blankToDefault(oldRoomNo, String.valueOf(oldRoomId)),
                 StrUtil.blankToDefault(newRoomNo, String.valueOf(newRoomId)),
                 StrUtil.blankToDefault(oldOrderCode, String.valueOf(oldOrderId)),
@@ -1907,6 +1915,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 liveOrder.getId(),
                 guestOperationType,
                 (reactivated ? "恢复同住人入住：" : "新增同住人：") + name
+                        + "，" + (reactivated ? "恢复时间：" : "新增时间：") + formatDateTime(now)
                         + "，手机号：" + maskPhone(phone)
         );
 
@@ -2393,7 +2402,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (extendStayTime == null) {
             return "您好，您的续住申请已处理完成。";
         }
-        return "您好，您的续住申请已处理完成，新的退房时间为：" + extendStayTime;
+        return "您好，您的续住申请已处理完成，新的退房时间为：" + formatDateTime(extendStayTime);
     }
 
 
@@ -2402,7 +2411,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
      */
     private String buildOperateLogDesc(LocalDateTime oldLiveOutAt, LocalDateTime newLiveOutAt, String remark) {
         StringBuilder sb = new StringBuilder();
-        sb.append("续住成功，原退房时间：")
+        sb.append("续住成功，续住时间：")
+                .append(formatDateTime(LocalDateTime.now()))
+                .append("，原退房时间：")
                 .append(oldLiveOutAt == null ? "--" : formatDateTime(oldLiveOutAt))
                 .append("，新退房时间：")
                 .append(formatDateTime(newLiveOutAt));

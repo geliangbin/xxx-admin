@@ -49,6 +49,7 @@ import org.springframework.validation.annotation.Validated;
 import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -73,6 +74,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     private static final String ROOM_CLEAN_STATE_DIRTY = "脏房";
 
     private static final Integer ROOM_STATUS_ENABLED = 1;
+
+    private static final DateTimeFormatter DATE_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
 
     @Resource
@@ -1881,7 +1885,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             logReqVO.setStoreId(storeId);
             logReqVO.setOrderId(liveOrderId);
             logReqVO.setOperationType(OperationType.CHECK_IN.getCode());
-            logReqVO.setOperationDesc("办理入住成功，主入住人：" + StrUtil.trim(reqVO.getName()));
+            logReqVO.setOperationDesc("办理入住成功，办理时间：" + formatDateTime(now)
+                    + "，入住时间：" + formatDateTime(reqVO.getLiveInAt())
+                    + "，预计离店时间：" + formatDateTime(reqVO.getLiveOutAt())
+                    + "，主入住人：" + StrUtil.trim(reqVO.getName()));
 
             operationLogService.createOperationLog(logReqVO);
 
@@ -2654,6 +2661,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (!success) {
             throw exception(ErrorCodeConstants.ROOM_CLEAN_STATE_UPDATE_FAILED);
         }
+    }
+
+
+    private String formatDateTime(LocalDateTime time) {
+        return time == null ? "--" : time.format(DATE_TIME_FORMATTER);
     }
 
 

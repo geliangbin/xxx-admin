@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,8 +43,22 @@ public class OperationLogServiceImpl
         extends ServiceImpl<OperationLogMapper, OperationLogDO>
         implements OperationLogService {
 
+    private static final DateTimeFormatter BUSINESS_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /**
+     * 标准业务时间格式：时间标签：yyyy-MM-dd HH:mm:ss。
+     *
+     * 注意：这里必须尽量覆盖所有订单操作类型，否则前端“业务时间”列会出现 --。
+     */
     private static final Pattern BUSINESS_TIME_PATTERN = Pattern.compile(
-            "(原退房时间|新退房时间|退房时间|离店时间|入住时间|换房时间|新增时间|恢复时间|办理时间|审批时间|拒绝时间|通过时间|申请时间)\\s*(?:为)?\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)");
+            "(原入住时间|新入住时间|原离店时间|新离店时间|原退房时间|新退房时间|预计离店时间|预计退房时间|退房时间|离店时间|入住时间|续住时间|换房时间|新增时间|恢复时间|办理时间|创建时间|修改时间|删除时间|审批时间|拒绝时间|通过时间|申请时间)\\s*(?:为)?\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)");
+
+    /**
+     * 兼容“入住时间：旧值 → 新值”“离店时间：旧值 -> 新值”这类历史描述。
+     */
+    private static final Pattern BUSINESS_TIME_CHANGE_PATTERN = Pattern.compile(
+            "(入住时间|离店时间|退房时间|预计离店时间|预计退房时间)\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)\\s*(?:→|->|至|到)\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)");
 
     private static final Pattern JSON_TIME_PATTERN = Pattern.compile(
             "\"([^\"]*(?:time|Time|At|Date|date)[^\"]*)\"\\s*:\\s*\"(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)\"");
@@ -526,6 +542,7 @@ public class OperationLogServiceImpl
         LinkedHashMap<String, String> result = new LinkedHashMap<>();
         collectBusinessTimesFromText(result, item.getOperationDesc());
         collectBusinessTimesFromJsonText(result, item.getBusinessData());
+        collectDefaultBusinessTime(result, item);
 
         if (result.isEmpty()) {
             item.setBusinessTimeItems(java.util.Collections.emptyList());
@@ -546,6 +563,14 @@ public class OperationLogServiceImpl
         if (StrUtil.isBlank(text)) {
             return;
         }
+
+        Matcher changeMatcher = BUSINESS_TIME_CHANGE_PATTERN.matcher(text);
+        while (changeMatcher.find()) {
+            String baseLabel = normalizeBusinessTimeLabel(changeMatcher.group(1));
+            putTimeIfAbsent(result, "原" + baseLabel, changeMatcher.group(2));
+            putTimeIfAbsent(result, "新" + baseLabel, changeMatcher.group(3));
+        }
+
         Matcher matcher = BUSINESS_TIME_PATTERN.matcher(text);
         while (matcher.find()) {
             putTimeIfAbsent(result, matcher.group(1), matcher.group(2));
@@ -561,6 +586,90 @@ public class OperationLogServiceImpl
             String label = normalizeBusinessTimeLabel(matcher.group(1));
             putTimeIfAbsent(result, label, matcher.group(2));
         }
+    }
+
+    /**
+     * 兜底补齐业务发生时间。
+     *
+     * 旧数据里很多操作描述只有“办理入住成功”“新增同住人”这类文字，没有业务时间。
+     * 这些历史数据不能重写数据库，所以分页返回时根据操作类型 + createTime 计算出一个兜底时间，
+     * 确保每一种操作类型在前端都不会显示 --。
+     */
+    private void collectDefaultBusinessTime(LinkedHashMap<String, String> result, OperationLogPageRespVO item) {
+        if (item == null || item.getCreateTime() == null) {
+            return;
+        }
+
+        OperationType operationType = OperationType.resolveForLog(
+                item.getOperationType(),
+                item.getOperationDesc(),
+                item.getOperatorName(),
+                item.getCreator()
+        );
+        String label = getDefaultBusinessTimeLabel(operationType);
+        if (StrUtil.isBlank(label)) {
+            label = "发生时间";
+        }
+
+        // 如果已经从描述/业务快照中解析到了同类时间，不再重复追加。
+        for (String existingLabel : result.keySet()) {
+            if (isSameBusinessTimeKind(existingLabel, label)) {
+                return;
+            }
+        }
+
+        putTimeIfAbsent(result, label, formatBusinessTime(item.getCreateTime()));
+    }
+
+    private String getDefaultBusinessTimeLabel(OperationType operationType) {
+        if (operationType == null) {
+            return "发生时间";
+        }
+        switch (operationType) {
+            case CREATE_ORDER:
+                return "创建时间";
+            case CHECK_IN:
+                return "办理时间";
+            case UPDATE_ORDER:
+            case UPDATE_STAY_TIME:
+                return "修改时间";
+            case ADD_GUEST:
+                return "新增时间";
+            case REACTIVATE_GUEST:
+                return "恢复时间";
+            case GUEST_CHECK_OUT:
+                return "离店时间";
+            case CHANGE_ROOM:
+            case CHANGE_ROOM_OUT:
+            case CHANGE_ROOM_IN:
+                return "换房时间";
+            case EXTEND_STAY:
+                return "续住时间";
+            case CHECK_OUT:
+            case MANUAL_CHECK_OUT:
+            case AUTO_CHECK_OUT:
+            case ALL_GUESTS_CHECK_OUT:
+                return "退房时间";
+            case DELETE_ORDER:
+                return "删除时间";
+            default:
+                return "发生时间";
+        }
+    }
+
+    private boolean isSameBusinessTimeKind(String existingLabel, String targetLabel) {
+        String existing = StrUtil.blankToDefault(existingLabel, "");
+        String target = StrUtil.blankToDefault(targetLabel, "");
+        if (existing.equals(target)) {
+            return true;
+        }
+        String normalizedExisting = existing.replace("原", "").replace("新", "");
+        String normalizedTarget = target.replace("原", "").replace("新", "");
+        return normalizedExisting.equals(normalizedTarget);
+    }
+
+    private String formatBusinessTime(LocalDateTime time) {
+        return time == null ? null : time.format(BUSINESS_TIME_FORMATTER);
     }
 
     private void putTimeIfAbsent(LinkedHashMap<String, String> result, String label, String value) {
@@ -594,6 +703,21 @@ public class OperationLogServiceImpl
         }
         if (lower.contains("livein") || lower.contains("checkin")) {
             return "入住时间";
+        }
+        if (lower.contains("extend") || lower.contains("continue")) {
+            return "续住时间";
+        }
+        if (lower.contains("change") && lower.contains("room")) {
+            return "换房时间";
+        }
+        if (lower.contains("create")) {
+            return "创建时间";
+        }
+        if (lower.contains("update") || lower.contains("modify")) {
+            return "修改时间";
+        }
+        if (lower.contains("delete") || lower.contains("remove")) {
+            return "删除时间";
         }
         if (lower.contains("approve")) {
             return "审批时间";
