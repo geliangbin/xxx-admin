@@ -190,7 +190,12 @@ public class LiveOrderController {
     })
    // @PreAuthorize("@ss.hasPermission('hotel:live-order:check-out')")
     public CommonResult<String> checkOut(@PathVariable("orderId") Long orderId,
-                                         @RequestParam("storeId") Long storeId) {
+                                         @RequestParam("storeId") Long storeId,
+                                         @RequestParam(value = "autoCheckout", required = false, defaultValue = "false") Boolean autoCheckout) {
+        if (Boolean.TRUE.equals(autoCheckout)) {
+            liveOrderService.autoCheckOut(orderId, storeId);
+            return success("自动退房成功");
+        }
         liveOrderService.checkOut(orderId, storeId);
         return success("退房成功");
     }

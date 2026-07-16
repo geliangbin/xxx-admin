@@ -780,24 +780,64 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
 
 
     /**
-     * 告警识别：查询事件时间点是否存在有效入住单。
+     * 告警识别：查询事件时间点覆盖该房间的入住单。
+     *
+     * <p>入住区间统一采用 [liveInAt, liveOutAt) 半开区间：</p>
+     * <ul>
+     *     <li>事件时间等于入住时间：属于入住时段；</li>
+     *     <li>事件时间等于离店时间：已经属于非入住时段；</li>
+     *     <li>历史/延迟上传日志不能只看订单当前 status=1，否则已退房订单的历史日志会被误判为“非入住”。</li>
+     * </ul>
+     *
+     * <p>最多返回 2 条，用于上层识别重叠入住单。重叠时不能随便挑一条，应判为数据异常/未知。</p>
+     */
+    default List<LiveOrderDO> selectCoveringOrdersForAlert(Long storeId,
+                                                           Long roomId,
+                                                           LocalDateTime eventTime) {
+        if (storeId == null || roomId == null || eventTime == null) {
+            return java.util.Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getRoomId, roomId)
+                .in(LiveOrderDO::getStatus, 1, 2)
+                .eq(LiveOrderDO::getDeleted, false)
+                .isNotNull(LiveOrderDO::getLiveInAt)
+                .le(LiveOrderDO::getLiveInAt, eventTime)
+                .and(w -> w.isNull(LiveOrderDO::getLiveOutAt).or().gt(LiveOrderDO::getLiveOutAt, eventTime))
+                .orderByDesc(LiveOrderDO::getLiveInAt)
+                .orderByDesc(LiveOrderDO::getId)
+                .last("LIMIT 2"));
+    }
+
+    /**
+     * 飞房状态机使用：判断一段时间内是否与真实入住区间发生交叉。
+     */
+    default boolean existsOrderOverlapForAlert(Long storeId,
+                                               Long roomId,
+                                               LocalDateTime beginTime,
+                                               LocalDateTime endTime) {
+        if (storeId == null || roomId == null || beginTime == null || endTime == null || !beginTime.isBefore(endTime)) {
+            return true;
+        }
+        return selectCount(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getRoomId, roomId)
+                .in(LiveOrderDO::getStatus, 1, 2)
+                .eq(LiveOrderDO::getDeleted, false)
+                .isNotNull(LiveOrderDO::getLiveInAt)
+                .lt(LiveOrderDO::getLiveInAt, endTime)
+                .and(w -> w.isNull(LiveOrderDO::getLiveOutAt).or().gt(LiveOrderDO::getLiveOutAt, beginTime))) > 0;
+    }
+
+    /**
+     * 兼容旧调用：只有且仅有一条覆盖订单时返回；重叠订单返回 null，避免误选。
      */
     default LiveOrderDO selectActiveByStoreIdAndRoomIdForAlert(Long storeId,
                                                                Long roomId,
                                                                LocalDateTime eventTime) {
-        if (storeId == null || roomId == null) {
-            return null;
-        }
-        LocalDateTime finalEventTime = eventTime == null ? LocalDateTime.now() : eventTime;
-        return selectOne(new LambdaQueryWrapper<LiveOrderDO>()
-                .eq(LiveOrderDO::getStoreId, storeId)
-                .eq(LiveOrderDO::getRoomId, roomId)
-                .eq(LiveOrderDO::getStatus, 1)
-                .eq(LiveOrderDO::getDeleted, false)
-                .le(LiveOrderDO::getLiveInAt, finalEventTime)
-                .and(w -> w.isNull(LiveOrderDO::getLiveOutAt).or().ge(LiveOrderDO::getLiveOutAt, finalEventTime))
-                .orderByDesc(LiveOrderDO::getId)
-                .last("LIMIT 1"));
+        List<LiveOrderDO> orders = selectCoveringOrdersForAlert(storeId, roomId, eventTime);
+        return orders.size() == 1 ? orders.get(0) : null;
     }
 
 }

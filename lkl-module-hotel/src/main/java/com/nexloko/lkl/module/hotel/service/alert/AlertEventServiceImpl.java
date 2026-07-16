@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventHandleRe
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
@@ -17,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBind
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertEventMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
@@ -28,6 +30,7 @@ import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.NotifyStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.service.log.LockPhysicalRecordParser;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import lombok.AllArgsConstructor;
@@ -38,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -45,6 +49,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -78,6 +83,9 @@ public class AlertEventServiceImpl implements AlertEventService {
      */
     private static final int TEMP_CARD_PAIR_WINDOW_MINUTES = 24 * 60;
 
+    /** 入住通 A4 下发与 B1/B5 蓝牙外开记录的最大关联窗口。 */
+    private static final int GUEST_UNLOCK_COMMAND_CORRELATION_MINUTES = 5;
+
     @Resource
     private AlertEventMapper alertEventMapper;
     @Resource
@@ -94,6 +102,8 @@ public class AlertEventServiceImpl implements AlertEventService {
     private LiveOrderMapper liveOrderMapper;
     @Resource
     private GuestsMapper guestsMapper;
+    @Resource
+    private CardRecordMapper cardRecordMapper;
     @Resource
     private StoreMapper storeMapper;
     @Resource
@@ -147,14 +157,21 @@ public class AlertEventServiceImpl implements AlertEventService {
             if (CollUtil.isEmpty(candidates)) {
                 return;
             }
-            List<AlertRuleDO> rules = alertRuleService.getEnabledRules(logDO.getStoreId());
-            AlertRuleDO fallbackTemplateRule = findFallbackTemplateRule(rules);
+            // 必须查询启用+停用规则，门店停用规则才能真正覆盖全局启用规则。
+            List<AlertRuleDO> rules = alertRuleService.getApplicableRules(logDO.getStoreId());
             for (AlertCandidate candidate : candidates) {
-                AlertRuleDO rule = findRule(rules, candidate.getEventType());
+                AlertRuleDO rule = findEffectiveRule(rules, logDO.getStoreId(), candidate.getEventType());
+                if (rule != null && !Integer.valueOf(1).equals(rule.getEnableStatus())) {
+                    log.info("[detectByLockLog][门店有效规则已停用，跳过 eventType={}, storeId={}, ruleId={}]",
+                            candidate.getEventType(), logDO.getStoreId(), rule.getId());
+                    continue;
+                }
                 if (rule == null) {
+                    // 没有任何门店/全局规则时，只落告警事件，不允许“凭代码默认值”静默开启微信推送。
+                    // 是否推送必须由数据库规则显式配置，避免新门店或漏初始化门店意外通知。
                     rule = buildRuntimeDefaultRule(candidate.getEventType(), candidate.getEventLevel());
                 }
-                applyFallbackTemplate(rule, fallbackTemplateRule);
+                applySameEventGlobalTemplate(rule, findGlobalRule(rules, candidate.getEventType()));
                 createEventIfNeeded(context, candidate, rule);
             }
         } catch (Exception ex) {
@@ -185,11 +202,7 @@ public class AlertEventServiceImpl implements AlertEventService {
     private AlertContext buildContext(LogDO logDO) {
         RoomDeviceBindDO bind = null;
 
-        /*
-         * 关键修复：设备绑定关系必须带 storeId 查询。
-         * 原代码只按 deviceMac/deviceId 查询，在多门店或历史解绑数据存在时，可能串到别的门店房间，
-         * 进而造成飞房误报或漏报。
-         */
+        /* 设备绑定关系必须带 storeId，避免多门店/历史解绑数据串房。 */
         if (StrUtil.isNotBlank(logDO.getDeviceMac())) {
             bind = roomDeviceBindMapper.selectActiveByStoreIdAndDeviceMac(logDO.getStoreId(), logDO.getDeviceMac());
         }
@@ -200,7 +213,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         RoomDO room = null;
         if (bind != null && bind.getRoomId() != null) {
             RoomDO bindRoom = roomMapper.selectById(bind.getRoomId());
-            if (bindRoom != null && logDO.getStoreId().equals(bindRoom.getStoreId())) {
+            if (bindRoom != null && Objects.equals(logDO.getStoreId(), bindRoom.getStoreId())) {
                 room = bindRoom;
             }
         }
@@ -209,14 +222,13 @@ public class AlertEventServiceImpl implements AlertEventService {
         }
 
         LocalDateTime eventTime = firstTime(logDO);
-        LiveOrderDO activeOrder = null;
-        if (room != null && room.getId() != null) {
-            activeOrder = liveOrderMapper.selectActiveByStoreIdAndRoomIdForAlert(logDO.getStoreId(), room.getId(), eventTime);
-        }
-
+        OccupancyResolution occupancy = resolveOccupancy(logDO.getStoreId(), room, eventTime);
+        LiveOrderDO activeOrder = occupancy.getOrder();
         String roomNo = room != null ? firstNotBlank(room.getNum(), room.getNickNum(), logDO.getRoom()) : logDO.getRoom();
         String text = mergeText(logDO);
-        boolean hasCleanWorkOrder = room != null && room.getId() != null
+        LockPhysicalRecordParser.ParseResult physicalRecord = LockPhysicalRecordParser.parse(logDO);
+
+        boolean hasCleanWorkOrder = room != null && room.getId() != null && eventTime != null
                 && roomCleanMapper.existsCleanWorkOrderForAlert(
                 logDO.getStoreId(), room.getId(), eventTime,
                 CLEAN_WORK_ORDER_LOOK_BACK_MINUTES, CLEAN_WORK_ORDER_LOOK_FORWARD_MINUTES);
@@ -228,8 +240,25 @@ public class AlertEventServiceImpl implements AlertEventService {
             minutesSincePreviousUnlock = ChronoUnit.MINUTES.between(previousSuccessfulUnlockTime, eventTime);
         }
 
-        return new AlertContext(logDO, bind, room, activeOrder, roomNo, eventTime, text,
-                hasCleanWorkOrder, previousSuccessfulUnlockTime, minutesSincePreviousUnlock);
+        return new AlertContext(logDO, bind, room, activeOrder, occupancy.getState(), occupancy.getReason(),
+                roomNo, eventTime, text, physicalRecord, hasCleanWorkOrder,
+                previousSuccessfulUnlockTime, minutesSincePreviousUnlock);
+    }
+
+    private OccupancyResolution resolveOccupancy(Long storeId, RoomDO room, LocalDateTime eventTime) {
+        if (storeId == null || room == null || room.getId() == null || eventTime == null) {
+            return OccupancyResolution.unknown("房间或门锁事件时间无法确认");
+        }
+        List<LiveOrderDO> orders = liveOrderMapper.selectCoveringOrdersForAlert(storeId, room.getId(), eventTime);
+        if (CollUtil.isEmpty(orders)) {
+            return OccupancyResolution.nonStay();
+        }
+        if (orders.size() == 1) {
+            return OccupancyResolution.stay(orders.get(0));
+        }
+        log.error("[resolveOccupancy][同一房间事件时间存在重叠入住单，停止飞房判定 storeId={}, roomId={}, eventTime={}, orderIds={}]",
+                storeId, room.getId(), eventTime, orders);
+        return OccupancyResolution.unknown("同一时间存在重叠入住单");
     }
 
     private List<AlertCandidate> buildCandidates(AlertContext context) {
@@ -249,10 +278,17 @@ public class AlertEventServiceImpl implements AlertEventService {
          */
         String platformSource = normalizePlatformSource(logDO);
         boolean factoryTest = LockLogPlatformConstants.PLATFORM_FACTORY_TEST.equals(platformSource);
-        boolean pdfPhysicalLog = isPdfLockPhysicalLog(logDO);
-        boolean noActiveOrder = context.getActiveOrder() == null;
-        boolean hasActiveOrder = context.getActiveOrder() != null;
-        String physicalActionCode = resolvePhysicalActionCode(logDO, text);
+        LockPhysicalRecordParser.ParseResult physicalRecord = context.getPhysicalRecord();
+        boolean pdfPhysicalLog = physicalRecord != null && physicalRecord.isValid();
+        boolean noActiveOrder = OccupancyState.NON_STAY.equals(context.getOccupancyState());
+        boolean hasActiveOrder = OccupancyState.STAY.equals(context.getOccupancyState());
+        String physicalActionCode = pdfPhysicalLog ? physicalRecord.getPhysicalActionCode() : null;
+
+        // “查不到订单”不能直接等于“确认非入住”。房间/时间/订单数据异常时，不生成两类高敏感开锁告警。
+        if (OccupancyState.UNKNOWN.equals(context.getOccupancyState())) {
+            log.warn("[buildCandidates][入住状态未知，跳过飞房及入住/非入住开锁判定 storeId={}, room={}, reason={}, logId={}]",
+                    logDO.getStoreId(), context.getRoomNo(), context.getOccupancyReason(), logDO.getId());
+        }
 
         /* 低电量预警：收到门锁 B1 日志，物理模式 0x09 / 0x0A。 */
         if (pdfPhysicalLog && isLowPowerPhysicalAction(physicalActionCode)) {
@@ -307,11 +343,14 @@ public class AlertEventServiceImpl implements AlertEventService {
                     resolveExternalOpenActionName(logDO, text)));
         }
 
-        /* 入住时段非客人开锁：B1 外开成功，且不是该房间房卡或入住通小程序开锁。 */
-        if (!factoryTest && hasActiveOrder && isExternalOpenSuccess(context) && !isCurrentGuestUnlock(context)) {
-            list.add(new AlertCandidate(AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode(), 1,
-                    "入住时段非客人开锁",
-                    resolveExternalOpenActionName(logDO, text)));
+        /* 入住时段非客人开锁：只有“本房当前有效房卡”或“当前入住人发起的入住通小程序开锁”才豁免。 */
+        if (!factoryTest && hasActiveOrder && isExternalOpenSuccess(context)) {
+            GuestUnlockJudgement judgement = judgeCurrentGuestUnlock(context);
+            if (!judgement.isVerifiedGuest()) {
+                list.add(new AlertCandidate(AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode(), 1,
+                        "入住时段非客人开锁",
+                        resolveExternalOpenActionName(logDO, text) + "；身份核验=" + judgement.getReason()));
+            }
         }
 
         return distinctByEventType(list);
@@ -320,6 +359,13 @@ public class AlertEventServiceImpl implements AlertEventService {
     
 
     private void createEventIfNeeded(AlertContext context, AlertCandidate candidate, AlertRuleDO rule) {
+        if (context == null || context.getEventTime() == null
+                || (StrUtil.isBlank(context.getRoomNo()) && StrUtil.isBlank(context.getLogDO().getDeviceMac()))) {
+            log.warn("[createEventIfNeeded][缺少事件时间或房间/设备身份，跳过告警 eventType={}, logId={}]",
+                    candidate == null ? null : candidate.getEventType(),
+                    context == null || context.getLogDO() == null ? null : context.getLogDO().getId());
+            return;
+        }
         if (!reachThreshold(context, candidate, rule)) {
             return;
         }
@@ -392,23 +438,29 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean roughlyMatchesCandidate(AlertContext baseContext, LogDO historyLog, String eventType) {
-        String text = mergeText(historyLog);
-        boolean noActiveOrder = baseContext.getActiveOrder() == null;
-        boolean hasActiveOrder = baseContext.getActiveOrder() != null;
-        String physicalActionCode = resolvePhysicalActionCode(historyLog, text);
+        AlertContext historyContext = buildThresholdContext(baseContext, historyLog);
+        if (historyContext == null) {
+            return false;
+        }
+        String text = historyContext.getText();
+        boolean noActiveOrder = OccupancyState.NON_STAY.equals(historyContext.getOccupancyState());
+        boolean hasActiveOrder = OccupancyState.STAY.equals(historyContext.getOccupancyState());
+        String physicalActionCode = historyContext.getPhysicalRecord() != null
+                ? historyContext.getPhysicalRecord().getPhysicalActionCode() : null;
 
         if (AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode().equals(eventType)) {
             return noActiveOrder
-                    && (isExternalOpenSuccess(historyLog, text)
+                    && (isExternalOpenSuccess(historyContext)
                     || isAntiLockOn(historyLog, text)
                     || isDoorOpenSignal(historyLog, text)
                     || isPowerOn(text));
         }
         if (AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode().equals(eventType)) {
-            return noActiveOrder && isExternalOpenSuccess(historyLog, text);
+            return noActiveOrder && isExternalOpenSuccess(historyContext);
         }
         if (AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode().equals(eventType)) {
-            return hasActiveOrder && isExternalOpenSuccess(historyLog, text);
+            return hasActiveOrder && isExternalOpenSuccess(historyContext)
+                    && !judgeCurrentGuestUnlock(historyContext).isVerifiedGuest();
         }
         if (AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode().equals(eventType)) {
             return isPdfLockPhysicalLog(historyLog) && isLockOperationFailedCode(physicalActionCode);
@@ -425,7 +477,16 @@ public class AlertEventServiceImpl implements AlertEventService {
         return false;
     }
 
-    
+    private AlertContext buildThresholdContext(AlertContext baseContext, LogDO historyLog) {
+        if (baseContext == null || historyLog == null || baseContext.getRoom() == null) {
+            return null;
+        }
+        LocalDateTime eventTime = firstTime(historyLog);
+        OccupancyResolution occupancy = resolveOccupancy(historyLog.getStoreId(), baseContext.getRoom(), eventTime);
+        return new AlertContext(historyLog, baseContext.getBind(), baseContext.getRoom(), occupancy.getOrder(),
+                occupancy.getState(), occupancy.getReason(), baseContext.getRoomNo(), eventTime, mergeText(historyLog),
+                LockPhysicalRecordParser.parse(historyLog), false, null, null);
+    }
 
     private String normalizePlatformSource(LogDO logDO) {
         if (logDO == null) {
@@ -441,12 +502,8 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isPdfLockPhysicalLog(LogDO logDO) {
-        if (logDO == null) {
-            return false;
-        }
-        String cmd = upper(logDO.getCmd());
-        // B1 是门锁物理记录；B5 是 RCU 网关收到后转入库的 B1 兼容物理记录。
-        return "B1".equals(cmd) || "B5".equals(cmd);
+        // B1 是门锁物理记录；B5 只在严格满足 B1 兼容/紧凑格式时才参与告警。
+        return LockPhysicalRecordParser.parse(logDO).isValid();
     }
 
     private boolean isFailedPhysicalLog(LogDO logDO, String text) {
@@ -501,56 +558,176 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private boolean isPdfExternalOperationMode(String operationModeCode) {
         String code = upper(operationModeCode);
-        // PDF 明确列出：小程序、远程控制、楼层卡、楼栋卡、其他卡、密码、二维码；10 客户卡保留为本房房卡判断。
+        // “其他卡”按协议完整覆盖：身份证卡、测试卡、离线制卡不能因为码表遗漏而绕过外开告警。
+        // 工厂测试链路已在上层通过 platformSource=FACTORY_TEST 排除。
         return "10".equals(code) || "11".equals(code) || "12".equals(code) || "13".equals(code)
-                || "15".equals(code) || "16".equals(code) || "17".equals(code) || "18".equals(code);
+                || "14".equals(code) || "15".equals(code) || "16".equals(code) || "17".equals(code)
+                || "18".equals(code) || "19".equals(code) || "1A".equals(code) || "1B".equals(code);
     }
 
 
-    private boolean isCurrentGuestUnlock(AlertContext context) {
-        if (context == null || context.getLogDO() == null) {
-            return false;
+    private GuestUnlockJudgement judgeCurrentGuestUnlock(AlertContext context) {
+        if (context == null || context.getLogDO() == null || context.getActiveOrder() == null
+                || context.getRoom() == null || context.getPhysicalRecord() == null
+                || !context.getPhysicalRecord().isValid()) {
+            return GuestUnlockJudgement.nonGuest("无法取得当前入住单、房间或有效B1/B5协议字段");
         }
-        String phone = extractPhone(context.getLogDO());
-        if (StrUtil.isNotBlank(phone) && isCurrentOrderGuestPhone(context, phone)) {
-            return true;
+        String operationModeCode = upper(context.getPhysicalRecord().getOperationModeCode());
+
+        // 0x10 只代表“客户卡刷卡”，并不自动等于“当前房间当前订单的房卡”。
+        if ("10".equals(operationModeCode) || "1B".equals(operationModeCode)) {
+            return verifyCurrentRoomCard(context);
         }
-        String text = context.getText();
-        String operationModeCode = resolveOperationModeCode(context.getLogDO(), text);
-        // PDF：入住时段内，本房房卡开锁或入住通小程序开锁不算“其他人开锁”。
-        return "10".equalsIgnoreCase(operationModeCode)
-                || ("15".equalsIgnoreCase(operationModeCode) && containsAny(text, "入住通小程序", "住客小程序", "小程序", "住客蓝牙", "客人蓝牙"))
-                || containsAny(text, "入住通小程序", "住客小程序", "客户卡刷卡", "客户卡", "客卡", "入住卡", "住客开锁", "住客蓝牙");
+
+        // 0x15 只代表“蓝牙开锁”，并不自动等于入住通。
+        // B1 的 phone 可能是“上传历史日志的人”，不能直接当实际开锁人；必须关联此前真实 A4 下发记录。
+        if ("15".equals(operationModeCode)) {
+            return verifyCurrentGuestMiniProgramUnlock(context);
+        }
+
+        return GuestUnlockJudgement.nonGuest("操作模式0x" + operationModeCode + "不是本房房卡或入住通小程序开锁");
     }
 
-    
+    private GuestUnlockJudgement verifyCurrentGuestMiniProgramUnlock(AlertContext context) {
+        String content = context.getPhysicalRecord().getCredentialContent();
+        String relatedMessageId = normalizeRelatedMessageId(content);
+        if (StrUtil.isBlank(relatedMessageId)) {
+            return GuestUnlockJudgement.nonGuest("蓝牙外开记录缺少可关联的A4指令序号");
+        }
+        List<LogDO> history = findHistoryLogs(context, GUEST_UNLOCK_COMMAND_CORRELATION_MINUTES);
+        if (CollUtil.isEmpty(history)) {
+            return GuestUnlockJudgement.nonGuest("未找到对应的入住通A4开锁下发记录");
+        }
+        for (LogDO commandLog : history) {
+            if (commandLog == null || !"A4".equalsIgnoreCase(commandLog.getCmd())) {
+                continue;
+            }
+            if (!relatedMessageId.equalsIgnoreCase(normalizeMessageId(commandLog.getMessageId()))) {
+                continue;
+            }
+            if (!LockLogPlatformConstants.PLATFORM_C_CLIENT.equals(normalizePlatformSource(commandLog))) {
+                continue;
+            }
+            String phone = extractPhone(commandLog);
+            if (StrUtil.isNotBlank(phone) && isCurrentOrderGuestPhone(context, phone)) {
+                return GuestUnlockJudgement.guest("B1/B5已关联当前入住人发起的入住通A4开锁指令");
+            }
+        }
+        return GuestUnlockJudgement.nonGuest("关联到的A4指令不是当前入住人发起，或来源不是C端入住通");
+    }
+
+    private String normalizeRelatedMessageId(String content) {
+        String hex = normalizeHex(content);
+        if (StrUtil.isBlank(hex) || hex.length() < 6) {
+            return null;
+        }
+        return hex.substring(hex.length() - 6);
+    }
+
+    private String normalizeMessageId(String messageId) {
+        if (StrUtil.isBlank(messageId)) {
+            return null;
+        }
+        String hex = messageId.replace("0x", "").replace("0X", "")
+                .replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
+        if (hex.length() > 6) {
+            hex = hex.substring(hex.length() - 6);
+        }
+        while (hex.length() < 6) {
+            hex = "0" + hex;
+        }
+        return hex;
+    }
+
+    private GuestUnlockJudgement verifyCurrentRoomCard(AlertContext context) {
+        String credential = context.getPhysicalRecord().getCredentialContent();
+        if (StrUtil.isBlank(credential)) {
+            return GuestUnlockJudgement.nonGuest("客户卡日志缺少4B凭证内容，无法确认是本房当前房卡");
+        }
+        List<CardRecordDO> cards = cardRecordMapper.selectEffectiveForAlert(
+                context.getLogDO().getStoreId(), context.getActiveOrder().getId(),
+                context.getRoom().getId(), context.getEventTime());
+        if (CollUtil.isEmpty(cards)) {
+            return GuestUnlockJudgement.nonGuest("当前入住单没有可核验的有效房卡记录");
+        }
+        Set<String> actualTokens = credentialTokens(credential);
+        for (CardRecordDO card : cards) {
+            Set<String> expected = new HashSet<String>();
+            expected.addAll(credentialTokens(card.getBaseId()));
+            expected.addAll(credentialTokens(card.getCardNumber()));
+            for (String token : actualTokens) {
+                if (expected.contains(token)) {
+                    return GuestUnlockJudgement.guest("已核验为当前订单、当前房间、有效期内的房卡");
+                }
+            }
+        }
+        return GuestUnlockJudgement.nonGuest("客户卡凭证与当前订单/房间的有效房卡记录不匹配");
+    }
+
+    private Set<String> credentialTokens(String value) {
+        Set<String> tokens = new HashSet<String>();
+        if (StrUtil.isBlank(value)) {
+            return tokens;
+        }
+        String compact = value.trim().replace("0x", "").replace("0X", "")
+                .replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
+        if (StrUtil.isBlank(compact)) {
+            return tokens;
+        }
+        tokens.add(stripLeadingZero(compact));
+        try {
+            BigInteger hexValue = new BigInteger(compact, 16);
+            tokens.add(hexValue.toString(16).toUpperCase(Locale.ROOT));
+            tokens.add(hexValue.toString(10));
+        } catch (Exception ignore) {
+            // 忽略无法按十六进制解析的数据。
+        }
+        if (value.trim().matches("[0-9]+")) {
+            try {
+                BigInteger decimalValue = new BigInteger(value.trim(), 10);
+                tokens.add(decimalValue.toString(10));
+                tokens.add(decimalValue.toString(16).toUpperCase(Locale.ROOT));
+            } catch (Exception ignore) {
+                // 忽略超长/非法数字。
+            }
+        }
+        tokens.remove("");
+        return tokens;
+    }
+
+    private String stripLeadingZero(String value) {
+        if (value == null) {
+            return "";
+        }
+        String stripped = value.replaceFirst("^0+(?!$)", "");
+        return stripped == null ? "" : stripped;
+    }
 
     private boolean isExternalOpenSuccess(AlertContext context) {
-        return context != null && isExternalOpenSuccess(context.getLogDO(), context.getText());
+        return context != null && isExternalOpenSuccess(context.getPhysicalRecord());
     }
 
     
 
     private boolean isExternalOpenSuccess(LogDO logDO, String text) {
-        return isPdfLockPhysicalLog(logDO)
-                && isExternalOpenMode(logDO, text)
-                && !isFailedPhysicalLog(logDO, text);
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        return isExternalOpenSuccess(record);
+    }
+
+    private boolean isExternalOpenSuccess(LockPhysicalRecordParser.ParseResult record) {
+        return record != null && record.isValid()
+                && "01".equalsIgnoreCase(record.getPhysicalActionCode())
+                && isPdfExternalOperationMode(record.getOperationModeCode())
+                && record.isExecuteSuccess();
     }
 
     
 
     private boolean isExternalOpenMode(LogDO logDO, String text) {
-        String physicalActionCode = resolvePhysicalActionCode(logDO, text);
-        String operationModeCode = resolveOperationModeCode(logDO, text);
-
-        // B1 物理动作 0x01 代表外开门；操作模式限定在 PDF 列出的外开来源。
-        boolean physicalExternalOpen = "01".equalsIgnoreCase(physicalActionCode)
-                || containsAny(text, "外开成功", "外开门", "外开");
-        if (!physicalExternalOpen) {
-            return false;
-        }
-        return isPdfExternalOperationMode(operationModeCode)
-                || containsAny(text, "小程序开锁", "远程控制开锁", "远程开锁", "远程开门", "楼层卡", "楼栋卡", "其他卡", "密码开锁", "二维码开锁", "扫码开锁", "干接点开锁");
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        return record.isValid()
+                && "01".equalsIgnoreCase(record.getPhysicalActionCode())
+                && isPdfExternalOperationMode(record.getOperationModeCode());
     }
 
     
@@ -562,35 +739,22 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private String resolveExternalOpenActionName(LogDO logDO, String text) {
-        String operationModeCode = resolveOperationModeCode(logDO, text);
-        if ("18".equalsIgnoreCase(operationModeCode) || containsAny(text, "干接点开锁", "RCU", "网关", "远程控制开锁", "远程开锁", "远程开门")) {
-            return "远程控制开锁-外开成功";
-        }
-        if ("12".equalsIgnoreCase(operationModeCode) || containsAny(text, "楼层卡")) {
-            return "楼层卡开锁-外开成功";
-        }
-        if ("13".equalsIgnoreCase(operationModeCode) || containsAny(text, "楼栋卡")) {
-            return "楼栋卡开锁-外开成功";
-        }
-        if ("11".equalsIgnoreCase(operationModeCode) || containsAny(text, "其他卡")) {
-            return "其他卡开锁-外开成功";
-        }
-        if ("16".equalsIgnoreCase(operationModeCode) || containsAny(text, "密码")) {
-            return "密码开锁-外开成功";
-        }
-        if ("17".equalsIgnoreCase(operationModeCode) || containsAny(text, "二维码", "扫码")) {
-            return "二维码开锁-外开成功";
-        }
-        if ("15".equalsIgnoreCase(operationModeCode) || containsAny(text, "小程序", "蓝牙")) {
-            return "小程序开锁-外开成功";
-        }
-        if ("10".equalsIgnoreCase(operationModeCode)) {
-            return "房卡开锁-外开成功";
-        }
-        return "外开成功";
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        String operationModeCode = record.isValid() ? upper(record.getOperationModeCode()) : null;
+        if ("18".equals(operationModeCode)) return "远程控制开锁-外开成功";
+        if ("12".equals(operationModeCode)) return "楼层卡开锁-外开成功";
+        if ("13".equals(operationModeCode)) return "楼栋卡开锁-外开成功";
+        if ("11".equals(operationModeCode)) return "其他卡开锁-外开成功";
+        if ("16".equals(operationModeCode)) return "密码开锁-外开成功";
+        if ("17".equals(operationModeCode)) return "二维码开锁-外开成功";
+        if ("15".equals(operationModeCode)) return "小程序/蓝牙开锁-外开成功";
+        if ("14".equals(operationModeCode)) return "身份证开锁-外开成功";
+        if ("19".equals(operationModeCode)) return "测试A卡开锁-外开成功";
+        if ("1A".equals(operationModeCode)) return "测试B卡开锁-外开成功";
+        if ("1B".equals(operationModeCode)) return "离线房卡开锁-外开成功";
+        if ("10".equals(operationModeCode)) return "客户房卡开锁-外开成功";
+        return "外开成功（操作模式未识别）";
     }
-
-    
 
     private boolean hasAntiLockOnWithoutCancelOverMinutes(AlertContext context, int minutes) {
         if (context == null || context.getEventTime() == null) {
@@ -616,6 +780,9 @@ public class AlertEventServiceImpl implements AlertEventService {
             if (ChronoUnit.MINUTES.between(startTime, currentTime) < minutes) {
                 continue;
             }
+            if (!isConfirmedNonStayInterval(context, startTime, currentTime)) {
+                continue;
+            }
             if (!hasAntiLockOffBetween(logs, context.getLogDO(), startTime, currentTime)) {
                 return true;
             }
@@ -624,14 +791,14 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean hasExternalOpenStayOverMinutes(AlertContext context, int minutes) {
-        if (context == null || context.getEventTime() == null || context.getLogDO() == null) {
+        if (context == null || context.getEventTime() == null || context.getLogDO() == null
+                || context.getRoom() == null || context.getRoom().getId() == null) {
             return false;
         }
         String currentText = context.getText();
-        boolean currentIsStaySignal = isDoorOpenSignal(context.getLogDO(), currentText)
-                || isExternalOpenSuccess(context)
-                || isPowerOn(currentText);
-        if (!currentIsStaySignal) {
+        boolean currentDoorSignal = isDoorOpenSignal(context.getLogDO(), currentText);
+        boolean currentPowerSignal = isPowerOn(currentText);
+        if (!currentDoorSignal && !currentPowerSignal) {
             return false;
         }
 
@@ -640,27 +807,66 @@ public class AlertEventServiceImpl implements AlertEventService {
             return false;
         }
         LocalDateTime currentTime = context.getEventTime();
-        for (LogDO item : logs) {
-            if (item == null || isSameLog(context.getLogDO(), item)) {
+        for (LogDO externalOpenLog : logs) {
+            if (externalOpenLog == null || isSameLog(context.getLogDO(), externalOpenLog)) {
                 continue;
             }
-            String itemText = mergeText(item);
-            LocalDateTime startTime = firstTime(item);
-            if (startTime == null || !startTime.isBefore(currentTime)) {
+            LocalDateTime externalOpenTime = firstTime(externalOpenLog);
+            if (externalOpenTime == null || !externalOpenTime.isBefore(currentTime)
+                    || ChronoUnit.MINUTES.between(externalOpenTime, currentTime) < minutes
+                    || !isExternalOpenSuccess(externalOpenLog, mergeText(externalOpenLog))) {
                 continue;
             }
-            long gap = ChronoUnit.MINUTES.between(startTime, currentTime);
-            if (gap < minutes) {
+            // 不能把入住前后的日志串成一条飞房链路。
+            if (!isConfirmedNonStayInterval(context, externalOpenTime, currentTime)) {
                 continue;
             }
-            if (isExternalOpenSuccess(item, itemText)) {
+
+            // 流程图分支一：外开成功至少1小时后再次收到开门信号。
+            if (currentDoorSignal) {
                 return true;
             }
-            if (isPowerOn(itemText) && !hasPowerOffBetween(logs, context.getLogDO(), startTime, currentTime)) {
+
+            // 流程图分支二：外开之后才开始取电，并连续通电满1小时，中间没有断电。
+            LocalDateTime powerOnTime = findPowerOnAfter(logs, context.getLogDO(), externalOpenTime, currentTime);
+            if (powerOnTime != null
+                    && ChronoUnit.MINUTES.between(powerOnTime, currentTime) >= minutes
+                    && !hasPowerOffBetween(logs, context.getLogDO(), powerOnTime, currentTime)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private LocalDateTime findPowerOnAfter(List<LogDO> logs,
+                                           LogDO currentLog,
+                                           LocalDateTime externalOpenTime,
+                                           LocalDateTime currentTime) {
+        LocalDateTime earliest = null;
+        for (LogDO item : logs) {
+            if (item == null || isSameLog(currentLog, item)) {
+                continue;
+            }
+            LocalDateTime time = firstTime(item);
+            if (time == null || time.isBefore(externalOpenTime) || time.isAfter(currentTime)) {
+                continue;
+            }
+            if (isPowerOn(mergeText(item)) && (earliest == null || time.isBefore(earliest))) {
+                earliest = time;
+            }
+        }
+        return earliest;
+    }
+
+    private boolean isConfirmedNonStayInterval(AlertContext context,
+                                               LocalDateTime beginTime,
+                                               LocalDateTime endTime) {
+        if (context == null || context.getLogDO() == null || context.getRoom() == null
+                || context.getRoom().getId() == null || beginTime == null || endTime == null) {
+            return false;
+        }
+        return !liveOrderMapper.existsOrderOverlapForAlert(
+                context.getLogDO().getStoreId(), context.getRoom().getId(), beginTime, endTime);
     }
 
     private List<LogDO> findHistoryLogs(AlertContext context, int lookBackMinutes) {
@@ -711,38 +917,30 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isAntiLockOn(LogDO logDO, String text) {
-        if (!isPdfLockPhysicalLog(logDO)) {
-            return false;
-        }
-        String code = resolvePhysicalActionCode(logDO, text);
-        return "05".equalsIgnoreCase(code) || containsAny(text, "反锁开启", "反锁信号开启", "反锁打开");
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        return record.isValid() && "05".equalsIgnoreCase(record.getPhysicalActionCode());
     }
 
     
 
     private boolean isAntiLockOff(LogDO logDO, String text) {
-        if (!isPdfLockPhysicalLog(logDO)) {
-            return false;
-        }
-        String code = resolvePhysicalActionCode(logDO, text);
-        return "06".equalsIgnoreCase(code) || containsAny(text, "反锁关闭", "反锁取消", "取消反锁");
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        return record.isValid() && "06".equalsIgnoreCase(record.getPhysicalActionCode());
     }
 
     
 
     private boolean isDoorOpenSignal(LogDO logDO, String text) {
-        if (!isPdfLockPhysicalLog(logDO)) {
-            return false;
-        }
-        String code = resolvePhysicalActionCode(logDO, text);
-        return "01".equalsIgnoreCase(code) || "02".equalsIgnoreCase(code)
-                || containsAny(text, "开门信号", "外开门", "内开门", "外开成功");
+        LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
+        return record.isValid() && record.isExecuteSuccess()
+                && ("01".equalsIgnoreCase(record.getPhysicalActionCode())
+                || "02".equalsIgnoreCase(record.getPhysicalActionCode()));
     }
 
     
 
     private boolean isPowerOff(String text) {
-        return containsAny(text, "断电", "关电", "取电关闭", "POWER OFF", "POWEROFF", "OFF");
+        return containsAny(text, "断电", "关电", "取电关闭", "拔卡", "POWER OFF", "POWEROFF");
     }
 
     private String resolvePhysicalActionCode(LogDO logDO, String text) {
@@ -865,7 +1063,10 @@ public class AlertEventServiceImpl implements AlertEventService {
         sb.append("，房间=").append(StrUtil.blankToDefault(context.getRoomNo(), "-"));
         sb.append("，设备MAC=").append(StrUtil.blankToDefault(context.getLogDO().getDeviceMac(), "-"));
         sb.append("，messageId=").append(StrUtil.blankToDefault(context.getLogDO().getMessageId(), "-"));
-        sb.append("，有效入住单=").append(context.getActiveOrder() == null ? "否" : "是");
+        sb.append("，入住状态=").append(context.getOccupancyState());
+        if (StrUtil.isNotBlank(context.getOccupancyReason())) {
+            sb.append("（").append(context.getOccupancyReason()).append("）");
+        }
         sb.append("，清洁工单兜底=").append(context.isHasCleanWorkOrder() ? "是" : "否");
         if (context.getPreviousSuccessfulUnlockTime() != null) {
             sb.append("，上次成功外开时间=").append(context.getPreviousSuccessfulUnlockTime());
@@ -877,16 +1078,49 @@ public class AlertEventServiceImpl implements AlertEventService {
         return sb.toString();
     }
 
-    private AlertRuleDO findRule(List<AlertRuleDO> rules, String eventType) {
-        if (rules == null || rules.isEmpty()) {
+    private AlertRuleDO findEffectiveRule(List<AlertRuleDO> rules, Long storeId, String eventType) {
+        if (CollUtil.isEmpty(rules) || StrUtil.isBlank(eventType)) {
             return null;
         }
+        AlertRuleDO global = null;
         for (AlertRuleDO rule : rules) {
-            if (eventType.equals(rule.getEventType())) {
+            if (rule == null || !eventType.equals(rule.getEventType())) {
+                continue;
+            }
+            if (storeId != null && Objects.equals(storeId, rule.getStoreId())) {
                 return rule;
             }
+            if (rule.getStoreId() == null || Long.valueOf(0L).equals(rule.getStoreId())) {
+                if (global == null || compareRuleId(rule, global) > 0) {
+                    global = rule;
+                }
+            }
         }
-        return null;
+        return global;
+    }
+
+    private AlertRuleDO findGlobalRule(List<AlertRuleDO> rules, String eventType) {
+        if (CollUtil.isEmpty(rules)) {
+            return null;
+        }
+        AlertRuleDO result = null;
+        for (AlertRuleDO rule : rules) {
+            if (rule == null || !eventType.equals(rule.getEventType())) {
+                continue;
+            }
+            if (rule.getStoreId() == null || Long.valueOf(0L).equals(rule.getStoreId())) {
+                if (result == null || compareRuleId(rule, result) > 0) {
+                    result = rule;
+                }
+            }
+        }
+        return result;
+    }
+
+    private int compareRuleId(AlertRuleDO left, AlertRuleDO right) {
+        long l = left == null || left.getId() == null ? 0L : left.getId();
+        long r = right == null || right.getId() == null ? 0L : right.getId();
+        return Long.compare(l, r);
     }
 
     private AlertRuleDO buildRuntimeDefaultRule(String eventType, Integer eventLevel) {
@@ -898,41 +1132,30 @@ public class AlertEventServiceImpl implements AlertEventService {
                 .timeWindowMinutes(5)
                 .thresholdCount(1)
                 .silenceMinutes(5)
-                .notifyWechat(1)
+                .notifyWechat(0)
                 .notifySms(0)
                 .build();
     }
 
-    private AlertRuleDO findFallbackTemplateRule(List<AlertRuleDO> rules) {
-        if (rules == null || rules.isEmpty()) {
-            return null;
-        }
-        for (AlertRuleDO rule : rules) {
-            if (rule != null && StrUtil.isNotBlank(rule.getTemplateId())) {
-                return rule;
-            }
-        }
-        return null;
-    }
-
-    private void applyFallbackTemplate(AlertRuleDO rule, AlertRuleDO fallbackTemplateRule) {
-        if (rule == null || fallbackTemplateRule == null) {
+    /** 只允许同事件类型的全局规则给门店覆盖规则补模板，禁止跨事件套用模板。 */
+    private void applySameEventGlobalTemplate(AlertRuleDO rule, AlertRuleDO globalRule) {
+        if (rule == null || globalRule == null || !Objects.equals(rule.getEventType(), globalRule.getEventType())) {
             return;
         }
         if (StrUtil.isBlank(rule.getTemplateId())) {
-            rule.setTemplateId(fallbackTemplateRule.getTemplateId());
+            rule.setTemplateId(globalRule.getTemplateId());
         }
         if (StrUtil.isBlank(rule.getDetailUrl())) {
-            rule.setDetailUrl(fallbackTemplateRule.getDetailUrl());
+            rule.setDetailUrl(globalRule.getDetailUrl());
         }
     }
 
     private LocalDateTime firstTime(LogDO logDO) {
         if (logDO == null) {
-            return LocalDateTime.now();
+            return null;
         }
-        LocalDateTime time = firstValidTime(logDO.getLockEventTime(), logDO.getSendTime(), logDO.getCreateTime());
-        return time == null ? LocalDateTime.now() : time;
+        // 严禁用“当前时间”替代缺失的门锁发生时间，否则延迟/脏日志会被归到错误入住时段。
+        return firstValidTime(logDO.getLockEventTime(), logDO.getSendTime(), logDO.getCreateTime());
     }
 
     private LocalDateTime firstValidTime(LocalDateTime... values) {
@@ -1097,7 +1320,7 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isPowerOn(String text) {
-        if (containsAny(text, "断电", "关电", "取电关闭", "拔卡", "POWER OFF", "POWEROFF", "OFF", "未知")) {
+        if (containsAny(text, "断电", "关电", "取电关闭", "拔卡", "POWER OFF", "POWEROFF", "未知")) {
             return false;
         }
         return containsAny(text, "插卡取电/通电", "插卡取电", "远程通电", "持续通电", "通电", "上电", "POWER ON", "POWERON");
@@ -1402,6 +1625,47 @@ public class AlertEventServiceImpl implements AlertEventService {
         return text.length() > maxLength ? text.substring(0, maxLength) : text;
     }
 
+    private enum OccupancyState {
+        STAY,
+        NON_STAY,
+        UNKNOWN
+    }
+
+    @Data
+    @AllArgsConstructor
+    private static class OccupancyResolution {
+        private OccupancyState state;
+        private LiveOrderDO order;
+        private String reason;
+
+        static OccupancyResolution stay(LiveOrderDO order) {
+            return new OccupancyResolution(OccupancyState.STAY, order, null);
+        }
+
+        static OccupancyResolution nonStay() {
+            return new OccupancyResolution(OccupancyState.NON_STAY, null, null);
+        }
+
+        static OccupancyResolution unknown(String reason) {
+            return new OccupancyResolution(OccupancyState.UNKNOWN, null, reason);
+        }
+    }
+
+    @Data
+    @AllArgsConstructor
+    private static class GuestUnlockJudgement {
+        private boolean verifiedGuest;
+        private String reason;
+
+        static GuestUnlockJudgement guest(String reason) {
+            return new GuestUnlockJudgement(true, reason);
+        }
+
+        static GuestUnlockJudgement nonGuest(String reason) {
+            return new GuestUnlockJudgement(false, reason);
+        }
+    }
+
     @Data
     @AllArgsConstructor
     private static class AlertContext {
@@ -1409,9 +1673,12 @@ public class AlertEventServiceImpl implements AlertEventService {
         private RoomDeviceBindDO bind;
         private RoomDO room;
         private LiveOrderDO activeOrder;
+        private OccupancyState occupancyState;
+        private String occupancyReason;
         private String roomNo;
         private LocalDateTime eventTime;
         private String text;
+        private LockPhysicalRecordParser.ParseResult physicalRecord;
         private boolean hasCleanWorkOrder;
         private LocalDateTime previousSuccessfulUnlockTime;
         private Long minutesSincePreviousUnlock;

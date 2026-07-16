@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.beancomm;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -108,6 +109,13 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             "set_ac_mode", "set_fan_speed"
     ));
 
+    /** RCU / 房态接口里常见的电量字段名。 */
+    private static final Set<String> POWER_STATUS_KEYS = new HashSet<>(Arrays.asList(
+            "power", "battery", "battery_level", "batteryLevel", "batteryPercent", "battery_percent",
+            "electricity", "electric_quantity", "electricQuantity", "remain_power", "remainPower",
+            "remaining_power", "remainingPower", "soc"
+    ));
+
     @Resource
     private BeancommOpenClient beancommOpenClient;
 
@@ -174,6 +182,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
             respVO.setStatus(latest.getStatus());
+            copyLatestPower(respVO, latest);
         } catch (Exception e) {
             statusException = e;
             log.warn("[BeancommOpenService][controlDevice][控制成功，但查询最新状态失败][storeId={}, roomId={}, bindId={}]",
@@ -268,6 +277,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
             respVO.setStatus(latest.getStatus());
+            copyLatestPower(respVO, latest);
             log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, status={}]",
                     reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(latest.getStatus()));
         } catch (Exception e) {
@@ -299,7 +309,9 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         } else {
             respVO.setMessage("查询成功");
             respVO.setStatus(target.getStatus());
+            refreshRoomPowerFromStatus(ctx, target.getStatus(), respVO);
         }
+        fillPowerFromRoom(ctx, respVO);
         return respVO;
     }
 
@@ -376,6 +388,19 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setAction(ACTION_PASSTHROUGH);
         respVO.setPayload(responsePayload);
         respVO.setMessage("门锁透传" + commandName + "10B指令已下发");
+
+        try {
+            BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
+            respVO.setStatus(latest.getStatus());
+            copyLatestPower(respVO, latest);
+            log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, power={}, status={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
+                    doorLockA4Command.messageId, respVO.getPowerText(), JsonUtils.toJsonString(latest.getStatus()));
+        } catch (Exception e) {
+            log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, error={}]",
+                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
+                    doorLockA4Command.messageId, e.getMessage(), e);
+        }
         return respVO;
     }
 
@@ -1123,7 +1148,140 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setDeviceMac(ctx.deviceMac);
         respVO.setBeancommDeviceType(ctx.bind.getBeancommDeviceType());
         respVO.setBeancommDeviceName(ctx.bind.getBeancommDeviceName());
+        fillPowerFromRoom(ctx, respVO);
         return respVO;
+    }
+
+    /**
+     * 状态查询成功后，把电量同步到响应和 h_room.power。
+     *
+     * <p>说明：远程开锁 B4 回包里有电量，/room/status 有些设备也会带 battery/power。
+     * 页面展示房间电量主要读 h_room.power，所以只把电量写到 Mongo 日志是不够的，必须同步到房间表。</p>
+     */
+    private void refreshRoomPowerFromStatus(DeviceControlContext ctx,
+                                            Map<String, Object> status,
+                                            BeancommRemoteControlRespVO respVO) {
+        Integer power = extractPower(status);
+        if (power == null) {
+            return;
+        }
+        applyPowerToResp(respVO, power, LocalDateTime.now());
+        updateRoomPower(ctx, power);
+    }
+
+    private void fillPowerFromRoom(DeviceControlContext ctx, BeancommRemoteControlRespVO respVO) {
+        if (respVO == null || respVO.getPower() != null || ctx == null || ctx.room == null) {
+            return;
+        }
+        Integer power = normalizePower(ctx.room.getPower());
+        if (power != null) {
+            applyPowerToResp(respVO, power, null);
+        }
+    }
+
+    private void copyLatestPower(BeancommRemoteControlRespVO target, BeancommRemoteControlRespVO source) {
+        if (target == null || source == null || source.getPower() == null) {
+            return;
+        }
+        target.setPower(source.getPower());
+        target.setPowerText(source.getPowerText());
+        target.setPowerReportTime(source.getPowerReportTime());
+    }
+
+    private void applyPowerToResp(BeancommRemoteControlRespVO respVO, Integer power, LocalDateTime reportTime) {
+        if (respVO == null || power == null) {
+            return;
+        }
+        respVO.setPower(power);
+        respVO.setPowerText(power + "%");
+        respVO.setPowerReportTime(reportTime);
+    }
+
+    private void updateRoomPower(DeviceControlContext ctx, Integer power) {
+        if (ctx == null || ctx.room == null || ctx.store == null || power == null) {
+            return;
+        }
+        try {
+            int rows = roomMapper.update(null, new LambdaUpdateWrapper<RoomDO>()
+                    .set(RoomDO::getPower, String.valueOf(power))
+                    .eq(RoomDO::getId, ctx.room.getId())
+                    .eq(RoomDO::getStoreId, ctx.store.getId())
+                    .eq(RoomDO::getDeleted, false));
+            if (rows > 0) {
+                ctx.room.setPower(String.valueOf(power));
+            }
+            log.info("[BeancommOpenService][updateRoomPower][同步房间电量][storeId={}, roomId={}, bindId={}, mac={}, power={}, rows={}]",
+                    ctx.store.getId(), ctx.room.getId(), ctx.bind == null ? null : ctx.bind.getId(), ctx.deviceMac, power, rows);
+        } catch (Exception e) {
+            log.warn("[BeancommOpenService][updateRoomPower][同步房间电量失败][storeId={}, roomId={}, bindId={}, mac={}, power={}, error={}]",
+                    ctx.store == null ? null : ctx.store.getId(), ctx.room.getId(),
+                    ctx.bind == null ? null : ctx.bind.getId(), ctx.deviceMac, power, e.getMessage(), e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Integer extractPower(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number || value instanceof String) {
+            return normalizePower(value);
+        }
+        if (value instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() == null) {
+                    continue;
+                }
+                String key = String.valueOf(entry.getKey()).trim();
+                if (POWER_STATUS_KEYS.contains(key)) {
+                    Integer power = normalizePower(entry.getValue());
+                    if (power != null) {
+                        return power;
+                    }
+                }
+            }
+            for (Object child : map.values()) {
+                Integer power = extractPower(child);
+                if (power != null) {
+                    return power;
+                }
+            }
+        }
+        if (value instanceof Collection) {
+            for (Object child : (Collection<?>) value) {
+                Integer power = extractPower(child);
+                if (power != null) {
+                    return power;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Integer normalizePower(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            int power;
+            if (value instanceof Number) {
+                power = ((Number) value).intValue();
+            } else {
+                String text = String.valueOf(value).trim().replace("%", "");
+                if (StrUtil.isBlank(text)) {
+                    return null;
+                }
+                power = Integer.parseInt(text);
+            }
+            // 255 是不少锁厂协议里的“无效/未上报”电量，不能直接展示 255%。
+            if (power < 0 || power > 100 || power == 255) {
+                return null;
+            }
+            return power;
+        } catch (Exception ignore) {
+            return null;
+        }
     }
 
     /** 请求 RCU 网关接口时使用的小写 MAC。 */
