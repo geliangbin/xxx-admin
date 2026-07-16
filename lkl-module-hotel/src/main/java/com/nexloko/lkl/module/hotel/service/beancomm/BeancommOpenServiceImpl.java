@@ -630,10 +630,47 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         // 1. “插卡取电”：只负责房间通断电，严禁下发普通开门/应急开门；
         // 2. “门锁-插卡取电”：作为门锁干接点透传通道，允许下发普通开门/应急开门。
         // 前端会隐藏按钮，这里仍必须做服务端校验，防止绕过页面直接调用接口。
-        String productName = StrUtil.blankToDefault(ctx.bind.getProductName(), "").trim();
-        if (!productName.contains("门锁")) {
+        String identityText = buildPlugCardDoorLockIdentityText(ctx.bind);
+        if (!identityText.contains("门锁")) {
             throw ServiceExceptionUtil.exception0(1_002_090_131,
-                    "当前插卡取电设备的产品名称不包含“门锁”，不允许普通开门或应急开门：" + productName);
+                    "当前插卡取电设备名称不包含“门锁”，不允许普通开门或应急开门：" + identityText);
+        }
+    }
+
+    /**
+     * 门锁-插卡取电的“门锁”标识可能存在于本地 product_name，也可能存在于翼数原始回包 device_name/nick_name。
+     * 后端校验要和前端展示保持一致，避免页面判断为门锁透传设备，但接口只看 product_name 导致误拦截。
+     */
+    private String buildPlugCardDoorLockIdentityText(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        parts.add(StrUtil.trimToEmpty(bind.getProductName()));
+        parts.add(StrUtil.trimToEmpty(bind.getBeancommDeviceName()));
+        parts.add(extractBeancommDeviceNameText(bind.getBeancommRawJson()));
+        parts.add(extractBeancommDeviceNameText(bind.getBeancommLastStatus()));
+        return String.join(" ", parts).trim();
+    }
+
+    private String extractBeancommDeviceNameText(String jsonText) {
+        if (StrUtil.isBlank(jsonText)) {
+            return "";
+        }
+        try {
+            Map<String, Object> map = JsonUtils.parseObject(jsonText, new TypeReference<Map<String, Object>>() {});
+            if (map == null || map.isEmpty()) {
+                return "";
+            }
+            return String.join(" ", Arrays.asList(
+                    Objects.toString(map.get("device_name"), ""),
+                    Objects.toString(map.get("deviceName"), ""),
+                    Objects.toString(map.get("nick_name"), ""),
+                    Objects.toString(map.get("nickName"), ""),
+                    Objects.toString(map.get("name"), "")
+            )).trim();
+        } catch (Exception ignored) {
+            return "";
         }
     }
 
