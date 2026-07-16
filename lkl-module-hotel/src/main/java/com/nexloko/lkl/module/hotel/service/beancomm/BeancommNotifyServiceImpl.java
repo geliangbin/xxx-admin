@@ -5,7 +5,6 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.module.hotel.config.BeancommOpenProperties;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
@@ -267,8 +266,6 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         log.info("[BeancommCallback][B4][门锁执行指令结果上传][hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, cmd={}, messageId={}, resultCode={}, resultName={}, battery={}, firmwareVersion={}, eventUtcHex={}, rawHex={}]",
                 notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getType(), notifyDTO.getMac(),
                 cmd, messageId, resultCode, resultName, battery, firmwareVersion, eventUtcHex, hex);
-
-        updateRoomPowerFromB4(notifyDTO, battery, eventUtcHex, hex);
 
         saveBeancommPassthroughLog(notifyDTO, cmd, "A4", messageId, resultName, battery + "%", firmwareVersion,
                 utcHexToBeijingLocalDateTime(eventUtcHex), hex, description);
@@ -568,61 +565,6 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                     notifyDTO == null ? null : notifyDTO.getMac(),
                     cmd, rawHex, ex.getMessage(), ex);
         }
-    }
-
-    /**
-     * B4 回包包含真实门锁电量，必须即时同步到 h_room.power。
-     *
-     * <p>原来只写入门锁日志 power 字段，房态卡片、远程控制弹窗等页面仍然读取 h_room.power，
-     * 所以前端看不到即时电量，甚至会继续展示 255% 这类无效值。</p>
-     */
-    private void updateRoomPowerFromB4(BeancommDeviceNotifyDTO notifyDTO,
-                                       Integer battery,
-                                       String eventUtcHex,
-                                       String rawHex) {
-        Integer power = normalizePower(battery);
-        if (power == null) {
-            log.info("[BeancommCallback][B4][忽略无效电量][hotelId={}, roomUuid={}, roomNo={}, mac={}, battery={}, rawHex={}]",
-                    notifyDTO == null ? null : notifyDTO.getHotelId(), notifyDTO == null ? null : notifyDTO.getRoomUuid(),
-                    notifyDTO == null ? null : notifyDTO.getRoomNo(), notifyDTO == null ? null : notifyDTO.getMac(), battery, rawHex);
-            return;
-        }
-
-        BeancommRoomContext context = resolveRoomContext(notifyDTO);
-        if (context == null || context.storeId == null || context.roomId == null) {
-            log.warn("[BeancommCallback][B4][同步电量失败：无法定位房间][hotelId={}, roomUuid={}, roomNo={}, mac={}, power={}, rawHex={}]",
-                    notifyDTO == null ? null : notifyDTO.getHotelId(), notifyDTO == null ? null : notifyDTO.getRoomUuid(),
-                    notifyDTO == null ? null : notifyDTO.getRoomNo(), notifyDTO == null ? null : notifyDTO.getMac(), power, rawHex);
-            return;
-        }
-
-        Long oldTenantId = TenantContextHolder.getTenantId();
-        boolean oldIgnore = TenantContextHolder.isIgnore();
-        try {
-            // 外部 RCU 回调通常没有 tenant-id，请用 resolved store/room 精确条件更新，并忽略租户过滤。
-            TenantContextHolder.setIgnore(true);
-            int rows = roomMapper.update(null, new LambdaUpdateWrapper<RoomDO>()
-                    .set(RoomDO::getPower, String.valueOf(power))
-                    .eq(RoomDO::getId, context.roomId)
-                    .eq(RoomDO::getStoreId, context.storeId)
-                    .eq(RoomDO::getDeleted, false));
-            log.info("[BeancommCallback][B4][同步房间电量][tenantId={}, storeId={}, roomId={}, roomNo={}, mac={}, power={}, eventUtcHex={}, rows={}]",
-                    context.tenantId, context.storeId, context.roomId, context.roomNo,
-                    notifyDTO == null ? null : notifyDTO.getMac(), power, eventUtcHex, rows);
-        } catch (Exception e) {
-            log.warn("[BeancommCallback][B4][同步房间电量异常][storeId={}, roomId={}, mac={}, power={}, error={}]",
-                    context.storeId, context.roomId, notifyDTO == null ? null : notifyDTO.getMac(), power, e.getMessage(), e);
-        } finally {
-            TenantContextHolder.setTenantId(oldTenantId);
-            TenantContextHolder.setIgnore(oldIgnore);
-        }
-    }
-
-    private Integer normalizePower(Integer power) {
-        if (power == null || power < 0 || power > 100 || power == 255) {
-            return null;
-        }
-        return power;
     }
 
     /**

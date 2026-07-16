@@ -63,12 +63,6 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Integer notifyAlertEvent(AlertEventDO eventDO, AlertRuleDO ruleDO) {
-        // 防御性校验：停用规则绝不能因为调用方回退逻辑而继续发送通知。
-        if (ruleDO != null && !Integer.valueOf(1).equals(ruleDO.getEnableStatus())) {
-            log.info("[notifyAlertEvent][规则已停用，跳过推送 eventId={}, ruleId={}]",
-                    eventDO == null ? null : eventDO.getId(), ruleDO.getId());
-            return NotifyStatusEnum.SKIPPED;
-        }
         if (eventDO == null || eventDO.getStoreId() == null) {
             return NotifyStatusEnum.SKIPPED;
         }

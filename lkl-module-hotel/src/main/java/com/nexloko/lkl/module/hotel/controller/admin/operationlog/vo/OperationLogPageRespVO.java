@@ -4,7 +4,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Schema(description = "管理后台 - 入住订单操作日志分页 Response VO")
 @Data
@@ -70,17 +69,4 @@ public class OperationLogPageRespVO {
     @Schema(description = "更新者")
     private String updater;
 
-
-    @Schema(description = "业务时间明细，例如原退房时间、新退房时间、退房时间、离店时间")
-    private List<BusinessTimeItemRespVO> businessTimeItems;
-
-    @Schema(description = "业务时间明细项")
-    @Data
-    public static class BusinessTimeItemRespVO {
-        @Schema(description = "时间名称", example = "退房时间")
-        private String label;
-
-        @Schema(description = "时间值", example = "2026-07-15 18:30:03")
-        private String value;
-    }
 }

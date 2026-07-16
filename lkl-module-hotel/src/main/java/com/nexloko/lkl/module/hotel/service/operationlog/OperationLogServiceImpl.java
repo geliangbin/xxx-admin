@@ -25,12 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
@@ -40,12 +35,6 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 public class OperationLogServiceImpl
         extends ServiceImpl<OperationLogMapper, OperationLogDO>
         implements OperationLogService {
-
-    private static final Pattern BUSINESS_TIME_PATTERN = Pattern.compile(
-            "(原退房时间|新退房时间|退房时间|离店时间|入住时间|换房时间|新增时间|恢复时间|办理时间|审批时间|拒绝时间|通过时间|申请时间)\\s*(?:为)?\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)");
-
-    private static final Pattern JSON_TIME_PATTERN = Pattern.compile(
-            "\"([^\"]*(?:time|Time|At|Date|date)[^\"]*)\"\\s*:\\s*\"(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?)\"");
 
     @Resource
     private OperationLogMapper operationLogMapper;
@@ -99,27 +88,22 @@ public class OperationLogServiceImpl
         String loginUsername = StrUtil.trim(SecurityFrameworkUtils.getLoginUsername());
         String loginDisplayName = StrUtil.trim(SecurityFrameworkUtils.getLoginUserDisplayName());
 
-        boolean autoOperation = operationType == OperationType.AUTO_CHECK_OUT;
-        String operatorName = autoOperation
-                ? "系统自动任务"
-                : firstNotBlank(
-                        reqVO.getOperatorName(),
-                        loginDisplayName,
-                        loginUsername,
-                        "system"
-                );
-        String operatorAccount = autoOperation
-                ? "system"
-                : firstNotBlank(
-                        loginUsername,
-                        reqVO.getCreator(),
-                        operatorName
-                );
+        String operatorName = firstNotBlank(
+                reqVO.getOperatorName(),
+                loginDisplayName,
+                loginUsername,
+                operationType == OperationType.AUTO_CHECK_OUT ? "系统自动任务" : "system"
+        );
+        String operatorAccount = firstNotBlank(
+                loginUsername,
+                reqVO.getCreator(),
+                operationType == OperationType.AUTO_CHECK_OUT ? "system" : operatorName
+        );
 
         OperationLogDO logDO = new OperationLogDO();
         logDO.setStoreId(storeId);
         logDO.setOrderId(orderId);
-        logDO.setOperatorId(autoOperation ? null : (loginUserId != null ? loginUserId : reqVO.getOperatorId()));
+        logDO.setOperatorId(loginUserId != null ? loginUserId : reqVO.getOperatorId());
         logDO.setOperatorName(operatorName);
         logDO.setOperationType(operationType.getCode());
         logDO.setOperationDesc(reqVO.getOperationDesc());
@@ -379,7 +363,6 @@ public class OperationLogServiceImpl
                     item.setNickNum("");
                 }
                 decorateOperationType(item);
-                decorateBusinessTimes(item);
             });
         }
 
@@ -468,7 +451,7 @@ public class OperationLogServiceImpl
 
     @Override
     public List<OperationTypeRespVO> getOperationTypeList() {
-        List<OperationTypeRespVO> list = new ArrayList<OperationTypeRespVO>();
+        List<OperationTypeRespVO> list = new java.util.ArrayList<OperationTypeRespVO>();
         for (OperationType type : OperationType.sortedValues()) {
             list.add(new OperationTypeRespVO(
                     type.getCode(),
@@ -517,91 +500,6 @@ public class OperationLogServiceImpl
         item.setOperationTypeName(operationType.getName());
         item.setOperationTypeCategory(operationType.getCategory());
         item.setOperationTypeTagType(operationType.getTagType());
-    }
-
-    private void decorateBusinessTimes(OperationLogPageRespVO item) {
-        if (item == null) {
-            return;
-        }
-        LinkedHashMap<String, String> result = new LinkedHashMap<>();
-        collectBusinessTimesFromText(result, item.getOperationDesc());
-        collectBusinessTimesFromJsonText(result, item.getBusinessData());
-
-        if (result.isEmpty()) {
-            item.setBusinessTimeItems(java.util.Collections.emptyList());
-            return;
-        }
-
-        List<OperationLogPageRespVO.BusinessTimeItemRespVO> list = new ArrayList<>();
-        for (Map.Entry<String, String> entry : result.entrySet()) {
-            OperationLogPageRespVO.BusinessTimeItemRespVO vo = new OperationLogPageRespVO.BusinessTimeItemRespVO();
-            vo.setLabel(entry.getKey());
-            vo.setValue(entry.getValue());
-            list.add(vo);
-        }
-        item.setBusinessTimeItems(list);
-    }
-
-    private void collectBusinessTimesFromText(LinkedHashMap<String, String> result, String text) {
-        if (StrUtil.isBlank(text)) {
-            return;
-        }
-        Matcher matcher = BUSINESS_TIME_PATTERN.matcher(text);
-        while (matcher.find()) {
-            putTimeIfAbsent(result, matcher.group(1), matcher.group(2));
-        }
-    }
-
-    private void collectBusinessTimesFromJsonText(LinkedHashMap<String, String> result, String jsonText) {
-        if (StrUtil.isBlank(jsonText)) {
-            return;
-        }
-        Matcher matcher = JSON_TIME_PATTERN.matcher(jsonText);
-        while (matcher.find()) {
-            String label = normalizeBusinessTimeLabel(matcher.group(1));
-            putTimeIfAbsent(result, label, matcher.group(2));
-        }
-    }
-
-    private void putTimeIfAbsent(LinkedHashMap<String, String> result, String label, String value) {
-        if (result == null || StrUtil.isBlank(label) || StrUtil.isBlank(value)) {
-            return;
-        }
-        String normalizedLabel = normalizeBusinessTimeLabel(label);
-        String normalizedValue = value.trim().replace('T', ' ');
-        if (StrUtil.isBlank(normalizedLabel) || StrUtil.isBlank(normalizedValue)) {
-            return;
-        }
-        result.putIfAbsent(normalizedLabel, normalizedValue);
-    }
-
-    private String normalizeBusinessTimeLabel(String rawLabel) {
-        String label = StrUtil.blankToDefault(rawLabel, "业务时间").trim();
-        label = label.replace("为", "");
-        String lower = label.toLowerCase();
-        if ((lower.contains("old") || lower.contains("origin") || lower.contains("original"))
-                && (lower.contains("out") || lower.contains("checkout"))) {
-            return "原退房时间";
-        }
-        if (lower.contains("new") && (lower.contains("out") || lower.contains("checkout"))) {
-            return "新退房时间";
-        }
-        if (lower.contains("checkout")) {
-            return "退房时间";
-        }
-        if (lower.contains("liveout") || lower.contains("leave")) {
-            return "离店时间";
-        }
-        if (lower.contains("livein") || lower.contains("checkin")) {
-            return "入住时间";
-        }
-        if (lower.contains("approve")) {
-            return "审批时间";
-        }
-        if (lower.contains("apply")) {
-            return "申请时间";
-        }
-        return label;
     }
 
     private String firstNotBlank(String... values) {

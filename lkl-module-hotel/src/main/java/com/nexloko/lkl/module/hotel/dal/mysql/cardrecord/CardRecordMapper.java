@@ -36,34 +36,6 @@ import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImp
 public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
 
-    /**
-     * 入住期非客人开锁核验：查询事件时间仍有效、且确实属于当前门店/订单/房间的房卡。
-     */
-    default List<CardRecordDO> selectEffectiveForAlert(Long storeId,
-                                                       Long orderId,
-                                                       Long roomId,
-                                                       LocalDateTime eventTime) {
-        if (storeId == null || orderId == null || roomId == null || eventTime == null) {
-            return Collections.emptyList();
-        }
-        return selectList(new LambdaQueryWrapper<CardRecordDO>()
-                .eq(CardRecordDO::getStoreId, storeId)
-                .eq(CardRecordDO::getOrderId, orderId)
-                .eq(CardRecordDO::getRoomId, roomId)
-                .in(CardRecordDO::getStatus, 0, CARD_STATUS_EFFECTIVE, 2, 3)
-                .eq(CardRecordDO::getDeleted, false)
-                .isNotNull(CardRecordDO::getCreateTime)
-                .le(CardRecordDO::getCreateTime, eventTime)
-                .isNotNull(CardRecordDO::getValidTime)
-                .gt(CardRecordDO::getValidTime, eventTime)
-                // 延迟上传历史日志时，卡片现在可能已过期/重制/失效；只要失效时间晚于事件时间，事件发生时仍有效。
-                .and(w -> w.eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
-                        .or()
-                        .gt(CardRecordDO::getUpdateTime, eventTime))
-                .orderByDesc(CardRecordDO::getId));
-    }
-
-
     default CardRecordDO selectLatestEffectiveByStoreIdAndCardNumber(Long storeId, String cardNumber) {
         if (storeId == null || StrUtil.isBlank(cardNumber)) {
             return null;

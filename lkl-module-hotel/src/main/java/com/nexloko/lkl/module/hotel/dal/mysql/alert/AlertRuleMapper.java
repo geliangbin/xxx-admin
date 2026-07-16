@@ -70,24 +70,4 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
                 .orderByAsc(AlertRuleDO::getId);
         return selectList(wrapper);
     }
-    /**
-     * 查询当前门店可参与“有效规则决策”的全部规则（包含启用和停用）。
-     *
-     * <p>必须把停用的门店覆盖规则查出来：若门店规则被停用，它应该覆盖全局启用规则，
-     * 而不是因为先过滤 enable_status=1 又退回全局规则继续推送。</p>
-     */
-    default List<AlertRuleDO> selectApplicableByStoreId(Long storeId) {
-        LambdaQueryWrapper<AlertRuleDO> wrapper = new LambdaQueryWrapper<AlertRuleDO>()
-                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
-                .eq(AlertRuleDO::getDeleted, false)
-                .and(storeId != null, w -> w.isNull(AlertRuleDO::getStoreId)
-                        .or()
-                        .eq(AlertRuleDO::getStoreId, 0L)
-                        .or()
-                        .eq(AlertRuleDO::getStoreId, storeId))
-                .orderByDesc(AlertRuleDO::getStoreId)
-                .orderByDesc(AlertRuleDO::getId);
-        return selectList(wrapper);
-    }
-
 }

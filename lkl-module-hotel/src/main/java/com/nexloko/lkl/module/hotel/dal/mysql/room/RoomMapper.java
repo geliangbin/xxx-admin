@@ -299,9 +299,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                         .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
                         .eq(RoomDeviceBindDO::getDeleted, false)
                 )
-                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
-                        .or().eq(RoomDeviceBindDO::getBeancommMac, deviceMac)
-                        .or().eq(RoomDeviceBindDO::getActiveDeviceMac, deviceMac))
+                .eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
                 .eq(RoomDO::getDeleted, false)
                 .last("LIMIT 1");
 
@@ -825,9 +823,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .eq(RoomDO::getStoreId, storeId)
                 .eq(RoomDO::getDeleted, false)
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
-                .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
-                        .or().eq(RoomDeviceBindDO::getBeancommMac, deviceMac)
-                        .or().eq(RoomDeviceBindDO::getActiveDeviceMac, deviceMac))
+                .eq(RoomDeviceBindDO::getDeviceMac, deviceMac)
                 .last("LIMIT 1");
 
         return selectJoinOne(RoomDO.class, wrapper);
