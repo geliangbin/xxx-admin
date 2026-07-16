@@ -85,6 +85,11 @@ public class AlertRuleServiceImpl implements AlertRuleService {
         return alertRuleMapper.selectEnabledByStoreId(storeId);
     }
 
+    @Override
+    public List<AlertRuleDO> getApplicableRules(Long storeId) {
+        return alertRuleMapper.selectApplicableByStoreId(storeId);
+    }
+
     private void fillDefault(AlertRuleDO rule) {
         if (rule == null) {
             throw exception0(1_002_120_002, "预警规则不能为空");

@@ -14,4 +14,5 @@ public interface AlertRuleService {
     AlertRuleDO getRule(Long id);
     PageResult<AlertRuleDO> getRulePage(AlertRulePageReqVO reqVO);
     List<AlertRuleDO> getEnabledRules(Long storeId);
+    List<AlertRuleDO> getApplicableRules(Long storeId);
 }

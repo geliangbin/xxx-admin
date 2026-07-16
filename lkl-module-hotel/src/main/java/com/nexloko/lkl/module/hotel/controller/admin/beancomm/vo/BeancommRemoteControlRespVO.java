@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 
 @Schema(description = "管理后台 - 翼数远程控制响应 VO")
@@ -53,4 +54,13 @@ public class BeancommRemoteControlRespVO {
 
     @Schema(description = "执行后的状态")
     private Map<String, Object> status;
+
+    @Schema(description = "最新门锁/房间电量，0-100；如果回包为 255 或超范围则为空")
+    private Integer power;
+
+    @Schema(description = "最新门锁/房间电量文本，例如 80%")
+    private String powerText;
+
+    @Schema(description = "电量更新时间")
+    private LocalDateTime powerReportTime;
 }
