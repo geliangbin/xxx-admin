@@ -109,85 +109,147 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
 
 
 
-    /**
-     * 按手机号统计会话信息，包含消息总数和未读数量
-     *
-     * 推荐逻辑：
-     * 1. totalMessageCount 统计当前手机号下所有消息
-     * 2. unreadCount 只统计客户发送且未读的消息
-     * 3. lastMessageTime 取当前手机号最后一条消息时间
-     * 4. 所有统计都必须限制 store_id
-     *
-     * @param reqVO 查询条件
-     * @return 手机号会话统计列表
-     */
     default List<ChatPhoneStatRespVO> selectPhoneStatWithUnread(ChatSessionReqVO reqVO) {
         if (reqVO == null || reqVO.getStoreId() == null) {
             return Collections.emptyList();
         }
 
-        QueryWrapper<ChatRecordDO> wrapper = new QueryWrapper<>();
+        List<Map<String, Object>> allMaps = new ArrayList<>();
 
-        wrapper.select(
-                "store_id AS storeId",
-                "order_id AS orderId",
-                "phone AS phone",
-                "COUNT(*) AS totalMessageCount",
-                "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS unreadCount",
-                "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS pendingCount",
-                "MAX(create_time) AS lastMessageTime",
-                "(SELECT lo.room_id FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS roomId",
-                "(SELECT lo.code FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS orderCode",
-                "(SELECT r.nickNum FROM h_room r WHERE r.id = (SELECT lo2.room_id FROM h_live_order lo2 WHERE lo2.id = h_chat_record.order_id AND lo2.store_id = h_chat_record.store_id AND lo2.deleted = 0 LIMIT 1) AND r.store_id = h_chat_record.store_id AND r.deleted = 0 LIMIT 1) AS nickNum",
-                "(SELECT cr2.text FROM h_chat_record cr2 WHERE cr2.store_id = h_chat_record.store_id AND cr2.order_id = h_chat_record.order_id AND cr2.phone = h_chat_record.phone AND cr2.deleted = 0 ORDER BY cr2.create_time DESC, cr2.id DESC LIMIT 1) AS lastText",
-                "(SELECT CASE WHEN cr7.request_id IS NOT NULL THEN (SELECT re.status FROM h_room_extension re WHERE re.id = cr7.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) ELSE cr7.status END FROM h_chat_record cr7 WHERE cr7.store_id = h_chat_record.store_id AND cr7.order_id = h_chat_record.order_id AND cr7.phone = h_chat_record.phone AND cr7.deleted = 0 ORDER BY cr7.create_time DESC, cr7.id DESC LIMIT 1) AS lastMessageStatus",
-                "(SELECT cr4.id FROM h_chat_record cr4 WHERE cr4.store_id = h_chat_record.store_id AND cr4.order_id = h_chat_record.order_id AND cr4.phone = h_chat_record.phone AND cr4.deleted = 0 ORDER BY cr4.create_time DESC, cr4.id DESC LIMIT 1) AS chatId",
-                "(SELECT cr5.request_id FROM h_chat_record cr5 WHERE cr5.store_id = h_chat_record.store_id AND cr5.order_id = h_chat_record.order_id AND cr5.phone = h_chat_record.phone AND cr5.deleted = 0 ORDER BY cr5.create_time DESC, cr5.id DESC LIMIT 1) AS requestId",
-                "(SELECT re.type FROM h_room_extension re WHERE re.id = (SELECT cr6.request_id FROM h_chat_record cr6 WHERE cr6.store_id = h_chat_record.store_id AND cr6.order_id = h_chat_record.order_id AND cr6.phone = h_chat_record.phone AND cr6.deleted = 0 ORDER BY cr6.create_time DESC, cr6.id DESC LIMIT 1) AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS applyType",
-                "(SELECT cr8.message_type FROM h_chat_record cr8 WHERE cr8.store_id = h_chat_record.store_id AND cr8.order_id = h_chat_record.order_id AND cr8.phone = h_chat_record.phone AND cr8.deleted = 0 ORDER BY cr8.create_time DESC, cr8.id DESC LIMIT 1) AS messageType"
-        );
-
-        wrapper.eq("store_id", reqVO.getStoreId());
-        wrapper.isNotNull("order_id");
-
-        wrapper.isNotNull("phone");
-        wrapper.ne("phone", "");
-
-        if (reqVO.getOrderId() != null) {
-            wrapper.eq("order_id", reqVO.getOrderId());
-        }
-
-        if (reqVO.getRoomId() != null) {
-            wrapper.apply("EXISTS (SELECT 1 FROM h_live_order lo_filter WHERE lo_filter.id = h_chat_record.order_id AND lo_filter.store_id = h_chat_record.store_id AND lo_filter.room_id = {0} AND lo_filter.deleted = 0)", reqVO.getRoomId());
-        }
-
-        if (StringUtils.hasText(reqVO.getPhone())) {
-            wrapper.like("phone", reqVO.getPhone());
-        }
-
-        if (StringUtils.hasText(reqVO.getKeyword())) {
-            wrapper.and(w -> w
-                    .like("phone", reqVO.getKeyword())
-                    .or()
-                    .like("text", reqVO.getKeyword())
-                    .or()
-                    .like("order_id", reqVO.getKeyword())
+        // ========== 查询1: 工单类型 (message_type = 1) ==========
+        if (reqVO.getMessageType() == null || reqVO.getMessageType() == 1) {
+            QueryWrapper<ChatRecordDO> workOrderWrapper = new QueryWrapper<>();
+            workOrderWrapper.select(
+                    "store_id AS storeId",
+                    "order_id AS orderId",
+                    "phone AS phone",
+                    "request_id AS requestId",
+                    "COUNT(*) AS totalMessageCount",
+                    "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS unreadCount",
+                    "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS pendingCount",
+                    "MAX(create_time) AS lastMessageTime",
+                    "(SELECT lo.room_id FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS roomId",
+                    "(SELECT lo.code FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS orderCode",
+                    "(SELECT r.nickNum FROM h_room r WHERE r.id = (SELECT lo2.room_id FROM h_live_order lo2 WHERE lo2.id = h_chat_record.order_id AND lo2.store_id = h_chat_record.store_id AND lo2.deleted = 0 LIMIT 1) AND r.store_id = h_chat_record.store_id AND r.deleted = 0 LIMIT 1) AS nickNum",
+                    "(SELECT cr2.text FROM h_chat_record cr2 WHERE cr2.store_id = h_chat_record.store_id AND cr2.order_id = h_chat_record.order_id AND cr2.phone = h_chat_record.phone AND cr2.request_id = h_chat_record.request_id AND cr2.deleted = 0 ORDER BY cr2.create_time DESC, cr2.id DESC LIMIT 1) AS lastText",
+                    "(SELECT CASE WHEN cr7.request_id IS NOT NULL THEN (SELECT re.status FROM h_room_extension re WHERE re.id = cr7.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) ELSE cr7.status END FROM h_chat_record cr7 WHERE cr7.store_id = h_chat_record.store_id AND cr7.order_id = h_chat_record.order_id AND cr7.phone = h_chat_record.phone AND cr7.request_id = h_chat_record.request_id AND cr7.deleted = 0 ORDER BY cr7.create_time DESC, cr7.id DESC LIMIT 1) AS lastMessageStatus",
+                    "(SELECT cr4.id FROM h_chat_record cr4 WHERE cr4.store_id = h_chat_record.store_id AND cr4.order_id = h_chat_record.order_id AND cr4.phone = h_chat_record.phone AND cr4.request_id = h_chat_record.request_id AND cr4.deleted = 0 ORDER BY cr4.create_time DESC, cr4.id DESC LIMIT 1) AS chatId",
+                    "(SELECT cr5.request_id FROM h_chat_record cr5 WHERE cr5.store_id = h_chat_record.store_id AND cr5.order_id = h_chat_record.order_id AND cr5.phone = h_chat_record.phone AND cr5.request_id = h_chat_record.request_id AND cr5.deleted = 0 ORDER BY cr5.create_time DESC, cr5.id DESC LIMIT 1) AS requestId",
+                    "(SELECT re.type FROM h_room_extension re WHERE re.id = (SELECT cr6.request_id FROM h_chat_record cr6 WHERE cr6.store_id = h_chat_record.store_id AND cr6.order_id = h_chat_record.order_id AND cr6.phone = h_chat_record.phone AND cr6.request_id = h_chat_record.request_id AND cr6.deleted = 0 ORDER BY cr6.create_time DESC, cr6.id DESC LIMIT 1) AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS applyType",
+                    "1 AS messageType",
+                    "(SELECT re.extendStayTime FROM h_room_extension re WHERE re.id = h_chat_record.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS extendStayTime",
+                    "(SELECT re.endTime FROM h_room_extension re WHERE re.id = h_chat_record.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS endTime",
+                    "(SELECT re.remark FROM h_room_extension re WHERE re.id = h_chat_record.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS remark",
+                    "(SELECT re.status FROM h_room_extension re WHERE re.id = h_chat_record.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) AS workOrderStatus"
             );
+            workOrderWrapper.eq("store_id", reqVO.getStoreId());
+            workOrderWrapper.eq("message_type", 1);
+            workOrderWrapper.isNotNull("order_id");
+            workOrderWrapper.isNotNull("phone");
+            workOrderWrapper.ne("phone", "");
+            workOrderWrapper.isNotNull("request_id");
+
+            if (reqVO.getOrderId() != null) {
+                workOrderWrapper.eq("order_id", reqVO.getOrderId());
+            }
+            if (reqVO.getRoomId() != null) {
+                workOrderWrapper.apply("EXISTS (SELECT 1 FROM h_live_order lo_filter WHERE lo_filter.id = h_chat_record.order_id AND lo_filter.store_id = h_chat_record.store_id AND lo_filter.room_id = {0} AND lo_filter.deleted = 0)", reqVO.getRoomId());
+            }
+            if (StringUtils.hasText(reqVO.getPhone())) {
+                workOrderWrapper.like("phone", reqVO.getPhone());
+            }
+            if (StringUtils.hasText(reqVO.getKeyword())) {
+                workOrderWrapper.and(w -> w
+                        .like("phone", reqVO.getKeyword())
+                        .or()
+                        .like("text", reqVO.getKeyword())
+                        .or()
+                        .like("order_id", reqVO.getKeyword())
+                );
+            }
+
+            workOrderWrapper.groupBy("store_id", "order_id", "phone", "request_id");
+
+            List<Map<String, Object>> workOrderMaps = this.selectMaps(workOrderWrapper);
+            if (workOrderMaps != null && !workOrderMaps.isEmpty()) {
+                allMaps.addAll(workOrderMaps);
+            }
         }
 
-        wrapper.groupBy("store_id", "order_id", "phone");
-        wrapper.orderByDesc("lastMessageTime");
+        // ========== 查询2: 留言类型 (message_type = 0) ==========
+        // 留言查询不包含 request_id 相关的字段！
+        if (reqVO.getMessageType() == null || reqVO.getMessageType() == 0) {
+            QueryWrapper<ChatRecordDO> messageWrapper = new QueryWrapper<>();
+            messageWrapper.select(
+                    "store_id AS storeId",
+                    "order_id AS orderId",
+                    "phone AS phone",
+                    "NULL AS requestId",
+                    "COUNT(*) AS totalMessageCount",
+                    "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS unreadCount",
+                    "COALESCE(SUM(CASE WHEN type = 1 AND status = 0 THEN 1 ELSE 0 END), 0) AS pendingCount",
+                    "MAX(create_time) AS lastMessageTime",
+                    "(SELECT lo.room_id FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS roomId",
+                    "(SELECT lo.code FROM h_live_order lo WHERE lo.id = h_chat_record.order_id AND lo.store_id = h_chat_record.store_id AND lo.deleted = 0 LIMIT 1) AS orderCode",
+                    "(SELECT r.nickNum FROM h_room r WHERE r.id = (SELECT lo2.room_id FROM h_live_order lo2 WHERE lo2.id = h_chat_record.order_id AND lo2.store_id = h_chat_record.store_id AND lo2.deleted = 0 LIMIT 1) AND r.store_id = h_chat_record.store_id AND r.deleted = 0 LIMIT 1) AS nickNum",
+                    "(SELECT cr2.text FROM h_chat_record cr2 WHERE cr2.store_id = h_chat_record.store_id AND cr2.order_id = h_chat_record.order_id AND cr2.phone = h_chat_record.phone AND cr2.deleted = 0 ORDER BY cr2.create_time DESC, cr2.id DESC LIMIT 1) AS lastText",
+                    "(SELECT CASE WHEN cr7.request_id IS NOT NULL THEN (SELECT re.status FROM h_room_extension re WHERE re.id = cr7.request_id AND re.store_id = h_chat_record.store_id AND re.deleted = 0 LIMIT 1) ELSE cr7.status END FROM h_chat_record cr7 WHERE cr7.store_id = h_chat_record.store_id AND cr7.order_id = h_chat_record.order_id AND cr7.phone = h_chat_record.phone AND cr7.deleted = 0 ORDER BY cr7.create_time DESC, cr7.id DESC LIMIT 1) AS lastMessageStatus",
+                    "(SELECT cr4.id FROM h_chat_record cr4 WHERE cr4.store_id = h_chat_record.store_id AND cr4.order_id = h_chat_record.order_id AND cr4.phone = h_chat_record.phone AND cr4.deleted = 0 ORDER BY cr4.create_time DESC, cr4.id DESC LIMIT 1) AS chatId",
+                    "NULL AS requestId",
+                    "NULL AS applyType",
+                    "0 AS messageType",
+                    "NULL AS extendStayTime",
+                    "NULL AS endTime",
+                    "NULL AS remark",
+                    "NULL AS workOrderStatus"
+            );
+            messageWrapper.eq("store_id", reqVO.getStoreId());
+            messageWrapper.eq("message_type", 0);
+            messageWrapper.isNotNull("order_id");
+            messageWrapper.isNotNull("phone");
+            messageWrapper.ne("phone", "");
 
-        if (reqVO.getMessageType() != null) {
-            wrapper.having("messageType = " + reqVO.getMessageType());
+            if (reqVO.getOrderId() != null) {
+                messageWrapper.eq("order_id", reqVO.getOrderId());
+            }
+            if (reqVO.getRoomId() != null) {
+                messageWrapper.apply("EXISTS (SELECT 1 FROM h_live_order lo_filter WHERE lo_filter.id = h_chat_record.order_id AND lo_filter.store_id = h_chat_record.store_id AND lo_filter.room_id = {0} AND lo_filter.deleted = 0)", reqVO.getRoomId());
+            }
+            if (StringUtils.hasText(reqVO.getPhone())) {
+                messageWrapper.like("phone", reqVO.getPhone());
+            }
+            if (StringUtils.hasText(reqVO.getKeyword())) {
+                messageWrapper.and(w -> w
+                        .like("phone", reqVO.getKeyword())
+                        .or()
+                        .like("text", reqVO.getKeyword())
+                        .or()
+                        .like("order_id", reqVO.getKeyword())
+                );
+            }
+
+            messageWrapper.groupBy("store_id", "order_id", "phone");
+
+            List<Map<String, Object>> messageMaps = this.selectMaps(messageWrapper);
+            if (messageMaps != null && !messageMaps.isEmpty()) {
+                allMaps.addAll(messageMaps);
+            }
         }
 
-        List<Map<String, Object>> maps = this.selectMaps(wrapper);
-        if (maps == null || maps.isEmpty()) {
+        if (allMaps.isEmpty()) {
             return Collections.emptyList();
         }
 
-        return maps.stream()
+        allMaps.sort((a, b) -> {
+            Object timeA = a.get("lastMessageTime");
+            Object timeB = b.get("lastMessageTime");
+            if (timeA == null && timeB == null) return 0;
+            if (timeA == null) return 1;
+            if (timeB == null) return -1;
+            return ((Comparable) timeB).compareTo(timeA);
+        });
+
+        return allMaps.stream()
                 .map(ChatRecordMapper::toChatPhoneStatRespVO)
                 .collect(Collectors.toList());
     }
@@ -228,6 +290,13 @@ public interface ChatRecordMapper extends BaseMapperX<ChatRecordDO> {
         vo.setRequestId(toLong(map.get("requestId")));
         vo.setApplyType(toInteger(map.get("applyType")));
         vo.setMessageType(toInteger(map.get("messageType")));
+        // ========== 新增的续住信息映射 ==========
+        vo.setExtendStayTime(toLocalDateTime(map.get("extendStayTime")));
+        vo.setEndTime(toLocalDateTime(map.get("endTime")));
+        vo.setRemark(toStringValue(map.get("remark")));
+        vo.setWorkOrderStatus(toInteger(map.get("workOrderStatus")));
+
+
         return vo;
     }
 

@@ -71,4 +71,17 @@ public class ChatPhoneStatRespVO {
     @Schema(description = "最后一条消息的类型（0=文本聊天，1=工单，2=文件，3=图片）")
     private Integer messageType;
 
+
+    @Schema(description = "工单状态（0=待处理, 1=已通过, 2=已拒绝, 3=已取消）")
+    private Integer workOrderStatus;
+
+    @Schema(description = "续住时间")
+    private LocalDateTime extendStayTime;
+
+    @Schema(description = "结束时间")
+    private LocalDateTime endTime;
+
+    @Schema(description = "工单备注")
+    private String remark;
+
 }
