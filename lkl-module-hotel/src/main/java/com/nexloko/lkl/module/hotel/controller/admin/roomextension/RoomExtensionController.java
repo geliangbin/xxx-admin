@@ -110,18 +110,28 @@ public class RoomExtensionController {
      * 1. 续房申请表状态
      * 2. 聊天消息表状态
      *
-     * @param approveReqVO 完结续房申请参数
+     * @param approveReqVOList 完结续房申请参数集合
      * @return 操作结果
      */
     @PostMapping("/approve")
     @Operation(summary = "完结续房申请")
 //    @PreAuthorize("@ss.hasPermission('hotel:room-extension:approve')")
-    public CommonResult<Boolean> approveRoomExtension(@Valid @RequestBody RoomExtensionApproveReqVO approveReqVO) {
-        roomExtensionService.approve(
-                approveReqVO.getRequestId(),
-                approveReqVO.getChatId(),
-                approveReqVO.getStoreId()
-        );
+    public CommonResult<Boolean> approveRoomExtension(@Valid @RequestBody List<RoomExtensionApproveReqVO> approveReqVOList) {
+        if (approveReqVOList == null || approveReqVOList.isEmpty()) {
+            throw new IllegalArgumentException("完结续房申请参数不能为空");
+        }
+
+        for (RoomExtensionApproveReqVO approveReqVO : approveReqVOList) {
+            if (approveReqVO == null) {
+                throw new IllegalArgumentException("完结续房申请参数不能为空");
+            }
+            roomExtensionService.approve(
+                    approveReqVO.getRequestId(),
+                    approveReqVO.getChatId(),
+                    approveReqVO.getStoreId()
+            );
+        }
+
         return success(true);
     }
 
@@ -129,19 +139,29 @@ public class RoomExtensionController {
     /**
      * 拒绝续房申请
      *
-     * @param rejectReqVO 拒绝续房申请参数
+     * @param rejectReqVOList 拒绝续房申请参数集合
      * @return 是否成功
      */
     @PostMapping("/reject")
     @Operation(summary = "拒绝续房申请")
 //    @PreAuthorize("@ss.hasPermission('hotel:room-extension:reject')")
-    public CommonResult<Boolean> rejectRoomExtension(@Valid @RequestBody RoomExtensionRejectReqVO rejectReqVO) {
-        roomExtensionService.rejectRequest(
-                rejectReqVO.getRequestId(),
-                rejectReqVO.getChatId(),
-                rejectReqVO.getStoreId(),
-                rejectReqVO.getReason()
-        );
+    public CommonResult<Boolean> rejectRoomExtension(@Valid @RequestBody List<RoomExtensionRejectReqVO> rejectReqVOList) {
+        if (rejectReqVOList == null || rejectReqVOList.isEmpty()) {
+            throw new IllegalArgumentException("拒绝续房申请参数不能为空");
+        }
+
+        for (RoomExtensionRejectReqVO rejectReqVO : rejectReqVOList) {
+            if (rejectReqVO == null) {
+                throw new IllegalArgumentException("拒绝续房申请参数不能为空");
+            }
+            roomExtensionService.rejectRequest(
+                    rejectReqVO.getRequestId(),
+                    rejectReqVO.getChatId(),
+                    rejectReqVO.getStoreId(),
+                    rejectReqVO.getReason()
+            );
+        }
+
         return success(true);
     }
 
