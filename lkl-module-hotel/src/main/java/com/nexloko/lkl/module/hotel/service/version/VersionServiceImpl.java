@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.version;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
@@ -35,8 +36,8 @@ public class VersionServiceImpl implements VersionService {
 
     @Override
     public Long createVersion(VersionSaveReqVO createReqVO) {
-        // 1. 文件类型没有传时，默认按“智能门锁固件包”保存
-        fillDefaultFileType(createReqVO);
+        // 1. 规范化入参：默认文件类型、去空格、文件名兜底、状态兜底
+        normalizeSaveReqVO(createReqVO, null);
 
         // 2. 校验版本唯一性：文件类型 + 硬件型号 + 协议版本 + 固件版本
         validateVersionUnique(createReqVO);
@@ -58,18 +59,18 @@ public class VersionServiceImpl implements VersionService {
             throw exception(VERSION_ID_REQUIRED);
         }
 
-        // 2. 文件类型没有传时，默认按“智能门锁固件包”保存
-        fillDefaultFileType(updateReqVO);
+        // 2. 校验数据存在，并拿到旧数据用于固定外部下载地址
+        VersionDO oldVersion = validateVersionExists(updateReqVO.getId());
 
-        // 3. 校验数据存在
-        validateVersionExists(updateReqVO.getId());
+        // 3. 规范化入参。重要：旧 url 一旦存在，修改版本时不允许替换成新 url，只允许覆盖旧 url 背后的文件内容。
+        normalizeSaveReqVO(updateReqVO, oldVersion);
 
         // 4. 校验版本唯一性（排除自己）
         validateVersionUnique(updateReqVO);
 
         // 5. 别名允许重复，不再单独校验别名唯一
 
-        // 6. 更新
+        // 6. 更新。version.url 会保持为原下载地址，避免已经对外提供的下载地址失效。
         VersionDO updateObj = BeanUtils.toBean(updateReqVO, VersionDO.class);
         versionMapper.updateById(updateObj);
     }
@@ -117,14 +118,106 @@ public class VersionServiceImpl implements VersionService {
     }
 
     /**
+     * 规范化新增/修改参数。
+     *
+     * <p>这里不改变表结构，只做兼容增强：</p>
+     * <ul>
+     *     <li>文件类型为空时默认智能门锁固件包；</li>
+     *     <li>文本字段统一 trim，避免前后空格导致重复校验失真；</li>
+     *     <li>修改时旧 url 已存在，则 url 固定保持旧值；</li>
+     *     <li>修改时没有重新上传/替换文件，保留旧 original/fileSize；</li>
+     *     <li>修改时重新替换了文件，允许更新 original/fileSize 展示，但不改变 url；</li>
+     *     <li>新增时如果 original 没传，则从下载地址中提取文件名；</li>
+     *     <li>状态为空时默认开启。</li>
+     * </ul>
+     */
+    private void normalizeSaveReqVO(VersionSaveReqVO reqVO, VersionDO oldVersion) {
+        fillDefaultFileType(reqVO);
+
+        reqVO.setAlias(trimToNull(reqVO.getAlias()));
+        reqVO.setProtocol(trimToNull(reqVO.getProtocol()));
+        reqVO.setDeviceModel(trimToNull(reqVO.getDeviceModel()));
+        reqVO.setVersion(trimToNull(reqVO.getVersion()));
+        reqVO.setFileSize(trimToNull(reqVO.getFileSize()));
+        reqVO.setUrl(trimToNull(reqVO.getUrl()));
+        reqVO.setOriginal(trimToNull(reqVO.getOriginal()));
+        reqVO.setRemark(trimToNull(reqVO.getRemark()));
+
+        if (oldVersion != null) {
+            boolean oldUrlExists = StrUtil.isNotBlank(oldVersion.getUrl());
+            boolean requestUrlBlank = StrUtil.isBlank(reqVO.getUrl());
+            boolean requestUrlChanged = StrUtil.isNotBlank(reqVO.getUrl())
+                    && !ObjUtil.equal(reqVO.getUrl(), oldVersion.getUrl());
+
+            // 核心规则：旧下载地址一旦存在，修改/替换文件都不能改变 version.url。
+            if (oldUrlExists) {
+                reqVO.setUrl(oldVersion.getUrl());
+            } else if (requestUrlBlank) {
+                reqVO.setUrl(oldVersion.getUrl());
+            }
+
+            // 文件名：传了新文件名就更新展示；没传则保留旧值；旧值也没有时再从 url 兜底提取。
+            if (StrUtil.isBlank(reqVO.getOriginal())) {
+                reqVO.setOriginal(StrUtil.isNotBlank(oldVersion.getOriginal())
+                        ? oldVersion.getOriginal()
+                        : extractFileNameFromUrl(reqVO.getUrl()));
+            }
+
+            // 文件大小：替换文件时前端会传新大小；没传则保留旧大小。
+            if (StrUtil.isBlank(reqVO.getFileSize())) {
+                reqVO.setFileSize(oldVersion.getFileSize());
+            }
+
+            // 兼容旧前端误传新 url 的情况：这里不会改变 DB url，但保留 original/fileSize 的更新。
+            if (requestUrlChanged && oldUrlExists) {
+                reqVO.setUrl(oldVersion.getUrl());
+            }
+        }
+
+        if (StrUtil.isBlank(reqVO.getOriginal()) && StrUtil.isNotBlank(reqVO.getUrl())) {
+            reqVO.setOriginal(extractFileNameFromUrl(reqVO.getUrl()));
+        }
+        if (reqVO.getStatus() == null) {
+            reqVO.setStatus(1);
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (StrUtil.isBlank(value)) {
+            return null;
+        }
+        return StrUtil.trim(value);
+    }
+
+
+
+    private String extractFileNameFromUrl(String url) {
+        if (StrUtil.isBlank(url)) {
+            return null;
+        }
+        String cleanUrl = url;
+        int queryIndex = cleanUrl.indexOf('?');
+        if (queryIndex >= 0) {
+            cleanUrl = cleanUrl.substring(0, queryIndex);
+        }
+        int slashIndex = cleanUrl.lastIndexOf('/');
+        if (slashIndex >= 0 && slashIndex + 1 < cleanUrl.length()) {
+            return cleanUrl.substring(slashIndex + 1);
+        }
+        return cleanUrl;
+    }
+
+    /**
      * 校验版本是否存在
      *
      * @param id 主键ID
      */
-    private void validateVersionExists(Long id) {
-        if (versionMapper.selectById(id) == null) {
+    private VersionDO validateVersionExists(Long id) {
+        VersionDO version = versionMapper.selectById(id);
+        if (version == null) {
             throw exception(VERSION_NOT_EXISTS);
         }
+        return version;
     }
 
     /**

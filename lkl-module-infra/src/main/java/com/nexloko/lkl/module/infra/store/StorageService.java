@@ -89,6 +89,36 @@ public class StorageService {
     }
 
     /**
+     * 覆盖旧文件对象，保持原下载地址不变。
+     *
+     * @param file         新文件内容
+     * @param targetFileId 旧文件对象 ID，可为空；为空时会尝试从 targetUrl 解析
+     * @param targetUrl    旧下载地址，可为空；为空时用 targetFileId 重新构建地址
+     */
+    public UploadRetVo replaceFile(MultipartFile file, String targetFileId, String targetUrl) {
+        FileUploadUtils.validateFile(file);
+
+        String provider = storageProperties.getProvider();
+        if (StringUtils.isBlank(provider)) {
+            throw new ServerException(-1, "storage.provider 未配置");
+        }
+
+        if (StringUtils.isBlank(targetFileId) && StringUtils.isBlank(targetUrl)) {
+            throw new ServerException(-1, "替换文件失败：旧文件地址或 fileId 不能为空");
+        }
+
+        if (StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider)) {
+            return minioService.replaceFile(file, targetFileId, targetUrl);
+        } else if (StorageConstant.PROVIDER_OSS.equalsIgnoreCase(provider)) {
+            return ossService.replaceFile(file, targetFileId, targetUrl);
+        } else if (StorageConstant.PROVIDER_LOCAL.equalsIgnoreCase(provider)) {
+            return localService.replaceFile(file, targetFileId, targetUrl);
+        }
+
+        throw new ServerException(-1, "未知云存储提供商: " + provider);
+    }
+
+    /**
      * 删除文件
      */
     public boolean deleteFile(String fileId) {

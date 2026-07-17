@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.Resource;
+import java.net.URLDecoder;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.UUID;
@@ -112,16 +113,7 @@ public class MinioService {
                     fileName
             );
 
-            PutObjectOptions putObjectOptions = new PutObjectOptions(file.getSize(), -1);
-
-            putObjectOptions.setContentType(FileUploadUtils.buildContentType(file, fileName));
-
-            minioClient.putObject(
-                    minioProperties.getBucketName(),
-                    fileId,
-                    file.getInputStream(),
-                    putObjectOptions
-            );
+            putObject(file, fileId);
 
             String filePath = buildPublicFileUrl(fileId);
 
@@ -140,6 +132,57 @@ public class MinioService {
             log.error("上传文件失败", e);
             throw new ServerException(500, "上传文件失败!");
         }
+    }
+
+    /**
+     * 覆盖旧对象，保证下载地址不变。
+     */
+    public UploadRetVo replaceFile(MultipartFile file, String targetFileId, String targetUrl) {
+        if (file == null || file.getSize() == 0) {
+            throw new ServiceException(400, "文件为空!");
+        }
+
+        try {
+            if (minioClient == null || minioProperties == null) {
+                init();
+            }
+
+            String fileId = StringUtils.defaultIfBlank(targetFileId, extractFileIdFromUrl(targetUrl));
+            if (StringUtils.isBlank(fileId)) {
+                throw new ServerException(500, "无法从旧下载地址解析 MinIO fileId");
+            }
+            fileId = normalizeFileId(fileId);
+
+            putObject(file, fileId);
+
+            String stableUrl = StringUtils.defaultIfBlank(removeQuery(targetUrl), buildPublicFileUrl(fileId));
+            log.info("MinIO 文件替换成功，bucket={}, fileId={}, stableUrl={}",
+                    minioProperties.getBucketName(), fileId, stableUrl);
+
+            return UploadRetVo.builder()
+                    .url(stableUrl)
+                    .fileId(fileId)
+                    .provider(StorageConstant.PROVIDER_MINIO)
+                    .build();
+        } catch (ServerException | ServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("替换 MinIO 文件失败", e);
+            throw new ServerException(500, "替换文件失败!");
+        }
+    }
+
+    private void putObject(MultipartFile file, String fileId) throws Exception {
+        String contentTypeFileName = StringUtils.defaultIfBlank(file.getOriginalFilename(), fileId);
+        PutObjectOptions putObjectOptions = new PutObjectOptions(file.getSize(), -1);
+        putObjectOptions.setContentType(FileUploadUtils.buildContentType(file, contentTypeFileName));
+
+        minioClient.putObject(
+                minioProperties.getBucketName(),
+                fileId,
+                file.getInputStream(),
+                putObjectOptions
+        );
     }
 
     private String getFileSuffix(String originalFilename) {
@@ -168,6 +211,61 @@ public class MinioService {
                 + fileId;
     }
 
+    private String extractFileIdFromUrl(String url) {
+        String cleanUrl = removeQuery(url);
+        if (StringUtils.isBlank(cleanUrl)) {
+            return null;
+        }
+        cleanUrl = decode(cleanUrl).replace("\\", PATH_SEPARATOR_CHAR);
+
+        String bucketMarker = PATH_SEPARATOR_CHAR + minioProperties.getBucketName() + PATH_SEPARATOR_CHAR;
+        int bucketIndex = cleanUrl.indexOf(bucketMarker);
+        if (bucketIndex >= 0) {
+            return cleanUrl.substring(bucketIndex + bucketMarker.length());
+        }
+
+        int publicIndex = cleanUrl.indexOf(PATH_SEPARATOR_CHAR + "public" + PATH_SEPARATOR_CHAR);
+        if (publicIndex >= 0) {
+            return cleanUrl.substring(publicIndex + 1);
+        }
+
+        if (cleanUrl.startsWith("public" + PATH_SEPARATOR_CHAR)) {
+            return cleanUrl;
+        }
+
+        return null;
+    }
+
+    private String normalizeFileId(String fileId) {
+        String value = decode(fileId).replace("\\", PATH_SEPARATOR_CHAR);
+        while (value.startsWith(PATH_SEPARATOR_CHAR)) {
+            value = value.substring(1);
+        }
+        if (value.contains("..")) {
+            throw new ServerException(500, "非法文件路径");
+        }
+        return value;
+    }
+
+    private String removeQuery(String url) {
+        if (StringUtils.isBlank(url)) {
+            return url;
+        }
+        int queryIndex = url.indexOf('?');
+        return queryIndex >= 0 ? url.substring(0, queryIndex) : url;
+    }
+
+    private String decode(String value) {
+        if (StringUtils.isBlank(value)) {
+            return value;
+        }
+        try {
+            return URLDecoder.decode(value, "UTF-8");
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
     private String removeEndSlash(String url) {
         if (StringUtils.isBlank(url)) {
             return url;
@@ -176,7 +274,6 @@ public class MinioService {
         while (url.endsWith(PATH_SEPARATOR_CHAR)) {
             url = url.substring(0, url.length() - 1);
         }
-
         return url;
     }
 
@@ -193,8 +290,7 @@ public class MinioService {
             minioClient.removeObject(minioProperties.getBucketName(), fileId);
 
             log.info("MinIO 文件删除成功，bucket={}, fileId={}",
-                    minioProperties.getBucketName(),
-                    fileId);
+                    minioProperties.getBucketName(), fileId);
 
             return true;
 

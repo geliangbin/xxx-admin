@@ -34,6 +34,21 @@ public class FileController {
         UploadRetVo retVo = storageService.uploadFile(file, fileName);
         return success(retVo.getUrl());
     }
+
+    /**
+     * 替换文件：覆盖旧下载地址对应的存储对象，返回的下载地址保持不变。
+     *
+     * <p>用于版本管理这类“下载地址已经对外提供，后续只允许替换内容、不允许换 URL”的场景。</p>
+     */
+    @PostMapping("/replace")
+    @Operation(summary = "替换文件并保持下载地址不变")
+    public CommonResult<UploadRetVo> replace(@RequestParam("file") MultipartFile file,
+                                             @RequestParam(value = "url", required = false) String url,
+                                             @RequestParam(value = "fileId", required = false) String fileId) {
+        UploadRetVo retVo = storageService.replaceFile(file, fileId, url);
+        return success(retVo);
+    }
+
     /**
      * 酒店文件上传
      */
