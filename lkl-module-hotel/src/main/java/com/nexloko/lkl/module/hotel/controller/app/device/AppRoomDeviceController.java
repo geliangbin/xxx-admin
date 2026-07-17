@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomBindDeviceReqVO
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomDeviceBindInfoRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
@@ -80,6 +81,29 @@ public class AppRoomDeviceController {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getAvailableDeviceList(pageReqVO);
         return success(BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+    @GetMapping("/option-list")
+    @Operation(summary = "查询设备下拉列表")
+    // 房号管理页需要读取门锁 MAC 下拉；只给房间管理权限的普通用户不一定拥有设备管理菜单权限。
+    // 因此设备管理查询、房间查询/新增/修改任意一个权限满足即可读取下拉数据。
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+    public CommonResult<List<DeviceRespVO>> getDeviceOptionList(@Valid DevicePageReqVO pageReqVO) {
+        pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
+        return success(BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+    /**
+     * 设备绑定（搜索）
+     * @param pageReqVO
+     * @return
+     */
+    @GetMapping("/bind-option-list")
+    @Operation(summary = "查询设备绑定选项列表（可绑定 + 已绑定）")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+    public CommonResult<DeviceBindOptionRespVO> getDeviceBindOptionList(@Valid DevicePageReqVO pageReqVO) {
+        return success(deviceService.getDeviceBindOptionList(pageReqVO));
     }
 
 }

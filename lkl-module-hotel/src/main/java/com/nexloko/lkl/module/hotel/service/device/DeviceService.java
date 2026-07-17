@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.device;
 import java.util.*;
 import javax.validation.*;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
@@ -67,4 +68,12 @@ public interface DeviceService {
      */
     List<DeviceDO> getAvailableDeviceList(DevicePageReqVO pageReqVO);
 
+
+    /** 小程序
+     * 获取设备绑定选项列表（可绑定 + 已绑定）
+     *
+     * @param pageReqVO 查询条件
+     * @return 设备绑定选项（含两个列表）
+     */
+    DeviceBindOptionRespVO getDeviceBindOptionList(DevicePageReqVO pageReqVO);
 }

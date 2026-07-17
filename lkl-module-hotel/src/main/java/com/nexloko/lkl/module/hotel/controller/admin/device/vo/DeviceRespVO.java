@@ -127,4 +127,9 @@ public class DeviceRespVO {
     @ExcelProperty("创建时间")
     private LocalDateTime createTime;
 
+
+    @Schema(description = "绑定位置，格式：门店/楼栋/楼层/房间号", example = "总店/1号楼/3层/301")
+    @ExcelProperty("绑定位置")
+    private String bindLocation;
+
 }

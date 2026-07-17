@@ -39,6 +39,23 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
     }
 
     /**
+     * 已绑定
+     * @param reqVO
+     * @return
+     */
+    default List<DeviceDO> selectBindedList(DevicePageReqVO reqVO) {
+        LambdaQueryWrapperX<DeviceDO> wrapper = buildDeviceQueryWrapper(reqVO, false);
+
+        wrapper.exists("SELECT 1 "
+                + "FROM h_room_device_bind b "
+                + "WHERE b.deleted = 0 "
+                + "AND (b.device_id = h_device.id OR b.device_mac = h_device.device_mac)");
+
+        return selectList(wrapper);
+    }
+
+
+    /**
      * 构建设备通用查询条件。
      *
      * @param includeBindStatus 是否使用 h_device.bind_status 过滤。普通设备分页可以使用；
