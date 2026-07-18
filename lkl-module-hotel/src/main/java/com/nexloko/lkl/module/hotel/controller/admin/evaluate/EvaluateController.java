@@ -1,33 +1,36 @@
 package com.nexloko.lkl.module.hotel.controller.admin.evaluate;
 
-import org.springframework.web.bind.annotation.*;
-import javax.annotation.Resource;
-import org.springframework.validation.annotation.Validated;
-import org.springframework.security.access.prepost.PreAuthorize;
-import io.swagger.v3.oas.annotations.tags.Tag;
-import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.Operation;
-
-import javax.validation.constraints.*;
-import javax.validation.*;
-import javax.servlet.http.*;
-import java.util.*;
-import java.io.IOException;
-
+import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.pojo.CommonResult;
-import com.nexloko.lkl.framework.common.util.object.BeanUtils;
-import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
-
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
-
-import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
-import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
-
-import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.*;
-import com.nexloko.lkl.module.hotel.dal.dataobject.evaluate.EvaluateDO;
+import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluatePageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateSaveReqVO;
 import com.nexloko.lkl.module.hotel.service.evaluate.EvaluateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.annotation.Resource;
+import javax.servlet.http.HttpServletResponse;
+import javax.validation.Valid;
+import java.io.IOException;
+import java.util.List;
+
+import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "管理后台 - 酒店评价")
 @RestController
@@ -65,27 +68,25 @@ public class EvaluateController {
     @DeleteMapping("/delete-list")
     @Parameter(name = "ids", description = "编号", required = true)
     @Operation(summary = "批量删除酒店评价")
-                @PreAuthorize("@ss.hasPermission('hotel:evaluate:delete')")
+    @PreAuthorize("@ss.hasPermission('hotel:evaluate:delete')")
     public CommonResult<Boolean> deleteEvaluateList(@RequestParam("ids") List<Long> ids) {
         evaluateService.deleteEvaluateListByIds(ids);
         return success(true);
     }
 
     @GetMapping("/get")
-    @Operation(summary = "获得酒店评价")
+    @Operation(summary = "获得酒店评价详情")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('hotel:evaluate:query')")
     public CommonResult<EvaluateRespVO> getEvaluate(@RequestParam("id") Long id) {
-        EvaluateDO evaluate = evaluateService.getEvaluate(id);
-        return success(BeanUtils.toBean(evaluate, EvaluateRespVO.class));
+        return success(evaluateService.getEvaluateDetail(id));
     }
 
     @GetMapping("/page")
     @Operation(summary = "获得酒店评价分页")
     @PreAuthorize("@ss.hasPermission('hotel:evaluate:query')")
     public CommonResult<PageResult<EvaluateRespVO>> getEvaluatePage(@Valid EvaluatePageReqVO pageReqVO) {
-        PageResult<EvaluateDO> pageResult = evaluateService.getEvaluatePage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, EvaluateRespVO.class));
+        return success(evaluateService.getEvaluatePage(pageReqVO));
     }
 
     @GetMapping("/export-excel")
@@ -93,12 +94,9 @@ public class EvaluateController {
     @PreAuthorize("@ss.hasPermission('hotel:evaluate:export')")
     @ApiAccessLog(operateType = EXPORT)
     public void exportEvaluateExcel(@Valid EvaluatePageReqVO pageReqVO,
-              HttpServletResponse response) throws IOException {
+                                    HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<EvaluateDO> list = evaluateService.getEvaluatePage(pageReqVO).getList();
-        // 导出 Excel
-        ExcelUtils.write(response, "酒店评价.xls", "数据", EvaluateRespVO.class,
-                        BeanUtils.toBean(list, EvaluateRespVO.class));
+        List<EvaluateRespVO> list = evaluateService.getEvaluatePage(pageReqVO).getList();
+        ExcelUtils.write(response, "酒店评价.xls", "数据", EvaluateRespVO.class, list);
     }
-
 }

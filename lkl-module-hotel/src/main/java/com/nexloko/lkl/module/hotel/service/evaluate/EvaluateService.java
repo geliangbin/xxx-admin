@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.evaluate;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluatePageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.evaluate.EvaluateDO;
 
@@ -38,14 +39,14 @@ public interface EvaluateService {
     void deleteEvaluate(Long id);
 
     /**
-    * 批量删除酒店评价
-    *
-    * @param ids 编号
-    */
+     * 批量删除酒店评价
+     *
+     * @param ids 编号
+     */
     void deleteEvaluateListByIds(List<Long> ids);
 
     /**
-     * 获得酒店评价
+     * 获得酒店评价原始对象
      *
      * @param id 编号
      * @return 酒店评价
@@ -53,11 +54,18 @@ public interface EvaluateService {
     EvaluateDO getEvaluate(Long id);
 
     /**
-     * 获得酒店评价分页
+     * 获得酒店评价详情（带门店、房间、订单展示字段）
+     *
+     * @param id 编号
+     * @return 酒店评价详情
+     */
+    EvaluateRespVO getEvaluateDetail(Long id);
+
+    /**
+     * 获得酒店评价分页（带门店、房间、订单展示字段）
      *
      * @param pageReqVO 分页查询
      * @return 酒店评价分页
      */
-    PageResult<EvaluateDO> getEvaluatePage(EvaluatePageReqVO pageReqVO);
-
+    PageResult<EvaluateRespVO> getEvaluatePage(EvaluatePageReqVO pageReqVO);
 }

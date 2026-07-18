@@ -13,29 +13,32 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 @Data
 public class EvaluatePageReqVO extends PageParam {
 
-    @Schema(description = "酒店id", example = "1609")
+    @Schema(description = "门店 ID", example = "1609")
     private Long storeId;
 
-    @Schema(description = "订单id", example = "20613")
+    @Schema(description = "订单 ID", example = "20613")
     private Long orderId;
 
-    @Schema(description = "房间id", example = "27895")
+    @Schema(description = "订单编号")
+    private String orderCode;
+
+    @Schema(description = "房间 ID", example = "27895")
     private Long roomId;
+
+    @Schema(description = "房间号 / 房间名称关键字")
+    private String roomKeyword;
 
     @Schema(description = "提交人手机号码")
     private String submitPhone;
 
-    @Schema(description = "头像")
-    private String image;
-
-    @Schema(description = "名称", example = "李四")
+    @Schema(description = "提交人名称", example = "李四")
     private String name;
 
     @Schema(description = "评价内容")
     private String content;
 
-    @Schema(description = "是否评价（1=是）", example = "1")
-    private Boolean status;
+    @Schema(description = "是否评价（1=已评价，0=未评价/无效）", example = "1")
+    private Integer status;
 
     @Schema(description = "评分（1-5）")
     private Integer score;
