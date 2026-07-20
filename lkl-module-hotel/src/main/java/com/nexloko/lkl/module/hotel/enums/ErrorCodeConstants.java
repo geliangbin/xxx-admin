@@ -1055,6 +1055,17 @@ public interface ErrorCodeConstants {
     ErrorCode USER_STORE_ASSIGN_FORBIDDEN = new ErrorCode(1_022_001_002, "当前账号没有门店授权权限");
 
     ErrorCode BILL_NOT_EXISTS = new ErrorCode(1_030_040_001, "发票记录不存在");
+    ErrorCode BILL_STATUS_INVALID = new ErrorCode(1_030_040_002, "发票处理状态不正确");
+    ErrorCode BILL_FILE_REQUIRED = new ErrorCode(1_030_040_003, "请先上传发票文件，再完成开票");
+    ErrorCode BILL_REJECT_REASON_REQUIRED = new ErrorCode(1_030_040_004, "拒绝开票时必须填写拒绝原因");
+    ErrorCode BILL_ALREADY_PROCESSED = new ErrorCode(1_030_040_005, "当前发票申请已经处理，不能重复操作");
+    ErrorCode BILL_WORK_ORDER_NOT_EXISTS = new ErrorCode(1_030_040_006, "发票关联工单不存在");
+    ErrorCode BILL_PROCESS_FAILED = new ErrorCode(1_030_040_007, "发票处理失败，请刷新后重试");
+    ErrorCode BILL_MAIL_REQUIRED = new ErrorCode(1_030_040_008, "发票接收邮箱不能为空");
+    ErrorCode BILL_MAIL_NOT_CONFIGURED = new ErrorCode(1_030_040_009, "系统尚未配置发件邮箱，请联系管理员");
+    ErrorCode BILL_MAIL_SEND_FAILED = new ErrorCode(1_030_040_010, "发票邮件发送失败，请检查邮箱配置后重试");
+    ErrorCode BILL_COMPANY_NOT_EXISTS = new ErrorCode(1_030_040_011, "发票抬头不存在");
+    ErrorCode BILL_FILE_FORMAT_INVALID = new ErrorCode(1_030_040_012, "发票文件格式必须与申请格式一致，仅支持 PDF、OFD、XML");
 
 
     ErrorCode CHAT_SEND_PARAM_EMPTY = new ErrorCode(1_008_010_000, "发送消息参数不能为空");

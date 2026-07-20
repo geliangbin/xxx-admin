@@ -2,62 +2,31 @@ package com.nexloko.lkl.module.hotel.service.bill;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.bill.vo.BillPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.bill.vo.BillProcessReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.bill.vo.BillRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.bill.vo.BillSaveReqVO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.bill.BillDO;
 
 import javax.validation.Valid;
-import java.util.List;
 
-/**
- * 酒店发票管理 Service 接口
- *
- * @author 耐克斯
- */
+/** 酒店发票管理 Service 接口。 */
 public interface BillService {
 
-    /**
-     * 创建酒店发票管理
-     *
-     * @param createReqVO 创建信息
-     * @return 编号
-     */
+    BillRespVO getBill(Long id, Long storeId);
+
+    PageResult<BillRespVO> getBillPage(BillPageReqVO pageReqVO);
+
+    /** 新增后台发票记录。小程序链路仍以 C 端 api/bill/add 创建的工单为准。 */
     Long createBill(@Valid BillSaveReqVO createReqVO);
 
-    /**
-     * 更新酒店发票管理
-     *
-     * @param updateReqVO 更新信息
-     */
+    /** 修改后台发票记录；待处理记录改为已开发票/已拒绝/已取消时同步关联工单。 */
     void updateBill(@Valid BillSaveReqVO updateReqVO);
 
-    /**
-     * 删除酒店发票管理
-     *
-     * @param id 编号
-     */
-    void deleteBill(Long id);
+    /** 删除后台发票记录；待处理记录会同步取消关联工单。 */
+    void deleteBill(Long id, Long storeId);
 
-    /**
-    * 批量删除酒店发票管理
-    *
-    * @param ids 编号
-    */
-    void deleteBillListByIds(List<Long> ids);
+    /** 上传发票文件并完成开票，或拒绝开票申请。 */
+    void processBill(@Valid BillProcessReqVO processReqVO);
 
-    /**
-     * 获得酒店发票管理
-     *
-     * @param id 编号
-     * @return 酒店发票管理
-     */
-    BillDO getBill(Long id);
-
-    /**
-     * 获得酒店发票管理分页
-     *
-     * @param pageReqVO 分页查询
-     * @return 酒店发票管理分页
-     */
-    PageResult<BillDO> getBillPage(BillPageReqVO pageReqVO);
-
+    /** 将已开具的发票发送到申请邮箱。 */
+    void sendBillEmail(Long id, Long storeId);
 }

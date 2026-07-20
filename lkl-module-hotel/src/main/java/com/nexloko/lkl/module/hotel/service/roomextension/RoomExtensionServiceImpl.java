@@ -1,9 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.roomextension;
 
 import cn.hutool.core.date.DateUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -562,95 +562,54 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
      * @param updateBy      处理人
      */
     private void handleBill(RoomExtensionDO roomExtension, Long storeId, String updateBy) {
-
-        if (roomExtension == null) {
-            throw new RuntimeException("发票申请信息不能为空");
+        if (roomExtension == null || roomExtension.getBillId() == null) {
+            throw new RuntimeException("发票申请信息或发票ID不能为空");
         }
 
-        Long requestId = roomExtension.getId();
-        Long billId = roomExtension.getBillId();
-
-        log.info("【开发票申请】开始处理，requestId={}, billId={}, storeId={}, orderId={}, phone={}",
-                requestId,
-                billId,
-                storeId,
-                roomExtension.getOrderId(),
-                roomExtension.getSubmitPhone());
-
-        if (billId == null) {
-            log.warn("【开发票申请】billId为空，无法更新 h_bill，requestId={}, storeId={}",
-                    requestId, storeId);
-            throw new RuntimeException("发票ID不能为空，无法完成开发票申请");
+        BillDO bill = billMapper.selectOne(new LambdaQueryWrapper<BillDO>()
+                .eq(BillDO::getId, roomExtension.getBillId())
+                .eq(BillDO::getStoreId, storeId)
+                .eq(BillDO::getDeleted, false)
+                .last("LIMIT 1"));
+        if (bill == null) {
+            throw exception(BILL_NOT_EXISTS);
+        }
+        // 通用工单弹窗没有上传发票文件的能力，禁止把空文件发票直接完结。
+        // 管理员应进入“酒店管理 -> 发票管理”，上传 PDF/OFD/XML 后再完成开票。
+        if (StrUtil.isBlank(bill.getBillFile())) {
+            throw exception(BILL_FILE_REQUIRED);
         }
 
-        Date now = new Date();
-
-        /*
-         * 这里使用 MyBatis-Plus UpdateWrapper。
-         *
-         * 注意：
-         * h_bill 表里有两个相似字段：
-         *
-         * 1. updateTime
-         *    业务处理时间，表示什么时候开发票完成。
-         *
-         * 2. update_time
-         *    系统更新时间。
-         *
-         * 因为这两个字段非常容易和 BaseDO 里的 updateTime 混淆，
-         * 所以这里使用数据库字段名写法，避免 Lambda 字段映射错乱。
-         */
-        UpdateWrapper<BillDO> billUpdateWrapper = new UpdateWrapper<>();
-        billUpdateWrapper
-                .eq("id", billId)
-                .eq("store_id", storeId)
-                .eq("deleted", false)
-                .eq("status", 0)
-                .set("status", 1)
-                .set("updateTime", now)
-                .set("update_time", now)
-                .set("updater", updateBy);
-
-        int billUpdated = billMapper.update(null, billUpdateWrapper);
-
-        log.info("【开发票申请】更新 h_bill 完成，requestId={}, billId={}, storeId={}, updated={}",
-                requestId, billId, storeId, billUpdated);
-
+        LocalDateTime now = LocalDateTime.now();
+        int billUpdated = billMapper.update(null, new LambdaUpdateWrapper<BillDO>()
+                .set(BillDO::getStatus, 1)
+                .set(BillDO::getEmailStatus, 0)
+                .set(BillDO::getUpdateBy, updateBy)
+                .set(BillDO::getProcessedTime, now)
+                .set(BillDO::getUpdater, updateBy)
+                .set(BillDO::getUpdateTime, now)
+                .eq(BillDO::getId, bill.getId())
+                .eq(BillDO::getStoreId, storeId)
+                .eq(BillDO::getStatus, 0)
+                .eq(BillDO::getDeleted, false));
         if (billUpdated <= 0) {
-            log.warn("【开发票申请】更新 h_bill 失败，可能发票不存在、门店不匹配、已删除或状态不是申请中，requestId={}, billId={}, storeId={}",
-                    requestId, billId, storeId);
-
-            throw new RuntimeException("发票申请处理失败，发票不存在或已处理");
+            throw exception(BILL_ALREADY_PROCESSED);
         }
 
-        /*
-         * 给小程序发送发票处理成功通知。
-         * 如果小程序消息通知列表使用 MessageDO，这里保留。
-         */
-        MessageDO message = new MessageDO();
-        message.setType(5);
-        message.setStoreId(storeId);
-        message.setOrderId(roomExtension.getOrderId());
-        message.setPhone(roomExtension.getSubmitPhone());
-        message.setTitle("发票通知");
-        message.setContent("发票已开具");
-        message.setCreateTime(LocalDateTime.now());
-        message.setStatus(0);
-
-        int messageInserted = messageMapper.insert(message);
-
-        log.info("【开发票申请】发票成功通知已发送，storeId={}, orderId={}, phone={}, inserted={}",
-                storeId,
-                roomExtension.getOrderId(),
-                roomExtension.getSubmitPhone(),
-                messageInserted);
-
-        if (messageInserted <= 0) {
+        MessageDO message = MessageDO.builder()
+                .requestId(roomExtension.getId())
+                .type(5)
+                .storeId(storeId)
+                .orderId(roomExtension.getOrderId())
+                .phone(roomExtension.getSubmitPhone())
+                .title("电子发票已开具")
+                .content("您的电子发票已开具，可在小程序开票记录中查看和下载。")
+                .targetRole("guest")
+                .status(0)
+                .build();
+        if (messageMapper.insert(message) <= 0) {
             throw new RuntimeException("发票状态已更新，但通知消息发送失败");
         }
-
-        log.info("【开发票申请】处理完成，requestId={}, billId={}, storeId={}",
-                requestId, billId, storeId);
     }
 
 
@@ -735,7 +694,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         return validIds;
     }
 
-    
+
 
     public RoomExtensionServiceImpl(RoomExtensionMapper roomExtensionMapper,
                                     ChatRecordMapper chatRecordMapper) {

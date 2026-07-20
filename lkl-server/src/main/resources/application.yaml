@@ -6,34 +6,34 @@ spring:
     active: test
 
   main:
-    allow-circular-references: true # 允许循环依赖，因为项目是三层架构，无法避免这个情况。
+    allow-circular-references: true # 允许循环依赖
 
   # Servlet 配置
   servlet:
-    # 文件上传相关配置项
     multipart:
-      max-file-size: 500MB # 单个文件大小
-      max-request-size: 520MB # 设置总上传的文件大小
+      max-file-size: 500MB
+      max-request-size: 520MB
 
-  # Jackson 配置项
+  # Jackson 配置
   jackson:
     serialization:
-      write-dates-as-timestamps: true # 设置 Date 的格式，使用时间戳
-      write-date-timestamps-as-nanoseconds: false # 设置不使用 nanoseconds 的格式。例如说 1611460870.401，而是直接 1611460870401
-      write-durations-as-timestamps: true # 设置 Duration 的格式，使用时间戳
-      fail-on-empty-beans: false # 允许序列化无属性的 Bean
+      write-dates-as-timestamps: true
+      write-date-timestamps-as-nanoseconds: false
+      write-durations-as-timestamps: true
+      fail-on-empty-beans: false
 
-  # Cache 配置项
+  # Cache 配置
   cache:
     type: REDIS
     redis:
-      time-to-live: 1h # 设置过期时间为 1 小时
+      time-to-live: 1h
+
 
 server:
   servlet:
     encoding:
       enabled: true
-      charset: UTF-8 # 必须设置 UTF-8，避免 WebFlux 流式返回（AI 场景）会乱码问题
+      charset: UTF-8
       force: true
 
 # 第三方组件日志降噪：业务启动时会单独打印 MongoDB 连接成功/失败，Driver 心跳/连接池 DEBUG 不需要持续输出
