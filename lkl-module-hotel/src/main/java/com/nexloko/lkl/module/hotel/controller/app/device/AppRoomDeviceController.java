@@ -72,7 +72,7 @@ public class AppRoomDeviceController {
     @GetMapping("/available-list")
     @Operation(summary = "查询可绑定设备下拉列表")
     // 房号管理页绑定/换绑门锁时需要读取可绑定设备；不能强制要求用户拥有设备管理菜单权限。
-    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+//    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<List<DeviceRespVO>> getAvailableDeviceList(@Valid DevicePageReqVO pageReqVO) {
         // 这里不能再简单设置 bindStatus = 0 后查 h_device。
         // 真正是否可绑定，要以 h_room_device_bind 当前有效绑定关系为准；
@@ -87,7 +87,7 @@ public class AppRoomDeviceController {
     @Operation(summary = "查询设备下拉列表")
     // 房号管理页需要读取门锁 MAC 下拉；只给房间管理权限的普通用户不一定拥有设备管理菜单权限。
     // 因此设备管理查询、房间查询/新增/修改任意一个权限满足即可读取下拉数据。
-    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+//    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<List<DeviceRespVO>> getDeviceOptionList(@Valid DevicePageReqVO pageReqVO) {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();
@@ -101,7 +101,7 @@ public class AppRoomDeviceController {
      */
     @GetMapping("/bind-option-list")
     @Operation(summary = "查询设备绑定选项列表（可绑定 + 已绑定）")
-    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+//    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<DeviceBindOptionRespVO> getDeviceBindOptionList(@Valid DevicePageReqVO pageReqVO) {
         return success(deviceService.getDeviceBindOptionList(pageReqVO));
     }
