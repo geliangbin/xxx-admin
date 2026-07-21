@@ -26,6 +26,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.message.MessageDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -35,6 +36,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
@@ -79,6 +81,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private static final Integer CHAT_STATUS_UNREAD = 0;
     private static final Integer CHAT_STATUS_READ = 1;
     private static final Integer CHAT_MESSAGE_TYPE_TEXT = 0;
+    private static final Integer CHAT_MESSAGE_TYPE_WORK_ORDER = 1;
 
     private static final Integer ROOM_EXTENSION_STATUS_PENDING = 0;
     private static final Integer ROOM_EXTENSION_STATUS_APPROVED = 1;
@@ -108,6 +111,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     @Resource
     private ChatRecordMapper chatRecordMapper;
+
+    @Resource
+    private MessageMapper messageMapper;
 
     @Resource
     private ChatRecordService chatRecordService;
@@ -249,14 +255,17 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                                                   Long newOrderId,
                                                   Long newRoomId,
                                                   String phone,
+                                                  String roomChangeReason,
                                                   String replyText) {
         LocalDateTime now = LocalDateTime.now();
         String operator = getOperator();
+        String normalizedReason = StrUtil.trimToNull(roomChangeReason);
 
         JSONObject arguments = new JSONObject();
         arguments.put("workOrderId", workOrderId);
         arguments.put("newOrderId", newOrderId);
         arguments.put("newRoomId", newRoomId);
+        arguments.put("roomChangeReason", normalizedReason);
         arguments.put("processedTime", now.format(DATE_TIME_FORMATTER));
 
         ChatRecordDO record = new ChatRecordDO();
@@ -267,7 +276,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         record.setType(CHAT_TYPE_FRONT_DESK);
         record.setText(replyText);
         record.setStatus(CHAT_STATUS_UNREAD);
-        record.setMessageType(CHAT_MESSAGE_TYPE_TEXT);
+        // 换房处理结果属于工单消息，不再混入“送物”聊天未读角标。
+        record.setMessageType(CHAT_MESSAGE_TYPE_WORK_ORDER);
         record.setArguments(arguments.toJSONString());
         record.setCreator(operator);
         record.setUpdater(operator);
@@ -278,6 +288,54 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (chatRecordMapper.insert(record) <= 0) {
             throw exception(CHAT_RECORD_CREATE_FAILED);
         }
+
+        MessageDO message = MessageDO.builder()
+                .requestId(workOrderId)
+                .storeId(storeId)
+                .orderId(newOrderId)
+                .phone(phone)
+                .type(3)
+                .status(CHAT_STATUS_UNREAD)
+                .targetRole("guest")
+                .title("换房通知")
+                .content(replyText)
+                .build();
+        if (messageMapper.insert(message) <= 0) {
+            throw exception(CHAT_RECORD_CREATE_FAILED);
+        }
+    }
+
+    /**
+     * 解析住客提交的换房原因。
+     *
+     * <p>优先读取 h_room_extension.reason；如果历史数据没写 reason，
+     * 再兜底读取 remark，避免小程序已处理页和通知消息展示为空。</p>
+     */
+    private String resolveRoomChangeReason(RoomExtensionDO workOrder) {
+        if (workOrder == null) {
+            return null;
+        }
+        String reason = StrUtil.trimToNull(workOrder.getReason());
+        if (reason != null) {
+            return reason;
+        }
+        return StrUtil.trimToNull(workOrder.getRemark());
+    }
+
+    /**
+     * 换房事务组装提示文案前，先按工单 ID 查询一次申请原因。
+     */
+    private String resolveRoomChangeReason(Long workOrderId, Long storeId) {
+        if (workOrderId == null || storeId == null) {
+            return null;
+        }
+        RoomExtensionDO workOrder = roomExtensionMapper.selectOne(new LambdaQueryWrapper<RoomExtensionDO>()
+                .eq(RoomExtensionDO::getId, workOrderId)
+                .eq(RoomExtensionDO::getStoreId, storeId)
+                .eq(RoomExtensionDO::getType, 3)
+                .eq(RoomExtensionDO::getDeleted, false)
+                .last("LIMIT 1"));
+        return resolveRoomChangeReason(workOrder);
     }
 
 
@@ -367,13 +425,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             arguments.put("liveOutAt", liveOutAt == null ? null : liveOutAt.format(DATE_TIME_FORMATTER));
             arguments.put("processedTime", now.format(DATE_TIME_FORMATTER));
             arguments.put("operator", operator);
+            arguments.put("roomChangeReason", resolveRoomChangeReason(workOrder));
 
             int workOrderRows = roomExtensionMapper.update(null,
                     new LambdaUpdateWrapper<RoomExtensionDO>()
                             .set(RoomExtensionDO::getOrderId, newOrderId)
                             .set(RoomExtensionDO::getRoomId, newRoomId)
                             .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_APPROVED)
-                            .set(RoomExtensionDO::getReason, null)
+                            // 不能清空 reason：该字段保存住客提交的换房原因，已处理列表仍要展示。
                             .set(RoomExtensionDO::getArguments, arguments.toJSONString())
                             .set(RoomExtensionDO::getUpdateBy, operator)
                             .set(RoomExtensionDO::getUpdater, operator)
@@ -416,6 +475,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     newOrderId,
                     newRoomId,
                     workOrder.getSubmitPhone(),
+                    resolveRoomChangeReason(workOrder),
                     replyText
             );
         }
@@ -1573,10 +1633,12 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             //     3）绑定新房间ID
             //     4）写入前台回复消息
             //     5）提示前端刷新查看信息
+            String roomChangeReason = resolveRoomChangeReason(reqVO.getWorkOrderId(), storeId);
             String changeRoomReplyText = String.format(
-                    "换房成功，已从 %s 房间更换至 %s 房间",
+                    "换房成功，已从 %s 房间更换至 %s 房间%s",
                     StrUtil.blankToDefault(oldRoomNo, String.valueOf(oldRoomId)),
-                    StrUtil.blankToDefault(newRoomNo, String.valueOf(newRoomId))
+                    StrUtil.blankToDefault(newRoomNo, String.valueOf(newRoomId)),
+                    StrUtil.isBlank(roomChangeReason) ? "" : "，换房原因：" + roomChangeReason
             );
 
             updateWorkOrderAfterChangeRoom(

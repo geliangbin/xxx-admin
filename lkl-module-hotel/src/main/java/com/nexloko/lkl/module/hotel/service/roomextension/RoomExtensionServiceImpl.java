@@ -1006,7 +1006,8 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         // 关键：新插入的拒绝消息也必须带 storeId
         record.setStoreId(storeId);
 
-        record.setMessageType(CHAT_MESSAGE_TYPE_TEXT);
+        // 工单拒绝通知属于工单消息，不再进入“送物”聊天角标。
+        record.setMessageType(CHAT_MESSAGE_TYPE_WORK_ORDER);
         record.setCreator(currentUser);
         record.setCreateTime(LocalDateTime.now());
         record.setUpdater(currentUser);
@@ -1015,6 +1016,22 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         int rows = chatRecordMapper.insert(record);
 
         if (rows <= 0) {
+            throw exception(ROOM_EXTENSION_REJECT_CHAT_INSERT_FAILED);
+        }
+
+        String messageText = typeName + "申请已拒绝，原因：" + reason;
+        MessageDO message = MessageDO.builder()
+                .requestId(extension.getId())
+                .storeId(storeId)
+                .orderId(extension.getOrderId())
+                .phone(extension.getSubmitPhone())
+                .type(extension.getType())
+                .status(CHAT_RECORD_STATUS_UNREAD)
+                .targetRole("guest")
+                .title(typeName + "申请已拒绝")
+                .content(messageText)
+                .build();
+        if (messageMapper.insert(message) <= 0) {
             throw exception(ROOM_EXTENSION_REJECT_CHAT_INSERT_FAILED);
         }
     }
