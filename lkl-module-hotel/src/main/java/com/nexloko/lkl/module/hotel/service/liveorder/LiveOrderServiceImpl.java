@@ -3037,25 +3037,25 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
             try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
                 if (response.body() != null) {
-                    String result = response.body().string();
-
-                    if (result != null && result.startsWith("{")) {
+                    byte[] bytes = response.body().bytes();
+                    if (bytes != null && bytes.length > 0 && bytes[0] == '{') {
                         // 返回的是JSON，说明出错了
+                        String result = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
                         JSONObject errorJson = JSONObject.parseObject(result);
                         log.error("[generateQrcode] 微信接口返回错误: {}, errcode={}, errmsg={}",
                                 result, errorJson.getInteger("errcode"), errorJson.getString("errmsg"));
                     } else {
                         // 返回的是图片二进制数据
-                        String base64 = cn.hutool.core.codec.Base64.encode(result.getBytes("ISO-8859-1"));
+                        String base64 = cn.hutool.core.codec.Base64.encode(bytes);
                         respVO.setQrcodeBase64("data:image/png;base64," + base64);
-                        log.info("[generateQrcode] 小程序码生成成功，orderId={}, base64长度={}",
+                        log.info("[generateQrcode] 小程序二维码生成成功，orderId={}, base64长度={}",
                                 reqVO.getOrderId(), base64.length());
                     }
                 }
             }
 
         } catch (Exception e) {
-            log.error("[generateQrcode] 小程序码生成失败，orderId={}", reqVO.getOrderId(), e);
+            log.error("[generateQrcode] 小程序二维码生成失败，orderId={}", reqVO.getOrderId(), e);
         }
 
         return respVO;

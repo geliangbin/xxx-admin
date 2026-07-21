@@ -806,4 +806,26 @@ public class LockUtil2 {
         log.info("时间 = {}", dateTime);
         return "";
     }
+
+
+    public static String addHour(String date1, Integer minute) throws Exception {
+
+        SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+
+        Date updateDate = df.parse(date1);
+
+        Calendar c1 = Calendar.getInstance();
+        Calendar c2 = Calendar.getInstance();
+        Calendar c3 = Calendar.getInstance();
+        c1.setTime(updateDate);//要判断的日期
+        c2.setTime(updateDate);//初始日期
+        c3.setTime(updateDate);//也给初始日期 把分钟加五
+        c3.add(Calendar.HOUR, minute);
+        c2.add(Calendar.HOUR, +minute);//减去五分钟
+
+        Date date = c2.getTime();
+//        System.out.println(df.format(date));
+
+        return df.format(date);
+    }
 }

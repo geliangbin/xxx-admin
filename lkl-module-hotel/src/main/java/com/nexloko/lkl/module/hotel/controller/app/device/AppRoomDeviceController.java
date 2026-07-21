@@ -102,6 +102,7 @@ public class AppRoomDeviceController {
     @GetMapping("/bind-option-list")
     @Operation(summary = "查询设备绑定选项列表（可绑定 + 已绑定）")
 //    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+    //todo  设备标识模糊匹配问题
     public CommonResult<DeviceBindOptionRespVO> getDeviceBindOptionList(@Valid DevicePageReqVO pageReqVO) {
         return success(deviceService.getDeviceBindOptionList(pageReqVO));
     }
