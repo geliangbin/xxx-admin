@@ -380,6 +380,13 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
             return;
         }
 
+        // 换房工单不能在通用弹窗中直接“同意”。
+        // 必须进入入住详情，选择目标房间并调用 LiveOrderService.changeRoom；
+        // 只有新入住单、房态、住客、工单和聊天状态全部更新成功后，事务才会提交。
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
+            throw new RuntimeException("换房工单不能直接完结，请进入入住详情选择目标房间并执行换房");
+        }
+
         String updateBy = SecurityFrameworkUtils.getLoginUserDisplayName();
         Date now = new Date();
 
@@ -407,9 +414,6 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
 
         chatRecordService.markMessageAsRead(chatId, storeId);
 
-        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
-            this.handleReplaceRoom(roomExtension, storeId);
-        }
         if (Objects.equals(type, ROOM_EXTENSION_TYPE_INVOICE)) {
             this.handleBill(roomExtension, storeId, updateBy);
         }
@@ -773,19 +777,36 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         // 2. 查询续房申请，必须带 storeId
         RoomExtensionDO extension = this.getRoomExtensionByIdAndStoreId(requestId, storeId);
 
-        // 3. 构建拒绝记录 params JSON
+        // 3. 只有待处理工单允许拒绝，避免已经换房成功后又被改成拒绝。
+        if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_APPROVED)) {
+            throw new RuntimeException("工单已处理，不能再次拒绝");
+        }
+        if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_REJECTED)) {
+            throw new RuntimeException("工单已拒绝，请勿重复操作");
+        }
+        if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_CANCELLED)) {
+            throw new RuntimeException("工单已取消，不能拒绝");
+        }
+
+        // 原消息必须与工单、订单、门店完全匹配，防止拿错 chatId 后误处理其他住客消息。
+        this.validateRejectChatRelation(extension, chatId, storeId);
+
+        String normalizedReason = reason.trim();
+
+        // 4. 构建拒绝记录 params JSON
         Date now = new Date();
         String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
-        String paramsJson = this.buildRejectParamsJson(reason, now);
+        String paramsJson = this.buildRejectParamsJson(normalizedReason, now);
 
-        // 4. 更新续房申请状态为已拒绝
+        // 5. 更新工单状态为已拒绝。原 reason 是住客提交的申请原因，不能覆盖；
+        //    拒绝原因统一保存到 arguments.reason，由小程序接口解析为 rejectReason。
         this.updateRoomExtensionRejected(requestId, storeId, currentUser, now, paramsJson);
 
-        // 5. 更新原聊天消息为已读 / 已处理
+        // 6. 更新原聊天消息为已读 / 已处理
         this.markMessageAsRead(chatId, storeId, currentUser, now);
 
-        // 6. 插入一条拒绝原因消息
-        this.insertRejectChatRecord(extension, storeId, reason, currentUser, now);
+        // 7. 插入一条拒绝原因消息
+        this.insertRejectChatRecord(extension, storeId, normalizedReason, currentUser, now);
     }
 
     /**
@@ -829,6 +850,8 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 Wrappers.lambdaQuery(RoomExtensionDO.class)
                         .eq(RoomExtensionDO::getId, requestId)
                         .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getDeleted, false)
+                        .last("LIMIT 1")
         );
 
         if (extension == null) {
@@ -836,6 +859,24 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         }
 
         return extension;
+    }
+
+    /**
+     * 校验拒绝操作中的聊天消息确实属于当前工单。
+     */
+    private void validateRejectChatRelation(RoomExtensionDO extension, Long chatId, Long storeId) {
+        ChatRecordDO sourceChat = chatRecordMapper.selectOne(
+                Wrappers.lambdaQuery(ChatRecordDO.class)
+                        .eq(ChatRecordDO::getId, chatId)
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .eq(ChatRecordDO::getRequestId, extension.getId())
+                        .eq(ChatRecordDO::getOrderId, extension.getOrderId())
+                        .eq(ChatRecordDO::getDeleted, false)
+                        .last("LIMIT 1")
+        );
+        if (sourceChat == null) {
+            throw exception(ROOM_EXTENSION_REJECT_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH);
+        }
     }
 
     /**
@@ -873,12 +914,12 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         LambdaUpdateWrapper<RoomExtensionDO> updateWrapper = Wrappers.lambdaUpdate(RoomExtensionDO.class)
                 .eq(RoomExtensionDO::getId, requestId)
                 .eq(RoomExtensionDO::getStoreId, storeId)
-                // 如果你只允许待处理状态才能拒绝，可以打开下面这一行
-                // .eq(RoomExtensionDO::getStatus, 0)
+                .eq(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_PENDING)
+                .eq(RoomExtensionDO::getDeleted, false)
                 .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_REJECTED)
                 .set(RoomExtensionDO::getUpdateBy, currentUser)
+                .set(RoomExtensionDO::getUpdater, currentUser)
                 .set(RoomExtensionDO::getUpdateTime, now)
-                // 注意：这里要求 RoomExtensionDO 里面有 params 字段
                 .set(RoomExtensionDO::getArguments, paramsJson);
 
         int rows = roomExtensionMapper.update(null, updateWrapper);
@@ -910,6 +951,31 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     }
 
     /**
+     * 获取客需工单类型名称，用于生成清晰的拒绝通知。
+     */
+    private String getWorkOrderTypeName(Integer type) {
+        if (type == null) {
+            return "客需";
+        }
+        switch (type) {
+            case 1:
+                return "续住";
+            case 2:
+                return "预约清洁";
+            case 3:
+                return "换房";
+            case 4:
+                return "送物";
+            case 5:
+                return "开发票";
+            case 6:
+                return "退房";
+            default:
+                return "客需";
+        }
+    }
+
+    /**
      * 插入一条拒绝消息
      *
      * 作用：
@@ -929,7 +995,8 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                                         Date now) {
         ChatRecordDO record = new ChatRecordDO();
 
-        record.setText(reason);
+        String typeName = getWorkOrderTypeName(extension.getType());
+        record.setText(typeName + "申请已拒绝，原因：" + reason);
         record.setType(CHAT_RECORD_TYPE_FRONT_DESK);
         record.setStatus(CHAT_RECORD_STATUS_UNREAD);
         record.setPhone(extension.getSubmitPhone());

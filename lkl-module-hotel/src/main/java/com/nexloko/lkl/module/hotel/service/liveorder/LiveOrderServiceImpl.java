@@ -80,6 +80,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private static final Integer CHAT_STATUS_READ = 1;
     private static final Integer CHAT_MESSAGE_TYPE_TEXT = 0;
 
+    private static final Integer ROOM_EXTENSION_STATUS_PENDING = 0;
     private static final Integer ROOM_EXTENSION_STATUS_APPROVED = 1;
     private static final Integer ROOM_EXTENSION_STATUS_REJECTED = 2;
     private static final Integer ROOM_EXTENSION_STATUS_CANCELLED = 3;
@@ -238,8 +239,13 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         }
     }
 
+    /**
+     * 新增“换房处理完成”回复消息。
+     *
+     * <p>不能覆盖住客原始申请消息，否则会丢失住客提交的换房原因。</p>
+     */
     private void createChangeRoomFinishChatRecord(Long storeId,
-                                                  Long chatRequestId,
+                                                  Long workOrderId,
                                                   Long newOrderId,
                                                   Long newRoomId,
                                                   String phone,
@@ -247,20 +253,31 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         LocalDateTime now = LocalDateTime.now();
         String operator = getOperator();
 
+        JSONObject arguments = new JSONObject();
+        arguments.put("workOrderId", workOrderId);
+        arguments.put("newOrderId", newOrderId);
+        arguments.put("newRoomId", newRoomId);
+        arguments.put("processedTime", now.format(DATE_TIME_FORMATTER));
+
         ChatRecordDO record = new ChatRecordDO();
         record.setStoreId(storeId);
         record.setOrderId(newOrderId);
-        record.setRequestId(chatRequestId);
+        record.setRequestId(workOrderId);
         record.setPhone(phone);
-        record.setType(0);
+        record.setType(CHAT_TYPE_FRONT_DESK);
         record.setText(replyText);
+        record.setStatus(CHAT_STATUS_UNREAD);
+        record.setMessageType(CHAT_MESSAGE_TYPE_TEXT);
+        record.setArguments(arguments.toJSONString());
         record.setCreator(operator);
         record.setUpdater(operator);
         record.setCreateTime(now);
         record.setUpdateTime(now);
         record.setDeleted(false);
 
-        chatRecordMapper.insert(record);
+        if (chatRecordMapper.insert(record) <= 0) {
+            throw exception(CHAT_RECORD_CREATE_FAILED);
+        }
     }
 
 
@@ -291,9 +308,21 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
 
+    /**
+     * 换房成功后同步完结换房工单和原聊天消息。
+     *
+     * <p>关键约束：</p>
+     * <ol>
+     *     <li>只有实际换房事务成功后，才允许把工单改为已通过；</li>
+     *     <li>聊天记录 requestId 必须始终保存工单 ID，不能写成新房间 ID；</li>
+     *     <li>不能覆盖住客原始申请文本，处理结果应新增一条前台回复消息；</li>
+     *     <li>必须通过 ChatRecordService 补发 WebSocket 状态事件，让所有 PC 端移除弹框。</li>
+     * </ol>
+     */
     private void updateWorkOrder(Long storeId,
                                  Long workOrderId,
                                  Long chatId,
+                                 Long oldOrderId,
                                  Long newOrderId,
                                  Long newRoomId,
                                  Long oldRoomId,
@@ -301,38 +330,94 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                                  String replyText) {
         LocalDateTime now = LocalDateTime.now();
         String operator = getOperator();
+        RoomExtensionDO workOrder = null;
+        boolean hasWorkOrder = workOrderId != null && workOrderId > 0;
+        boolean hasChat = chatId != null && chatId > 0;
 
-        // 1. 更新工单
-        if (workOrderId != null) {
-            RoomExtensionDO updateObj = new RoomExtensionDO();
-            updateObj.setOrderId(newOrderId);
-            updateObj.setRoomId(newRoomId);
-            updateObj.setStatus(1);
-            updateObj.setUpdateTime(now);
-            updateObj.setUpdater(operator);
-
-            roomExtensionMapper.update(updateObj, new LambdaUpdateWrapper<RoomExtensionDO>()
-                    .eq(RoomExtensionDO::getId, workOrderId)
-                    // 如果你的字段叫 hotelId，并且它实际表示 storeId，就用 getHotelId
-                    .eq(RoomExtensionDO::getStoreId, storeId)
-                    .eq(RoomExtensionDO::getDeleted, false));
+        // 工单和原聊天消息必须成对传入。普通手工换房则二者都不传。
+        if (hasWorkOrder != hasChat) {
+            throw exception(CHAT_RECORD_RELATION_INVALID);
         }
 
-        // 2. 更新聊天记录
-        if (chatId != null) {
-            ChatRecordDO updateObj = new ChatRecordDO();
-            updateObj.setOrderId(newOrderId);
+        // 1. 更新换房工单：必须是当前门店、换房类型、待处理状态。
+        if (hasWorkOrder) {
+            workOrder = roomExtensionMapper.selectOne(new LambdaQueryWrapper<RoomExtensionDO>()
+                    .eq(RoomExtensionDO::getId, workOrderId)
+                    .eq(RoomExtensionDO::getStoreId, storeId)
+                    .eq(RoomExtensionDO::getType, 3)
+                    .eq(RoomExtensionDO::getDeleted, false)
+                    .last("LIMIT 1"));
+            if (workOrder == null) {
+                throw exception(ROOM_EXTENSION_NOT_EXISTS);
+            }
+            if (!Objects.equals(workOrder.getOrderId(), oldOrderId)
+                    || !Objects.equals(workOrder.getRoomId(), oldRoomId)) {
+                throw exception(ROOM_EXTENSION_RELATION_INVALID);
+            }
+            if (Objects.equals(workOrder.getStatus(), ROOM_EXTENSION_STATUS_REJECTED)
+                    || Objects.equals(workOrder.getStatus(), ROOM_EXTENSION_STATUS_CANCELLED)) {
+                throw exception(ROOM_EXTENSION_STATUS_INVALID);
+            }
 
-            //TODO
-            updateObj.setRequestId(newRoomId);
-            updateObj.setText(replyText);
-            updateObj.setUpdateTime(now);
-            updateObj.setUpdater(operator);
+            JSONObject arguments = new JSONObject();
+            arguments.put("oldOrderId", workOrder.getOrderId());
+            arguments.put("newOrderId", newOrderId);
+            arguments.put("oldRoomId", oldRoomId);
+            arguments.put("newRoomId", newRoomId);
+            arguments.put("liveOutAt", liveOutAt == null ? null : liveOutAt.format(DATE_TIME_FORMATTER));
+            arguments.put("processedTime", now.format(DATE_TIME_FORMATTER));
+            arguments.put("operator", operator);
 
-            chatRecordMapper.update(updateObj, new LambdaUpdateWrapper<ChatRecordDO>()
-                    .eq(ChatRecordDO::getId, chatId)
-                    .eq(ChatRecordDO::getStoreId, storeId)
-                    .eq(ChatRecordDO::getDeleted, false));
+            int workOrderRows = roomExtensionMapper.update(null,
+                    new LambdaUpdateWrapper<RoomExtensionDO>()
+                            .set(RoomExtensionDO::getOrderId, newOrderId)
+                            .set(RoomExtensionDO::getRoomId, newRoomId)
+                            .set(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_APPROVED)
+                            .set(RoomExtensionDO::getReason, null)
+                            .set(RoomExtensionDO::getArguments, arguments.toJSONString())
+                            .set(RoomExtensionDO::getUpdateBy, operator)
+                            .set(RoomExtensionDO::getUpdater, operator)
+                            .set(RoomExtensionDO::getUpdateTime, now)
+                            .eq(RoomExtensionDO::getId, workOrderId)
+                            .eq(RoomExtensionDO::getStoreId, storeId)
+                            .eq(RoomExtensionDO::getType, 3)
+                            .eq(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_PENDING)
+                            .eq(RoomExtensionDO::getDeleted, false));
+            if (workOrderRows != 1) {
+                throw exception(ROOM_EXTENSION_UPDATE_FAILED);
+            }
+        }
+
+        // 2. 原聊天记录只更新业务归属和审计字段，不改 requestId，也不覆盖住客原文。
+        if (hasChat) {
+            int chatRows = chatRecordMapper.update(null,
+                    new LambdaUpdateWrapper<ChatRecordDO>()
+                            .set(ChatRecordDO::getOrderId, newOrderId)
+                            .set(ChatRecordDO::getUpdater, operator)
+                            .set(ChatRecordDO::getUpdateTime, now)
+                            .eq(ChatRecordDO::getId, chatId)
+                            .eq(ChatRecordDO::getStoreId, storeId)
+                            .eq(ChatRecordDO::getOrderId, oldOrderId)
+                            .eq(ChatRecordDO::getRequestId, workOrderId)
+                            .eq(ChatRecordDO::getDeleted, false));
+            if (chatRows != 1) {
+                throw exception(CHAT_RECORD_UPDATE_FAILED);
+            }
+
+            // 统一标记已处理，并在事务提交后推送 MESSAGE_STATUS_CHANGED。
+            chatRecordService.markMessageAsRead(chatId, storeId);
+        }
+
+        // 3. 新增处理结果消息，住客仍可看到原申请内容和换房结果。
+        if (workOrder != null) {
+            createChangeRoomFinishChatRecord(
+                    storeId,
+                    workOrderId,
+                    newOrderId,
+                    newRoomId,
+                    workOrder.getSubmitPhone(),
+                    replyText
+            );
         }
     }
 
@@ -1488,6 +1573,12 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             //     3）绑定新房间ID
             //     4）写入前台回复消息
             //     5）提示前端刷新查看信息
+            String changeRoomReplyText = String.format(
+                    "换房成功，已从 %s 房间更换至 %s 房间",
+                    StrUtil.blankToDefault(oldRoomNo, String.valueOf(oldRoomId)),
+                    StrUtil.blankToDefault(newRoomNo, String.valueOf(newRoomId))
+            );
+
             updateWorkOrderAfterChangeRoom(
                     storeId,
                     reqVO.getWorkOrderId(),
@@ -1500,7 +1591,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     newRoomNo,
                     oldLiveOutAt,
                     desc,
-                    "换房成功，请刷新查看信息"
+                    changeRoomReplyText
             );
 
             // 5.7 打印换房成功日志，方便后续通过日志排查完整链路
@@ -1705,6 +1796,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 storeId,
                 workOrderId,
                 chatId,
+                oldOrderId,
                 newOrderId,
                 newRoomId,
                 oldRoomId,

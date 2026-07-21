@@ -580,6 +580,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode CHAT_RECORD_MESSAGE_TYPE_REQUIRED = new ErrorCode(1_002_024_012, "消息类型不能为空");
 
+    ErrorCode CHAT_RECORD_CREATE_FAILED = new ErrorCode(1_002_024_013, "聊天记录创建失败");
+
     ErrorCode CHAT_RECORD_STATUS_REQUIRED = new ErrorCode(1_002_024_014, "消息状态不能为空");
 
     ErrorCode CHAT_RECORD_HOTEL_ID_RESOLVE_FAILED = new ErrorCode(1_002_024_015, "无法解析酒店ID");
