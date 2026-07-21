@@ -372,19 +372,21 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
             return;
         }
 
-        // 非续住工单已通过时按幂等成功处理，避免重复点击产生 500。
+        // 换房工单不能在通用弹窗中直接“同意”。
+        // 必须进入入住详情，选择目标房间并调用 LiveOrderService.changeRoom；
+        // 只有新入住单、房态、住客、工单和聊天状态全部更新成功后，事务才会提交。
+        // 注意：该判断必须放在“已通过幂等返回”之前，否则历史 status=1 的换房工单会被误判为已处理，
+        // 无法继续进入真正的换房链路。
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
+            throw new RuntimeException("换房工单不能直接完结，请进入入住详情选择目标房间并执行换房");
+        }
+
+        // 非续住、非换房工单已通过时按幂等成功处理，避免重复点击产生 500。
         if (Objects.equals(status, ROOM_EXTENSION_STATUS_APPROVED)) {
             chatRecordService.markMessageAsRead(chatId, storeId);
             log.info("【完结续房申请】非续住申请已处理，本次按幂等成功返回，requestId={}, chatId={}, storeId={}",
                     requestId, chatId, storeId);
             return;
-        }
-
-        // 换房工单不能在通用弹窗中直接“同意”。
-        // 必须进入入住详情，选择目标房间并调用 LiveOrderService.changeRoom；
-        // 只有新入住单、房态、住客、工单和聊天状态全部更新成功后，事务才会提交。
-        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
-            throw new RuntimeException("换房工单不能直接完结，请进入入住详情选择目标房间并执行换房");
         }
 
         String updateBy = SecurityFrameworkUtils.getLoginUserDisplayName();
@@ -416,6 +418,8 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
 
         if (Objects.equals(type, ROOM_EXTENSION_TYPE_INVOICE)) {
             this.handleBill(roomExtension, storeId, updateBy);
+        } else if (this.shouldSendApproveGuestMessage(type)) {
+            this.insertApproveGuestMessage(roomExtension, storeId);
         }
 
         log.info("【完结续房申请】处理完成，requestId={}, chatId={}, storeId={}, type={}",
@@ -524,14 +528,16 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
          * 不能使用 chatRecordMapper。
          */
         MessageDO message = new MessageDO();
-        message.setType(3);
+        message.setRequestId(roomExtension.getId());
+        message.setType(ROOM_EXTENSION_TYPE_CHANGE_ROOM);
         message.setStoreId(storeId);
         message.setOrderId(roomExtension.getOrderId());
         message.setPhone(roomExtension.getSubmitPhone());
         message.setTitle("换房通知");
         message.setContent("换房成功");
+        message.setTargetRole("guest");
         message.setCreateTime(LocalDateTime.now());
-        message.setStatus(0);
+        message.setStatus(CHAT_RECORD_STATUS_UNREAD);
 
         int messageInserted = messageMapper.insert(message);
 
@@ -973,6 +979,53 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
             default:
                 return "客需";
         }
+    }
+
+    /**
+     * 通用弹框“同意”后，哪些工单需要直接补一条小程序顶部铃铛消息。
+     *
+     * 说明：
+     * 1. 续住：走 LiveOrderService.continueStay，在入住单链路里发消息；
+     * 2. 换房：必须去入住详情选择目标房间，换房成功后在换房链路里发消息；
+     * 3. 开发票：走 handleBill / BillService，在发票链路里发消息；
+     * 4. 预约清洁：通用弹框可直接同意，因此这里补发小程序消息。
+     */
+    private boolean shouldSendApproveGuestMessage(Integer type) {
+        return Objects.equals(type, ROOM_EXTENSION_TYPE_CLEAN);
+    }
+
+    /**
+     * 插入住客侧“申请已同意”消息，供小程序顶部铃铛和消息中心展示。
+     */
+    private void insertApproveGuestMessage(RoomExtensionDO extension, Long storeId) {
+        String typeName = getWorkOrderTypeName(extension.getType());
+        String messageText = buildApproveMessageText(extension.getType());
+
+        MessageDO message = MessageDO.builder()
+                .requestId(extension.getId())
+                .storeId(storeId)
+                .orderId(extension.getOrderId())
+                .phone(extension.getSubmitPhone())
+                .type(extension.getType())
+                .status(CHAT_RECORD_STATUS_UNREAD)
+                .targetRole("guest")
+                .title(typeName + "申请已同意")
+                .content(messageText)
+                .build();
+
+        if (messageMapper.insert(message) <= 0) {
+            throw new RuntimeException(typeName + "申请已同意，但小程序通知消息发送失败");
+        }
+    }
+
+    /**
+     * 构建同意后的住客侧消息文案。
+     */
+    private String buildApproveMessageText(Integer type) {
+        if (Objects.equals(type, ROOM_EXTENSION_TYPE_CLEAN)) {
+            return "您的预约清洁申请已同意，酒店会尽快为您安排清洁。";
+        }
+        return getWorkOrderTypeName(type) + "申请已同意，酒店会尽快为您处理。";
     }
 
     /**

@@ -33,6 +33,9 @@ public class RoomStatusRespVO {
     @Schema(description = "房间状态")
     private String status;
 
+    @Schema(description = "类型：0=正常房间，1=公用房间/公共区域")
+    private Integer type;
+
     @Schema(description = "兼容旧字段：主门锁MAC")
     private String deviceId;
 

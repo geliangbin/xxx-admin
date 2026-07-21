@@ -19,6 +19,8 @@ public class RoomStatusJoinRespVO {
     private String num;
     private String nickNum;
     private String status;
+    /** 类型：0=正常房间，1=公用房间/公共区域 */
+    private Integer type;
     private String deviceId;
     private String cleanState;
     private Integer liveStatus;

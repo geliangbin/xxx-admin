@@ -103,6 +103,33 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /**
+     * 公共区域房间关键词兜底：优先使用 h_room.type = 1 判断，这里用于兼容历史数据未正确维护 type 的情况。
+     */
+    private static final List<String> PUBLIC_ROOM_KEYWORDS = Arrays.asList(
+            "公共", "公区", "公共区域", "公共房", "健身", "键身", "洗衣", "门禁", "电梯", "大厅", "前台", "走廊"
+    );
+
+    /**
+     * 历史中文房态：clean_state 曾经只维护中文“干净房/脏房”，没有严格维护 live_status。
+     * 换房时需要 live_status + clean_state 一起判断，避免 live_status 为 0/null 的历史空房被误拦截。
+     */
+    private static final List<String> CLEAN_ROOM_STATES = Arrays.asList(
+            "干净房", "净房", "空净房", "空干净房"
+    );
+
+    private static final List<String> DIRTY_ROOM_STATES = Arrays.asList(
+            "脏房", "空脏房"
+    );
+
+    private static final List<String> ABNORMAL_CLEAN_STATES = Arrays.asList(
+            "维修", "维修房", "停用", "停用房"
+    );
+
+    private static final List<String> OCCUPIED_CLEAN_STATE_KEYWORDS = Arrays.asList(
+            "入住中", "在住", "住客", "已入住", "占用"
+    );
+
     @Resource
     private LiveOrderMapper liveOrderMapper;
 
@@ -406,15 +433,24 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     .eq(RoomExtensionDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (workOrder == null) {
-                throw exception(ROOM_EXTENSION_NOT_EXISTS);
+                throw exception(CHANGE_ROOM_WORK_ORDER_NOT_EXISTS);
             }
             if (!Objects.equals(workOrder.getOrderId(), oldOrderId)
                     || !Objects.equals(workOrder.getRoomId(), oldRoomId)) {
-                throw exception(ROOM_EXTENSION_RELATION_INVALID);
+                throw exception(CHANGE_ROOM_WORK_ORDER_RELATION_INVALID);
             }
-            if (Objects.equals(workOrder.getStatus(), ROOM_EXTENSION_STATUS_REJECTED)
-                    || Objects.equals(workOrder.getStatus(), ROOM_EXTENSION_STATUS_CANCELLED)) {
-                throw exception(ROOM_EXTENSION_STATUS_INVALID);
+
+            Integer workOrderStatus = workOrder.getStatus();
+            if (Objects.equals(workOrderStatus, ROOM_EXTENSION_STATUS_REJECTED)
+                    || Objects.equals(workOrderStatus, ROOM_EXTENSION_STATUS_CANCELLED)) {
+                throw exception(CHANGE_ROOM_WORK_ORDER_STATUS_INVALID);
+            }
+            // 兼容历史错误数据：旧版通用“同意/完成”可能只把换房工单 status 改成 1，
+            // 但并没有真正创建新入住单、改房态、复制入住人。只要工单仍绑定原订单和原房间，
+            // 就允许从 0/1 状态进入真正换房链路，避免最后一步因 WHERE status = 0 更新不到而整体回滚。
+            if (!Objects.equals(workOrderStatus, ROOM_EXTENSION_STATUS_PENDING)
+                    && !Objects.equals(workOrderStatus, ROOM_EXTENSION_STATUS_APPROVED)) {
+                throw exception(CHANGE_ROOM_WORK_ORDER_STATUS_INVALID);
             }
 
             JSONObject arguments = new JSONObject();
@@ -440,10 +476,19 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                             .eq(RoomExtensionDO::getId, workOrderId)
                             .eq(RoomExtensionDO::getStoreId, storeId)
                             .eq(RoomExtensionDO::getType, 3)
-                            .eq(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_PENDING)
+                            .in(RoomExtensionDO::getStatus, ROOM_EXTENSION_STATUS_PENDING, ROOM_EXTENSION_STATUS_APPROVED)
                             .eq(RoomExtensionDO::getDeleted, false));
-            if (workOrderRows != 1) {
-                throw exception(ROOM_EXTENSION_UPDATE_FAILED);
+            if (workOrderRows < 1) {
+                RoomExtensionDO latest = roomExtensionMapper.selectOne(new LambdaQueryWrapper<RoomExtensionDO>()
+                        .eq(RoomExtensionDO::getId, workOrderId)
+                        .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getType, 3)
+                        .eq(RoomExtensionDO::getDeleted, false)
+                        .last("LIMIT 1"));
+                log.warn("[updateWorkOrder][换房工单更新失败，storeId={}, workOrderId={}, oldOrderId={}, newOrderId={}, oldRoomId={}, newRoomId={}, beforeStatus={}, latestStatus={}]",
+                        storeId, workOrderId, oldOrderId, newOrderId, oldRoomId, newRoomId,
+                        workOrderStatus, latest == null ? null : latest.getStatus());
+                throw exception(CHANGE_ROOM_WORK_ORDER_UPDATE_FAILED);
             }
         }
 
@@ -1691,82 +1736,180 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     }
 
     /**
-     * 校验换房目标房间是否允许换入
+     * 校验换房目标房间是否允许换入。
      *
-     * 业务规则：
-     * 1. 房间必须存在
-     * 2. 房间必须启用：status = 1
-     * 3. 房间不能是脏房
-     * 4. 房间不能是维修
-     * 5. 房间不能是停用
-     * 6. 房间不能是入住中：liveStatus = 1
+     * 最新业务规则：
+     * 1. 只能换入正常客房，健身房、公共房、公共区域不能换；
+     * 2. 前提必须是空房：live_status=1 或 clean_state 出现“入住中/在住”等中文状态时，绝对不能换；
+     * 3. live_status=2 直接视为空房；
+     * 4. live_status=0/null/空时，兼容历史中文 clean_state：干净房/净房/空净房/脏房/空脏房 视为空房；
+     * 5. 空净房可以直接换；空脏房允许换，但前端必须二次确认；
+     * 6. 维修、停用等异常清洁状态不允许换入。
      */
     private void validateNewRoomCanChangeIn(RoomDO room) {
-        // 1. 房间不能为空
         if (room == null) {
             throw exception(ErrorCodeConstants.ROOM_NOT_EXISTS);
         }
 
-        // 2. 获取房间启停状态
-        // h_room.status：0=停用，1=启用
-        Object statusObj = room.getStatus();
-        String status = statusObj == null ? null : String.valueOf(statusObj);
-
-        // 3. 获取房间清洁状态
-        // h_room.clean_state：干净房、脏房
-        String cleanState = StrUtil.trimToEmpty(room.getCleanState());
-
-        // 4. 获取房间入住状态
-        // h_room.live_status：0=未知，1=入住中，2=空房
+        String status = StrUtil.trimToEmpty(room.getStatus());
+        String cleanState = normalizeCleanState(room.getCleanState());
         Integer liveStatus = room.getLiveStatus();
 
-        // 5. 打印目标房间状态，方便排查为什么不能换房
-        log.info("[validateNewRoomCanChangeIn][校验目标房间，roomId={}, storeId={}, status={}, cleanState={}, liveStatus={}]",
+        log.info("[validateNewRoomCanChangeIn][校验目标房间，roomId={}, storeId={}, status={}, type={}, cleanState={}, liveStatus={}, emptyForChange={}]",
                 room.getId(),
                 room.getStoreId(),
                 status,
+                room.getType(),
                 cleanState,
-                liveStatus);
+                liveStatus,
+                isEmptyRoomForChange(room));
 
-        // 6. 房间必须是启用状态
-        // status = 0 停用，不允许换入
-        // status = 1 启用，允许继续校验
+        // 1. 房间必须启用：h_room.status = 1。空状态兼容历史数据，非 1 明确不允许。
         if (StrUtil.isNotBlank(status) && !"1".equals(status)) {
             throw exception(ErrorCodeConstants.ROOM_STATUS_NOT_ALLOW_CHECK_IN);
         }
 
-//        // 7. 脏房不允许换入
-//        // 你的目标是：脏房也不能换，所以这里必须明确拦截
-//        if ("脏房".equals(cleanState)) {
-//            throw exception(ErrorCodeConstants.ROOM_NOT_CLEAN_TARGET
-//            );
-//        }
-        // 是否强制要求换入房间必须是干净房
-        boolean requireCleanRoomWhenChangeRoom = false;
-        if (requireCleanRoomWhenChangeRoom && "脏房".equals(cleanState)) {
-            throw exception(ErrorCodeConstants.ROOM_NOT_CLEAN_TARGET);
+        // 2. 公共区域不允许换房：type = 1 是强规则；关键词是历史数据兜底。
+        if (isPublicAreaRoom(room)) {
+            throw exception(ErrorCodeConstants.ROOM_CHANGE_TARGET_PUBLIC_AREA);
         }
 
-        // 8. 维修、停用状态不允许换入
-        // 正常来说，维修/停用不应该放在 clean_state 里；
-        // 但是如果历史数据里存在这种值，这里继续兼容拦截
-        if ("维修".equals(cleanState) || "停用".equals(cleanState)) {
+        // 3. 维修、停用这类异常清洁状态不允许换入。
+        if (isAbnormalCleanState(cleanState)) {
             throw exception(ErrorCodeConstants.ROOM_STATUS_NOT_ALLOW_CHECK_IN);
         }
 
-        // 9. 入住中的房间不允许换入
-        // liveStatus = 1 表示入住中
-        if (Objects.equals(liveStatus, 1)) {
-            throw exception(ErrorCodeConstants.ROOM_ALREADY_OCCUPIED);
+        // 4. 换房目标必须是空房。
+        //    不能只判断 live_status=2，因为老数据存在 live_status=0/null，但 clean_state 中文记录为“干净房/脏房”的情况。
+        //    live_status=1 或 clean_state=入住中/在住/已入住 等中文状态，仍然会被强制拦截。
+        if (!isEmptyRoomForChange(room)) {
+            log.warn("[validateNewRoomCanChangeIn][目标房间不是可换入空房，禁止换房，roomId={}, storeId={}, nickNum={}, status={}, type={}, cleanState={}, liveStatus={}]",
+                    room.getId(),
+                    room.getStoreId(),
+                    room.getNickNum(),
+                    status,
+                    room.getType(),
+                    cleanState,
+                    liveStatus);
+            throw exception(ErrorCodeConstants.ROOM_CHANGE_TARGET_NOT_EMPTY);
         }
 
-        // 10. 校验通过
-        log.info("[validateNewRoomCanChangeIn][目标房间允许换入，roomId={}, storeId={}, status={}, cleanState={}, liveStatus={}]",
+        log.info("[validateNewRoomCanChangeIn][目标房间允许换入，roomId={}, storeId={}, status={}, type={}, cleanState={}, liveStatus={}, dirtyRoom={}]",
                 room.getId(),
                 room.getStoreId(),
                 status,
+                room.getType(),
                 cleanState,
-                liveStatus);
+                liveStatus,
+                isDirtyRoomForChange(cleanState));
+    }
+
+    /**
+     * 兼容 clean_state 历史中文值。
+     */
+    private String normalizeCleanState(String cleanState) {
+        String state = StrUtil.trimToEmpty(cleanState).replaceAll("\\s+", "");
+        if (StrUtil.isBlank(state)) {
+            return "";
+        }
+        if (CLEAN_ROOM_STATES.contains(state)) {
+            return "干净房";
+        }
+        if (DIRTY_ROOM_STATES.contains(state)) {
+            return "脏房";
+        }
+        return state;
+    }
+
+    /**
+     * clean_state 是否表示异常房态。
+     */
+    private boolean isAbnormalCleanState(String cleanState) {
+        if (StrUtil.isBlank(cleanState)) {
+            return false;
+        }
+        return ABNORMAL_CLEAN_STATES.stream().anyMatch(cleanState::contains);
+    }
+
+    /**
+     * clean_state 是否表示历史中文入住状态。
+     */
+    private boolean isOccupiedByCleanState(String cleanState) {
+        if (StrUtil.isBlank(cleanState)) {
+            return false;
+        }
+        return OCCUPIED_CLEAN_STATE_KEYWORDS.stream().anyMatch(cleanState::contains);
+    }
+
+    /**
+     * clean_state 是否表示空净房/空脏房。
+     */
+    private boolean isEmptyByCleanState(String cleanState) {
+        if (StrUtil.isBlank(cleanState)) {
+            return false;
+        }
+        return "干净房".equals(cleanState)
+                || "脏房".equals(cleanState)
+                || cleanState.contains("空");
+    }
+
+    /**
+     * 是否是空脏房。后端不拦截，只用于日志；前端负责给操作人员二次确认。
+     */
+    private boolean isDirtyRoomForChange(String cleanState) {
+        return "脏房".equals(cleanState) || StrUtil.contains(cleanState, "脏");
+    }
+
+    /**
+     * 换房空房判断：数字 live_status 优先，中文 clean_state 兜底。
+     */
+    private boolean isEmptyRoomForChange(RoomDO room) {
+        if (room == null) {
+            return false;
+        }
+
+        Integer liveStatus = room.getLiveStatus();
+        String cleanState = normalizeCleanState(room.getCleanState());
+
+        // 已入住是强规则：无论 clean_state 是什么，都不能换入。
+        if (Objects.equals(liveStatus, 1) || isOccupiedByCleanState(cleanState)) {
+            return false;
+        }
+
+        // 正常新规则：2=空房。
+        if (Objects.equals(liveStatus, 2)) {
+            return true;
+        }
+
+        // 历史兼容：0/null 未维护时，用中文 clean_state 判断是否空房。
+        if (Objects.equals(liveStatus, 0) || liveStatus == null) {
+            return isEmptyByCleanState(cleanState);
+        }
+
+        // 其它异常数字状态，为安全起见不允许换。
+        return false;
+    }
+
+    /**
+     * 判断是否为公共区域房间。
+     *
+     * 优先使用 h_room.type：0=正常房间，1=公用房间。
+     * 关键词判断只用于兼容部分老数据，例如没有维护 type，但名称叫“健身房/公共房/电梯/门禁”。
+     */
+    private boolean isPublicAreaRoom(RoomDO room) {
+        if (room == null) {
+            return false;
+        }
+        if (Objects.equals(room.getType(), 1)) {
+            return true;
+        }
+
+        String text = StrUtil.nullToEmpty(room.getName())
+                + " " + StrUtil.nullToEmpty(room.getNickNum())
+                + " " + StrUtil.nullToEmpty(room.getNum())
+                + " " + StrUtil.nullToEmpty(room.getRemark());
+
+        return PUBLIC_ROOM_KEYWORDS.stream().anyMatch(text::contains);
     }
 
     private void copyGuestsForChangeRoom(List<GuestsDO> oldGuests,
@@ -2339,11 +2482,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             chatRecordService.markMessageAsRead(reqVO.getChatId(), storeId);
         }
 
-        // 8. 如果存在工单，则插入一条新的前台回复消息，通知小程序：必须写入 storeId
+        // 8. 如果存在工单，则插入一条新的前台回复消息，并同步插入 h_message 给小程序顶部铃铛展示
         if (workOrderContext != null) {
             ChatRecordDO finishRecord = buildContinueStayFinishChatRecord(workOrderContext, reqVO, operator, now);
             finishRecord.setStoreId(storeId);
-            chatRecordMapper.insert(finishRecord);
+            if (chatRecordMapper.insert(finishRecord) <= 0) {
+                throw exception(CHAT_RECORD_CREATE_FAILED);
+            }
+            insertContinueStayFinishMessage(workOrderContext, reqVO, finishRecord.getText());
         }
 
         // 9. 写操作日志：必须写入 storeId
@@ -2544,7 +2690,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         record.setPhone(context.getPhone());
 
         // 0 = 前台，1 = 客户。按你当前字典调整
-        record.setType(0);
+        record.setType(CHAT_TYPE_FRONT_DESK);
+        record.setStatus(CHAT_STATUS_UNREAD);
+        // 续住处理结果属于工单消息，不进入“送物”聊天角标。
+        record.setMessageType(CHAT_MESSAGE_TYPE_WORK_ORDER);
 
         record.setText(buildContinueStayFinishText(reqVO.getExtendStayTime()));
 
@@ -2555,6 +2704,29 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         record.setDeleted(false);
 
         return record;
+    }
+
+    /**
+     * 插入续住完成后的住客侧消息，供小程序顶部铃铛和消息中心展示。
+     */
+    private void insertContinueStayFinishMessage(LiveOrderContinueStayContextRespVO context,
+                                                 LiveOrderContinueStayReqVO reqVO,
+                                                 String content) {
+        MessageDO message = MessageDO.builder()
+                .requestId(reqVO.getWorkOrderId())
+                .storeId(reqVO.getStoreId())
+                .orderId(reqVO.getOrderId())
+                .phone(context.getPhone())
+                .type(1)
+                .status(CHAT_STATUS_UNREAD)
+                .targetRole("guest")
+                .title("续住申请已同意")
+                .content(StrUtil.blankToDefault(content, "您好，您的续住申请已处理完成。"))
+                .build();
+
+        if (messageMapper.insert(message) <= 0) {
+            throw exception(CHAT_RECORD_CREATE_FAILED);
+        }
     }
 
     /**

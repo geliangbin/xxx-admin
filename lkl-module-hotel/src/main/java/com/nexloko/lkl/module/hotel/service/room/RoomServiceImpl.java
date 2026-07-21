@@ -2047,6 +2047,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             respVO.setNum(item.getNum());
             respVO.setNickNum(item.getNickNum());
             respVO.setStatus(item.getStatus());
+            respVO.setType(item.getType());
             RoomDeviceBindDO masterLock = masterLockMap.get(item.getRoomId());
             if (masterLock != null) {
                 respVO.setDeviceId(masterLock.getDeviceMac());

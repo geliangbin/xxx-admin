@@ -487,6 +487,14 @@ public interface ErrorCodeConstants {
 
     ErrorCode ROOM_EXTENSION_ALREADY_HANDLED = new ErrorCode(1_002_019_008, "当前续房工单已处理，请勿重复操作");
 
+    ErrorCode CHANGE_ROOM_WORK_ORDER_NOT_EXISTS = new ErrorCode(1_002_019_009, "换房工单不存在");
+
+    ErrorCode CHANGE_ROOM_WORK_ORDER_RELATION_INVALID = new ErrorCode(1_002_019_010, "换房工单与当前入住单或房间不匹配");
+
+    ErrorCode CHANGE_ROOM_WORK_ORDER_UPDATE_FAILED = new ErrorCode(1_002_019_011, "换房工单更新失败，请刷新后重试");
+
+    ErrorCode CHANGE_ROOM_WORK_ORDER_STATUS_INVALID = new ErrorCode(1_002_019_012, "当前换房工单状态不允许操作");
+
 
     // =====================================================================================
     // 020 入住单-客人关联模块 1_002_020_xxx
@@ -969,6 +977,9 @@ public interface ErrorCodeConstants {
 
 
     ErrorCode ROOM_NOT_CLEAN_TARGET = new ErrorCode(1_030_200_019, "目标房间尚未清洁，暂不能换入，请选择其他干净房间");
+
+    ErrorCode ROOM_CHANGE_TARGET_PUBLIC_AREA = new ErrorCode(1_030_200_021, "公共区域房间不能换房，请选择正常客房");
+    ErrorCode ROOM_CHANGE_TARGET_NOT_EMPTY = new ErrorCode(1_030_200_022, "目标房间不是空房，不能换房");
 
 
     ErrorCode CARD_ANALYSIS_REQ_REQUIRED = new ErrorCode(1_030_300_001, "卡片分析请求不能为空");
