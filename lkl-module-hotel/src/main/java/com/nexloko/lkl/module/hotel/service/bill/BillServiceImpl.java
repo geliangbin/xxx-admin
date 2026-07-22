@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.bill;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -17,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.bill.BillMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
+import com.nexloko.lkl.module.hotel.mq.producer.HotelChatRealtimePublisher;
 import com.nexloko.lkl.module.system.dal.dataobject.mail.MailAccountDO;
 import com.nexloko.lkl.module.system.service.mail.MailAccountService;
 import lombok.AllArgsConstructor;
@@ -29,6 +31,8 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -81,6 +85,8 @@ public class BillServiceImpl implements BillService {
     private MessageMapper messageMapper;
     @Resource
     private MailAccountService mailAccountService;
+    @Resource
+    private HotelChatRealtimePublisher hotelChatRealtimePublisher;
 
     @Override
     public BillRespVO getBill(Long id, Long storeId) {
@@ -242,6 +248,8 @@ public class BillServiceImpl implements BillService {
             throw exception(BILL_PROCESS_FAILED);
         }
 
+        List<ChatRecordDO> relatedChats = listWorkOrderChats(bill.getStoreId(), workOrder.getId());
+
         int workOrderUpdated = roomExtensionMapper.update(null,
                 Wrappers.lambdaUpdate(RoomExtensionDO.class)
                         .set(RoomExtensionDO::getStatus, status)
@@ -280,6 +288,7 @@ public class BillServiceImpl implements BillService {
                         : "您的开票申请未通过，原因：" + rejectReason)
                 .build();
         messageMapper.insert(message);
+        publishWorkOrderStatusAfterCommit(relatedChats, workOrder.getId(), status);
     }
 
     private void cancelBillInternal(Long id, Long storeId, String reason) {
@@ -307,6 +316,7 @@ public class BillServiceImpl implements BillService {
 
         RoomExtensionDO workOrder = lockInvoiceWorkOrder(bill.getId(), bill.getStoreId(), false);
         if (workOrder != null) {
+            List<ChatRecordDO> relatedChats = listWorkOrderChats(bill.getStoreId(), workOrder.getId());
             roomExtensionMapper.update(null, Wrappers.lambdaUpdate(RoomExtensionDO.class)
                     .set(RoomExtensionDO::getStatus, STATUS_CANCELLED)
                     .set(RoomExtensionDO::getReason, trimToNull(reason))
@@ -337,6 +347,7 @@ public class BillServiceImpl implements BillService {
                     .content("您的开票申请已取消，如仍需发票，请重新提交申请。")
                     .build();
             messageMapper.insert(message);
+            publishWorkOrderStatusAfterCommit(relatedChats, workOrder.getId(), STATUS_CANCELLED);
         }
     }
 
@@ -496,6 +507,54 @@ public class BillServiceImpl implements BillService {
             throw exception(BILL_NOT_EXISTS);
         }
         return bill;
+    }
+
+    private List<ChatRecordDO> listWorkOrderChats(Long storeId, Long requestId) {
+        return chatRecordMapper.selectList(Wrappers.lambdaQuery(ChatRecordDO.class)
+                .eq(ChatRecordDO::getStoreId, storeId)
+                .eq(ChatRecordDO::getRequestId, requestId)
+                .eq(ChatRecordDO::getDeleted, false));
+    }
+
+    /**
+     * 发票处理原来只更新数据库，没有广播状态事件，其他浏览器只能一直保留旧弹框。
+     * 现在事务提交后向所有节点广播每条消息的最新状态。
+     */
+    private void publishWorkOrderStatusAfterCommit(List<ChatRecordDO> chats,
+                                                   Long requestId,
+                                                   Integer status) {
+        if (CollUtil.isEmpty(chats)) {
+            return;
+        }
+
+        Runnable publisher = () -> chats.forEach(chat -> {
+            JSONObject event = new JSONObject();
+            event.put("event", "MESSAGE_STATUS_CHANGED");
+            event.put("eventType", "MESSAGE_STATUS_CHANGED");
+            event.put("id", chat.getId());
+            event.put("chatId", chat.getId());
+            event.put("requestId", requestId);
+            event.put("workOrderId", requestId);
+            event.put("storeId", chat.getStoreId());
+            event.put("hotelId", chat.getStoreId());
+            event.put("orderId", chat.getOrderId());
+            event.put("phone", chat.getPhone());
+            event.put("status", status);
+            event.put("occurredAt", LocalDateTime.now().toString());
+            hotelChatRealtimePublisher.publishToHotel(chat.getStoreId(), event.toJSONString());
+        });
+
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    publisher.run();
+                }
+            });
+            return;
+        }
+        publisher.run();
     }
 
     private RoomExtensionDO lockInvoiceWorkOrder(Long billId, Long storeId, boolean required) {

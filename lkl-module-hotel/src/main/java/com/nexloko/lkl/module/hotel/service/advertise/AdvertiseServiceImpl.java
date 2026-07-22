@@ -97,8 +97,6 @@ public class AdvertiseServiceImpl implements AdvertiseService {
     }
 
 
-
-
     @Override
         public void deleteAdvertiseListByIds(List<Long> ids) {
         // 删除

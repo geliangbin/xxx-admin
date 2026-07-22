@@ -10,7 +10,7 @@ import com.github.yulichang.wrapper.MPJLambdaWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.module.hotel.commont.HotelChatWebSocket;
+import com.nexloko.lkl.module.hotel.mq.producer.HotelChatRealtimePublisher;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatMarkReadReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatMessagePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatPendingReqVO;
@@ -86,6 +86,9 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
     @Resource
     private RoomExtensionMapper roomExtensionMapper;
+
+    @Resource
+    private HotelChatRealtimePublisher hotelChatRealtimePublisher;
 
 
     @Resource
@@ -219,14 +222,12 @@ public class ChatRecordServiceImpl implements ChatRecordService {
     public Integer getUnreadCount(Long storeId) {
         validateStoreId(storeId);
 
-        Long count = chatRecordMapper.selectCount(
-                new LambdaQueryWrapper<ChatRecordDO>()
-                        .eq(ChatRecordDO::getStoreId, storeId)
-                        .eq(ChatRecordDO::getStatus, 0)
-                        .eq(ChatRecordDO::getType, 1)
-        );
-
-        return count == null ? 0 : count.intValue();
+        // 未读角标必须与待处理面板使用同一套业务校验，避免“角标有数量、面板却为空”。
+        ChatPendingReqVO reqVO = new ChatPendingReqVO();
+        reqVO.setStoreId(storeId);
+        reqVO.setStatus(0);
+        reqVO.setType(1);
+        return getPendingRequests(reqVO).size();
     }
 
 
@@ -267,7 +268,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
      */
     @Override
     public List<ChatRecordChatRespVO> getPendingRequests(ChatPendingReqVO reqVO) {
-        if (reqVO == null) {
+        if (reqVO == null || reqVO.getStoreId() == null || reqVO.getStoreId() <= 0) {
             return Collections.emptyList();
         }
 
@@ -507,7 +508,103 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                  */
                 .orderByDesc(ChatRecordDO::getCreateTime);
 
-        return chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
+        List<ChatRecordChatRespVO> joinedList =
+                chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
+        return filterActuallyPending(joinedList, reqVO.getStoreId());
+    }
+
+    /**
+     * 对联表结果做业务级最终校验。
+     *
+     * h_chat_record.status=0 只能说明消息表仍是未读，不能说明对应工单仍待处理。
+     * 历史数据或异常中断可能出现“工单已通过/拒绝，但消息仍未读”的不一致数据。
+     * 因此：
+     * 1. 所有待处理消息必须仍能找到当前门店的有效入住单；
+     * 2. 有 requestId 的工单消息，h_room_extension 必须存在且 status=0；
+     * 3. 工单缺失、已删除、跨门店、已处理的数据一律不返回给前端。
+     */
+    private List<ChatRecordChatRespVO> filterActuallyPending(List<ChatRecordChatRespVO> joinedList,
+                                                              Long storeId) {
+        if (CollUtil.isEmpty(joinedList) || storeId == null) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> orderIds = joinedList.stream()
+                .map(ChatRecordChatRespVO::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, LiveOrderDO> validOrderMap = orderIds.isEmpty()
+                ? Collections.emptyMap()
+                : liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                        .select(LiveOrderDO::getId, LiveOrderDO::getStatus, LiveOrderDO::getIsReplaced)
+                        .in(LiveOrderDO::getId, orderIds)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getDeleted, false))
+                .stream()
+                .collect(Collectors.toMap(LiveOrderDO::getId, Function.identity(), (left, right) -> left));
+
+        Set<Long> requestIds = joinedList.stream()
+                .map(ChatRecordChatRespVO::getRequestId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, RoomExtensionDO> workOrderMap = requestIds.isEmpty()
+                ? Collections.emptyMap()
+                : roomExtensionMapper.selectList(new LambdaQueryWrapper<RoomExtensionDO>()
+                        .select(RoomExtensionDO::getId,
+                                RoomExtensionDO::getStatus,
+                                RoomExtensionDO::getType,
+                                RoomExtensionDO::getOrderId)
+                        .in(RoomExtensionDO::getId, requestIds)
+                        .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getDeleted, false))
+                .stream()
+                .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (left, right) -> left));
+
+        return joinedList.stream()
+                .filter(item -> isActuallyPending(item, validOrderMap, workOrderMap))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 判断一条消息是否仍能进入实际业务处理页。
+     *
+     * 发票（type=5）允许关联已经退房的入住单；其它客需、普通聊天必须仍是入住中，
+     * 且原订单不能已经被换房替代。这样能拦截“弹框还在、点击后页面无数据”的历史残留。
+     */
+    private boolean isActuallyPending(ChatRecordChatRespVO item,
+                                      Map<Long, LiveOrderDO> validOrderMap,
+                                      Map<Long, RoomExtensionDO> workOrderMap) {
+        if (item == null || item.getOrderId() == null) {
+            return false;
+        }
+
+        LiveOrderDO liveOrder = validOrderMap.get(item.getOrderId());
+        if (liveOrder == null) {
+            return false;
+        }
+
+        if (item.getRequestId() == null) {
+            return Objects.equals(liveOrder.getStatus(), 1)
+                    && !Objects.equals(liveOrder.getIsReplaced(), 1);
+        }
+
+        RoomExtensionDO workOrder = workOrderMap.get(item.getRequestId());
+        if (workOrder == null || !Objects.equals(workOrder.getStatus(), 0)) {
+            return false;
+        }
+        if (workOrder.getOrderId() != null
+                && !Objects.equals(workOrder.getOrderId(), item.getOrderId())) {
+            return false;
+        }
+
+        // 开发票可以在离店后继续处理；其它类型必须仍绑定有效入住中的原订单。
+        if (Objects.equals(workOrder.getType(), 5)) {
+            return true;
+        }
+        return Objects.equals(liveOrder.getStatus(), 1)
+                && !Objects.equals(liveOrder.getIsReplaced(), 1);
     }
 
 
@@ -594,7 +691,18 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                             .last("LIMIT 1")
             );
             if (latest != null && Objects.equals(latest.getStatus(), 1)) {
-                log.info("【聊天记录】并发处理后消息已读，本次按幂等成功返回，id={}, storeId={}", id, storeId);
+                pushStatusChangedAfterCommit(
+                        EVENT_MESSAGE_STATUS_CHANGED,
+                        id,
+                        storeId,
+                        latest.getOrderId(),
+                        latest.getPhone(),
+                        1,
+                        0,
+                        "message-concurrent-idempotent"
+                );
+                log.info("【聊天记录】并发处理后消息已读，本次按幂等成功返回并补发状态事件，id={}, storeId={}",
+                        id, storeId);
                 return;
             }
             throw new IllegalArgumentException("消息不存在、状态异常，或不属于当前门店");
@@ -815,7 +923,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
 
-        HotelChatWebSocket.pushToGuest(
+        hotelChatRealtimePublisher.publishToGuest(
                 storeId,
                 orderId,
                 record.getPhone(),
@@ -922,12 +1030,12 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    HotelChatWebSocket.pushToHotel(storeId, messageJson);
+                    hotelChatRealtimePublisher.publishToHotel(storeId, messageJson);
                 }
             });
             return;
         }
-        HotelChatWebSocket.pushToHotel(storeId, messageJson);
+        hotelChatRealtimePublisher.publishToHotel(storeId, messageJson);
     }
 
     // ========================= private validate =========================

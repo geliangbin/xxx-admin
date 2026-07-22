@@ -10,7 +10,7 @@ import com.github.yulichang.wrapper.MPJLambdaWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.module.hotel.commont.HotelChatWebSocket;
+import com.nexloko.lkl.module.hotel.mq.producer.HotelChatRealtimePublisher;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatPhoneStatRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.chatrecord.vo.ChatSessionReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.chatrecord.vo.*;
@@ -29,6 +29,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -53,6 +55,9 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
     private static final String TEXT_IMAGE_PLACEHOLDER = "[图片]";
 
+    /** WebSocket 事件类型：单条消息状态变化。 */
+    private static final String EVENT_MESSAGE_STATUS_CHANGED = "MESSAGE_STATUS_CHANGED";
+
     @Resource
     private ChatRecordMapper chatRecordMapper;
 
@@ -67,6 +72,9 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
     @Resource
     private RoomExtensionMapper roomExtensionMapper;
+
+    @Resource
+    private HotelChatRealtimePublisher hotelChatRealtimePublisher;
 
 
     @Resource
@@ -200,14 +208,12 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
     public Integer getUnreadCount(Long storeId) {
         validateStoreId(storeId);
 
-        Long count = chatRecordMapper.selectCount(
-                new LambdaQueryWrapper<ChatRecordDO>()
-                        .eq(ChatRecordDO::getStoreId, storeId)
-                        .eq(ChatRecordDO::getStatus, 0)
-                        .eq(ChatRecordDO::getType, 1)
-        );
-
-        return count == null ? 0 : count.intValue();
+        // 未读角标必须与待处理面板使用同一套业务校验，避免“角标有数量、面板却为空”。
+        ChatPendingReqVO reqVO = new ChatPendingReqVO();
+        reqVO.setStoreId(storeId);
+        reqVO.setStatus(0);
+        reqVO.setType(1);
+        return getPendingRequests(reqVO).size();
     }
 
 
@@ -248,7 +254,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
      */
     @Override
     public List<ChatRecordChatRespVO> getPendingRequests(ChatPendingReqVO reqVO) {
-        if (reqVO == null) {
+        if (reqVO == null || reqVO.getStoreId() == null || reqVO.getStoreId() <= 0) {
             return Collections.emptyList();
         }
 
@@ -488,7 +494,100 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
                  */
                 .orderByDesc(ChatRecordDO::getCreateTime);
 
-        return chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
+        List<ChatRecordChatRespVO> joinedList =
+                chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
+        return filterActuallyPending(joinedList, reqVO.getStoreId());
+    }
+
+    /**
+     * 对联表结果做业务级最终校验。
+     *
+     * h_chat_record.status=0 只能说明消息表仍是未读，不能说明对应工单仍待处理。
+     * 历史数据或异常中断可能出现“工单已通过/拒绝，但消息仍未读”的不一致数据。
+     * 因此：
+     * 1. 所有待处理消息必须仍能找到当前门店的有效入住单；
+     * 2. 有 requestId 的工单消息，h_room_extension 必须存在且 status=0；
+     * 3. 工单缺失、已删除、跨门店、已处理的数据一律不返回给前端。
+     */
+    private List<ChatRecordChatRespVO> filterActuallyPending(List<ChatRecordChatRespVO> joinedList,
+                                                              Long storeId) {
+        if (CollUtil.isEmpty(joinedList) || storeId == null) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> orderIds = joinedList.stream()
+                .map(ChatRecordChatRespVO::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, LiveOrderDO> validOrderMap = orderIds.isEmpty()
+                ? Collections.emptyMap()
+                : liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
+                        .select(LiveOrderDO::getId, LiveOrderDO::getStatus, LiveOrderDO::getIsReplaced)
+                        .in(LiveOrderDO::getId, orderIds)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getDeleted, false))
+                .stream()
+                .collect(Collectors.toMap(LiveOrderDO::getId, Function.identity(), (left, right) -> left));
+
+        Set<Long> requestIds = joinedList.stream()
+                .map(ChatRecordChatRespVO::getRequestId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, RoomExtensionDO> workOrderMap = requestIds.isEmpty()
+                ? Collections.emptyMap()
+                : roomExtensionMapper.selectList(new LambdaQueryWrapper<RoomExtensionDO>()
+                        .select(RoomExtensionDO::getId,
+                                RoomExtensionDO::getStatus,
+                                RoomExtensionDO::getType,
+                                RoomExtensionDO::getOrderId)
+                        .in(RoomExtensionDO::getId, requestIds)
+                        .eq(RoomExtensionDO::getStoreId, storeId)
+                        .eq(RoomExtensionDO::getDeleted, false))
+                .stream()
+                .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (left, right) -> left));
+
+        return joinedList.stream()
+                .filter(item -> isActuallyPending(item, validOrderMap, workOrderMap))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 判断一条消息是否仍能进入实际业务处理页。
+     * 发票允许关联已退房订单；其它消息必须仍是入住中且未被换房替代。
+     */
+    private boolean isActuallyPending(ChatRecordChatRespVO item,
+                                      Map<Long, LiveOrderDO> validOrderMap,
+                                      Map<Long, RoomExtensionDO> workOrderMap) {
+        if (item == null || item.getOrderId() == null) {
+            return false;
+        }
+
+        LiveOrderDO liveOrder = validOrderMap.get(item.getOrderId());
+        if (liveOrder == null) {
+            return false;
+        }
+
+        if (item.getRequestId() == null) {
+            return Objects.equals(liveOrder.getStatus(), 1)
+                    && !Objects.equals(liveOrder.getIsReplaced(), 1);
+        }
+
+        RoomExtensionDO workOrder = workOrderMap.get(item.getRequestId());
+        if (workOrder == null || !Objects.equals(workOrder.getStatus(), 0)) {
+            return false;
+        }
+        if (workOrder.getOrderId() != null
+                && !Objects.equals(workOrder.getOrderId(), item.getOrderId())) {
+            return false;
+        }
+
+        if (Objects.equals(workOrder.getType(), 5)) {
+            return true;
+        }
+        return Objects.equals(liveOrder.getStatus(), 1)
+                && !Objects.equals(liveOrder.getIsReplaced(), 1);
     }
 
 
@@ -522,34 +621,50 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
             throw new IllegalArgumentException("门店ID不能为空");
         }
 
+        ChatRecordDO record = chatRecordMapper.selectOne(
+                new LambdaQueryWrapper<ChatRecordDO>()
+                        .eq(ChatRecordDO::getId, id)
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .last("LIMIT 1")
+        );
+        if (record == null) {
+            throw new IllegalArgumentException("消息不存在或不属于当前门店");
+        }
+
+        if (Objects.equals(record.getStatus(), 1)) {
+            pushStatusChangedAfterCommit(id, storeId, record.getOrderId(), record.getPhone(),
+                    1, 0, "app-message-idempotent");
+            return;
+        }
+
         String currentUser = SecurityFrameworkUtils.getLoginUserDisplayName();
         Date now = new Date();
-
-        LambdaUpdateWrapper<ChatRecordDO> updateWrapper = new LambdaUpdateWrapper<>();
-
-        updateWrapper
-                // 消息 ID
-                .eq(ChatRecordDO::getId, id)
-
-                // 门店隔离，防止跨门店更新
-                .eq(ChatRecordDO::getStoreId, storeId)
-
-                // 如果已经是已读，可以不用重复更新
-                // 如果你希望每次点击都刷新 updateTime，可以删掉这一行
-                .ne(ChatRecordDO::getStatus, 1)
-
-                // 设置为已读
-                .set(ChatRecordDO::getStatus, 1)
-
-                // 审计字段
-                .set(ChatRecordDO::getUpdater, currentUser)
-                .set(ChatRecordDO::getUpdateTime, now);
-
-        int updateCount = chatRecordMapper.update(null, updateWrapper);
+        int updateCount = chatRecordMapper.update(null,
+                new LambdaUpdateWrapper<ChatRecordDO>()
+                        .eq(ChatRecordDO::getId, id)
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .ne(ChatRecordDO::getStatus, 1)
+                        .set(ChatRecordDO::getStatus, 1)
+                        .set(ChatRecordDO::getUpdater, currentUser)
+                        .set(ChatRecordDO::getUpdateTime, now));
 
         if (updateCount <= 0) {
-            throw new IllegalArgumentException("消息不存在、已处理，或不属于当前门店");
+            ChatRecordDO latest = chatRecordMapper.selectOne(
+                    new LambdaQueryWrapper<ChatRecordDO>()
+                            .eq(ChatRecordDO::getId, id)
+                            .eq(ChatRecordDO::getStoreId, storeId)
+                            .last("LIMIT 1")
+            );
+            if (latest != null && Objects.equals(latest.getStatus(), 1)) {
+                pushStatusChangedAfterCommit(id, storeId, latest.getOrderId(), latest.getPhone(),
+                        1, 0, "app-message-concurrent-idempotent");
+                return;
+            }
+            throw new IllegalArgumentException("消息不存在、状态异常，或不属于当前门店");
         }
+
+        pushStatusChangedAfterCommit(id, storeId, record.getOrderId(), record.getPhone(),
+                1, updateCount, "app-message");
     }
 
 
@@ -645,7 +760,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
             if (start < list.size()) {
                 list = list.subList(start, end);
             } else {
-                list = java.util.Collections.emptyList();
+                list = Collections.emptyList();
             }
         }
         return new PageResult<>(list, total);
@@ -759,7 +874,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
 
-        HotelChatWebSocket.pushToGuest(
+        hotelChatRealtimePublisher.publishToGuest(
                 storeId,
                 orderId,
                 record.getPhone(),
@@ -794,7 +909,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         chatRecordMapper.insert(record);
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
-        HotelChatWebSocket.pushToHotel(storeId, JSON.toJSONString(vo));
+        hotelChatRealtimePublisher.publishToHotel(storeId, JSON.toJSONString(vo));
     }
 
     @Override
@@ -812,7 +927,42 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         }
 
         ChatRecordChatRespVO vo = buildChatResp(record, storeId);
-        HotelChatWebSocket.pushToHotel(storeId, JSON.toJSONString(vo));
+        hotelChatRealtimePublisher.publishToHotel(storeId, JSON.toJSONString(vo));
+    }
+
+    private void pushStatusChangedAfterCommit(Long id,
+                                              Long storeId,
+                                              Long orderId,
+                                              String phone,
+                                              Integer status,
+                                              Integer changedCount,
+                                              String scope) {
+        JSONObject event = new JSONObject();
+        event.put("event", EVENT_MESSAGE_STATUS_CHANGED);
+        event.put("eventType", EVENT_MESSAGE_STATUS_CHANGED);
+        event.put("id", id);
+        event.put("storeId", storeId);
+        event.put("hotelId", storeId);
+        event.put("orderId", orderId);
+        event.put("phone", phone);
+        event.put("status", status);
+        event.put("changedCount", changedCount);
+        event.put("scope", scope);
+        event.put("occurredAt", LocalDateTime.now().toString());
+
+        Runnable publisher = () ->
+                hotelChatRealtimePublisher.publishToHotel(storeId, event.toJSONString());
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    publisher.run();
+                }
+            });
+            return;
+        }
+        publisher.run();
     }
 
     // ========================= private validate =========================

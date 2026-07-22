@@ -1,6 +1,6 @@
 package com.nexloko.lkl.module.hotel.commont;
 
-import com.alibaba.fastjson.JSON;
+import  com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -135,25 +135,42 @@ public class HotelChatWebSocket {
     }
 
     /**
-     * 向当前门店所有在线管理端推送事件。
+     * 只向当前 JVM 节点持有的管理端 Session 投递。
+     * 跨节点广播统一由 HotelChatRealtimePublisher + Redis Pub/Sub 负责。
      *
      * @return 实际找到的在线连接数量，便于日志和问题排查
      */
-    public static int pushToHotel(Long storeId, String messageJson) {
+    public static int pushToHotelLocal(Long storeId, String messageJson) {
         if (storeId == null || storeId <= 0) {
-            log.warn("【客需聊天WS】pushToHotel失败，storeId为空，message={}", messageJson);
+            log.warn("【客需聊天WS】pushToHotelLocal失败，storeId为空，message={}", messageJson);
             return 0;
         }
         return push(hotelKey(storeId), messageJson);
     }
 
-    public static int pushToGuest(Long storeId, Long orderId, String phone, String messageJson) {
-        if (storeId == null || storeId <= 0 || orderId == null || orderId <= 0 || phone == null || phone.trim().length() == 0) {
-            log.warn("【客需聊天WS】pushToGuest失败，参数不完整，storeId={}, orderId={}, phone={}, message={}",
+    /** 只向当前 JVM 节点持有的客人端 Session 投递。 */
+    public static int pushToGuestLocal(Long storeId, Long orderId, String phone, String messageJson) {
+        if (storeId == null || storeId <= 0 || orderId == null || orderId <= 0
+                || phone == null || phone.trim().length() == 0) {
+            log.warn("【客需聊天WS】pushToGuestLocal失败，参数不完整，storeId={}, orderId={}, phone={}, message={}",
                     storeId, orderId, phone, messageJson);
             return 0;
         }
         return push(guestKey(storeId, orderId, phone), messageJson);
+    }
+
+    /**
+     * 兼容旧代码。新业务代码不得直接调用该方法，否则多实例部署时只会推到当前节点。
+     */
+    @Deprecated
+    public static int pushToHotel(Long storeId, String messageJson) {
+        return pushToHotelLocal(storeId, messageJson);
+    }
+
+    /** 兼容旧代码，新业务代码请通过 Redis 发布器发送。 */
+    @Deprecated
+    public static int pushToGuest(Long storeId, Long orderId, String phone, String messageJson) {
+        return pushToGuestLocal(storeId, orderId, phone, messageJson);
     }
 
     private static int push(String key, String messageJson) {
