@@ -136,6 +136,15 @@ public class AppChatRecordController {
         return success(chatRecordService.getUnreadCount(storeId));
     }
 
+    @GetMapping({"/total-unread-count", "/totalUnreadCount"})
+    @Operation(summary = "获取客流未读数+工单未读数")
+    @Parameter(name = "storeId", description = "门店 ID", required = true)
+    public CommonResult<UnreadCountRespVO> getTotalUnreadCount(
+            @RequestParam("storeId") @NotNull(message = "门店ID不能为空") Long storeId) {
+
+        return success(chatRecordService.getUnreadCountTotal(storeId));
+    }
+
 //    @PostMapping("/pending")
 //    @Operation(summary = "获取待处理消息列表")
 //    //@PreAuthorize("@ss.hasPermission('hotel:chat-record:query')")
