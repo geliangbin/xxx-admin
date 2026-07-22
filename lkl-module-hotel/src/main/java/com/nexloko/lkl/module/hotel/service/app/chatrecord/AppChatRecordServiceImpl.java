@@ -216,6 +216,34 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         return getPendingRequests(reqVO).size();
     }
 
+    @Override
+    public UnreadCountRespVO getUnreadCountTotal(Long storeId) {
+        validateStoreId(storeId);
+
+        Long chatUnread = chatRecordMapper.selectCount(
+                new LambdaQueryWrapper<ChatRecordDO>()
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .eq(ChatRecordDO::getStatus, 0)
+                        .eq(ChatRecordDO::getType, 1)
+                        .ne(ChatRecordDO::getMessageType, 1)
+        );
+
+        Long workOrderUnread = chatRecordMapper.selectCount(
+                new LambdaQueryWrapper<ChatRecordDO>()
+                        .eq(ChatRecordDO::getStoreId, storeId)
+                        .eq(ChatRecordDO::getStatus, 0)
+                        .eq(ChatRecordDO::getType, 1)
+                        .eq(ChatRecordDO::getMessageType, 1)
+        );
+
+        UnreadCountRespVO respVO = new UnreadCountRespVO();
+        respVO.setChatUnread(chatUnread == null ? 0 : chatUnread.intValue());
+        respVO.setWorkOrderUnread(workOrderUnread == null ? 0 : workOrderUnread.intValue());
+        respVO.setTotal(respVO.getChatUnread() + respVO.getWorkOrderUnread());
+
+        return respVO;
+    }
+
 
     /**
      * 获取待处理消息列表
@@ -790,6 +818,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
         wrapper.eq(ChatRecordDO::getStoreId, storeId);
         wrapper.eq(hasText(reqVO.getPhone()), ChatRecordDO::getPhone, reqVO.getPhone());
         wrapper.eq(orderId != null, ChatRecordDO::getOrderId, orderId);
+        wrapper.ne(ChatRecordDO::getMessageType,1); //排查工单
         wrapper.eq(reqVO.getRequestId() != null, ChatRecordDO::getRequestId, reqVO.getRequestId());
         wrapper.orderByDesc(ChatRecordDO::getCreateTime);
 

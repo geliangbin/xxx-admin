@@ -105,6 +105,14 @@ public interface AppChatRecordService {
     Integer getUnreadCount(@NotNull(message = "门店ID不能为空") Long storeId);
 
     /**
+     * 获取客流未读数和工单未读数
+     *
+     * @param storeId 门店ID
+     * @return 未读消息数量统计
+     */
+    UnreadCountRespVO getUnreadCountTotal(@NotNull(message = "门店ID不能为空") Long storeId);
+
+    /**
      * 获取待处理消息列表
      *
      * @param reqVO 查询参数
