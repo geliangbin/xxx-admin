@@ -63,5 +63,5 @@ public interface CouponTypeService {
      * 获取列表
      * @return
      */
-    List<CouponTypeDO> getCouponTypeList();
+    List<CouponTypeDO> getCouponTypeList(CouponTypePageReqVO reqVO);
 }

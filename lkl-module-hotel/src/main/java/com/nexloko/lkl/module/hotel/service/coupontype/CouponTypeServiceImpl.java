@@ -114,8 +114,8 @@ public class CouponTypeServiceImpl implements CouponTypeService {
     }
 
     @Override
-    public List<CouponTypeDO> getCouponTypeList() {
-        return couponTypeMapper.selectList();
+    public List<CouponTypeDO> getCouponTypeList(CouponTypePageReqVO reqVO) {
+        return couponTypeMapper.selectList(reqVO);
     }
 
     /**

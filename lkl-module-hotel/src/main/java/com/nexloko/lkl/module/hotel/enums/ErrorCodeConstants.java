@@ -286,6 +286,32 @@ public interface ErrorCodeConstants {
 
     ErrorCode COUPON_COUNT_ILLEGAL = new ErrorCode(1_002_012_010, "核销数量不能小于 0");
 
+    ErrorCode COUPON_CODE_REQUIRED = new ErrorCode(1_002_012_011, "核销码不能为空");
+
+    ErrorCode COUPON_CODE_DUPLICATE = new ErrorCode(1_002_012_012, "当前门店下已存在相同核销码");
+
+    ErrorCode COUPON_ALREADY_USED = new ErrorCode(1_002_012_013, "当前权益券已全部核销，不能重复核销");
+
+    ErrorCode COUPON_EXPIRED = new ErrorCode(1_002_012_014, "当前权益券已过期，不能核销");
+
+    ErrorCode COUPON_NOT_EFFECTIVE = new ErrorCode(1_002_012_015, "当前权益券尚未生效，不能核销");
+
+    ErrorCode COUPON_VERIFY_COUNT_ILLEGAL = new ErrorCode(1_002_012_016, "本次核销数量必须大于 0");
+
+    ErrorCode COUPON_VERIFY_COUNT_OVER_LIMIT = new ErrorCode(1_002_012_017, "本次核销数量不能大于剩余数量");
+
+    ErrorCode COUPON_VERIFY_FAILED = new ErrorCode(1_002_012_018, "权益券核销失败，请刷新后重试");
+
+    ErrorCode COUPON_VERIFY_PARAM_REQUIRED = new ErrorCode(1_002_012_019, "核销参数不能为空");
+
+    ErrorCode COUPON_COUNT_OVER_NUMBER = new ErrorCode(1_002_012_020, "已核销数量不能大于发放数量");
+
+    ErrorCode COUPON_TYPE_STORE_NOT_MATCH = new ErrorCode(1_002_012_021, "券类型不属于当前门店");
+
+    ErrorCode COUPON_TYPE_DISABLED = new ErrorCode(1_002_012_022, "当前券类型已停用，不能发券");
+
+    ErrorCode COUPON_PHONE_REQUIRED = new ErrorCode(1_002_012_023, "住客手机号不能为空");
+
 
     // =====================================================================================
     // 013 门锁测试记录模块 1_002_013_xxx

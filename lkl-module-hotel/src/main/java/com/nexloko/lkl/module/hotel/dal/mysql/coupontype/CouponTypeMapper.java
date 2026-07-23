@@ -59,7 +59,22 @@ public interface CouponTypeMapper extends BaseMapperX<CouponTypeDO> {
     }
 
 
+
+    /**
+     * 按条件查询类型列表，用于下拉框。
+     */
+    default List<CouponTypeDO> selectList(CouponTypePageReqVO reqVO) {
+        if (reqVO == null) {
+            reqVO = new CouponTypePageReqVO();
+        }
+        return selectList(new LambdaQueryWrapperX<CouponTypeDO>()
+                .eqIfPresent(CouponTypeDO::getStoreId, reqVO.getStoreId())
+                .eqIfPresent(CouponTypeDO::getStatus, reqVO.getStatus())
+                .likeIfPresent(CouponTypeDO::getCode, reqVO.getCode())
+                .likeIfPresent(CouponTypeDO::getName, reqVO.getName())
+                .likeIfPresent(CouponTypeDO::getDescription, reqVO.getDescription())
+                .orderByAsc(CouponTypeDO::getSort)
+                .orderByDesc(CouponTypeDO::getId));
+    }
+
 }
-
-
-
