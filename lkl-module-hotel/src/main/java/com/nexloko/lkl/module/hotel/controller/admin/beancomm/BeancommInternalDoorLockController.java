@@ -1,0 +1,309 @@
+package com.nexloko.lkl.module.hotel.controller.admin.beancomm;
+
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommRemoteControlRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.service.beancomm.BeancommOpenService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
+import javax.validation.Valid;
+import javax.validation.constraints.NotNull;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+
+/**
+ * profileapi -> lkl-admin 内部 RCU 门锁开门桥接接口。
+ *
+ * <p>用途：C 端小程序蓝牙开锁失败时，由 profileapi 先完成住客/订单/主锁权限校验，
+ * 再调用本接口复用管理后台已经稳定的翼数 RCU 远程开门实现。</p>
+ */
+@Tag(name = "内部接口 - C端小程序RCU远程开锁")
+@Slf4j
+@Validated
+@PermitAll
+@TenantIgnore
+@RestController
+@RequestMapping("/internal/beancomm")
+public class BeancommInternalDoorLockController {
+
+    private static final String COMMAND_NORMAL = "normal";
+    private static final String COMMAND_EMERGENCY = "emergency";
+
+    private static final String BEANCOMM_TYPE_PLUG_CARD = "plug_card";
+    private static final String BEANCOMM_TYPE_DRY_CONTACT = "dry_contact";
+
+    private static final String BIND_ROLE_POWER_SWITCH = "POWER_SWITCH";
+    private static final String BIND_ROLE_DRY_CONTACT = "DRY_CONTACT";
+    private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
+    private static final String BIND_ROLE_DOOR_LOCK_MODULE = "DOOR_LOCK_MODULE";
+
+    @Resource
+    private BeancommOpenService beancommOpenService;
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource
+    private LiveOrderMapper liveOrderMapper;
+
+    @Value("${lkl.internal.profileapi-token:}")
+    private String profileApiToken;
+
+    @PostMapping("/door-lock/open")
+    @Operation(summary = "C端小程序RCU远程开锁", description = "内部接口：profileapi 权限校验通过后调用；自动选择房间内门锁-插卡取电/干接点或门锁模块，默认普通开门。")
+    public CommonResult<BeancommRemoteControlRespVO> openDoorLock(@RequestHeader(value = "X-Internal-Token", required = false) String token,
+                                                                  @Valid @RequestBody InternalDoorLockOpenReqVO reqVO) {
+        if (!checkToken(token)) {
+            log.warn("【C端RCU远程开锁】内部令牌校验失败，storeId={}, roomId={}, orderId={}, phone={}, deviceMac={}",
+                    reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), maskPhone(reqVO.getPhone()), reqVO.getDeviceMac());
+            return error(401, "内部接口令牌错误");
+        }
+
+        String command = normalizeCommand(reqVO.getCommand());
+        if (COMMAND_EMERGENCY.equals(command)) {
+            // 当前 C 端兜底只允许普通开门，避免住客侧误触发应急权限；PC 端仍保留应急开门按钮。
+            command = COMMAND_NORMAL;
+        }
+
+        CommonResult<BeancommRemoteControlRespVO> orderCheck = validateOrderRoomIfPresent(reqVO);
+        if (orderCheck != null) {
+            return orderCheck;
+        }
+
+        List<RoomDeviceBindDO> candidates = selectRemoteOpenBindCandidates(reqVO.getStoreId(), reqVO.getRoomId());
+        if (candidates.isEmpty()) {
+            log.warn("【C端RCU远程开锁】未找到可用于远程开门的RCU设备，storeId={}, roomId={}, orderId={}, phone={}, lockMac={}",
+                    reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), maskPhone(reqVO.getPhone()), reqVO.getDeviceMac());
+            return error(1_002_090_132, "当前房间未找到可用于远程开门的RCU设备，请先在PC端确认RCU远程设备控制是否能展示普通开门按钮");
+        }
+
+        Exception lastError = null;
+        for (RoomDeviceBindDO bind : candidates) {
+            try {
+                BeancommRemoteControlRespVO respVO = doOpen(reqVO, bind, command);
+                log.info("【C端RCU远程开锁】远程普通开门成功，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}",
+                        reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), bind.getId(), bind.getBeancommDeviceType(), bind.getBindRole(),
+                        firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), maskPhone(reqVO.getPhone()), reqVO.getReason());
+                return success(respVO);
+            } catch (Exception e) {
+                lastError = e;
+                log.warn("【C端RCU远程开锁】候选通道开门失败，继续尝试下一个，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, error={}",
+                        reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), bind.getId(), bind.getBeancommDeviceType(), bind.getBindRole(),
+                        firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), e.getMessage(), e);
+            }
+        }
+
+        String message = lastError == null ? "RCU远程开锁失败" : StrUtil.blankToDefault(lastError.getMessage(), "RCU远程开锁失败");
+        return error(1_002_090_133, message);
+    }
+
+    private BeancommRemoteControlRespVO doOpen(InternalDoorLockOpenReqVO reqVO, RoomDeviceBindDO bind, String command) {
+        if (isDoorLockPlugCardOrDryContact(bind)) {
+            BeancommDevicePassthroughReqVO passthroughReqVO = new BeancommDevicePassthroughReqVO();
+            passthroughReqVO.setStoreId(reqVO.getStoreId());
+            passthroughReqVO.setRoomId(reqVO.getRoomId());
+            passthroughReqVO.setOrderId(reqVO.getOrderId());
+            passthroughReqVO.setBindId(bind.getId());
+            passthroughReqVO.setCommand(command);
+            return beancommOpenService.controlDevicePassthrough(passthroughReqVO);
+        }
+
+        BeancommDoorLockPassthroughReqVO doorLockReqVO = new BeancommDoorLockPassthroughReqVO();
+        doorLockReqVO.setStoreId(reqVO.getStoreId());
+        doorLockReqVO.setRoomId(reqVO.getRoomId());
+        doorLockReqVO.setOrderId(reqVO.getOrderId());
+        doorLockReqVO.setBindId(bind.getId());
+        doorLockReqVO.setCommand(command);
+        doorLockReqVO.setLockMac(reqVO.getDeviceMac());
+        return beancommOpenService.controlDoorLockPassthrough(doorLockReqVO);
+    }
+
+    private CommonResult<BeancommRemoteControlRespVO> validateOrderRoomIfPresent(InternalDoorLockOpenReqVO reqVO) {
+        if (reqVO.getOrderId() == null) {
+            return null;
+        }
+        LiveOrderDO order = liveOrderMapper.selectOne(new LambdaQueryWrapper<LiveOrderDO>()
+                .select(LiveOrderDO::getId, LiveOrderDO::getStoreId, LiveOrderDO::getRoomId, LiveOrderDO::getStatus)
+                .eq(LiveOrderDO::getId, reqVO.getOrderId())
+                .eq(LiveOrderDO::getStoreId, reqVO.getStoreId())
+                .eq(LiveOrderDO::getDeleted, false)
+                .last("LIMIT 1"));
+        if (order == null) {
+            return error(1_002_090_107, "入住单不存在，或订单不属于当前门店");
+        }
+        if (!Objects.equals(order.getRoomId(), reqVO.getRoomId())) {
+            log.warn("【C端RCU远程开锁】订单房间与请求房间不一致，拒绝远程开门，storeId={}, orderId={}, orderRoomId={}, requestRoomId={}, phone={}",
+                    reqVO.getStoreId(), reqVO.getOrderId(), order.getRoomId(), reqVO.getRoomId(), maskPhone(reqVO.getPhone()));
+            return error(1_002_090_134, "入住单房间与远程开锁房间不一致");
+        }
+        return null;
+    }
+
+    private List<RoomDeviceBindDO> selectRemoteOpenBindCandidates(Long storeId, Long roomId) {
+        List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByAsc(RoomDeviceBindDO::getDeviceType)
+                .orderByAsc(RoomDeviceBindDO::getId));
+
+        List<RoomDeviceBindDO> candidates = new ArrayList<>();
+        if (bindList == null || bindList.isEmpty()) {
+            return candidates;
+        }
+
+        for (RoomDeviceBindDO bind : bindList) {
+            if (bind == null || StrUtil.isBlank(firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()))) {
+                continue;
+            }
+            if (isDoorLockPlugCardOrDryContact(bind) || isDoorLockModuleOrMaster(bind)) {
+                candidates.add(bind);
+            }
+        }
+        candidates.sort(Comparator.comparingInt(this::candidateScore).reversed());
+        return candidates;
+    }
+
+    private int candidateScore(RoomDeviceBindDO bind) {
+        int score = 0;
+        if (isDoorLockPlugCardOrDryContact(bind)) {
+            score += 1000;
+        }
+        if (isDoorLockModuleOrMaster(bind)) {
+            score += 700;
+        }
+        if ("online".equalsIgnoreCase(StrUtil.trimToEmpty(bind.getBeancommOnlineStatus()))) {
+            score += 100;
+        }
+        if (Integer.valueOf(1).equals(bind.getPrimaryFlag())) {
+            score += 20;
+        }
+        Integer positionNo = bind.getPositionNo();
+        if (positionNo != null && positionNo > 0) {
+            score += Math.max(0, 10 - positionNo);
+        }
+        return score;
+    }
+
+    private boolean isDoorLockPlugCardOrDryContact(RoomDeviceBindDO bind) {
+        String type = StrUtil.trimToEmpty(bind.getBeancommDeviceType()).toLowerCase(Locale.ROOT);
+        String role = StrUtil.trimToEmpty(bind.getBindRole()).toUpperCase(Locale.ROOT);
+        boolean typeOk = BEANCOMM_TYPE_PLUG_CARD.equals(type) || BEANCOMM_TYPE_DRY_CONTACT.equals(type);
+        boolean roleOk = BIND_ROLE_POWER_SWITCH.equals(role) || BIND_ROLE_DRY_CONTACT.equals(role);
+        return (typeOk || roleOk) && buildDoorLockIdentityText(bind).contains("门锁");
+    }
+
+    private boolean isDoorLockModuleOrMaster(RoomDeviceBindDO bind) {
+        String role = StrUtil.trimToEmpty(bind.getBindRole()).toUpperCase(Locale.ROOT);
+        Integer deviceType = bind.getDeviceType();
+        return BIND_ROLE_MASTER_LOCK.equals(role)
+                || BIND_ROLE_DOOR_LOCK_MODULE.equals(role)
+                || Integer.valueOf(1).equals(deviceType)
+                || Integer.valueOf(3).equals(deviceType);
+    }
+
+    private String buildDoorLockIdentityText(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return "";
+        }
+        return String.join(" ",
+                StrUtil.trimToEmpty(bind.getProductName()),
+                StrUtil.trimToEmpty(bind.getBeancommDeviceName()),
+                StrUtil.trimToEmpty(bind.getBeancommRawJson()),
+                StrUtil.trimToEmpty(bind.getBeancommLastStatus())
+        );
+    }
+
+    private String normalizeCommand(String command) {
+        String value = StrUtil.trimToEmpty(command).toLowerCase(Locale.ROOT).replace("-", "_");
+        if (StrUtil.isBlank(value)
+                || "open".equals(value)
+                || "normal".equals(value)
+                || "normal_open".equals(value)
+                || "ordinary".equals(value)
+                || "ordinary_open".equals(value)
+                || "common".equals(value)
+                || "common_open".equals(value)
+                || "0d".equals(value)
+                || "普通".equals(value)
+                || "普通开门".equals(value)) {
+            return COMMAND_NORMAL;
+        }
+        if (COMMAND_EMERGENCY.equals(value)
+                || "emergency_open".equals(value)
+                || "urgent".equals(value)
+                || "urgent_open".equals(value)
+                || "0e".equals(value)
+                || "应急".equals(value)
+                || "应急开门".equals(value)) {
+            return COMMAND_EMERGENCY;
+        }
+        return COMMAND_NORMAL;
+    }
+
+    private boolean checkToken(String token) {
+        if (StrUtil.isBlank(profileApiToken)) {
+            return true;
+        }
+        return StrUtil.equals(profileApiToken.trim(), StrUtil.trimToEmpty(token));
+    }
+
+    private String firstNotBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StrUtil.isNotBlank(value)) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String maskPhone(String phone) {
+        if (StrUtil.isBlank(phone) || phone.length() < 7) {
+            return phone;
+        }
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
+    @Data
+    public static class InternalDoorLockOpenReqVO {
+        @NotNull(message = "门店ID不能为空")
+        private Long storeId;
+        @NotNull(message = "房间ID不能为空")
+        private Long roomId;
+        private Long orderId;
+        private String phone;
+        private String deviceMac;
+        /** C端默认 normal，内部接口保留字段方便将来扩展。 */
+        private String command;
+        private String reason;
+    }
+}

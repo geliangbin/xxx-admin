@@ -164,6 +164,8 @@ lkl:
       - /internal/chat/** # 内部聊天接口：小程序后端通知 PC 管理后台使用，不需要登录
       - /internal/lock-log/create
       - /admin-api/internal/lock-log/create
+      - /internal/beancomm/**
+      - /admin-api/internal/beancomm/**
       - /hotel/beancomm/callback/device-notify
       - /admin-api/hotel/beancomm/callback/device-notify
 
