@@ -1771,6 +1771,9 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
     private void validateCardAnalysisReq(CardAnalysisReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(CARD_ANALYSIS_CMD_REQUIRED);
+        }
         if (StrUtil.isBlank(reqVO.getCardNumber())) {
             throw exception(CARD_ANALYSIS_CARD_NUMBER_REQUIRED);
         }
@@ -1784,28 +1787,95 @@ public class WriteCardServiceImpl implements WriteCardService {
             throw exception(CARD_ANALYSIS_CMD1_REQUIRED);
         }
 
-        /*
-         * cmd 最少需要 50 位：
-         *
-         * 0  - 8   发生时间
-         * 8  - 10  电量
-         * 10 - 12  执行结果
-         * 12 - 14  门锁状态
-         * 14 - 22  门锁基准ID
-         * 22 - 24  楼栋编码
-         * 24 - 26  楼层编码
-         * 26 - 34  房间编码
-         * 34 - 36  扇区
-         * 36 - 48  门锁 MAC
-         * 48 - 50  卡类型编码：C1/C2/C3/C4/CB/CC/CD
-         */
-        if (reqVO.getCmd().length() < 50) {
-            throw exception(CARD_ANALYSIS_CMD_FORMAT_ERROR);
+        String cmd = normalizeAnalysisHexField(reqVO.getCmd());
+        String cmd1 = normalizeAnalysisHexField(reqVO.getCmd1());
+        String cardNumber = StrUtil.trim(reqVO.getCardNumber());
+
+        validateAnalysisHexField(
+                "cmd",
+                cmd,
+                50,
+                CARD_ANALYSIS_CMD_FORMAT_ERROR,
+                "cmd 应由本地发卡器 readcardanalyze 返回的 block0 + block1 + block2 拼接而成，至少 50 位十六进制字符；字段位置：0-8 发生时间，8-10 电量，10-12 执行结果，12-14 门锁状态，14-22 门锁基准ID，22-24 楼栋，24-26 楼层，26-34 房间编码，34-36 扇区，36-48 门锁MAC，48-50 卡类型。"
+        );
+        validateAnalysisHexField(
+                "cmd1",
+                cmd1,
+                32,
+                CARD_ANALYSIS_CMD1_FORMAT_ERROR,
+                "cmd1 应由本地发卡器 readcard 返回的卡片扇区 block0 + block1 + block2 拼接而成，至少 32 位十六进制字符；字段位置：8-16 卡片UTC时间，16-18 楼栋权限位，18-22 楼层权限位，22-30 卡片基准ID，30-32 功能模式。"
+        );
+
+        reqVO.setCmd(cmd);
+        reqVO.setCmd1(cmd1);
+        reqVO.setCardNumber(cardNumber);
+    }
+
+    private String normalizeAnalysisHexField(String value) {
+        return StrUtil.blankToDefault(value, "")
+                .replaceAll("\\s+", "")
+                .toUpperCase(Locale.ROOT);
+    }
+
+    private void validateAnalysisHexField(String fieldName,
+                                          String value,
+                                          int minLength,
+                                          ErrorCode errorCode,
+                                          String formatHelp) {
+        if (StrUtil.isBlank(value)) {
+            throwDetailedAnalysisFormatException(errorCode, fieldName + " 不能为空。" + formatHelp);
         }
 
-        if (reqVO.getCmd1().length() < 30) {
-            throw exception(CARD_ANALYSIS_CMD1_FORMAT_ERROR);
+        String lower = value.toLowerCase(Locale.ROOT);
+        if ("[objectobject]".equals(lower) || "[object Object]".equals(value)) {
+            throwDetailedAnalysisFormatException(
+                    errorCode,
+                    fieldName + " 收到的是 [object Object]，不是卡片十六进制指令。原因是前端把本地发卡器返回的对象直接拼成字符串了；请取本地发卡器返回的 data[0].data 或 data.data 中的 block0、block1、block2，再拼接成 " + fieldName + "。"
+            );
         }
+
+        if ("undefined".equals(lower) || "null".equals(lower) || "nan".equals(lower)) {
+            throwDetailedAnalysisFormatException(
+                    errorCode,
+                    fieldName + " 收到的是 " + value + "，不是卡片十六进制指令。请先确认本地发卡器已经读到卡片并返回有效数据。"
+            );
+        }
+
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            boolean hexChar = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F');
+            if (!hexChar) {
+                throwDetailedAnalysisFormatException(
+                        errorCode,
+                        fieldName + " 包含非十六进制字符，位置 " + (i + 1) + "，字符“" + ch + "”，当前值预览：" + previewAnalysisValue(value) + "。" + formatHelp
+                );
+            }
+        }
+
+        if (value.length() < minLength) {
+            throwDetailedAnalysisFormatException(
+                    errorCode,
+                    fieldName + " 长度不足，当前 " + value.length() + " 位，至少需要 " + minLength + " 位。当前值预览：" + previewAnalysisValue(value) + "。" + formatHelp
+            );
+        }
+
+        if (value.length() % 2 != 0) {
+            throwDetailedAnalysisFormatException(
+                    errorCode,
+                    fieldName + " 长度必须是偶数位十六进制字符，当前 " + value.length() + " 位。当前值预览：" + previewAnalysisValue(value) + "。"
+            );
+        }
+    }
+
+    private void throwDetailedAnalysisFormatException(ErrorCode errorCode, String message) {
+        throw ServiceExceptionUtil.exception0(errorCode.getCode(), message);
+    }
+
+    private String previewAnalysisValue(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= 80 ? value : value.substring(0, 80) + "...";
     }
 
     /**
