@@ -26,4 +26,10 @@ public class BeancommDevicePassthroughReqVO {
 
     @Schema(description = "开门动作：normal=普通开门(0x0D)，emergency=应急开门(0x0E)；为空或旧 open 时兼容为 normal", example = "normal")
     private String command;
+
+    @Schema(description = "平台来源：C_CLIENT_RCU=C端RCU下发，ADMIN_RCU=后台RCU下发；管理后台不传时默认 ADMIN_RCU")
+    private String platformSource;
+
+    @Schema(description = "上传用户/手机号：C端RCU下发时传住客手机号；后台不传时自动取当前登录用户名")
+    private String uploadUser;
 }

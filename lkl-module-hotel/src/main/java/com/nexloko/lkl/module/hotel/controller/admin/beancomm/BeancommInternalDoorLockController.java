@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.beancomm.BeancommOpenService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -129,6 +130,8 @@ public class BeancommInternalDoorLockController {
             passthroughReqVO.setOrderId(reqVO.getOrderId());
             passthroughReqVO.setBindId(bind.getId());
             passthroughReqVO.setCommand(command);
+            passthroughReqVO.setPlatformSource(resolveInternalPlatformSource(reqVO.getPlatformSource()));
+            passthroughReqVO.setUploadUser(reqVO.getPhone());
             return beancommOpenService.controlDevicePassthrough(passthroughReqVO);
         }
 
@@ -139,7 +142,18 @@ public class BeancommInternalDoorLockController {
         doorLockReqVO.setBindId(bind.getId());
         doorLockReqVO.setCommand(command);
         doorLockReqVO.setLockMac(reqVO.getDeviceMac());
+        doorLockReqVO.setPlatformSource(resolveInternalPlatformSource(reqVO.getPlatformSource()));
+        doorLockReqVO.setUploadUser(reqVO.getPhone());
         return beancommOpenService.controlDoorLockPassthrough(doorLockReqVO);
+    }
+
+    private String resolveInternalPlatformSource(String platformSource) {
+        String value = StrUtil.trimToNull(platformSource);
+        if (StrUtil.equalsIgnoreCase(value, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU)) {
+            return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
+        }
+        // 该内部接口只给 profileapi/C端兜底调用，未传时也按 C端RCU 下发落日志，不能显示成笼统“RCU网关”。
+        return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
     }
 
     private CommonResult<BeancommRemoteControlRespVO> validateOrderRoomIfPresent(InternalDoorLockOpenReqVO reqVO) {
@@ -305,5 +319,7 @@ public class BeancommInternalDoorLockController {
         /** C端默认 normal，内部接口保留字段方便将来扩展。 */
         private String command;
         private String reason;
+        /** C_CLIENT_RCU=C端小程序RCU下发；ADMIN_RCU=后台RCU下发。 */
+        private String platformSource;
     }
 }

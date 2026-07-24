@@ -1065,7 +1065,9 @@ public class LogMongoRepository {
         String platformSource = LockLogPlatformConstants.normalizePlatformSource(
                 reqVO.getPlatformSource(), reqVO.getLogScene(), reqVO.getCmd(), reqVO.getSource(), reqVO.getDescription());
         boolean beancommSend = StrUtil.equalsIgnoreCase(reqVO.getLogScene(), "BEANCOMM_SEND")
-                || (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)
+                || ((StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)
+                || StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU)
+                || StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_ADMIN_RCU))
                 && Integer.valueOf(1).equals(reqVO.getType())
                 && StrUtil.containsIgnoreCase(StrUtil.nullToDefault(reqVO.getSource(), ""), "RCU"));
         if (beancommSend) {

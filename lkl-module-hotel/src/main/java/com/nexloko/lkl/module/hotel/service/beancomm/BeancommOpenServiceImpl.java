@@ -55,6 +55,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     private static final String BEANCOMM_TYPE_PLUG_CARD = "plug_card";
     private static final String BEANCOMM_TYPE_DRY_CONTACT = "dry_contact";
+    private static final String BEANCOMM_TYPE_GATEWAY = "gateway";
     private static final String ACTION_TURN_ON = "turn_on";
     private static final String ACTION_TURN_OFF = "turn_off";
     private static final String ACTION_PASSTHROUGH = "passthrough";
@@ -62,6 +63,12 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final String BIND_ROLE_DRY_CONTACT = "DRY_CONTACT";
     private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
     private static final String BIND_ROLE_DOOR_LOCK_MODULE = "DOOR_LOCK_MODULE";
+    private static final String BIND_ROLE_GATEWAY = "GATEWAY";
+    private static final int DEVICE_TYPE_DOOR_LOCK = 1;
+    private static final int DEVICE_TYPE_DRY_CONTACT = 2;
+    private static final int DEVICE_TYPE_DOOR_LOCK_MODULE = 3;
+    private static final int DEVICE_TYPE_POWER_SWITCH = 4;
+    private static final int DEVICE_TYPE_GATEWAY = 7;
     /** 前端新传值：普通开门。 */
     private static final String COMMAND_NORMAL_OPEN = "normal";
     /** 前端新传值：应急开门。 */
@@ -111,9 +118,23 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
     /** RCU / 房态接口里常见的电量字段名。 */
     private static final Set<String> POWER_STATUS_KEYS = new HashSet<>(Arrays.asList(
-            "power", "battery", "battery_level", "batteryLevel", "batteryPercent", "battery_percent",
+            "power", "powerText", "battery", "battery_level", "batteryLevel", "batteryPercent", "battery_percent",
             "electricity", "electric_quantity", "electricQuantity", "remain_power", "remainPower",
             "remaining_power", "remainingPower", "soc"
+    ));
+
+    /**
+     * 翼数 RCU 门锁开锁回包 B4：11B = B4(1B) + 指令序号(3B) + 执行结果(1B)
+     * + 剩余电量(1B) + 固件版本(1B) + 发生时间(4B)。
+     * 所以剩余电量在第 6 个字节，HEX 下标为 10~12。
+     */
+    private static final int RCU_B4_FRAME_HEX_LENGTH = 22;
+    private static final int RCU_B4_POWER_HEX_START = 10;
+    private static final int RCU_B4_POWER_HEX_END = 12;
+    private static final Set<String> RCU_RAW_PACKET_KEYS = new HashSet<>(Arrays.asList(
+            "data", "rawData", "raw_data", "raw", "hex", "packet", "frame",
+            "payload", "content", "contentStr", "reply", "replyData", "responseData",
+            "resultData", "notifyData", "messageData"
     ));
 
     @Resource
@@ -177,6 +198,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setMessage(ACTION_PASSTHROUGH.equals(action)
                 ? "RCU网关" + getBeancommDeviceTypeName(ctx) + "透传指令已下发，RCU网关已返回成功"
                 : "RCU网关设备控制指令已下发");
+
+        refreshRoomPowerFromRcuOpenResponse(ctx, openResp, respVO, responsePayload);
 
         Exception statusException = null;
         try {
@@ -251,7 +274,8 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(openResp));
         log.info("[BeancommOpenService][controlPlugCardPassthrough][回传消息][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, message={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(changeMessage));
-        saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, targetName, commandTriggerTime);
+        saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, targetName, commandTriggerTime,
+                reqVO.getPlatformSource(), reqVO.getUploadUser());
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
@@ -284,6 +308,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, error={}]",
                     reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, e.getMessage(), e);
         }
+        fillPowerFromRoom(ctx, respVO);
         return respVO;
     }
 
@@ -381,13 +406,16 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         log.info("[BeancommOpenService][controlDoorLockPassthrough][下发成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, passthroughMac={}, messageId={}, data={}, response={}]",
                 reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
                 doorLockA4Command.messageId, doorLockA4Command.commandHex, JsonUtils.toJsonString(openResp));
-        saveBeancommDownCommandLog(ctx, commandName, doorLockA4Command, openResp, "门锁模块直连透传", commandTriggerTime);
+        saveBeancommDownCommandLog(ctx, commandName, doorLockA4Command, openResp, "门锁模块直连透传", commandTriggerTime,
+                reqVO.getPlatformSource(), reqVO.getUploadUser());
 
         BeancommRemoteControlRespVO respVO = buildBaseResp(ctx);
         respVO.setSuccess(true);
         respVO.setAction(ACTION_PASSTHROUGH);
         respVO.setPayload(responsePayload);
         respVO.setMessage("门锁透传" + commandName + "10B指令已下发");
+
+        refreshRoomPowerFromRcuOpenResponse(ctx, openResp, respVO, responsePayload);
 
         try {
             BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
@@ -401,6 +429,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                     reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
                     doorLockA4Command.messageId, e.getMessage(), e);
         }
+        fillPowerFromRoom(ctx, respVO);
         return respVO;
     }
 
@@ -825,21 +854,12 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     }
 
     private String resolveRoomDoorLockMacForPassthrough(DeviceControlContext ctx) {
-        if (isDoorLockLikeBind(ctx.bind)) {
-            return normalizeDoorLockMacOrThrow(firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac()), "当前绑定门锁MAC");
+        String lockMac = resolveDoorLockMacForLog(ctx, null);
+        if (StrUtil.isBlank(lockMac)) {
+            throw ServiceExceptionUtil.exception0(1_002_090_124,
+                    "当前房间未绑定真实门锁，无法自动生成A4开锁透传指令；请先在房间设备绑定里配置主门锁MAC");
         }
-        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
-                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
-                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
-                .eq(RoomDeviceBindDO::getDeleted, false)
-                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
-                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
-                .orderByAsc(RoomDeviceBindDO::getPositionNo)
-                .last("LIMIT 1"));
-        if (masterLockBind == null) {
-            throw ServiceExceptionUtil.exception0(1_002_090_124, "当前房间未绑定门锁，无法自动生成A4开锁透传指令");
-        }
-        return normalizeDoorLockMacOrThrow(firstNotBlank(masterLockBind.getDeviceMac(), masterLockBind.getActiveDeviceMac(), masterLockBind.getBeancommMac()), "房间主门锁MAC");
+        return normalizeDoorLockMacOrThrow(lockMac, "房间主门锁MAC");
     }
 
     private String normalizeDoorLockMacOrThrow(String rawMac, String fieldName) {
@@ -997,11 +1017,15 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     }
 
     private boolean isDoorLockLikeBind(RoomDeviceBindDO bind) {
-        if (bind == null) {
+        if (bind == null || isRcuTransportBind(bind)) {
             return false;
         }
         String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
         if (BIND_ROLE_MASTER_LOCK.equals(role) || BIND_ROLE_DOOR_LOCK_MODULE.equals(role)) {
+            return true;
+        }
+        if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_DOOR_LOCK)
+                || Objects.equals(bind.getDeviceType(), DEVICE_TYPE_DOOR_LOCK_MODULE)) {
             return true;
         }
         String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
@@ -1031,43 +1055,92 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             return null;
         }
 
+        // 关键修复：RCU 透传控制时 ctx.bind 是“下发通道”（plug_card / dry_contact / gateway），
+        // 即使产品名叫“门锁-插卡取电”，也不能把该通道 MAC 当成门锁 MAC 写入门锁日志。
+        // 因此这里必须优先查房间真实主门锁/门锁模块，最后才允许使用当前绑定。
+        RoomDeviceBindDO doorLockBind = selectBestDoorLockBindForLog(ctx.store.getId(), ctx.room.getId());
+        String bindMac = cleanMacForLog(macFromBind(doorLockBind));
+        if (StrUtil.isNotBlank(bindMac)) {
+            return bindMac;
+        }
+
         if (isDoorLockLikeBind(ctx.bind)) {
-            String current = cleanMacForLog(firstNotBlank(ctx.bind.getDeviceMac(), ctx.bind.getActiveDeviceMac(), ctx.bind.getBeancommMac()));
-            if (StrUtil.isNotBlank(current)) {
-                return current;
-            }
+            return cleanMacForLog(macFromBind(ctx.bind));
+        }
+        return null;
+    }
+
+    private RoomDeviceBindDO selectBestDoorLockBindForLog(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return null;
         }
 
         RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
-                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
-                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
-                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
+                .eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK)
                 .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo)
                 .orderByDesc(RoomDeviceBindDO::getId)
                 .last("LIMIT 1"));
-        String masterMac = cleanMacForLog(firstNotBlank(
-                masterLockBind == null ? null : masterLockBind.getDeviceMac(),
-                masterLockBind == null ? null : masterLockBind.getActiveDeviceMac(),
-                masterLockBind == null ? null : masterLockBind.getBeancommMac()));
-        if (StrUtil.isNotBlank(masterMac)) {
-            return masterMac;
+        if (isUsableDoorLockBindForLog(masterLockBind)) {
+            return masterLockBind;
         }
 
-        RoomDeviceBindDO deviceTypeLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
-                .eq(RoomDeviceBindDO::getStoreId, ctx.store.getId())
-                .eq(RoomDeviceBindDO::getRoomId, ctx.room.getId())
+        RoomDeviceBindDO physicalLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
-                .eq(RoomDeviceBindDO::getDeviceType, 1)
+                .eq(RoomDeviceBindDO::getDeviceType, DEVICE_TYPE_DOOR_LOCK)
                 .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
                 .orderByAsc(RoomDeviceBindDO::getPositionNo)
                 .orderByDesc(RoomDeviceBindDO::getId)
                 .last("LIMIT 1"));
-        return cleanMacForLog(firstNotBlank(
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getDeviceMac(),
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getActiveDeviceMac(),
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getBeancommMac()));
+        if (isUsableDoorLockBindForLog(physicalLockBind)) {
+            return physicalLockBind;
+        }
+
+        RoomDeviceBindDO moduleBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(w -> w.eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_DOOR_LOCK_MODULE)
+                        .or().eq(RoomDeviceBindDO::getDeviceType, DEVICE_TYPE_DOOR_LOCK_MODULE))
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        if (isUsableDoorLockBindForLog(moduleBind)) {
+            return moduleBind;
+        }
+        return null;
+    }
+
+    private boolean isUsableDoorLockBindForLog(RoomDeviceBindDO bind) {
+        return bind != null && !isRcuTransportBind(bind) && StrUtil.isNotBlank(macFromBind(bind));
+    }
+
+    private boolean isRcuTransportBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
+        String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        Integer deviceType = bind.getDeviceType();
+        return BIND_ROLE_POWER_SWITCH.equals(role)
+                || BIND_ROLE_DRY_CONTACT.equals(role)
+                || BIND_ROLE_GATEWAY.equals(role)
+                || Objects.equals(deviceType, DEVICE_TYPE_DRY_CONTACT)
+                || Objects.equals(deviceType, DEVICE_TYPE_POWER_SWITCH)
+                || Objects.equals(deviceType, DEVICE_TYPE_GATEWAY)
+                || BEANCOMM_TYPE_PLUG_CARD.equals(type)
+                || BEANCOMM_TYPE_DRY_CONTACT.equals(type)
+                || BEANCOMM_TYPE_GATEWAY.equals(type);
+    }
+
+    private String macFromBind(RoomDeviceBindDO bind) {
+        return bind == null ? null : firstNotBlank(bind.getDeviceMac(), bind.getActiveDeviceMac(), bind.getBeancommMac());
     }
 
     /** 日志展示统一使用大写无分隔符 MAC。 */
@@ -1216,6 +1289,106 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
     }
 
+
+    /**
+     * 电量统一格式化
+     *
+     * 数据来源：
+     * 1. RCU B4回包剩余电量
+     * 2. h_room历史保存电量
+     *
+     * 统一返回0-100百分比
+     */
+    private Integer normalizePower(Object value) {
+
+        if (value == null) {
+            return null;
+        }
+
+
+        Integer power;
+
+
+        try {
+
+            if (value instanceof Integer) {
+
+                power = (Integer) value;
+
+            } else {
+
+                String str = String.valueOf(value).trim();
+
+                if (str.isEmpty()) {
+                    return null;
+                }
+
+
+                // 十六进制
+                if (str.startsWith("0x")
+                        || str.startsWith("0X")) {
+
+                    power = Integer.parseInt(
+                            str.substring(2),
+                            16
+                    );
+
+                } else {
+
+                    power = Integer.parseInt(str);
+
+                }
+            }
+
+
+        } catch (Exception e) {
+
+            log.warn(
+                    "门锁电量格式异常 value={}",
+                    value
+            );
+
+            return null;
+        }
+
+
+
+        /**
+         * RCU协议:
+         *
+         * FF代表无效
+         */
+        if (power == 255) {
+            return null;
+        }
+
+
+        /**
+         * 保护异常数据
+         */
+        if (power < 0) {
+            return null;
+        }
+
+
+        /**
+         * 有些历史数据可能超过100
+         */
+        if (power > 100) {
+
+            log.warn(
+                    "门锁电量超过100，修正 power={}",
+                    power
+            );
+
+            return 100;
+        }
+
+
+        return power;
+    }
+
+
     private void copyLatestPower(BeancommRemoteControlRespVO target, BeancommRemoteControlRespVO source) {
         if (target == null || source == null || source.getPower() == null) {
             return;
@@ -1256,13 +1429,52 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         }
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * 从 RCU 控制响应里优先解析 B4 回包电量。
+     *
+     * <p>注意：/room/control 的返回结构不一定把电量命名成 power/battery，很多时候只是把门锁
+     * B4 原始帧塞到 data/raw/payload/result 等字段里。因此这里先按协议帧取 B4 第 6 个字节，
+     * 再兜底按常见 power/battery 字段取值。</p>
+     */
+    private void refreshRoomPowerFromRcuOpenResponse(DeviceControlContext ctx,
+                                                     BeancommOpenResponse<?> openResp,
+                                                     BeancommRemoteControlRespVO respVO,
+                                                     Map<String, Object> responsePayload) {
+        Integer power = extractB4Power(openResp == null ? null : openResp.getData());
+        if (power == null && openResp != null) {
+            power = extractB4Power(JsonUtils.toJsonString(openResp));
+        }
+        if (power == null) {
+            power = extractPower(openResp == null ? null : openResp.getData());
+        }
+        if (power == null) {
+            return;
+        }
+
+        applyPowerToResp(respVO, power, nowBeijingTime());
+        updateRoomPower(ctx, power);
+        if (responsePayload != null) {
+            responsePayload.put("power", power);
+            responsePayload.put("powerText", power + "%");
+            responsePayload.put("powerSource", "RCU_B4_REMAINING_BATTERY");
+        }
+    }
+
     private Integer extractPower(Object value) {
+        return extractPower(value, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Integer extractPower(Object value, boolean allowPrimitive) {
         if (value == null) {
             return null;
         }
+        Integer b4Power = extractB4Power(value);
+        if (b4Power != null) {
+            return b4Power;
+        }
         if (value instanceof Number || value instanceof String) {
-            return normalizePower(value);
+            return allowPrimitive ? normalizePower(value) : null;
         }
         if (value instanceof Map) {
             Map<?, ?> map = (Map<?, ?>) value;
@@ -1277,17 +1489,30 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
                         return power;
                     }
                 }
+                if (RCU_RAW_PACKET_KEYS.contains(key)) {
+                    Integer power = extractB4Power(entry.getValue());
+                    if (power != null) {
+                        return power;
+                    }
+                }
             }
             for (Object child : map.values()) {
-                Integer power = extractPower(child);
-                if (power != null) {
-                    return power;
+                if (child instanceof Map || child instanceof Collection) {
+                    Integer power = extractPower(child, false);
+                    if (power != null) {
+                        return power;
+                    }
+                } else if (child instanceof String) {
+                    Integer power = extractB4Power(child);
+                    if (power != null) {
+                        return power;
+                    }
                 }
             }
         }
         if (value instanceof Collection) {
             for (Object child : (Collection<?>) value) {
-                Integer power = extractPower(child);
+                Integer power = extractPower(child, false);
                 if (power != null) {
                     return power;
                 }
@@ -1296,29 +1521,81 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return null;
     }
 
-    private Integer normalizePower(Object value) {
+    @SuppressWarnings("unchecked")
+    private Integer extractB4Power(Object value) {
         if (value == null) {
             return null;
         }
-        try {
-            int power;
-            if (value instanceof Number) {
-                power = ((Number) value).intValue();
-            } else {
-                String text = String.valueOf(value).trim().replace("%", "");
-                if (StrUtil.isBlank(text)) {
-                    return null;
+        if (value instanceof String) {
+            return parseB4PowerFromText((String) value);
+        }
+        if (value instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() == null) {
+                    continue;
                 }
-                power = Integer.parseInt(text);
+                String key = String.valueOf(entry.getKey()).trim();
+                if (RCU_RAW_PACKET_KEYS.contains(key)) {
+                    Integer power = extractB4Power(entry.getValue());
+                    if (power != null) {
+                        return power;
+                    }
+                }
             }
-            // 255 是不少锁厂协议里的“无效/未上报”电量，不能直接展示 255%。
-            if (power < 0 || power > 100 || power == 255) {
-                return null;
+            for (Object child : map.values()) {
+                if (child instanceof Map || child instanceof Collection || child instanceof String) {
+                    Integer power = extractB4Power(child);
+                    if (power != null) {
+                        return power;
+                    }
+                }
             }
-            return power;
-        } catch (Exception ignore) {
+        }
+        if (value instanceof Collection) {
+            for (Object child : (Collection<?>) value) {
+                Integer power = extractB4Power(child);
+                if (power != null) {
+                    return power;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String normalizeHexPayload(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("0x", "")
+                .replace("0X", "")
+                .replaceAll("[^0-9A-Fa-f]", "")
+                .toUpperCase(Locale.ROOT);
+    }
+
+    private Integer parseB4PowerFromText(String text) {
+        String hex = normalizeHexPayload(text);
+        if (hex.length() < RCU_B4_FRAME_HEX_LENGTH) {
             return null;
         }
+        for (int i = 0; i <= hex.length() - RCU_B4_FRAME_HEX_LENGTH; i += 2) {
+            if (!"B4".equalsIgnoreCase(hex.substring(i, i + 2))) {
+                continue;
+            }
+            String frame = hex.substring(i, i + RCU_B4_FRAME_HEX_LENGTH);
+            String powerHex = frame.substring(RCU_B4_POWER_HEX_START, RCU_B4_POWER_HEX_END);
+            try {
+                Integer power = normalizePower(Integer.parseInt(powerHex, 16));
+                if (power != null) {
+                    log.info("[BeancommOpenService][parseB4PowerFromText][解析RCU B4剩余电量][frame={}, powerHex={}, power={}]",
+                            frame, powerHex, power);
+                    return power;
+                }
+            } catch (Exception ignore) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** 请求 RCU 网关接口时使用的小写 MAC。 */
@@ -1333,12 +1610,44 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         return text.replace(":", "").replace("-", "").replace(" ", "").toLowerCase();
     }
 
+    private String resolveRcuDownPlatformSource(String platformSource) {
+        String value = StrUtil.trimToNull(platformSource);
+        if (StrUtil.equalsIgnoreCase(value, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU)) {
+            return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
+        }
+        if (StrUtil.equalsIgnoreCase(value, LockLogPlatformConstants.PLATFORM_ADMIN_RCU)) {
+            return LockLogPlatformConstants.PLATFORM_ADMIN_RCU;
+        }
+        // 管理后台直接点击 RCU 开锁不会传 platformSource，默认记为“后台RCU下发”。
+        return LockLogPlatformConstants.PLATFORM_ADMIN_RCU;
+    }
+
+    private String resolveRcuDownSourceText(String platformSource) {
+        if (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU)) {
+            return "C端RCU下发";
+        }
+        if (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_ADMIN_RCU)) {
+            return "后台RCU下发";
+        }
+        return "RCU网关下发";
+    }
+
+    private String resolveRcuDownUploadUser(String platformSource, String uploadUser) {
+        String value = StrUtil.trimToNull(uploadUser);
+        if (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU) && StrUtil.isNotBlank(value)) {
+            return value;
+        }
+        return firstNotBlank(value, currentLoginUsername());
+    }
+
     private void saveBeancommDownCommandLog(DeviceControlContext ctx,
                                             String commandName,
                                             DoorLockA4Command a4Command,
                                             BeancommOpenResponse<Object> openResp,
                                             String targetName,
-                                            LocalDateTime commandTriggerTime) {
+                                            LocalDateTime commandTriggerTime,
+                                            String requestPlatformSource,
+                                            String uploadUser) {
         if (ctx == null || a4Command == null) {
             return;
         }
@@ -1347,16 +1656,16 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             logVO.setStoreId(ctx.store == null ? null : ctx.store.getId());
             logVO.setDeviceId(ctx.room == null ? null : ctx.room.getId());
             logVO.setRoom(ctx.room == null ? null : getRoomNoForSend(ctx.room));
+            String resolvedPlatformSource = resolveRcuDownPlatformSource(requestPlatformSource);
             logVO.setType(1);
             logVO.setLogScene("BEANCOMM_SEND");
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_BEANCOMM);
+            logVO.setPlatformSource(resolvedPlatformSource);
             logVO.setCmd("A4");
             logVO.setSendCmd(a4Command.commandHex);
             logVO.setMessageId(a4Command.messageId);
-            logVO.setSource("RCU网关下发");
-            // 后台主动通过 RCU 下发开锁指令时，门锁日志列表的“上传用户”列应展示本次后台操作人。
-            // 这里使用 system_users.username（例如：admin），不要使用昵称，也不要留空。
-            logVO.setPhone(currentLoginUsername());
+            logVO.setSource(resolveRcuDownSourceText(resolvedPlatformSource));
+            // 后台主动通过 RCU 下发开锁指令时展示后台用户名；C端兜底 RCU 下发时展示住客手机号。
+            logVO.setPhone(resolveRcuDownUploadUser(resolvedPlatformSource, uploadUser));
             logVO.setExecuteResult(openResp == null ? null : (openResp.getCode() == null ? "RCU网关返回" : "RCU网关返回code=" + openResp.getCode()));
             // 兼容旧字段 sendTime：这里保存后台触发下发时间，而不是 A4 validUtc。
             // A4 validUtc 是有效期截止时间，不能作为门锁发生时间，否则会出现“发生时间晚于响应时间”。

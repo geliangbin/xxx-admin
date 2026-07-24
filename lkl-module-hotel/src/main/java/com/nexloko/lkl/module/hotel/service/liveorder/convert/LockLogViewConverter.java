@@ -179,6 +179,12 @@ public final class LockLogViewConverter {
                 log.getPlatformSource(), log.getLogScene(), log.getCmd(), log.getSource(), text);
         if (StrUtil.equals(platform, LockLogPlatformConstants.PLATFORM_UNKNOWN)) {
             String cmd = upper(log.getCmd());
+            if (containsAny(text, "C端RCU", "小程序RCU", "C_CLIENT_RCU")) {
+                return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
+            }
+            if (containsAny(text, "后台RCU", "PC端RCU", "ADMIN_RCU")) {
+                return LockLogPlatformConstants.PLATFORM_ADMIN_RCU;
+            }
             if (isOneOf(cmd, "B4", "B5") || containsAny(text, "翼数", "RCU", "Beancomm", "干接点开锁指令")) {
                 return LockLogPlatformConstants.PLATFORM_BEANCOMM;
             }
@@ -211,9 +217,15 @@ public final class LockLogViewConverter {
 
 
 
+    private static boolean isRcuPlatform(String platformSource) {
+        return StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)
+                || StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU)
+                || StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_ADMIN_RCU);
+    }
+
     private static String dataChannel(LogDO log, String text, String platformSource) {
         String cmd = upper(log.getCmd());
-        if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)) {
+        if (isRcuPlatform(platformSource)) {
             if (log.getType() != null && log.getType() == 1) return "BEANCOMM_SEND";
             if (isOneOf(cmd, "B4", "B5") || log.getType() != null && log.getType() == 2) return "BEANCOMM_CALLBACK";
         }
@@ -542,7 +554,7 @@ public final class LockLogViewConverter {
     private static String displaySendCommand(LogDO log, String platformSource) {
         if (log == null) return null;
         String sendCmd = StrUtil.trimToNull(log.getSendCmd());
-        if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_BEANCOMM)
+        if (isRcuPlatform(platformSource)
                 && StrUtil.equalsIgnoreCase(log.getCmd(), "A4")) {
             String realCommand = firstNotBlank(
                     extractFirstHex(log.getContent()),
@@ -637,8 +649,8 @@ public final class LockLogViewConverter {
         if (log == null) return false;
         return Objects.equals(log.getType(), 1)
                 && (StrUtil.equalsIgnoreCase(log.getLogScene(), "BEANCOMM_SEND")
-                || StrUtil.equalsIgnoreCase(log.getPlatformSource(), LockLogPlatformConstants.PLATFORM_BEANCOMM)
-                || containsAny(joinText(log.getSource(), log.getDescription(), log.getContentStr()), "RCU网关下发", "RCU下发"));
+                || isRcuPlatform(log.getPlatformSource())
+                || containsAny(joinText(log.getSource(), log.getDescription(), log.getContentStr()), "RCU网关下发", "RCU下发", "C端RCU下发", "后台RCU下发"));
     }
 
     private static String maskPhone(String phone) {

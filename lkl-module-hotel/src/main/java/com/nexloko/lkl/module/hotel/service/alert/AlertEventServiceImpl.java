@@ -497,8 +497,11 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     private boolean isRcuRelated(LogDO logDO, String text) {
-        return LockLogPlatformConstants.PLATFORM_BEANCOMM.equals(normalizePlatformSource(logDO))
-                || containsAny(text, "RCU", "网关", "客控", "干接点开锁", "BEANCOMM");
+        String platformSource = normalizePlatformSource(logDO);
+        return LockLogPlatformConstants.PLATFORM_BEANCOMM.equals(platformSource)
+                || LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU.equals(platformSource)
+                || LockLogPlatformConstants.PLATFORM_ADMIN_RCU.equals(platformSource)
+                || containsAny(text, "RCU", "网关", "客控", "干接点开锁", "BEANCOMM", "C端RCU", "后台RCU");
     }
 
     private boolean isPdfLockPhysicalLog(LogDO logDO) {

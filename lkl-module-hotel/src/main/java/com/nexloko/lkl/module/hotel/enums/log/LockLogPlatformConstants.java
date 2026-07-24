@@ -23,8 +23,14 @@ public final class LockLogPlatformConstants {
     /** 工厂测试 / 锁具测试链路。 */
     public static final String PLATFORM_FACTORY_TEST = "FACTORY_TEST";
 
-    /** RCU网关 / Beancomm 网关链路。 */
+    /** RCU网关 / Beancomm 网关上报链路，主要用于 B4/B5 网关回包和旧数据。 */
     public static final String PLATFORM_BEANCOMM = "BEANCOMM";
+
+    /** C端小程序通过 RCU 兜底远程下发。 */
+    public static final String PLATFORM_C_CLIENT_RCU = "C_CLIENT_RCU";
+
+    /** 管理后台通过 RCU 主动下发。 */
+    public static final String PLATFORM_ADMIN_RCU = "ADMIN_RCU";
 
     /** 老数据或无法判断来源。 */
     public static final String PLATFORM_UNKNOWN = "UNKNOWN";
@@ -46,12 +52,21 @@ public final class LockLogPlatformConstants {
         if (StrUtil.equalsIgnoreCase(scene, LOG_SCENE_FACTORY_TEST)) {
             return PLATFORM_FACTORY_TEST;
         }
+        String text = StrUtil.nullToEmpty(cmd) + " " + StrUtil.nullToEmpty(source) + " " + StrUtil.nullToEmpty(description);
+        String lowerText = text.toLowerCase();
         if (StrUtil.equalsIgnoreCase(scene, LOG_SCENE_C_CLIENT)) {
+            if (text.contains("RCU") || lowerText.contains("beancomm") || text.contains("翼数")) {
+                return PLATFORM_C_CLIENT_RCU;
+            }
             return PLATFORM_C_CLIENT;
         }
 
-        String text = StrUtil.nullToEmpty(cmd) + " " + StrUtil.nullToEmpty(source) + " " + StrUtil.nullToEmpty(description);
-        String lowerText = text.toLowerCase();
+        if (text.contains("C端RCU") || text.contains("小程序RCU") || lowerText.contains("c_client_rcu")) {
+            return PLATFORM_C_CLIENT_RCU;
+        }
+        if (text.contains("后台RCU") || text.contains("PC端RCU") || lowerText.contains("admin_rcu")) {
+            return PLATFORM_ADMIN_RCU;
+        }
         if (lowerText.contains("beancomm") || text.contains("翼数") || text.contains("RCU") || StrUtil.startWithIgnoreCase(cmd, "B4") || StrUtil.startWithIgnoreCase(cmd, "B5")) {
             return PLATFORM_BEANCOMM;
         }
@@ -62,6 +77,12 @@ public final class LockLogPlatformConstants {
     }
 
     public static String getPlatformSourceName(String platformSource) {
+        if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_C_CLIENT_RCU)) {
+            return "C端RCU下发";
+        }
+        if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_ADMIN_RCU)) {
+            return "后台RCU下发";
+        }
         if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_BEANCOMM)) {
             return "RCU网关";
         }

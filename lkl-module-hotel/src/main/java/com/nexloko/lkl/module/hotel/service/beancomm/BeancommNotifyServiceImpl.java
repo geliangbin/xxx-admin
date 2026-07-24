@@ -48,8 +48,19 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
     private static final String CHANGE_PASSTHROUGH = "passthrough";
     private static final String CHANGE_PLUG_CARD = "plug_card";
     private static final String CHANGE_ON_OFF = "on_off";
+    private static final String BEANCOMM_TYPE_PLUG_CARD = "plug_card";
+    private static final String BEANCOMM_TYPE_DRY_CONTACT = "dry_contact";
+    private static final String BEANCOMM_TYPE_GATEWAY = "gateway";
     private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
     private static final String BIND_ROLE_DOOR_LOCK_MODULE = "DOOR_LOCK_MODULE";
+    private static final String BIND_ROLE_POWER_SWITCH = "POWER_SWITCH";
+    private static final String BIND_ROLE_DRY_CONTACT = "DRY_CONTACT";
+    private static final String BIND_ROLE_GATEWAY = "GATEWAY";
+    private static final int DEVICE_TYPE_DOOR_LOCK = 1;
+    private static final int DEVICE_TYPE_DRY_CONTACT = 2;
+    private static final int DEVICE_TYPE_DOOR_LOCK_MODULE = 3;
+    private static final int DEVICE_TYPE_POWER_SWITCH = 4;
+    private static final int DEVICE_TYPE_GATEWAY = 7;
 
     /** 详情描述统一展示北京时间。 */
     private static final DateTimeFormatter BEIJING_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -387,7 +398,8 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             logVO.setExecuteResult(statusText);
             logVO.setSendTime(eventTime);
             logVO.setLockEventTime(eventTime);
-            logVO.setDeviceMac(cleanHex(notifyDTO == null ? null : notifyDTO.getMac()));
+            String logDeviceMac = resolveDoorLockMacForCallbackLog(context, notifyDTO);
+            logVO.setDeviceMac(StrUtil.blankToDefault(logDeviceMac, cleanHex(notifyDTO == null ? null : notifyDTO.getMac())));
             logVO.setStoreCode(context.storeCode);
             logVO.setContent(statusText);
             String description = "RCU网关插卡取电状态上报：" + statusText
@@ -706,7 +718,8 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .and(item -> item.eq(RoomDeviceBindDO::getBeancommMac, mac)
-                        .or().eq(RoomDeviceBindDO::getDeviceMac, mac))
+                        .or().eq(RoomDeviceBindDO::getDeviceMac, mac)
+                        .or().eq(RoomDeviceBindDO::getActiveDeviceMac, mac))
                 .orderByDesc(RoomDeviceBindDO::getId)
                 .last("LIMIT 20"));
         if (bindList == null || bindList.isEmpty()) {
@@ -722,6 +735,9 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             }
             if (StrUtil.equalsIgnoreCase(cleanHex(bind.getDeviceMac()), mac)) {
                 score += 60;
+            }
+            if (StrUtil.equalsIgnoreCase(cleanHex(bind.getActiveDeviceMac()), mac)) {
+                score += 50;
             }
             if (StrUtil.isNotBlank(notifyDTO.getType())
                     && StrUtil.equalsIgnoreCase(bind.getBeancommDeviceType(), notifyDTO.getType())) {
@@ -872,7 +888,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
     }
 
     /**
-     * RCU 回调里的 notify.mac 是上报/透传通道设备 MAC，通常是插卡取电或门锁模块；
+     * RCU 回调里的 notify.mac 是上报/透传通道设备 MAC，通常是插卡取电、干接点、网关或门锁模块；
      * 门锁日志“设备”列应该落真实主门锁 MAC，方便和 C 端/Profile 门锁日志统一筛选。
      */
     private String resolveDoorLockMacForCallbackLog(BeancommRoomContext context,
@@ -881,38 +897,12 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             return null;
         }
 
-        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
-                .eq(RoomDeviceBindDO::getStoreId, context.storeId)
-                .eq(RoomDeviceBindDO::getRoomId, context.roomId)
-                .eq(RoomDeviceBindDO::getDeleted, false)
-                .in(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK, BIND_ROLE_DOOR_LOCK_MODULE)
-                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
-                .orderByAsc(RoomDeviceBindDO::getPositionNo)
-                .orderByDesc(RoomDeviceBindDO::getId)
-                .last("LIMIT 1"));
-        String masterMac = cleanHex(firstNotBlank(
-                masterLockBind == null ? null : masterLockBind.getDeviceMac(),
-                masterLockBind == null ? null : masterLockBind.getActiveDeviceMac(),
-                masterLockBind == null ? null : masterLockBind.getBeancommMac()));
-        if (StrUtil.isNotBlank(masterMac)) {
-            return masterMac;
-        }
-
-        RoomDeviceBindDO deviceTypeLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
-                .eq(RoomDeviceBindDO::getStoreId, context.storeId)
-                .eq(RoomDeviceBindDO::getRoomId, context.roomId)
-                .eq(RoomDeviceBindDO::getDeleted, false)
-                .eq(RoomDeviceBindDO::getDeviceType, 1)
-                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
-                .orderByAsc(RoomDeviceBindDO::getPositionNo)
-                .orderByDesc(RoomDeviceBindDO::getId)
-                .last("LIMIT 1"));
-        String deviceTypeLockMac = cleanHex(firstNotBlank(
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getDeviceMac(),
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getActiveDeviceMac(),
-                deviceTypeLockBind == null ? null : deviceTypeLockBind.getBeancommMac()));
-        if (StrUtil.isNotBlank(deviceTypeLockMac)) {
-            return deviceTypeLockMac;
+        // 关键修复：回调 notify.mac 只是上报通道，不能直接当门锁 MAC。
+        // 先按房间绑定优先找主门锁/真实门锁/门锁模块，最后才允许回退到“确实是门锁”的 notify 绑定。
+        RoomDeviceBindDO doorLockBind = selectBestDoorLockBindForCallbackLog(context.storeId, context.roomId);
+        String bindMac = cleanHex(macFromBind(doorLockBind));
+        if (StrUtil.isNotBlank(bindMac)) {
+            return bindMac;
         }
 
         String notifyMac = cleanHex(notifyDTO == null ? null : notifyDTO.getMac());
@@ -924,20 +914,73 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                 .eq(RoomDeviceBindDO::getRoomId, context.roomId)
                 .eq(RoomDeviceBindDO::getDeleted, false)
                 .and(w -> w.eq(RoomDeviceBindDO::getDeviceMac, notifyMac)
+                        .or().eq(RoomDeviceBindDO::getActiveDeviceMac, notifyMac)
                         .or().eq(RoomDeviceBindDO::getBeancommMac, notifyMac))
                 .last("LIMIT 1"));
         return isDoorLockLikeBind(notifyBind) ? notifyMac : null;
     }
 
+    private RoomDeviceBindDO selectBestDoorLockBindForCallbackLog(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return null;
+        }
+
+        RoomDeviceBindDO masterLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_MASTER_LOCK)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        if (isUsableDoorLockBindForCallbackLog(masterLockBind)) {
+            return masterLockBind;
+        }
+
+        RoomDeviceBindDO physicalLockBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeviceType, DEVICE_TYPE_DOOR_LOCK)
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        if (isUsableDoorLockBindForCallbackLog(physicalLockBind)) {
+            return physicalLockBind;
+        }
+
+        RoomDeviceBindDO moduleBind = roomDeviceBindMapper.selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(w -> w.eq(RoomDeviceBindDO::getBindRole, BIND_ROLE_DOOR_LOCK_MODULE)
+                        .or().eq(RoomDeviceBindDO::getDeviceType, DEVICE_TYPE_DOOR_LOCK_MODULE))
+                .orderByDesc(RoomDeviceBindDO::getPrimaryFlag)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo)
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1"));
+        if (isUsableDoorLockBindForCallbackLog(moduleBind)) {
+            return moduleBind;
+        }
+        return null;
+    }
+
+    private boolean isUsableDoorLockBindForCallbackLog(RoomDeviceBindDO bind) {
+        return bind != null && !isRcuTransportBind(bind) && StrUtil.isNotBlank(macFromBind(bind));
+    }
+
     private boolean isDoorLockLikeBind(RoomDeviceBindDO bind) {
-        if (bind == null) {
+        if (bind == null || isRcuTransportBind(bind)) {
             return false;
         }
         String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
         if (BIND_ROLE_MASTER_LOCK.equals(role) || BIND_ROLE_DOOR_LOCK_MODULE.equals(role)) {
             return true;
         }
-        if (Objects.equals(bind.getDeviceType(), 1)) {
+        if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_DOOR_LOCK)
+                || Objects.equals(bind.getDeviceType(), DEVICE_TYPE_DOOR_LOCK_MODULE)) {
             return true;
         }
         String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
@@ -946,6 +989,28 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         }
         String name = StrUtil.blankToDefault(firstNotBlank(bind.getProductName(), bind.getBeancommDeviceName()), "").toLowerCase(Locale.ROOT);
         return name.contains("门锁") || name.contains("锁") || name.contains("lock");
+    }
+
+    private boolean isRcuTransportBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String role = StrUtil.blankToDefault(bind.getBindRole(), "").trim().toUpperCase(Locale.ROOT);
+        String type = StrUtil.blankToDefault(bind.getBeancommDeviceType(), "").trim().toLowerCase(Locale.ROOT);
+        Integer deviceType = bind.getDeviceType();
+        return BIND_ROLE_POWER_SWITCH.equals(role)
+                || BIND_ROLE_DRY_CONTACT.equals(role)
+                || BIND_ROLE_GATEWAY.equals(role)
+                || Objects.equals(deviceType, DEVICE_TYPE_DRY_CONTACT)
+                || Objects.equals(deviceType, DEVICE_TYPE_POWER_SWITCH)
+                || Objects.equals(deviceType, DEVICE_TYPE_GATEWAY)
+                || BEANCOMM_TYPE_PLUG_CARD.equals(type)
+                || BEANCOMM_TYPE_DRY_CONTACT.equals(type)
+                || BEANCOMM_TYPE_GATEWAY.equals(type);
+    }
+
+    private String macFromBind(RoomDeviceBindDO bind) {
+        return bind == null ? null : firstNotBlank(bind.getDeviceMac(), bind.getActiveDeviceMac(), bind.getBeancommMac());
     }
 
     private String firstNotBlank(String... values) {

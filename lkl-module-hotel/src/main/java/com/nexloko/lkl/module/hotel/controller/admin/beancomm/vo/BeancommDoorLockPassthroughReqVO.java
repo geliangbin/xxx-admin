@@ -49,4 +49,10 @@ public class BeancommDoorLockPassthroughReqVO {
 
     @Schema(description = "可选：A4 有效秒数，默认 10 秒")
     private Integer validSeconds;
+
+    @Schema(description = "平台来源：C_CLIENT_RCU=C端RCU下发，ADMIN_RCU=后台RCU下发；管理后台不传时默认 ADMIN_RCU")
+    private String platformSource;
+
+    @Schema(description = "上传用户/手机号：C端RCU下发时传住客手机号；后台不传时自动取当前登录用户名")
+    private String uploadUser;
 }
