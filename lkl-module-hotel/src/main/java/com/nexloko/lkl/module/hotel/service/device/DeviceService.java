@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.device;
 import java.util.*;
 import javax.validation.*;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppDeviceModelRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
@@ -76,4 +77,14 @@ public interface DeviceService {
      * @return 设备绑定选项（含两个列表）
      */
     DeviceBindOptionRespVO getDeviceBindOptionList(DevicePageReqVO pageReqVO);
+
+    /**
+     * 根据门店ID和设备MAC获取设备型号信息
+     *
+     * @param storeId 门店ID
+     * @param deviceMac 设备MAC(不带冒号,全部大写)
+     * @param deviceType 设备类型
+     * @return 设备型号信息, 不存在返回null
+     */
+    AppDeviceModelRespVO getDeviceModelByMac(Long storeId, String deviceMac, Integer deviceType);
 }

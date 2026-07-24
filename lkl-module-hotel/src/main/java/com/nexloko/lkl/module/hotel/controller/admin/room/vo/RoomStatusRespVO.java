@@ -39,6 +39,9 @@ public class RoomStatusRespVO {
     @Schema(description = "兼容旧字段：主门锁MAC")
     private String deviceId;
 
+    @Schema(description = "锁类型")
+    private String lockType;
+
     @Schema(description = "是否已绑定主门锁")
     private Boolean hasMasterLock;
 
