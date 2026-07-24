@@ -6,9 +6,11 @@ import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DevicePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DeviceRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DeviceSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppDeviceModelRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -18,6 +20,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -57,6 +60,9 @@ public class DeviceServiceImpl implements DeviceService {
 
     @Resource
     private StoreMapper storeMapper;
+
+    @Resource
+    private DeviceModelMapper deviceModelMapper;
 
 
     @Override
@@ -200,6 +206,61 @@ public class DeviceServiceImpl implements DeviceService {
         }
 
         return location.length() > 0 ? location.toString() : null;
+    }
+
+    @Override
+    public AppDeviceModelRespVO getDeviceModelByMac(Long storeId, String deviceMac, Integer deviceType) {
+        Long modelId = null;
+        Long deviceId = null;
+        String hardwareVersion = null;
+        String protocolVersion = null;
+
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByStoreIdAndDeviceMac(storeId, deviceMac);
+        if (bind != null) {
+            deviceId = bind.getDeviceId();
+            modelId = bind.getModelId();
+        }
+
+        if (modelId == null || hardwareVersion == null) {
+            DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
+            if (device != null) {
+                deviceId = device.getId();
+                if (modelId == null) {
+                    modelId = device.getModelId();
+                }
+                if (hardwareVersion == null) {
+                    hardwareVersion = device.getHardwareVersion();
+                }
+                if (protocolVersion == null) {
+                    protocolVersion = device.getProtocolVersion();
+                }
+            }
+        }
+
+        if (modelId == null) {
+            return null;
+        }
+
+        DeviceModelDO deviceModel = deviceModelMapper.selectById(modelId);
+        if (deviceModel == null) {
+            return null;
+        }
+
+        return AppDeviceModelRespVO.builder()
+                .deviceId(deviceId)
+                .deviceMac(deviceMac)
+                .productName(deviceModel.getProductName())
+                .deviceType(deviceModel.getDeviceType())
+                .modelId(deviceModel.getId())
+                .protocolVersion(protocolVersion != null ? protocolVersion : deviceModel.getProtocolVersion())
+                .hardwareVersion(hardwareVersion != null ? hardwareVersion : deviceModel.getHardwareVersion())
+                .deviceLevel(deviceModel.getDeviceLevel())
+                .parentRequired(deviceModel.getParentRequired())
+                .roomBindable(deviceModel.getRoomBindable())
+                .status(deviceModel.getStatus())
+                .hardwareConfig(deviceModel.getHardwareConfig())
+                .functionDesc(deviceModel.getFunctionDesc())
+                .build();
     }
 
 

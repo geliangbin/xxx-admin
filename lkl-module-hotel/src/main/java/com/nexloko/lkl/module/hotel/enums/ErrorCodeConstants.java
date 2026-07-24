@@ -1168,4 +1168,12 @@ public interface ErrorCodeConstants {
 
     ErrorCode SELF_IOT_CONTROL_ONLY_GATEWAY = new ErrorCode(1_002_091_036, "只有房间网关允许执行远程控制；门锁、取电开关等子设备只展示状态");
 
+    ErrorCode LOCK_CMD_EMPTY = new ErrorCode(1_002_091_037,"指令不能为空");
+    ErrorCode LOCK_MAC_EMPTY = new ErrorCode(1_002_091_038,"没锁MAC不能为空");
+    ErrorCode LOCK_STORE_ID_EMPTY = new ErrorCode(1_002_091_039,"门店ID不能为空");
+    ErrorCode LOCK_STORE_CODE_EMPTY = new ErrorCode(1_002_091_040,"门店编码不能为空");
+    ErrorCode LOCK_PARAM_ERROR = new ErrorCode(1_002_091_041,"指令参数错误 {}");
+    ErrorCode LOCK_MAKE_CMD_ERROR = new ErrorCode(1_002_091_042,"生成指令异常 {}");
+    ErrorCode LOCK_REPLY_EMPTY = new ErrorCode(1_002_091_043,"回包内容不能为空");
+
 }

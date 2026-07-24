@@ -7,9 +7,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DevicePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DeviceRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomBindDeviceReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomDeviceBindInfoRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
@@ -105,6 +103,17 @@ public class AppRoomDeviceController {
     //todo  设备标识模糊匹配问题
     public CommonResult<DeviceBindOptionRespVO> getDeviceBindOptionList(@Valid DevicePageReqVO pageReqVO) {
         return success(deviceService.getDeviceBindOptionList(pageReqVO));
+    }
+
+    /**
+     * 获取设备型号
+     * @param reqVO
+     * @return
+     */
+    @GetMapping("/lock-model")
+    @Operation(summary = "获取设备门锁型号")
+    public CommonResult<AppDeviceModelRespVO> getDeviceModel(@Valid AppDeviceModelReqVO reqVO) {
+        return success(deviceService.getDeviceModelByMac(reqVO.getStoreId(), reqVO.getDeviceMac(), reqVO.getDeviceType()));
     }
 
 }
