@@ -20,6 +20,9 @@ public final class LockLogPlatformConstants {
     /** C 端小程序 / profileapi 蓝牙链路。 */
     public static final String PLATFORM_C_CLIENT = "C_CLIENT";
 
+    /** B 端小程序链路。 */
+    public static final String PLATFORM_B_CLIENT = "B_CLIENT";
+
     /** 工厂测试 / 锁具测试链路。 */
     public static final String PLATFORM_FACTORY_TEST = "FACTORY_TEST";
 
@@ -88,6 +91,9 @@ public final class LockLogPlatformConstants {
         }
         if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_C_CLIENT)) {
             return "C端小程序";
+        }
+        if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_B_CLIENT)) {
+            return "B端小程序";
         }
         if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_FACTORY_TEST)) {
             return "工厂测试";

@@ -13,7 +13,10 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class LockReplyReqVO {
-    @Parameter(name = "storeId", description = "门店ID", example = "1", required = true)
+    @Parameter(name = "roomId", description = "房间ID", example = "1", required = true)
+    private Long roomId;
+
+    @Parameter(name = "storeId", description = "门店ID", example = "1")
     private Long storeId;
 
     @Parameter(name = "storeCode", description = "门店编码", example = "STORE001")

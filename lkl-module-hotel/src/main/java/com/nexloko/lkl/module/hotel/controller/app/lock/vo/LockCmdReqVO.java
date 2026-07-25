@@ -34,12 +34,6 @@ public  class LockCmdReqVO {
     @Parameter(name = "function_mode", description = "功能模式(A2激活时使用)", example = "09")
     private String functionMode;
 
-    @Parameter(name = "needPassword", description = "是否需要生成离线密码", example = "true")
-    private Boolean needPassword;
-
-    @Parameter(name = "needQrcode", description = "是否需要生成二维码", example = "false")
-    private Boolean needQrcode;
-
     @Parameter(name = "building", description = "楼栋标识(A4开锁时使用)", example = "00")
     private String building;
 

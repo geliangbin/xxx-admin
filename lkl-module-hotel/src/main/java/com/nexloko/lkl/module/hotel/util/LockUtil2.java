@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import cn.hutool.core.util.StrUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -384,7 +385,9 @@ public class LockUtil2 {
         String timeUTC = getUTCTime();
         String body = messageId + timeUTC + fun;
 
-        String pwd = LockUtil2.secret(header + body + deviceMac + "" + storeId);
+        // 0x0E强制恢复出厂设置时，需要使用出厂校验密码规则（店标识用0xFFFFFFFFFFFF）
+        String actualStoreId = "0E".equalsIgnoreCase(fun) ? ACTIVATION_STORE_ID : storeId;
+        String pwd = LockUtil2.secret(header + body + deviceMac + "" + actualStoreId);
         log.info("密码是：{}", pwd);
 
         byte crc = LockUtil2.calcCrc1(header, body + pwd);
@@ -393,6 +396,56 @@ public class LockUtil2 {
 
         String cmd = header + body + pwd + crcStr;
         log.info("指令：{}", cmd);
+        return cmd;
+    }
+
+    public static String cmdA3(String cardUuid) throws Exception {
+        // A3升级卡指令规则：
+        // 1. 内容格式：DFU (3B) + 卡的UUID (4B) = 7字节
+        // 2. MD5计算：对7字节计算MD5得到16字节
+        // 3. 最终格式：0xA3 + MD5结果的前15字节 = 16字节
+
+        if (StrUtil.isBlank(cardUuid) || cardUuid.length() < 8) {
+            throw new IllegalArgumentException("A3升级卡指令需要有效的卡UUID（至少8位十六进制）");
+        }
+
+        // 构建7字节数组：DFU + UUID
+        byte[] data = new byte[7];
+        data[0] = 0x44; // 'D'
+        data[1] = 0x46; // 'F'
+        data[2] = 0x55; // 'U'
+
+        // UUID是8位十六进制，即4字节
+        String uuidHex = cardUuid.length() > 8 ? cardUuid.substring(0, 8) : cardUuid;
+        for (int i = 0; i < 4; i++) {
+            data[3 + i] = (byte) Integer.parseInt(uuidHex.substring(i * 2, i * 2 + 2), 16);
+        }
+
+        // 计算MD5
+        MessageDigest md = MessageDigest.getInstance("MD5");
+        byte[] md5Result = md.digest(data);
+
+        // 构建A3指令：0xA3 + MD5结果的前15字节
+        byte[] a3Command = new byte[16];
+        a3Command[0] = 0x0A; // 指令头 0xA3 的高字节？不对，应该是 0xA3
+
+        // 等等，0xA3是一个字节，不是两个字节
+        // 让我重新理解：A3指令是16个字节
+        // 第一个字节是0xA3，后面15字节是MD5结果的前15字节
+
+        a3Command[0] = (byte) 0xA3;
+
+        // 复制MD5结果的前15字节
+        System.arraycopy(md5Result, 0, a3Command, 1, 15);
+
+        // 转换为十六进制字符串
+        StringBuilder sb = new StringBuilder();
+        for (byte b : a3Command) {
+            sb.append(String.format("%02X", b));
+        }
+
+        String cmd = sb.toString();
+        log.info("A3升级卡指令：UUID={}, 指令={}", cardUuid, cmd);
         return cmd;
     }
 
