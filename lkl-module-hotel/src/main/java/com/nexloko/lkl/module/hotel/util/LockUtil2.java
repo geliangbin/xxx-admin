@@ -267,6 +267,7 @@ public class LockUtil2 {
 
     /**
      * 动态生成 A4 开锁指令。默认功能模式 02。
+     * @param functionMode 功能模式，不传或为空时默认 "02"
      */
     public static String buildA4OpenLockCommand(String storeId,
                                                 String deviceMac,
@@ -274,8 +275,10 @@ public class LockUtil2 {
                                                 String baseId,
                                                 String building,
                                                 String floor,
-                                                int validSeconds) throws Exception {
-        return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, "02");
+                                                int validSeconds,
+                                                String functionMode) throws Exception {
+        String mode = StrUtil.blankToDefault(functionMode, "02");
+        return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, mode);
     }
 
     /**

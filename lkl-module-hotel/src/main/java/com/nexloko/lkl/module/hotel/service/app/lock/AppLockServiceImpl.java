@@ -277,28 +277,59 @@ public class AppLockServiceImpl implements AppLockService {
         String cmd2 = null;
 
         if (CODE_A4.equals(codeUpper)) {
-            command = buildA4CommandWithParams(storeCode, macValue, building, floor, baseId, validSeconds);
+            String messageIdForA4 = generateMessageId();
+            String storeIdHex = normalizeStoreIdToHex(storeCode);
+            String buildingHex = StrUtil.blankToDefault(building, "00");
+            String floorHex = StrUtil.blankToDefault(floor, "0000");
+            String baseIdHex = StrUtil.blankToDefault(baseId, "00000000");
+            int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 10;
+            command = LockUtil2.buildA4OpenLockCommand(
+                    storeIdHex,
+                    macValue,
+                    messageIdForA4,
+                    baseIdHex,
+                    buildingHex,
+                    floorHex,
+                    validSec,
+                    functionMode
+            );
             if (command != null && command.length() == 40) {
                 cmd1 = command.substring(0, 32);
                 cmd2 = command.substring(32);
             }
+            saveBClientDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
+                    "B端小程序下发A4开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，下发指令=" + command);
+            return LockCmdRespVO.builder()
+                    .command(codeUpper)
+                    .data(command)
+                    .build();
         } else if (CODE_PWD.equals(codeUpper)) {
             password = generateOfflinePassword(storeCode, macValue);
             command = "pwd";
         } else if (CODE_QRCODE.equals(codeUpper)) {
             password = generateOfflinePassword(storeCode, macValue);
-            String a4Command = buildA4CommandWithParams(storeCode, macValue, building, floor, baseId, validSeconds);
+            String a4Command = buildA4CommandWithParams(storeCode, macValue, building, floor, baseId, validSeconds, functionMode);
             JSONObject qrcodeJson = buildQrcodeContent(storeCode, macValue, a4Command, password);
             qrcode = qrcodeJson.toString();
             QrConfig config = new QrConfig(256, 256);
             byte[] qrcodeBytes = QrCodeUtil.generatePng(qrcode, config);
             qrcodeBase64 = "data:image/png;base64," + Base64.encode(qrcodeBytes);
-            command = "qr code";
+            command = "qrcode";
         } else if (CODE_A0.equals(codeUpper)) {
             String messageId = generateMessageId();
             command = buildA0Command(storeCode, macValue, messageId);
             saveBClientDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
                     "B端小程序下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
+            return LockCmdRespVO.builder()
+                    .command(codeUpper)
+                    .data(command)
+                    .build();
+        } else if (CODE_A1.equals(codeUpper)) {
+            String storeIdHex = normalizeStoreIdToHex(storeCode);
+            String messageId = generateMessageId();
+            command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode);
+            saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
+                    "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             return LockCmdRespVO.builder()
                     .command(codeUpper)
                     .data(command)
@@ -328,7 +359,7 @@ public class AppLockServiceImpl implements AppLockService {
                 .build();
     }
 
-    private String buildA4CommandWithParams(String storeCode, String macValue, String building, String floor, String baseId, Integer validSeconds) throws Exception {
+    private String buildA4CommandWithParams(String storeCode, String macValue, String building, String floor, String baseId, Integer validSeconds, String functionMode) throws Exception {
         String messageId = generateMessageId();
         String storeIdHex = normalizeStoreIdToHex(storeCode);
         String buildingHex = StrUtil.blankToDefault(building, "00");
@@ -343,7 +374,8 @@ public class AppLockServiceImpl implements AppLockService {
                 baseIdHex,
                 buildingHex,
                 floorHex,
-                validSec
+                validSec,
+                functionMode
         );
     }
 
@@ -367,7 +399,7 @@ public class AppLockServiceImpl implements AppLockService {
     private String buildQrcodeCommand(String storeCode, String macValue) throws Exception {
         String storeIdHex = normalizeStoreIdToHex(storeCode);
         String password = LockUtil2.offlineSecret(storeIdHex, macValue, "00");
-        String a4Command = buildA4CommandWithParams(storeCode, macValue, null, null, null, 10);
+        String a4Command = buildA4CommandWithParams(storeCode, macValue, null, null, null, 10, null);
         JSONObject qrcodeJson = buildQrcodeContent(storeCode, macValue, a4Command, password);
         QrConfig config = new QrConfig(256, 256);
         byte[] qrcodeBytes = QrCodeUtil.generatePng(qrcodeJson.toString(), config);
@@ -397,7 +429,7 @@ public class AppLockServiceImpl implements AppLockService {
     }
 
     private String buildA4Command(String storeCode, String macValue) throws Exception {
-        return buildA4CommandWithParams(storeCode, macValue, null, null, null, null);
+        return buildA4CommandWithParams(storeCode, macValue, null, null, null, null, null);
     }
 
     private String generateMessageId() {
