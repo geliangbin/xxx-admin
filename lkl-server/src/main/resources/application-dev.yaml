@@ -197,6 +197,21 @@ wx:
       key-prefix: wa # Redis Key 的前缀
       http-client-type: HttpClient # 采用 HttpClient 请求微信公众号平台
 
+  # NFC 标签调起专用小程序配置，独立于 wx.miniapp，不能覆盖企业小程序配置
+  nfc-miniapp:
+    appid: wx983f90aa9561d50d
+    secret: 3237625b84881ccd277c938e4fea0f8e
+    model-id: eA3yaIfCIXCFnACCp_ojUQ
+    # MODEL=一型一码：同型号设备共用一个 Scheme；DEVICE=一机一码：按 SN 生成
+    default-code-mode: MODEL
+    # 一型一码默认直接打开 C 端控制入口首页，不再进入 NFC 中转页
+    default-path: pages/main/main
+    default-target: main
+    default-env-version: trial
+    connect-timeout-millis: 10000
+    read-timeout-millis: 20000
+    write-timeout-millis: 20000
+
 --- #################### 耐客斯相关配置 ####################
 
 # 耐客斯配置项，设置当前项目所有自定义的配置
