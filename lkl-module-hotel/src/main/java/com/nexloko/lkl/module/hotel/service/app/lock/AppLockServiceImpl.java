@@ -73,13 +73,54 @@ public class AppLockServiceImpl implements AppLockService {
 
         String hex = content.toUpperCase().replaceAll("\\s", "");
 
-        if (!hex.startsWith("B0")) {
+        // 校验回包格式（B0/B1/B2/B3/B4/B5开头）
+        if (!hex.startsWith("B0") && !hex.startsWith("B1") && !hex.startsWith("B2")
+                && !hex.startsWith("B3") && !hex.startsWith("B4") && !hex.startsWith("B5")) {
+            log.warn("【AppLockService】非有效回包格式（B0/B1/B2/B3/B4/B5），跳过处理: content={}", hex);
             return LockReplyRespVO.builder()
-                    .resMsg("非B0回包，暂不处理")
+                    .resMsg("非有效回包格式，暂不处理")
                     .success(true)
                     .build();
         }
 
+        // 根据回包类型进行不同处理
+        String cmd = hex.substring(0, 2);
+        String messageId = null;
+        String reportDeviceMac = deviceMac;
+        String executeResultText = "成功";
+        boolean isSuccess = true;
+
+        try {
+            switch (cmd) {
+                case "B0":
+                    return processB0Reply(hex, room, finalStoreId, phone, storeCode);
+                case "B1":
+                    return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                case "B4":
+                    return processB4Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                case "B2":
+                    return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                case "B3":
+                    return processB3Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                default:
+                    return LockReplyRespVO.builder()
+                            .resMsg("未知回包类型")
+                            .success(true)
+                            .build();
+            }
+        } catch (Exception ex) {
+            log.error("【AppLockService】【reportLockReply】【处理回包异常】cmd={}, content={}, error={}", cmd, hex, ex.getMessage(), ex);
+            return LockReplyRespVO.builder()
+                    .resMsg("处理回包异常")
+                    .success(false)
+                    .build();
+        }
+    }
+
+    /**
+     * 处理B0回包（通用指令回包）
+     */
+    private LockReplyRespVO processB0Reply(String hex, RoomDO room, Long storeId, String phone, String storeCode) {
         if (hex.length() < 38) {
             return LockReplyRespVO.builder()
                     .resMsg("B0回包长度不足")
@@ -105,27 +146,34 @@ public class AppLockServiceImpl implements AppLockService {
         log.info("【AppLockService】B0解析: sendCmd={}, messageId={}, source={}({}), executeResult={}({}), powerHex={}, powerDecimal={}, version={}, utcHex={}, utcTime={}, packetDeviceMac={}, crc={}",
                 cmd, message, source, sourceText, executeResult, executeResultText, power, powerDecimal, version, time, utcTimeStr, reportDeviceMac, crc);
 
-        if (finalStoreId != null) {
-            roomMapper.updateRoomPowerByStoreIdAndDeviceId(finalStoreId, powerDecimal + "", reportDeviceMac);
+        if (storeId != null) {
+            roomMapper.updateRoomPowerByStoreIdAndDeviceId(storeId, powerDecimal + "", reportDeviceMac);
             log.info("【AppLockService】更新房间电量: deviceMac={}, power={}", reportDeviceMac, powerDecimal);
         }
+
+        // 去掉去重检查，每次回包都保存
+        // if (logService.existsByCmdAndMessageIdAndDeviceMac(cmd, message, reportDeviceMac)) {
+        //     log.info("【AppLockService】B0回包去重跳过: cmd={}, messageId={}, deviceMac={}", cmd, message, reportDeviceMac);
+        //     return LockReplyRespVO.builder()
+        //             .resMsg(executeResultText)
+        //             .success(isB0SuccessCode(executeResult))
+        //             .build();
+        // }
 
         if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
             RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(reportDeviceMac);
             if (bind != null) {
                 room = roomMapper.selectById(bind.getRoomId());
-                finalStoreId = bind.getStoreId();
-                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), finalStoreId);
+                storeId = bind.getStoreId();
+                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), storeId);
             }
         }
 
         if (room == null) {
-            log.warn("【AppLockService】未找到绑定房间，无法保存日志: deviceMac={}, roomId={}", reportDeviceMac, roomId);
-            String resultName = parseB0ResultName(executeResult);
-            boolean isSuccess = isB0SuccessCode(executeResult);
+            log.warn("【AppLockService】未找到绑定房间，无法保存B0日志: deviceMac={}", reportDeviceMac);
             return LockReplyRespVO.builder()
-                    .resMsg(resultName)
-                    .success(isSuccess)
+                    .resMsg(executeResultText)
+                    .success(isB0SuccessCode(executeResult))
                     .build();
         }
 
@@ -158,16 +206,331 @@ public class AppLockServiceImpl implements AppLockService {
             log.info("【AppLockService】B0日志保存完成: roomId={}, roomNo={}, deviceMac={}, sendCmd={}, messageId={}, executeResult={}",
                     logVO.getDeviceId(), logVO.getRoom(), logVO.getDeviceMac(), logVO.getSendCmd(), logVO.getMessageId(), logVO.getExecuteResult());
         } catch (Exception ex) {
-            log.error("【AppLockService】【reportLockReply】【写入Mongo门锁日志失败】roomId={}, roomNo={}, deviceMac={}, sendCmd={}, messageId={}, error={}",
+            log.error("【AppLockService】【processB0Reply】【写入Mongo门锁日志失败】roomId={}, roomNo={}, deviceMac={}, sendCmd={}, messageId={}, error={}",
                     room.getId(), room.getNum(), reportDeviceMac, cmd, message, ex.getMessage(), ex);
         }
 
-        String resultName = parseB0ResultName(executeResult);
-        boolean isSuccess = isB0SuccessCode(executeResult);
         return LockReplyRespVO.builder()
-                .resMsg(resultName)
+                .resMsg(executeResultText)
+                .success(isB0SuccessCode(executeResult))
+                .build();
+    }
+
+    /**
+     * 处理B1回包（物理动作记录回包）
+     */
+    private LockReplyRespVO processB1Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+        String messageId = extractMessageIdFromReply(hex);
+        String reportDeviceMac = extractDeviceMacFromReply(hex, deviceMac);
+        String executeResultText = "B1物理动作回包";
+        boolean isSuccess = true;
+
+        log.info("【AppLockService】B1解析: content={}, messageId={}, deviceMac={}", hex, messageId, reportDeviceMac);
+
+        // 去掉去重检查，每次回包都保存
+        // if (StrUtil.isNotBlank(messageId) && logService.existsByCmdAndMessageIdAndDeviceMac("B1", messageId, reportDeviceMac)) {
+        //     log.info("【AppLockService】B1回包去重跳过: cmd=B1, messageId={}, deviceMac={}", messageId, reportDeviceMac);
+        //     return LockReplyRespVO.builder()
+        //             .resMsg(executeResultText)
+        //             .success(isSuccess)
+        //             .build();
+        // }
+
+        if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(reportDeviceMac);
+            if (bind != null) {
+                room = roomMapper.selectById(bind.getRoomId());
+                storeId = bind.getStoreId();
+                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), storeId);
+            }
+        }
+
+        if (room == null) {
+            log.warn("【AppLockService】未找到绑定房间，无法保存B1日志: deviceMac={}", reportDeviceMac);
+            return LockReplyRespVO.builder()
+                    .resMsg(executeResultText)
+                    .success(isSuccess)
+                    .build();
+        }
+
+        try {
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(room.getStoreId());
+            logVO.setDeviceId(room.getId());
+            logVO.setRoom(room.getNum());
+            logVO.setType(2);
+            logVO.setLogScene("B_CLIENT");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setCmd("B1");
+            logVO.setSendCmd(hex);
+            logVO.setMessageId(messageId);
+            logVO.setExecuteResult(executeResultText);
+            logVO.setDeviceMac(reportDeviceMac);
+            logVO.setContent(hex);
+            logVO.setContentStr(buildGenericDescription(hex, "B1 物理动作回包"));
+            logVO.setDescription(logVO.getContentStr());
+            logVO.setSendTime(LocalDateTime.now());
+            logVO.setPhone(phone);
+            logVO.setStoreCode(storeCode);
+
+            logService.createLog(logVO);
+            log.info("【AppLockService】B1日志保存完成: roomId={}, deviceMac={}, messageId={}", logVO.getDeviceId(), logVO.getDeviceMac(), logVO.getMessageId());
+        } catch (Exception ex) {
+            log.error("【AppLockService】【processB1Reply】【写入Mongo门锁日志失败】deviceMac={}, messageId={}, error={}", reportDeviceMac, messageId, ex.getMessage(), ex);
+        }
+
+        return LockReplyRespVO.builder()
+                .resMsg(executeResultText)
                 .success(isSuccess)
                 .build();
+    }
+
+    /**
+     * 处理B4回包（A4干接点开锁执行回调）
+     */
+    private LockReplyRespVO processB4Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+        String messageId = extractMessageIdFromReply(hex);
+        String reportDeviceMac = extractDeviceMacFromReply(hex, deviceMac);
+        String resultCode = hex.length() >= 10 ? hex.substring(8, 10) : null;
+        String executeResultText = "A4干接点开锁执行回调" + (resultCode != null ? ", 结果码=" + resultCode : "");
+        boolean isSuccess = true;
+
+        log.info("【AppLockService】B4解析: content={}, messageId={}, deviceMac={}, resultCode={}", hex, messageId, reportDeviceMac, resultCode);
+
+        // 去掉去重检查，每次回包都保存
+        // if (StrUtil.isNotBlank(messageId) && logService.existsByCmdAndMessageIdAndDeviceMac("B4", messageId, reportDeviceMac)) {
+        //     log.info("【AppLockService】B4回包去重跳过: cmd=B4, messageId={}, deviceMac={}", messageId, reportDeviceMac);
+        //     return LockReplyRespVO.builder()
+        //             .resMsg(executeResultText)
+        //             .success(isSuccess)
+        //             .build();
+        // }
+
+        if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(reportDeviceMac);
+            if (bind != null) {
+                room = roomMapper.selectById(bind.getRoomId());
+                storeId = bind.getStoreId();
+                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), storeId);
+            }
+        }
+
+        if (room == null) {
+            log.warn("【AppLockService】未找到绑定房间，无法保存B4日志: deviceMac={}", reportDeviceMac);
+            return LockReplyRespVO.builder()
+                    .resMsg(executeResultText)
+                    .success(isSuccess)
+                    .build();
+        }
+
+        try {
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(room.getStoreId());
+            logVO.setDeviceId(room.getId());
+            logVO.setRoom(room.getNum());
+            logVO.setType(2);
+            logVO.setLogScene("B_CLIENT");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setCmd("B4");
+            logVO.setSendCmd(hex);
+            logVO.setMessageId(messageId);
+            logVO.setExecuteResult(executeResultText);
+            logVO.setDeviceMac(reportDeviceMac);
+            logVO.setContent(hex);
+            logVO.setContentStr(buildGenericDescription(hex, "B4 A4干接点开锁执行回调"));
+            logVO.setDescription(logVO.getContentStr());
+            logVO.setSendTime(LocalDateTime.now());
+            logVO.setPhone(phone);
+            logVO.setStoreCode(storeCode);
+
+            logService.createLog(logVO);
+            log.info("【AppLockService】B4日志保存完成: roomId={}, deviceMac={}, messageId={}", logVO.getDeviceId(), logVO.getDeviceMac(), logVO.getMessageId());
+        } catch (Exception ex) {
+            log.error("【AppLockService】【processB4Reply】【写入Mongo门锁日志失败】deviceMac={}, messageId={}, error={}", reportDeviceMac, messageId, ex.getMessage(), ex);
+        }
+
+        return LockReplyRespVO.builder()
+                .resMsg(executeResultText)
+                .success(isSuccess)
+                .build();
+    }
+
+    /**
+     * 处理B2回包（上传配置信息回包）
+     */
+    private LockReplyRespVO processB2Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+        String messageId = extractMessageIdFromReply(hex);
+        String reportDeviceMac = extractDeviceMacFromReply(hex, deviceMac);
+        String executeResultText = "B2配置信息上传回包";
+        boolean isSuccess = true;
+
+        log.info("【AppLockService】B2解析: content={}, messageId={}, deviceMac={}", hex, messageId, reportDeviceMac);
+
+        // 去掉去重检查，每次回包都保存
+        // if (StrUtil.isNotBlank(messageId) && logService.existsByCmdAndMessageIdAndDeviceMac("B2", messageId, reportDeviceMac)) {
+        //     log.info("【AppLockService】B2回包去重跳过: cmd=B2, messageId={}, deviceMac={}", messageId, reportDeviceMac);
+        //     return LockReplyRespVO.builder()
+        //             .resMsg(executeResultText)
+        //             .success(isSuccess)
+        //             .build();
+        // }
+
+        if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(reportDeviceMac);
+            if (bind != null) {
+                room = roomMapper.selectById(bind.getRoomId());
+                storeId = bind.getStoreId();
+                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), storeId);
+            }
+        }
+
+        if (room == null) {
+            log.warn("【AppLockService】未找到绑定房间，无法保存B2日志: deviceMac={}", reportDeviceMac);
+            return LockReplyRespVO.builder()
+                    .resMsg(executeResultText)
+                    .success(isSuccess)
+                    .build();
+        }
+
+        try {
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(room.getStoreId());
+            logVO.setDeviceId(room.getId());
+            logVO.setRoom(room.getNum());
+            logVO.setType(2);
+            logVO.setLogScene("B_CLIENT");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setCmd("B2");
+            logVO.setSendCmd(hex);
+            logVO.setMessageId(messageId);
+            logVO.setExecuteResult(executeResultText);
+            logVO.setDeviceMac(reportDeviceMac);
+            logVO.setContent(hex);
+            logVO.setContentStr(buildGenericDescription(hex, "B2 配置信息上传回包"));
+            logVO.setDescription(logVO.getContentStr());
+            logVO.setSendTime(LocalDateTime.now());
+            logVO.setPhone(phone);
+            logVO.setStoreCode(storeCode);
+
+            logService.createLog(logVO);
+            log.info("【AppLockService】B2日志保存完成: roomId={}, deviceMac={}, messageId={}", logVO.getDeviceId(), logVO.getDeviceMac(), logVO.getMessageId());
+        } catch (Exception ex) {
+            log.error("【AppLockService】【processB2Reply】【写入Mongo门锁日志失败】deviceMac={}, messageId={}, error={}", reportDeviceMac, messageId, ex.getMessage(), ex);
+        }
+
+        return LockReplyRespVO.builder()
+                .resMsg(executeResultText)
+                .success(isSuccess)
+                .build();
+    }
+
+    /**
+     * 处理B3回包（上传凭证值回包）
+     */
+    private LockReplyRespVO processB3Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+        String messageId = extractMessageIdFromReply(hex);
+        String reportDeviceMac = extractDeviceMacFromReply(hex, deviceMac);
+        String executeResultText = "B3凭证值上传回包";
+        boolean isSuccess = true;
+
+        log.info("【AppLockService】B3解析: content={}, messageId={}, deviceMac={}", hex, messageId, reportDeviceMac);
+
+        // 去掉去重检查，每次回包都保存
+        // if (StrUtil.isNotBlank(messageId) && logService.existsByCmdAndMessageIdAndDeviceMac("B3", messageId, reportDeviceMac)) {
+        //     log.info("【AppLockService】B3回包去重跳过: cmd=B3, messageId={}, deviceMac={}", messageId, reportDeviceMac);
+        //     return LockReplyRespVO.builder()
+        //             .resMsg(executeResultText)
+        //             .success(isSuccess)
+        //             .build();
+        // }
+
+        if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(reportDeviceMac);
+            if (bind != null) {
+                room = roomMapper.selectById(bind.getRoomId());
+                storeId = bind.getStoreId();
+                log.info("【AppLockService】根据deviceMac找到绑定房间: deviceMac={}, roomId={}, storeId={}", reportDeviceMac, bind.getRoomId(), storeId);
+            }
+        }
+
+        if (room == null) {
+            log.warn("【AppLockService】未找到绑定房间，无法保存B3日志: deviceMac={}", reportDeviceMac);
+            return LockReplyRespVO.builder()
+                    .resMsg(executeResultText)
+                    .success(isSuccess)
+                    .build();
+        }
+
+        try {
+            LogSaveReqVO logVO = new LogSaveReqVO();
+            logVO.setStoreId(room.getStoreId());
+            logVO.setDeviceId(room.getId());
+            logVO.setRoom(room.getNum());
+            logVO.setType(2);
+            logVO.setLogScene("B_CLIENT");
+            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setCmd("B3");
+            logVO.setSendCmd(hex);
+            logVO.setMessageId(messageId);
+            logVO.setExecuteResult(executeResultText);
+            logVO.setDeviceMac(reportDeviceMac);
+            logVO.setContent(hex);
+            logVO.setContentStr(buildGenericDescription(hex, "B3 凭证值上传回包"));
+            logVO.setDescription(logVO.getContentStr());
+            logVO.setSendTime(LocalDateTime.now());
+            logVO.setPhone(phone);
+            logVO.setStoreCode(storeCode);
+
+            logService.createLog(logVO);
+            log.info("【AppLockService】B3日志保存完成: roomId={}, deviceMac={}, messageId={}", logVO.getDeviceId(), logVO.getDeviceMac(), logVO.getMessageId());
+        } catch (Exception ex) {
+            log.error("【AppLockService】【processB3Reply】【写入Mongo门锁日志失败】deviceMac={}, messageId={}, error={}", reportDeviceMac, messageId, ex.getMessage(), ex);
+        }
+
+        return LockReplyRespVO.builder()
+                .resMsg(executeResultText)
+                .success(isSuccess)
+                .build();
+    }
+
+    /**
+     * 从回包中提取messageId（序号）
+     * B0: messageId在HEX 4~10位（6字节）
+     * B1/B5: messageId在HEX 4~10位（6字节）
+     * B4: messageId在HEX 4~10位（6字节）
+     * B2/B3: messageId在HEX 4~10位（6字节）
+     */
+    private String extractMessageIdFromReply(String hex) {
+        if (StrUtil.isBlank(hex) || hex.length() < 10) {
+            return null;
+        }
+        return hex.substring(4, 10);
+    }
+
+    /**
+     * 从回包中提取deviceMac
+     * B0: deviceMac在HEX 26~38位（12字节）
+     * B1/B5: deviceMac在HEX 10~22位（12字节）或末尾
+     * 其他回包使用传入的默认值
+     */
+    private String extractDeviceMacFromReply(String hex, String defaultMac) {
+        if (StrUtil.isBlank(hex)) {
+            return defaultMac;
+        }
+        // B0格式: B0 + cmd(2) + messageId(6) + source(2) + result(2) + power(2) + version(2) + time(8) + deviceMac(12)
+        if (hex.startsWith("B0") && hex.length() >= 38) {
+            return hex.substring(26, 38);
+        }
+        // B1/B5格式: B1/B5 + time(8) + physical(2) + operation(2) + content + result
+        // 尝试从常见位置提取deviceMac
+        if ((hex.startsWith("B1") || hex.startsWith("B5")) && hex.length() >= 22) {
+            return hex.substring(10, 22);
+        }
+        return defaultMac;
+    }
+
+    private String buildGenericDescription(String hex, String prefix) {
+        return String.format("%s：原始数据=%s", prefix, hex);
     }
 
     private String utcHexToBeijingTimeStr(String utcHex) {
@@ -419,7 +782,7 @@ public class AppLockServiceImpl implements AppLockService {
 
     private String buildA2Command(String storeCode, String macValue, String content, String functionMode, String messageId) throws Exception {
         String storeIdHex = normalizeStoreIdToHex(storeCode);
-        String cmdContent = StrUtil.blankToDefault(content, storeCode);
+        String cmdContent = StrUtil.blankToDefault(content, macValue);
         String mode = StrUtil.blankToDefault(functionMode, A2_FUNCTION_MODE);
         return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent);
     }

@@ -100,6 +100,44 @@ public class LogMongoRepository {
         return id;
     }
 
+    /**
+     * 检查是否存在相同的 messageId 和 deviceMac 的日志记录（去重）
+     *
+     * @param messageId  消息ID
+     * @param deviceMac 设备MAC
+     * @return 是否存在
+     */
+    public boolean existsByMessageIdAndDeviceMac(String messageId, String deviceMac) {
+        if (StrUtil.isBlank(messageId) || StrUtil.isBlank(deviceMac)) {
+            return false;
+        }
+        Query query = new Query();
+        query.addCriteria(Criteria.where("messageId").is(messageId)
+                .and("deviceMac").is(deviceMac)
+                .and("deleted").is(false));
+        return mongoTemplate.exists(query, COLLECTION_NAME);
+    }
+
+    /**
+     * 检查是否存在相同的 cmd + messageId + deviceMac 组合的日志记录（去重）
+     *
+     * @param cmd       指令类型
+     * @param messageId 消息ID
+     * @param deviceMac 设备MAC
+     * @return 是否存在
+     */
+    public boolean existsByCmdAndMessageIdAndDeviceMac(String cmd, String messageId, String deviceMac) {
+        if (StrUtil.isBlank(cmd) || StrUtil.isBlank(messageId) || StrUtil.isBlank(deviceMac)) {
+            return false;
+        }
+        Query query = new Query();
+        query.addCriteria(Criteria.where("cmd").is(cmd)
+                .and("messageId").is(messageId)
+                .and("deviceMac").is(deviceMac)
+                .and("deleted").is(false));
+        return mongoTemplate.exists(query, COLLECTION_NAME);
+    }
+
     public boolean updateByBusinessId(LogSaveReqVO reqVO) {
         if (reqVO == null || reqVO.getId() == null) {
             return false;

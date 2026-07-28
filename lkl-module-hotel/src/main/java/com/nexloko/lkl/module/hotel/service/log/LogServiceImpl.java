@@ -40,6 +40,11 @@ public class LogServiceImpl implements LogService {
     }
 
     @Override
+    public boolean existsByCmdAndMessageIdAndDeviceMac(String cmd, String messageId, String deviceMac) {
+        return logMongoRepository.existsByCmdAndMessageIdAndDeviceMac(cmd, messageId, deviceMac);
+    }
+
+    @Override
     public void updateLog(LogSaveReqVO updateReqVO) {
         validateLogExists(updateReqVO.getId());
         boolean success = logMongoRepository.updateByBusinessId(updateReqVO);
