@@ -543,6 +543,15 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         Long storeId = reqVO.getStoreId();
         String keyword = StrUtil.trim(reqVO.getKeyword());
         Integer liveStatus = reqVO.getLiveStatus();
+        List<Long> buildIds = CollUtil.isNotEmpty(reqVO.getBuildIds())
+                ? reqVO.getBuildIds()
+                : (reqVO.getBuildId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getBuildId()));
+        List<Long> floorIds = CollUtil.isNotEmpty(reqVO.getFloorIds())
+                ? reqVO.getFloorIds()
+                : (reqVO.getFloorId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getFloorId()));
+        List<Long> typeIds = CollUtil.isNotEmpty(reqVO.getTypeIds())
+                ? reqVO.getTypeIds()
+                : (reqVO.getTypeId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getTypeId()));
 
         MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
                 // ---------------------------
@@ -617,9 +626,9 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 // ---------------------------
                 // 搜索条件
                 // ---------------------------
-                .eq(reqVO.getBuildId() != null, RoomDO::getBuildId, reqVO.getBuildId())
-                .eq(reqVO.getFloorId() != null, RoomDO::getFloorId, reqVO.getFloorId())
-                .eq(reqVO.getTypeId() != null, RoomDO::getTypeId, reqVO.getTypeId())
+                .in(CollUtil.isNotEmpty(buildIds), RoomDO::getBuildId, buildIds)
+                .in(CollUtil.isNotEmpty(floorIds), RoomDO::getFloorId, floorIds)
+                .in(CollUtil.isNotEmpty(typeIds), RoomDO::getTypeId, typeIds)
                 .eq(StrUtil.isNotBlank(reqVO.getStatus()), RoomDO::getStatus, reqVO.getStatus())
                 .eq(StrUtil.isNotBlank(reqVO.getCleanState()), RoomDO::getCleanState, reqVO.getCleanState())
                 .and(StrUtil.isNotBlank(keyword), query -> query

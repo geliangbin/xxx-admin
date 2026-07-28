@@ -4,6 +4,8 @@ import com.nexloko.lkl.framework.common.pojo.PageParam;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.util.List;
+
 @Schema(description = "管理后台 - 房态分页 Request VO")
 @Data
 public class RoomStatusPageReqVO extends PageParam {
@@ -14,14 +16,23 @@ public class RoomStatusPageReqVO extends PageParam {
     @Schema(description = "房号关键字，模糊匹配展示房号 nickNum / 内部房号 num", example = "805")
     private String keyword;
 
-    @Schema(description = "楼栋ID", example = "1")
+    @Schema(description = "楼栋ID，兼容旧单选参数", example = "1")
     private Long buildId;
 
-    @Schema(description = "楼层ID", example = "1")
+    @Schema(description = "楼层ID，兼容旧单选参数", example = "1")
     private Long floorId;
 
-    @Schema(description = "房型ID", example = "1")
+    @Schema(description = "房型ID，兼容旧单选参数", example = "1")
     private Long typeId;
+
+    @Schema(description = "楼栋ID集合，多选查询。GET 可传 buildIds=1,2,3 或 buildIds=1&buildIds=2", example = "1,2,3")
+    private List<Long> buildIds;
+
+    @Schema(description = "楼层ID集合，多选查询。GET 可传 floorIds=1,2,3 或 floorIds=1&floorIds=2", example = "1,2,3")
+    private List<Long> floorIds;
+
+    @Schema(description = "房型ID集合，多选查询。GET 可传 typeIds=1,2,3 或 typeIds=1&typeIds=2", example = "1,2,3")
+    private List<Long> typeIds;
 
     @Schema(description = "入住筛选：1=入住中，0=空房/非入住中", example = "1")
     private Integer liveStatus;
