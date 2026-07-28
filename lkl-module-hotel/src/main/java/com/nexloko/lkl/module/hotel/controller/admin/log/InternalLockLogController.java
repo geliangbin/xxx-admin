@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.service.beancomm.BeancommRcuOpenAckService;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,6 +42,9 @@ public class InternalLockLogController {
 
     @Resource
     private LogService logService;
+
+    @Resource
+    private BeancommRcuOpenAckService beancommRcuOpenAckService;
 
     /**
      * 内部调用令牌。为空时兼容旧环境不校验；生产建议配置相同值到 profileapi 和 lkl-admin。
@@ -83,10 +87,15 @@ public class InternalLockLogController {
     }
 
     /**
-     * profileapi 过来的日志统一标记为 C 端小程序链路，避免和翼数开放平台回调混在一起。
+     * profileapi 过来的日志默认是 C 端链路；但是 RCU A4 开锁后，真实门锁可能由 profileapi 转交 B1 物理记录。
+     * 这类 B1 要先尝试按 A4 指令序号匹配最近的 RCU 下发，匹配成功后改成“RCU上报”，避免页面误显示为“C端蓝牙上传”。
      */
     private void normalizeProfileLog(LogSaveReqVO reqVO) {
         if (reqVO == null) {
+            return;
+        }
+        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.enrichProfilePhysicalLog(reqVO);
+        if (rcuAck != null) {
             return;
         }
         if (StrUtil.isBlank(reqVO.getLogScene())) {

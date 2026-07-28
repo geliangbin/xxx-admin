@@ -106,9 +106,16 @@ public class BeancommInternalDoorLockController {
         for (RoomDeviceBindDO bind : candidates) {
             try {
                 BeancommRemoteControlRespVO respVO = doOpen(reqVO, bind, command);
-                log.info("【C端RCU远程开锁】远程普通开门成功，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}",
+                if (!Boolean.TRUE.equals(respVO.getSuccess())) {
+                    String failMessage = StrUtil.blankToDefault(respVO.getMessage(), "RCU远程开锁指令下发失败");
+                    log.warn("【C端RCU远程开锁】候选通道已返回失败，不再继续尝试其它候选，避免同一次网络开锁触发多次A4，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}",
+                            reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), bind.getId(), bind.getBeancommDeviceType(), bind.getBindRole(),
+                            firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), maskPhone(reqVO.getPhone()), reqVO.getReason(), failMessage);
+                    return error(1_002_090_133, failMessage);
+                }
+                log.info("【C端RCU远程开锁】远程普通开门指令已下发，已禁止自动重发和候选通道兜底，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}",
                         reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), bind.getId(), bind.getBeancommDeviceType(), bind.getBindRole(),
-                        firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), maskPhone(reqVO.getPhone()), reqVO.getReason());
+                        firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), maskPhone(reqVO.getPhone()), reqVO.getReason(), respVO.getMessage());
                 return success(respVO);
             } catch (Exception e) {
                 lastError = e;

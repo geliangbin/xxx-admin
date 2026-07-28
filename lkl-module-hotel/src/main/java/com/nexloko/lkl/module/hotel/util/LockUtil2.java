@@ -261,7 +261,40 @@ public class LockUtil2 {
                 + leftPadHex(validUtcTime, 4, "A4有效期UTC时间")
                 + leftPadHex(functionMode, 1, "A4干接点开门功能模式");
         byte crc = LockUtil2.calcCrc1(header, body);
-        String crcStr = String.format("%02X", crc & 0xFF);
+        String crcStr = String.format(Locale.ROOT, "%02X", crc & 0xFF);
+        return header + body + crcStr;
+    }
+
+    /**
+     * 翼数网关 A0 对时小指令。
+     * 9B / 18 HEX：A0 + 指令序号(3B) + 当前UTC(4B) + 校验位(1B)。
+     *
+     * <p>关键：校验位必须沿用当前项目已经验证通过的 calcCrc1，不能改成逐字节异或。
+     * 否则网关可能返回成功，但门锁端会丢弃指令或无 B4 执行回包。</p>
+     */
+    public static String cmdA0GatewayTimeSync9(String messageId, String utcTime) throws Exception {
+        String header = "A0";
+        String body = leftPadHex(messageId, 3, "A0指令序号")
+                + leftPadHex(utcTime, 4, "A0当前UTC时间");
+        byte crc = LockUtil2.calcCrc1(header, body);
+        String crcStr = String.format(Locale.ROOT, "%02X", crc & 0xFF);
+        return header + body + crcStr;
+    }
+
+    /**
+     * 翼数网关 A2 设置小指令。
+     * 字段合计 12B / 24 HEX：A2 + 指令序号(3B) + 模式(1B) + 内容(6B) + 校验位(1B)。
+     * 文档标题写“10B”，但表格字段长度相加为 12B，这里按字段定义生成。
+     *
+     * <p>校验位同样使用 calcCrc1，与 A4 已验证小指令保持一致。</p>
+     */
+    public static String cmdA2GatewaySetting10(String messageId, String mode, String content) throws Exception {
+        String header = "A2";
+        String body = leftPadHex(messageId, 3, "A2指令序号")
+                + leftPadHex(mode, 1, "A2设置模式")
+                + leftPadHex(content, 6, "A2设置内容");
+        byte crc = LockUtil2.calcCrc1(header, body);
+        String crcStr = String.format(Locale.ROOT, "%02X", crc & 0xFF);
         return header + body + crcStr;
     }
 

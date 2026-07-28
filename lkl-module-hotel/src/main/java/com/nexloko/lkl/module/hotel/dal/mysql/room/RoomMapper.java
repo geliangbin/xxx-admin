@@ -546,9 +546,12 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         List<Long> buildIds = CollUtil.isNotEmpty(reqVO.getBuildIds())
                 ? reqVO.getBuildIds()
                 : (reqVO.getBuildId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getBuildId()));
+
         List<Long> floorIds = CollUtil.isNotEmpty(reqVO.getFloorIds())
                 ? reqVO.getFloorIds()
                 : (reqVO.getFloorId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getFloorId()));
+
+
         List<Long> typeIds = CollUtil.isNotEmpty(reqVO.getTypeIds())
                 ? reqVO.getTypeIds()
                 : (reqVO.getTypeId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getTypeId()));

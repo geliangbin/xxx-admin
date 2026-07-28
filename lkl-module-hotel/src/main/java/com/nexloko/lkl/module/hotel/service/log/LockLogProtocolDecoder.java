@@ -283,7 +283,11 @@ public final class LockLogProtocolDecoder {
         }
 
         CodeName operation = B1_OPERATION_MODES.get(operationCode);
-        if (operation != null) {
+        if (isRcuRelatedLog(log, text) && "15".equalsIgnoreCase(operationCode)) {
+            // 翼数 RCU 干接点开锁后，部分门锁 B1 仍按历史协议上报 operation=0x15。
+            // 只要已由 A4 指令序号匹配为 RCU 上报，页面就展示“干接点开锁”，不要再误导为手机蓝牙。
+            setOperation(out, "DRY_CONTACT_UNLOCK", operationCode, "干接点开锁");
+        } else if (operation != null) {
             setOperation(out, operation.key, operationCode, operation.name);
         } else if (StrUtil.isNotBlank(operationCode)) {
             setOperation(out, "UNKNOWN_OPERATION", operationCode, "未知操作模式");
@@ -443,6 +447,13 @@ public final class LockLogProtocolDecoder {
         // 派生展示没有对应的 B1/B5 物理动作协议码，必须保持为空，避免与 A4 功能码混淆。
         out.setPhysicalActionCode(null);
         out.setPhysicalActionModeName(name);
+    }
+
+    private static boolean isRcuRelatedLog(LogDO log, String text) {
+        return containsAny(log == null ? null : log.getPlatformSource(), "BEANCOMM", "RCU", "ADMIN_RCU", "C_CLIENT_RCU")
+                || containsAny(log == null ? null : log.getLogScene(), "BEANCOMM")
+                || containsAny(log == null ? null : log.getSource(), "RCU")
+                || containsAny(text, "已匹配RCU下发A4", "RCU上报", "后台RCU", "C端RCU", "RCU网关");
     }
 
     private static boolean isBeancommSmallA4(LogDO log, String rawHex, String text) {
