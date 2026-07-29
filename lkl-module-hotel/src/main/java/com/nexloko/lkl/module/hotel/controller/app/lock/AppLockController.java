@@ -2,11 +2,14 @@ package com.nexloko.lkl.module.hotel.controller.app.lock;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
+import com.nexloko.lkl.module.system.api.user.AdminUserApi;
+import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +34,8 @@ public class AppLockController {
 
     @Resource
     private AppLockService appLockService;
+    @Resource
+    private AdminUserApi adminUserApi;
 
     @PostMapping("/cmd")
     @Operation(summary = "门锁指令", description = "指令码生成对应的门锁指令，支持A0对时、A2激活、A4开锁，可选返回密码和二维码")
@@ -50,13 +55,24 @@ public class AppLockController {
             throw exception(LOCK_STORE_CODE_EMPTY);
         }
 
+        // 从 token 获取当前登录用户手机号，不依赖前端上传
+        String phone = null;
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId != null) {
+            AdminUserRespDTO user = adminUserApi.getUser(userId);
+            if (user != null) {
+                phone = user.getMobile();
+                log.info("【门锁指令】从token获取用户手机号: userId={}, phone={}", userId, phone);
+            }
+        }
+
         try {
             LockCmdRespVO respVO = appLockService.getLockCommand(
                     reqVO.getCode(),
                     reqVO.getMacValue(),
                     reqVO.getStoreId(),
                     reqVO.getStoreCode(),
-                    reqVO.getPhone(),
+                    phone,
                     reqVO.getContent(),
                     reqVO.getFunctionMode(),
                     reqVO.getBuilding(),
@@ -90,12 +106,23 @@ public class AppLockController {
             throw exception(LOCK_REPLY_EMPTY);
         }
 
+        // 从 token 获取当前登录用户手机号，不依赖前端上传
+        String phone = null;
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId != null) {
+            AdminUserRespDTO user = adminUserApi.getUser(userId);
+            if (user != null) {
+                phone = user.getMobile();
+                log.info("【上报门锁回包】从token获取用户手机号: userId={}, phone={}", userId, phone);
+            }
+        }
+
         LockReplyRespVO respVO = appLockService.reportLockReply(
                 reqVO.getRoomId(),
                 reqVO.getStoreId(),
                 reqVO.getStoreCode(),
                 reqVO.getDeviceMac(),
-                reqVO.getPhone(),
+                phone,
                 reqVO.getContent()
         );
         return success(respVO);
