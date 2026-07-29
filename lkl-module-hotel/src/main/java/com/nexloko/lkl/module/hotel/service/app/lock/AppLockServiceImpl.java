@@ -10,8 +10,10 @@ import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.LockB0SourceEnum;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
@@ -35,6 +37,9 @@ public class AppLockServiceImpl implements AppLockService {
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private StoreMapper storeMapper;
 
     @Resource
     private LogService logService;
@@ -73,10 +78,10 @@ public class AppLockServiceImpl implements AppLockService {
 
         String hex = content.toUpperCase().replaceAll("\\s", "");
 
-        // 校验回包格式（B0/B1/B2/B3/B4/B5开头）
+        // 校验回包格式（B0/B1/B2/B3开头，回包只有B0/B1/B2/B3）
         if (!hex.startsWith("B0") && !hex.startsWith("B1") && !hex.startsWith("B2")
-                && !hex.startsWith("B3") && !hex.startsWith("B4") && !hex.startsWith("B5")) {
-            log.warn("【AppLockService】非有效回包格式（B0/B1/B2/B3/B4/B5），跳过处理: content={}", hex);
+                && !hex.startsWith("B3")) {
+            log.warn("【AppLockService】非有效回包格式（B0/B1/B2/B3），跳过处理: content={}", hex);
             return LockReplyRespVO.builder()
                     .resMsg("非有效回包格式，暂不处理")
                     .success(true)
@@ -782,8 +787,17 @@ public class AppLockServiceImpl implements AppLockService {
 
     private String buildA2Command(String storeCode, String macValue, String content, String functionMode, String messageId) throws Exception {
         String storeIdHex = normalizeStoreIdToHex(storeCode);
-        String cmdContent = StrUtil.blankToDefault(content, macValue);
         String mode = StrUtil.blankToDefault(functionMode, A2_FUNCTION_MODE);
+
+        // A2-09 激活模式时，content 和 storeId 都使用 storeCode
+        String cmdContent;
+        if (A2_FUNCTION_MODE.equals(mode)) {
+            cmdContent = storeCode;  // 激活时 content 为 shopId
+            log.info("【AppLockService】A2-09激活: storeCode={}, content={}", storeCode, cmdContent);
+        } else {
+            cmdContent = StrUtil.blankToDefault(content, macValue);
+        }
+
         return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent);
     }
 
@@ -802,14 +816,12 @@ public class AppLockServiceImpl implements AppLockService {
 
     private String normalizeStoreIdToHex(String storeCode) {
         if (StrUtil.isBlank(storeCode)) {
-            return "000000000000";
+            return "FFFFFFFFFFFF";
         }
-        String cleanCode = storeCode.replaceAll("[^0-9A-Fa-f]", "");
-        if (cleanCode.length() < 12) {
-            cleanCode = String.format("%012d", new BigInteger(cleanCode.isEmpty() ? "0" : cleanCode, 16));
-        } else if (cleanCode.length() > 12) {
-            cleanCode = cleanCode.substring(cleanCode.length() - 12);
+        String hex = storeCode.replaceAll("[^0-9A-Fa-f]", "");
+        if (hex.length() != 12) {
+            throw new IllegalArgumentException("shopId必须是12位HEX: " + storeCode);
         }
-        return cleanCode.toUpperCase();
+        return hex.toUpperCase();
     }
 }

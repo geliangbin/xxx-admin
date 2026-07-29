@@ -355,12 +355,10 @@ public class LockUtil2 {
         //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
         //a400002669463c9100000000000000020b08826d 正确的开锁
 
-        // 这里09 激活，需要先把店标识给FFFFFFFFFFFF
-        if (mode.contains("09")) {
-            storeId = ACTIVATION_STORE_ID;
-        }
+        // 09 激活模式时，校验密码需要用 FFFFFFFF 计算（设备出厂状态）
+        String pwdStoreId = mode.contains("09") ? "FFFFFFFFFFFF" : storeId;
 
-        String pwd = LockUtil2.secret(header + body + deviceMac + storeId);
+        String pwd = LockUtil2.secret(header + body + deviceMac + pwdStoreId);
 //        log.info("密码是：{}", pwd);
 
         byte crc = LockUtil2.calcCrc1(header, body + pwd);
