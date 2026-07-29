@@ -10,11 +10,15 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.PersistJobDataAfterExecution;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
 import javax.annotation.Resource;
+import java.lang.management.ManagementFactory;
+import java.net.InetAddress;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 import static cn.hutool.core.exceptions.ExceptionUtil.getRootCauseMessage;
 
@@ -67,10 +71,30 @@ public class JobHandlerInvoker extends QuartzJobBean {
 
     private String executeInternal(String jobHandlerName, String jobHandlerParam) throws Exception {
         // 获得 JobHandler 对象
-        JobHandler jobHandler = applicationContext.getBean(jobHandlerName, JobHandler.class);
+        String normalizedJobHandlerName = jobHandlerName == null ? null : jobHandlerName.trim();
+        JobHandler jobHandler;
+        try {
+            jobHandler = applicationContext.getBean(normalizedJobHandlerName, JobHandler.class);
+        } catch (NoSuchBeanDefinitionException ex) {
+            Map<String, JobHandler> handlers = applicationContext.getBeansOfType(JobHandler.class);
+            String message = String.format("JobHandler Bean不存在：handlerName=%s，normalizedHandlerName=%s，executor=%s，availableJobHandlers=%s",
+                    jobHandlerName, normalizedJobHandlerName, currentExecutor(), handlers.keySet());
+            log.error("[JobHandlerInvoker][executeInternal][{}]", message);
+            throw new NoSuchBeanDefinitionException(normalizedJobHandlerName, message);
+        }
         Assert.notNull(jobHandler, "JobHandler 不会为空");
         // 执行任务
         return jobHandler.execute(jobHandlerParam);
+    }
+
+    private String currentExecutor() {
+        try {
+            String host = InetAddress.getLocalHost().getHostName();
+            String runtime = ManagementFactory.getRuntimeMXBean().getName();
+            return host + "/" + runtime;
+        } catch (Exception e) {
+            return ManagementFactory.getRuntimeMXBean().getName();
+        }
     }
 
     private void updateJobLogResultAsync(Long jobLogId, LocalDateTime startTime, String data, Throwable exception,

@@ -1173,16 +1173,17 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
             return;
         }
         JsonNode status = null;
-        if (StrUtil.isNotBlank(remoteDevice.getMac())) {
-            status = statusMap.get("MAC#" + remoteDevice.getMac());
-        }
-        if (status == null && remoteDevice.getDlocId() != null && StrUtil.isNotBlank(remoteDevice.getType())) {
+        // 同一物理 MAC 可能对应多个逻辑设备，先按 type + dloc_id 精确匹配，再按 MAC 兜底。
+        if (remoteDevice.getDlocId() != null && StrUtil.isNotBlank(remoteDevice.getType())) {
             status = statusMap.get("TYPE_DLOC#" + remoteDevice.getType().toLowerCase() + "#" + remoteDevice.getDlocId());
+        }
+        if (status == null && StrUtil.isNotBlank(remoteDevice.getMac())) {
+            status = statusMap.get("MAC#" + remoteDevice.getMac());
         }
         if (status == null) {
             return;
         }
-        remoteDevice.setOnline(textValue(status, "online", "online_status", "onlineStatus"));
+        remoteDevice.setOnline(resolveRemoteOnlineText(status));
         remoteDevice.setStatusJson(status.toString());
     }
 
@@ -1200,18 +1201,48 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .ne(RoomDeviceBindDO::getBeancommMac, ""));
             for (RoomDeviceBindDO bind : binds) {
                 String mac = normalizeBeancommMac(StrUtil.blankToDefault(bind.getBeancommMac(), bind.getDeviceMac()));
-                JsonNode status = StrUtil.isBlank(mac) ? null : statusMap.get("MAC#" + mac);
-                if (status == null && bind.getBeancommDlocId() != null && StrUtil.isNotBlank(bind.getBeancommDeviceType())) {
+                JsonNode status = null;
+                // 同一物理 MAC 可能对应多个逻辑设备，先按 type + dloc_id 精确匹配，再按 MAC 兜底。
+                if (bind.getBeancommDlocId() != null && StrUtil.isNotBlank(bind.getBeancommDeviceType())) {
                     status = statusMap.get("TYPE_DLOC#" + bind.getBeancommDeviceType().toLowerCase() + "#" + bind.getBeancommDlocId());
+                }
+                if (status == null && StrUtil.isNotBlank(mac)) {
+                    status = statusMap.get("MAC#" + mac);
                 }
                 if (status == null) {
                     continue;
                 }
+                LocalDateTime now = LocalDateTime.now();
+                String onlineText = resolveRemoteOnlineText(status);
                 roomDeviceBindMapper.update(null, new UpdateWrapper<RoomDeviceBindDO>()
-                        .set("beancomm_online_status", textValue(status, "online", "online_status", "onlineStatus"))
+                        .set(StrUtil.isNotBlank(onlineText), "beancomm_online_status", onlineText)
                         .set("beancomm_last_status", status.toString())
-                        .set("beancomm_sync_time", LocalDateTime.now())
+                        .set("beancomm_sync_time", now)
+                        .set("update_time", now)
                         .eq("id", bind.getId()));
+
+                // 房间详情主动刷新时，不只更新 h_room_device_bind，还必须同步 h_device.online_status。
+                // 否则设备管理列表、自有 IoT 房间设备页、首页统计仍会读到旧状态。
+                Integer localOnlineStatus = parseOnlineStatus(onlineText);
+                DeviceDO device = null;
+                if (bind.getDeviceId() != null) {
+                    device = deviceMapper.selectById(bind.getDeviceId());
+                }
+                if (device == null && StrUtil.isNotBlank(bind.getDeviceMac())) {
+                    device = deviceMapper.selectByDeviceMac(bind.getDeviceMac());
+                }
+                if (device == null && StrUtil.isNotBlank(bind.getBeancommMac())) {
+                    device = deviceMapper.selectByDeviceMac(bind.getBeancommMac());
+                }
+                if (device != null) {
+                    deviceMapper.update(null, new UpdateWrapper<DeviceDO>()
+                            .set(localOnlineStatus != null, "online_status", localOnlineStatus)
+                            .set("last_broadcast", status.toString())
+                            .set("last_broadcast_time", now)
+                            .set("update_time", now)
+                            .eq("id", device.getId())
+                            .eq("deleted", false));
+                }
             }
         } catch (Exception e) {
             log.warn("[refreshRoomDeviceStatusQuietly][刷新翼数设备状态失败 storeId={} roomId={}]", store.getId(), room.getId(), e);
@@ -1373,6 +1404,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
         DeviceDO exists = deviceMapper.selectByDeviceMac(normalizedMac);
         if (exists != null) {
+            Integer onlineStatus = parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline());
             // 被同步绑定成功后，把设备管理表标记为已绑定，并按翼数最新原始类型、原始名称修正本地数据。
             // 再次执行设备全量同步时，会自动修复历史将 plug_card 错误映射为网关角色的数据。
             deviceMapper.update(null, new UpdateWrapper<DeviceDO>()
@@ -1384,7 +1416,7 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .set("last_broadcast", remoteDevice == null ? null : remoteDevice.getRawJson())
                     .set("last_broadcast_time", now)
                     .set("bind_status", 1)
-                    .set("online_status", parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline()))
+                    .set(onlineStatus != null, "online_status", onlineStatus)
                     .set("updater", operator)
                     .set("update_time", now)
                     .eq("id", exists.getId()));
@@ -1416,7 +1448,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         device.setLatestFactoryTestRecordId(null);
         device.setTestStatus(1);
         device.setBindStatus(1);
-        device.setOnlineStatus(parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline()));
+        Integer onlineStatus = parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline());
+        device.setOnlineStatus(onlineStatus == null ? 0 : onlineStatus);
         device.setStatus(1);
         device.setTesterPhone(null);
         device.setInstallerPhone(null);
@@ -1435,12 +1468,30 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
     private Integer parseOnlineStatus(String online) {
         if (StrUtil.isBlank(online)) {
-            return 0;
+            return null;
         }
-        if ("1".equals(online) || "true".equalsIgnoreCase(online) || "online".equalsIgnoreCase(online) || "在线".equals(online)) {
+        String text = online.trim();
+        if ("1".equals(text) || "true".equalsIgnoreCase(text) || "online".equalsIgnoreCase(text)
+                || "on".equalsIgnoreCase(text) || "connected".equalsIgnoreCase(text)
+                || "在线".equals(text) || "上线".equals(text)) {
             return 1;
         }
-        return 0;
+        if ("0".equals(text) || "false".equalsIgnoreCase(text) || "offline".equalsIgnoreCase(text)
+                || "off".equalsIgnoreCase(text) || "disconnected".equalsIgnoreCase(text)
+                || "离线".equals(text) || "下线".equals(text)) {
+            return 0;
+        }
+        return null;
+    }
+
+    private String resolveRemoteOnlineText(JsonNode status) {
+        String online = textValue(status, "online", "online_status", "onlineStatus", "connected");
+        if (StrUtil.isNotBlank(online)) {
+            return online;
+        }
+        // 部分翼数状态快照只有 status 对象，没有 online 字段；设备能返回实时状态，按在线兜底。
+        JsonNode statusBody = status == null ? null : status.get("status");
+        return statusBody != null && !statusBody.isNull() ? "online" : null;
     }
 
     private void fillBeancommDeviceFields(RoomDeviceBindDO bind, RemoteDeviceInfo remoteDevice, String statusJson) {

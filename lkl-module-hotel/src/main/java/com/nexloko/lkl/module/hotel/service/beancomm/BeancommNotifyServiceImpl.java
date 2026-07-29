@@ -80,6 +80,9 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
 
+    @Resource
+    private BeancommDeviceOnlineStatusService beancommDeviceOnlineStatusService;
+
     @Override
     public BeancommCallbackResponseDTO handleDeviceNotify(BeancommDeviceNotifyDTO notifyDTO,
                                                           String rawBody,
@@ -109,6 +112,10 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                     notifyDTO.getMac(),
                     notifyDTO.getSubIndex(),
                     JsonUtils.toJsonString(notifyDTO.getChange()));
+
+            // 先做在线状态同步：透传、插卡取电、普通状态都可作为设备最近可达/离线的依据。
+            // 不影响后续 B4/B5 门锁日志、插卡取电日志等业务处理；同步失败内部吞掉并记录日志。
+            beancommDeviceOnlineStatusService.handleNotify(notifyDTO, rawBody);
 
             Map<String, Object> change = notifyDTO.getChange();
             if (change == null || change.isEmpty()) {

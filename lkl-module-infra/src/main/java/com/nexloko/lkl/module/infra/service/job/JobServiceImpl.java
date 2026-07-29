@@ -45,6 +45,7 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createJob(JobSaveReqVO createReqVO) throws SchedulerException {
+        normalizeJobSaveReqVO(createReqVO);
         validateCronExpression(createReqVO.getCronExpression());
         // 1.1 校验唯一性
         if (jobMapper.selectByHandlerName(createReqVO.getHandlerName()) != null) {
@@ -71,6 +72,7 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateJob(JobSaveReqVO updateReqVO) throws SchedulerException {
+        normalizeJobSaveReqVO(updateReqVO);
         validateCronExpression(updateReqVO.getCronExpression());
         // 1.1 校验存在
         JobDO job = validateJobExists(updateReqVO.getId());
@@ -87,7 +89,8 @@ public class JobServiceImpl implements JobService {
         jobMapper.updateById(updateObj);
 
         // 3. 更新 Job 到 Quartz 中
-        schedulerManager.updateJob(job.getHandlerName(), updateReqVO.getHandlerParam(), updateReqVO.getCronExpression(),
+        schedulerManager.updateJob(job.getId(), job.getHandlerName(), updateReqVO.getHandlerName(),
+                updateReqVO.getHandlerParam(), updateReqVO.getCronExpression(),
                 updateReqVO.getRetryCount(), updateReqVO.getRetryInterval());
     }
 
@@ -145,6 +148,7 @@ public class JobServiceImpl implements JobService {
 
         // 2. 遍历处理
         for (JobDO job : jobList) {
+            job.setHandlerName(normalizeHandlerName(job.getHandlerName()));
             // 2.1 先删除，再创建
             schedulerManager.deleteJob(job.getHandlerName());
             schedulerManager.addJob(job.getId(), job.getHandlerName(), job.getHandlerParam(), job.getCronExpression(),
@@ -188,6 +192,19 @@ public class JobServiceImpl implements JobService {
             throw exception(JOB_NOT_EXISTS);
         }
         return job;
+    }
+
+    private void normalizeJobSaveReqVO(JobSaveReqVO reqVO) {
+        if (reqVO == null) {
+            return;
+        }
+        reqVO.setHandlerName(normalizeHandlerName(reqVO.getHandlerName()));
+        reqVO.setCronExpression(reqVO.getCronExpression() == null ? null : reqVO.getCronExpression().trim());
+        reqVO.setHandlerParam(reqVO.getHandlerParam() == null ? null : reqVO.getHandlerParam().trim());
+    }
+
+    private String normalizeHandlerName(String handlerName) {
+        return handlerName == null ? null : handlerName.trim();
     }
 
     private void validateCronExpression(String cronExpression) {

@@ -8,7 +8,7 @@ import static com.nexloko.lkl.framework.common.exception.enums.GlobalErrorCodeCo
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception0;
 
 /**
- * {@link org.quartz.Scheduler} 的管理器，负责创建任务
+ * {@link Scheduler} 的管理器，负责创建任务
  *
  * 考虑到实现的简洁性，我们使用 jobHandlerName 作为唯一标识，即：
  * 1. Job 的 {@link JobDetail#getKey()}
@@ -41,6 +41,7 @@ public class SchedulerManager {
                        Integer retryCount, Integer retryInterval)
             throws SchedulerException {
         validateScheduler();
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         // 创建 JobDetail 对象
         JobDetail jobDetail = JobBuilder.newJob(JobHandlerInvoker.class)
                 .usingJobData(JobDataKeyEnum.JOB_ID.name(), jobId)
@@ -62,14 +63,26 @@ public class SchedulerManager {
      * @param retryInterval 重试间隔
      * @throws SchedulerException 更新异常
      */
-    public void updateJob(String jobHandlerName, String jobHandlerParam, String cronExpression,
+    public void updateJob(Long jobId, String oldJobHandlerName, String newJobHandlerName, String jobHandlerParam, String cronExpression,
                           Integer retryCount, Integer retryInterval)
             throws SchedulerException {
         validateScheduler();
-        // 创建新 Trigger 对象
-        Trigger newTrigger = this.buildTrigger(jobHandlerName, jobHandlerParam, cronExpression, retryCount, retryInterval);
-        // 修改调度
-        scheduler.rescheduleJob(new TriggerKey(jobHandlerName), newTrigger);
+        oldJobHandlerName = normalizeJobHandlerName(oldJobHandlerName);
+        newJobHandlerName = normalizeJobHandlerName(newJobHandlerName);
+
+        // 不能只 reschedule trigger：JobDetail 的 JOB_HANDLER_NAME/JOB_ID 会留在旧数据里。
+        // 删除再创建，保证 Quartz JDBC 表中的 JobDataMap 与 system_job 最新配置一致。
+        if (scheduler.checkExists(new JobKey(oldJobHandlerName))) {
+            scheduler.pauseTrigger(new TriggerKey(oldJobHandlerName));
+            scheduler.unscheduleJob(new TriggerKey(oldJobHandlerName));
+            scheduler.deleteJob(new JobKey(oldJobHandlerName));
+        }
+        if (!newJobHandlerName.equals(oldJobHandlerName) && scheduler.checkExists(new JobKey(newJobHandlerName))) {
+            scheduler.pauseTrigger(new TriggerKey(newJobHandlerName));
+            scheduler.unscheduleJob(new TriggerKey(newJobHandlerName));
+            scheduler.deleteJob(new JobKey(newJobHandlerName));
+        }
+        addJob(jobId, newJobHandlerName, jobHandlerParam, cronExpression, retryCount, retryInterval);
     }
 
     /**
@@ -80,6 +93,7 @@ public class SchedulerManager {
      */
     public void deleteJob(String jobHandlerName) throws SchedulerException {
         validateScheduler();
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         // 暂停 Trigger 对象
         scheduler.pauseTrigger(new TriggerKey(jobHandlerName));
         // 取消并删除 Job 调度
@@ -95,6 +109,7 @@ public class SchedulerManager {
      */
     public void pauseJob(String jobHandlerName) throws SchedulerException {
         validateScheduler();
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         scheduler.pauseJob(new JobKey(jobHandlerName));
     }
 
@@ -106,6 +121,7 @@ public class SchedulerManager {
      */
     public void resumeJob(String jobHandlerName) throws SchedulerException {
         validateScheduler();
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         scheduler.resumeJob(new JobKey(jobHandlerName));
         scheduler.resumeTrigger(new TriggerKey(jobHandlerName));
     }
@@ -121,6 +137,7 @@ public class SchedulerManager {
     public void triggerJob(Long jobId, String jobHandlerName, String jobHandlerParam)
             throws SchedulerException {
         validateScheduler();
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         // 触发任务
         JobDataMap data = new JobDataMap(); // 无需重试，所以不设置 retryCount 和 retryInterval
         data.put(JobDataKeyEnum.JOB_ID.name(), jobId);
@@ -131,6 +148,7 @@ public class SchedulerManager {
 
     private Trigger buildTrigger(String jobHandlerName, String jobHandlerParam, String cronExpression,
                                  Integer retryCount, Integer retryInterval) {
+        jobHandlerName = normalizeJobHandlerName(jobHandlerName);
         return TriggerBuilder.newTrigger()
                 .withIdentity(jobHandlerName)
                 .withSchedule(CronScheduleBuilder.cronSchedule(cronExpression))
@@ -145,6 +163,10 @@ public class SchedulerManager {
             throw exception0(NOT_IMPLEMENTED.getCode(),
                     "[定时任务 - 已禁用][参考 https://doc.iocoder.cn/job/ 开启]");
         }
+    }
+
+    private String normalizeJobHandlerName(String jobHandlerName) {
+        return jobHandlerName == null ? null : jobHandlerName.trim();
     }
 
 }
