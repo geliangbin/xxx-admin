@@ -18,7 +18,7 @@ public class BuildSaveReqVO {
     @Schema(description = "名称", example = "张三")
     private String name;
 
-    @Schema(description = "楼栋编码")
+    @Schema(description = "系统唯一编码，由后端自动生成；前端传入值会被忽略", accessMode = Schema.AccessMode.READ_ONLY)
     private String code;
 
     @Schema(description = "楼栋关系映射（对应门锁的，只能1-8栋）")

@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.service.floor.FloorService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +51,12 @@ public class AppFloorServiceImpl implements AppFloorService {
 
     @Resource
     private RoomMapper roomMapper;
+
+    /**
+     * App 端创建统一复用管理端领域服务，避免出现两套编码生成逻辑。
+     */
+    @Resource
+    private FloorService floorService;
 
 
     @Override
@@ -96,19 +103,8 @@ public class AppFloorServiceImpl implements AppFloorService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createFloor(FloorCreateReqVO reqVO) {
-        validateStoreId(reqVO.getStoreId());
-        validateBuildBelongsToStore(reqVO.getBuildId(), reqVO.getStoreId());
-        validateFloorUniqueForCreate(reqVO.getStoreId(), reqVO.getBuildId(), reqVO.getFloorNumber());
-
-        FloorDO floor = BeanUtils.toBean(reqVO, FloorDO.class);
-        floor.setStoreId(reqVO.getStoreId());
-
-        if (StrUtil.isBlank(floor.getBitNumber())) {
-            floor.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
-        }
-
-        floorMapper.insert(floor);
-        return floor.getId();
+        // 统一走 FloorService：门店校验、楼层唯一校验、默认映射编号、6 位 code 生成全部只有一套实现。
+        return floorService.createFloor(reqVO);
     }
 
     /**

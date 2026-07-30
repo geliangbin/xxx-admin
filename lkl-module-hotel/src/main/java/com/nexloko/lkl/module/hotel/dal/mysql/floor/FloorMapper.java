@@ -55,6 +55,7 @@ public interface FloorMapper extends BaseMapperX<FloorDO> {
                 // 页面楼栋筛选
                 .eqIfPresent(FloorDO::getBuildId, reqVO.getBuildId())
 
+                .eqIfPresent(FloorDO::getCode, reqVO.getCode())
                 .eqIfPresent(FloorDO::getFloorNumber, reqVO.getFloorNumber())
                 .eqIfPresent(FloorDO::getBitNumber, reqVO.getBitNumber())
                 .likeIfPresent(FloorDO::getName, reqVO.getName())
@@ -78,6 +79,7 @@ public interface FloorMapper extends BaseMapperX<FloorDO> {
         return selectList(new LambdaQueryWrapperX<FloorDO>()
                 .inIfPresent(FloorDO::getBuildId, buildIds)
                 .eqIfPresent(FloorDO::getBuildId, reqVO.getBuildId())
+                .eqIfPresent(FloorDO::getCode, reqVO.getCode())
                 .eqIfPresent(FloorDO::getFloorNumber, reqVO.getFloorNumber())
                 .eqIfPresent(FloorDO::getBitNumber, reqVO.getBitNumber())
                 .likeIfPresent(FloorDO::getName, reqVO.getName())
@@ -149,6 +151,7 @@ public interface FloorMapper extends BaseMapperX<FloorDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<FloorDO>()
                 .eq(FloorDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(FloorDO::getBuildId, reqVO.getBuildId())
+                .eqIfPresent(FloorDO::getCode, reqVO.getCode())
                 .eqIfPresent(FloorDO::getFloorNumber, reqVO.getFloorNumber())
                 .likeIfPresent(FloorDO::getName, reqVO.getName())
                 .orderByAsc(FloorDO::getBuildId)
@@ -163,6 +166,7 @@ public interface FloorMapper extends BaseMapperX<FloorDO> {
         return selectList(new LambdaQueryWrapperX<FloorDO>()
                 .eq(FloorDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(FloorDO::getBuildId, reqVO.getBuildId())
+                .eqIfPresent(FloorDO::getCode, reqVO.getCode())
                 .eqIfPresent(FloorDO::getFloorNumber, reqVO.getFloorNumber())
                 .likeIfPresent(FloorDO::getName, reqVO.getName())
                 .orderByAsc(FloorDO::getBuildId)
@@ -267,4 +271,5 @@ public interface FloorMapper extends BaseMapperX<FloorDO> {
                 .eq(FloorDO::getStoreId, storeId)
                 .in(FloorDO::getBuildId, buildIds));
     }
+
 }

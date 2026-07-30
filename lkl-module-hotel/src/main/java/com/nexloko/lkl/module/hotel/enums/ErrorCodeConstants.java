@@ -102,6 +102,7 @@ public interface ErrorCodeConstants {
     ErrorCode FLOOR_DELETE_FAILED = new ErrorCode(1_002_004_009, "删除楼层失败，请稍后重试");
 
     ErrorCode FLOOR_BATCH_DELETE_FAILED = new ErrorCode(1_002_004_010, "批量删除楼层失败，请稍后重试");
+    ErrorCode FLOOR_CODE_GENERATE_FAILED = new ErrorCode(1_002_004_011, "楼层唯一编码生成失败，请稍后重试");
 
 
     // =====================================================================================
@@ -150,6 +151,7 @@ public interface ErrorCodeConstants {
     ErrorCode BUILD_NAME_EXISTS = new ErrorCode(1_002_006_006, "楼栋名称已存在，请勿重复添加");
 
     ErrorCode BUILD_HAS_RELATED_FLOOR = new ErrorCode(1_002_006_007, "楼栋已绑定楼层，不能删除");
+    ErrorCode BUILD_CODE_GENERATE_FAILED = new ErrorCode(1_002_006_008, "楼栋唯一编码生成失败，请稍后重试");
 
 
     // =====================================================================================

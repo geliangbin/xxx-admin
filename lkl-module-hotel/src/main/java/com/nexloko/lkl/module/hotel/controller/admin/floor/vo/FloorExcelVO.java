@@ -9,6 +9,9 @@ public class FloorExcelVO {
     @ExcelProperty("楼层ID")
     private Long id;
 
+    @ExcelProperty("唯一编码")
+    private String code;
+
     @ExcelProperty("门店ID")
     private Long storeId;
 

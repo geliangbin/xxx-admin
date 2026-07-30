@@ -18,6 +18,9 @@ public class FloorPageReqVO extends PageParam {
     @NotNull(message = "请选择门店")
     private Long storeId;
 
+    @Schema(description = "唯一编码，固定 6 位十进制数字", example = "004827")
+    private String code;
+
     @Schema(description = "楼栋ID", example = "10")
     private Long buildId;
 

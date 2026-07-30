@@ -12,7 +12,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.build.vo.BuildSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -40,6 +42,11 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 @Slf4j
 public class BuildServiceImpl implements BuildService {
 
+    /** 唯一编码发生碰撞时的最大重试次数。 */
+    private static final int CODE_GENERATE_MAX_RETRY = 32;
+
+    private static final String BUILD_CODE_UNIQUE_INDEX = "uk_h_build_code";
+
     @Resource
     private BuildMapper buildMapper;
 
@@ -58,15 +65,12 @@ public class BuildServiceImpl implements BuildService {
         // 2. 校验楼栋名称是否重复
         validateBuildNameUnique(createReqVO.getStoreId(), createReqVO.getName(), null);
 
-        // 3. 转换对象
+        // 3. 转换对象。code 始终由后端生成，忽略前端传入值。
         BuildDO build = BeanUtils.toBean(createReqVO, BuildDO.class);
+        build.setCode(null);
 
-        // 4. 插入
-        int insert = buildMapper.insert(build);
-        if (insert <= 0 || build.getId() == null) {
-            throw exception(BUILD_CREATE_FAILED);
-        }
-
+        // 4. 生成固定 6 位编码并插入；数据库唯一索引负责并发兜底。
+        insertBuildWithGeneratedCode(build);
         return build.getId();
     }
 
@@ -95,11 +99,9 @@ public class BuildServiceImpl implements BuildService {
 
             BuildDO build = BeanUtils.toBean(item, BuildDO.class);
             build.setStoreId(batchReqVO.getStoreId());
+            build.setCode(null);
 
-            int insert = buildMapper.insert(build);
-            if (insert <= 0 || build.getId() == null) {
-                throw exception(BUILD_CREATE_FAILED);
-            }
+            insertBuildWithGeneratedCode(build);
         }
     }
 
@@ -124,8 +126,9 @@ public class BuildServiceImpl implements BuildService {
         String name = StrUtil.isNotBlank(updateReqVO.getName()) ? updateReqVO.getName() : oldBuild.getName();
         validateBuildNameUnique(updateReqVO.getStoreId(), name, updateReqVO.getId());
 
-        // 5. 转换更新对象
+        // 5. 转换更新对象。唯一编码创建后不可修改。
         BuildDO updateObj = BeanUtils.toBean(updateReqVO, BuildDO.class);
+        updateObj.setCode(null);
 
         /*
          * 重要：
@@ -231,6 +234,39 @@ public class BuildServiceImpl implements BuildService {
     public List<BuildDO> getBuildList(Long storeId) {
         validateStoreIdRequired(storeId);
         return buildMapper.selectListByStoreId(storeId);
+    }
+
+    /**
+     * 为楼栋生成固定 6 位十进制唯一编码并插入。
+     *
+     * <p>不能只做“先查后插”，因为并发请求可能同时查到不存在。
+     * 正确做法是：随机生成候选值 + 数据库唯一索引 + 碰撞重试。</p>
+     */
+    private void insertBuildWithGeneratedCode(BuildDO build) {
+        for (int retry = 1; retry <= CODE_GENERATE_MAX_RETRY; retry++) {
+            build.setId(null);
+            build.setCode(HotelUniqueCodeUtils.generateThreeByteDecimalCode());
+
+            try {
+                int insertCount = buildMapper.insert(build);
+                if (insertCount <= 0 || build.getId() == null) {
+                    throw exception(BUILD_CREATE_FAILED);
+                }
+
+                log.info("[楼栋唯一编码][生成成功][buildId={}, storeId={}, code={}, retry={}]",
+                        build.getId(), build.getStoreId(), build.getCode(), retry);
+                return;
+            } catch (DuplicateKeyException ex) {
+                if (!HotelUniqueCodeUtils.isDuplicateForIndex(ex, BUILD_CODE_UNIQUE_INDEX)) {
+                    throw ex;
+                }
+
+                log.warn("[楼栋唯一编码][发生碰撞，准备重试][storeId={}, code={}, retry={}]",
+                        build.getStoreId(), build.getCode(), retry);
+            }
+        }
+
+        throw exception(BUILD_CODE_GENERATE_FAILED);
     }
 
     /**

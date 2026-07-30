@@ -24,8 +24,8 @@ public class BuildRespVO {
     @ExcelProperty("名称")
     private String name;
 
-    @Schema(description = "楼栋编码")
-    @ExcelProperty("楼栋编码")
+    @Schema(description = "系统唯一编码，固定 6 位十进制数字", example = "004827")
+    @ExcelProperty("唯一编码")
     private String code;
 
     @Schema(description = "楼栋关系映射（对应门锁的，只能1-8栋）")

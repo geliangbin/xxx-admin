@@ -13,7 +13,7 @@ public class BuildBatchItemReqVO {
     @NotBlank(message = "请输入楼栋名称")
     private String name;
 
-    @Schema(description = "楼栋编码", example = "1")
+    @Schema(description = "系统唯一编码，由后端自动生成；前端无需传入", accessMode = Schema.AccessMode.READ_ONLY)
     private String code;
 
     @Schema(description = "位编号", example = "01")

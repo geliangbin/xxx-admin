@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,11 @@ public class FloorServiceImpl implements FloorService {
      */
     private static final int MAX_BATCH_ADD_COUNT = 200;
 
+    /** 唯一编码碰撞时的最大重试次数。 */
+    private static final int CODE_GENERATE_MAX_RETRY = 32;
+
+    private static final String FLOOR_CODE_UNIQUE_INDEX = "uk_h_floor_code";
+
     @Resource
     private FloorMapper floorMapper;
 
@@ -60,13 +66,10 @@ public class FloorServiceImpl implements FloorService {
         // 2. 校验同楼栋下楼层号是否重复
         validateFloorNumberUnique(createReqVO.getBuildId(), createReqVO.getFloorNumber(), null);
 
-        // 3. 新增
+        // 3. 新增。code 由后端统一生成，前端不能指定。
         FloorDO floor = BeanUtils.toBean(createReqVO, FloorDO.class);
-        int insertCount = floorMapper.insert(floor);
-        if (insertCount <= 0 || floor.getId() == null) {
-            throw exception(FLOOR_CREATE_FAILED);
-        }
-
+        floor.setCode(null);
+        insertFloorWithGeneratedCode(floor);
         return floor.getId();
     }
 
@@ -131,18 +134,19 @@ public class FloorServiceImpl implements FloorService {
         List<FloorDO> floorList = new ArrayList<>();
         for (Integer floorNumber : floorNumbers) {
             FloorDO floor = new FloorDO();
+            floor.setStoreId(batchReqVO.getStoreId());
             floor.setBuildId(batchReqVO.getBuildId());
             floor.setFloorNumber(floorNumber);
+            floor.setBitNumber(buildDefaultBitNumber(floorNumber));
             floor.setName(prefix + floorNumber + suffix);
             floor.setDescription(batchReqVO.getDescription());
             floor.setRemark(batchReqVO.getRemark());
             floorList.add(floor);
         }
 
-        // 8. 批量新增
-        boolean result = floorMapper.insertBatch(floorList, 200);
-        if (!result) {
-            throw exception(FLOOR_BATCH_ADD_FAILED);
+        // 8. 逐条生成唯一编码并插入。最多 200 条，逐条插入可精确处理编码碰撞。
+        for (FloorDO floor : floorList) {
+            insertFloorWithGeneratedCode(floor);
         }
 
         return floorList.size();
@@ -242,12 +246,13 @@ public class FloorServiceImpl implements FloorService {
 
         FloorDO floor = BeanUtils.toBean(reqVO, FloorDO.class);
         floor.setStoreId(reqVO.getStoreId());
+        floor.setCode(null);
 
         if (StrUtil.isBlank(floor.getBitNumber())) {
             floor.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
         }
 
-        floorMapper.insert(floor);
+        insertFloorWithGeneratedCode(floor);
         return floor.getId();
     }
 
@@ -271,6 +276,7 @@ public class FloorServiceImpl implements FloorService {
 
         FloorDO updateObj = BeanUtils.toBean(reqVO, FloorDO.class);
         updateObj.setStoreId(reqVO.getStoreId());
+        updateObj.setCode(null); // 唯一编码创建后不可修改
 
         if (StrUtil.isBlank(updateObj.getBitNumber())) {
             updateObj.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
@@ -281,7 +287,7 @@ public class FloorServiceImpl implements FloorService {
                 .eq(FloorDO::getStoreId, reqVO.getStoreId())
                 .set(FloorDO::getBuildId, reqVO.getBuildId())
                 .set(FloorDO::getFloorNumber, reqVO.getFloorNumber())
-                .set(FloorDO::getBitNumber, reqVO.getBitNumber())
+                .set(FloorDO::getBitNumber, updateObj.getBitNumber())
                 .set(FloorDO::getName, reqVO.getName())
                 .set(FloorDO::getDescription, reqVO.getDescription())
                 .set(FloorDO::getRemark, reqVO.getRemark());
@@ -553,7 +559,7 @@ public class FloorServiceImpl implements FloorService {
                     .build();
 
             try {
-                floorMapper.insert(floor);
+                insertFloorWithGeneratedCode(floor);
                 count++;
                 realAddedFloors.add(floorNumber);
             } catch (DuplicateKeyException ex) {
@@ -613,6 +619,39 @@ public class FloorServiceImpl implements FloorService {
         return respVO;
     }
 
+
+    /**
+     * 为楼层生成固定 6 位十进制唯一编码并插入。
+     *
+     * <p>并发安全依赖数据库唯一索引 {@code uk_h_floor_code}；
+     * 若随机候选值发生碰撞，只重试编码，不吞掉其它唯一约束异常。</p>
+     */
+    private void insertFloorWithGeneratedCode(FloorDO floor) {
+        for (int retry = 1; retry <= CODE_GENERATE_MAX_RETRY; retry++) {
+            floor.setId(null);
+            floor.setCode(HotelUniqueCodeUtils.generateThreeByteDecimalCode());
+
+            try {
+                int insertCount = floorMapper.insert(floor);
+                if (insertCount <= 0 || floor.getId() == null) {
+                    throw exception(FLOOR_CREATE_FAILED);
+                }
+
+                log.info("[楼层唯一编码][生成成功][floorId={}, storeId={}, buildId={}, code={}, retry={}]",
+                        floor.getId(), floor.getStoreId(), floor.getBuildId(), floor.getCode(), retry);
+                return;
+            } catch (DuplicateKeyException ex) {
+                if (!HotelUniqueCodeUtils.isDuplicateForIndex(ex, FLOOR_CODE_UNIQUE_INDEX)) {
+                    throw ex;
+                }
+
+                log.warn("[楼层唯一编码][发生碰撞，准备重试][storeId={}, buildId={}, code={}, retry={}]",
+                        floor.getStoreId(), floor.getBuildId(), floor.getCode(), retry);
+            }
+        }
+
+        throw exception(FLOOR_CODE_GENERATE_FAILED);
+    }
 
     /**
      * 构建完整楼层范围

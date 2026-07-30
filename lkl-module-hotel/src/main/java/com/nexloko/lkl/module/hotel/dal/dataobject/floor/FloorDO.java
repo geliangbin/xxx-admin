@@ -28,6 +28,14 @@ public class FloorDO extends BaseDO {
     @TableId
     private Long id;
     /**
+     * 系统唯一编码：固定 6 位十进制数字，协议层可按 BCD 编码为 3 字节
+     *
+     * 创建后禁止通过 MyBatis-Plus 通用更新修改。
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String code;
+
+    /**
      * 所属楼栋id
      */
     private Long buildId;
