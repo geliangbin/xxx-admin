@@ -65,6 +65,7 @@ public class AppFloorServiceImpl implements AppFloorService {
         List<FloorRespVO> result = new ArrayList<>();
         for (FloorDO floor : floors) {
             FloorRespVO floorRespVO = BeanUtils.toBean(floor, FloorRespVO.class);
+            floorRespVO.setFloorCode(floor.getCode());
             
             LambdaQueryWrapper<RoomDO> queryWrapper = new LambdaQueryWrapper<RoomDO>()
                     .eq(RoomDO::getFloorId, floor.getId())

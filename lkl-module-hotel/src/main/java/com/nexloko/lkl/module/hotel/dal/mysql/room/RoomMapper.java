@@ -578,7 +578,9 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 // ---------------------------
                 .selectAs(StoreDO::getName, RoomStatusJoinRespVO::getStoreName)
                 .selectAs(BuildDO::getName, RoomStatusJoinRespVO::getBuildName)
+                .selectAs(BuildDO::getCode,RoomStatusJoinRespVO::getBuildCode)
                 .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
+                .selectAs(FloorDO::getCode,RoomStatusJoinRespVO::getFloorCode)
                 .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
                 .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
 

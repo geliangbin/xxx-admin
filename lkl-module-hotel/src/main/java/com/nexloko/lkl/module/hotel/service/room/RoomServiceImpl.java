@@ -2111,6 +2111,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 RoomStatusRespVO.BuildSimpleVO buildVO = new RoomStatusRespVO.BuildSimpleVO();
                 buildVO.setId(item.getBuildId());
                 buildVO.setName(item.getBuildName());
+                buildVO.setCode(item.getBuildCode());
                 respVO.setBuildVO(buildVO);
             }
 
@@ -2121,6 +2122,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 RoomStatusRespVO.FloorSimpleVO floorVO = new RoomStatusRespVO.FloorSimpleVO();
                 floorVO.setId(item.getFloorId());
                 floorVO.setName(item.getFloorName());
+                floorVO.setCode(item.getFloorCode());
                 respVO.setFloorVO(floorVO);
             }
 

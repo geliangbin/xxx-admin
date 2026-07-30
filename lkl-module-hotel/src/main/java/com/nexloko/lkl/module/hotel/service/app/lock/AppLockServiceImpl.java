@@ -90,19 +90,12 @@ public class AppLockServiceImpl implements AppLockService {
 
         // 根据回包类型进行不同处理
         String cmd = hex.substring(0, 2);
-        String messageId = null;
-        String reportDeviceMac = deviceMac;
-        String executeResultText = "成功";
-        boolean isSuccess = true;
-
         try {
             switch (cmd) {
                 case "B0":
-                    return processB0Reply(hex, room, finalStoreId, phone, storeCode);
+                    return processB0Reply(hex, deviceMac,room, finalStoreId, phone, storeCode);
                 case "B1":
                     return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
-                case "B4":
-                    return processB4Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
                 case "B2":
                     return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
                 case "B3":
@@ -125,7 +118,7 @@ public class AppLockServiceImpl implements AppLockService {
     /**
      * 处理B0回包（通用指令回包）
      */
-    private LockReplyRespVO processB0Reply(String hex, RoomDO room, Long storeId, String phone, String storeCode) {
+    private LockReplyRespVO processB0Reply(String hex,String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
         if (hex.length() < 38) {
             return LockReplyRespVO.builder()
                     .resMsg("B0回包长度不足")
@@ -140,7 +133,7 @@ public class AppLockServiceImpl implements AppLockService {
         String power = hex.substring(14, 16);
         String version = hex.substring(16, 18);
         String time = hex.substring(18, 26);
-        String reportDeviceMac = hex.substring(26, 38);
+        String reportDeviceMac = deviceMac;
         String crc = hex.length() >= 40 ? hex.substring(38, 40) : null;
 
         String utcTimeStr = utcHexToBeijingTimeStr(time);

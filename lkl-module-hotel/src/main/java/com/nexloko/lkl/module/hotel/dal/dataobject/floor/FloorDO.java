@@ -48,6 +48,11 @@ public class FloorDO extends BaseDO {
      * 名称
      */
     private String name;
+
+    /**
+     * 楼层编码
+     */
+    private String code;
     /**
      * 描述
      */
