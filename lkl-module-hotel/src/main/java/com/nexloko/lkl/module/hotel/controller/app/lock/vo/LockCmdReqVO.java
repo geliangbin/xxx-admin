@@ -25,9 +25,6 @@ public  class LockCmdReqVO {
     @Parameter(name = "storeCode", description = "门店编码", example = "STORE001", required = true)
     private String storeCode;
 
-    @Parameter(name = "phone", description = "用户手机号", example = "13800138000")
-    private String phone;
-
     @Parameter(name = "content", description = "指令内容(A2激活时使用)", example = "STORE001")
     private String content;
 

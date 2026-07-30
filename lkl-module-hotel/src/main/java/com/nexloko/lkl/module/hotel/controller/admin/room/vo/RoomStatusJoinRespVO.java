@@ -30,8 +30,11 @@ public class RoomStatusJoinRespVO {
     // 门店 / 楼栋 / 楼层 / 房型
     // ---------------------------
     private String storeName;
+    private String storeCode;
     private String buildName;
+    private String buildCode;
     private String floorName;
+    private String floorCode;
     private String typeName;
     private String typeCode;
 

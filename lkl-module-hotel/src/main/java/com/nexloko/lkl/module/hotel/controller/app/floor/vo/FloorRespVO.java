@@ -29,6 +29,9 @@ public class FloorRespVO {
     @Schema(description = "楼层号", example = "8")
     private Integer floorNumber;
 
+    @Schema(description = "楼层编码", example = "8")
+    private String floorCode;
+
     @Schema(description = "楼层映射编号", example = "08")
     private String bitNumber;
 

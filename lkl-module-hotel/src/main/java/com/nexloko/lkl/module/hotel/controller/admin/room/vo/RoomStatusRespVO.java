@@ -89,12 +89,14 @@ public class RoomStatusRespVO {
     public static class BuildSimpleVO {
         private Long id;
         private String name;
+        private String code;
     }
 
     @Data
     public static class FloorSimpleVO {
         private Long id;
         private String name;
+        private String code;
     }
 
     @Data
