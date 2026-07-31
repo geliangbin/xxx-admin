@@ -59,6 +59,23 @@ public class AppRoomController {
         return success(roomService.getRoomStatusPage(pageReqVO));
     }
 
+    /**
+     * B 端小程序换房目标房间列表。
+     */
+    @GetMapping("/change-room-target-list")
+    @Operation(summary = "B端小程序 - 查询可换房目标房间列表")
+    @Parameters({
+            @Parameter(name = "storeId", description = "门店ID", required = true, example = "47"),
+            @Parameter(name = "oldRoomId", description = "当前原房间ID，可选，用于排除当前房间", example = "1001"),
+            @Parameter(name = "oldOrderId", description = "当前原入住单ID，可选；oldRoomId为空时用于解析原房间", example = "2001")
+    })
+    public CommonResult<List<RoomStatusRespVO>> getChangeRoomTargetList(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "oldRoomId", required = false) Long oldRoomId,
+            @RequestParam(value = "oldOrderId", required = false) Long oldOrderId) {
+        return success(roomService.getChangeRoomTargetList(storeId, oldRoomId, oldOrderId));
+    }
+
 
     @PutMapping("/cleaned")
     @Operation(summary = "切换房间清洁状态")

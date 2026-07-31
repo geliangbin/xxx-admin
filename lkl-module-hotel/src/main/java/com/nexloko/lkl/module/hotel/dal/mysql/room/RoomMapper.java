@@ -528,6 +528,125 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
     /**
+     * 查询换房目标候选房间列表。
+     *
+     * <p>该方法只做数据库层能稳定表达的过滤：</p>
+     * <ol>
+     *     <li>限定当前门店、未删除房间；</li>
+     *     <li>排除当前原房间；</li>
+     *     <li>排除已停用房间；</li>
+     *     <li>排除 h_room.type = 1 的公共区域房间；</li>
+     *     <li>排除当前已有入住中订单的房间。</li>
+     * </ol>
+     *
+     * <p>clean_state 历史中文兼容、公共区域关键词兜底等复杂规则放在 Service 层统一处理，
+     * 保持和 PC 端 changeRoomForm.vue 的 isChangeRoomCandidate 逻辑一致。</p>
+     */
+    default List<RoomStatusJoinRespVO> selectChangeRoomTargetStatusList(Long storeId, Long excludeRoomId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        MPJLambdaWrapper<RoomDO> wrapper = new MPJLambdaWrapper<RoomDO>()
+                // ---------------------------
+                // 房间字段
+                // ---------------------------
+                .selectAs(RoomDO::getId, RoomStatusJoinRespVO::getRoomId)
+                .selectAs(RoomDO::getStoreId, RoomStatusJoinRespVO::getStoreId)
+                .selectAs(RoomDO::getBuildId, RoomStatusJoinRespVO::getBuildId)
+                .selectAs(RoomDO::getFloorId, RoomStatusJoinRespVO::getFloorId)
+                .selectAs(RoomDO::getTypeId, RoomStatusJoinRespVO::getTypeId)
+                .selectAs(RoomDO::getNum, RoomStatusJoinRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomStatusJoinRespVO::getNickNum)
+                .selectAs(RoomDO::getStatus, RoomStatusJoinRespVO::getStatus)
+                .selectAs(RoomDO::getType, RoomStatusJoinRespVO::getType)
+                .selectAs(RoomDO::getCleanState, RoomStatusJoinRespVO::getCleanState)
+                .selectAs(RoomDO::getLiveStatus, RoomStatusJoinRespVO::getLiveStatus)
+                .selectAs(RoomDO::getPower, RoomStatusJoinRespVO::getPower)
+
+                // ---------------------------
+                // 门店 / 楼栋 / 楼层 / 房型
+                // ---------------------------
+                .selectAs(StoreDO::getName, RoomStatusJoinRespVO::getStoreName)
+                .selectAs(StoreDO::getCode, RoomStatusJoinRespVO::getStoreCode)
+                .selectAs(BuildDO::getName, RoomStatusJoinRespVO::getBuildName)
+                .selectAs(BuildDO::getCode, RoomStatusJoinRespVO::getBuildCode)
+                .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
+                .selectAs(FloorDO::getCode, RoomStatusJoinRespVO::getFloorCode)
+                .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
+                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+
+                // ---------------------------
+                // 当前有效入住单
+                // ---------------------------
+                .selectAs(LiveOrderDO::getId, RoomStatusJoinRespVO::getLiveOrderId)
+                .selectAs(LiveOrderDO::getCode, RoomStatusJoinRespVO::getLiveOrderCode)
+                .selectAs(LiveOrderDO::getStatus, RoomStatusJoinRespVO::getLiveOrderStatus)
+                .selectAs(LiveOrderDO::getLiveInAt, RoomStatusJoinRespVO::getLiveInAt)
+                .selectAs(LiveOrderDO::getLiveOutAt, RoomStatusJoinRespVO::getLiveOutAt)
+                .selectAs(LiveOrderDO::getOriginalOrderId, RoomStatusJoinRespVO::getOriginalOrderId)
+                .selectAs(LiveOrderDO::getIsReplaced, RoomStatusJoinRespVO::getIsReplaced)
+
+                .leftJoin(StoreDO.class, on -> on
+                        .eq(StoreDO::getId, RoomDO::getStoreId)
+                        .eq(StoreDO::getId, storeId)
+                )
+                .leftJoin(BuildDO.class, on -> on
+                        .eq(BuildDO::getId, RoomDO::getBuildId)
+                        .eq(BuildDO::getStoreId, RoomDO::getStoreId)
+                        .eq(BuildDO::getStoreId, storeId)
+                )
+                .leftJoin(FloorDO.class, on -> on
+                        .eq(FloorDO::getId, RoomDO::getFloorId)
+                        .eq(FloorDO::getStoreId, RoomDO::getStoreId)
+                        .eq(FloorDO::getStoreId, storeId)
+                )
+                .leftJoin(RoomTypeDO.class, on -> on
+                        .eq(RoomTypeDO::getId, RoomDO::getTypeId)
+                        .eq(RoomTypeDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomTypeDO::getStoreId, storeId)
+                )
+                .leftJoin(LiveOrderDO.class, on -> on
+                        .eq(LiveOrderDO::getRoomId, RoomDO::getId)
+                        .eq(LiveOrderDO::getStoreId, RoomDO::getStoreId)
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .eq(LiveOrderDO::getStatus, 1)
+                        .eq(LiveOrderDO::getDeleted, false)
+                )
+
+                // 基础范围：当前门店 + 未删除房间
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+
+                // 换房不能换回当前原房间
+                .ne(excludeRoomId != null, RoomDO::getId, excludeRoomId)
+
+                // 房间必须启用：status 为空兼容历史数据；明确非 1 的停用房间排除
+                .and(statusWrapper -> statusWrapper
+                        .isNull(RoomDO::getStatus)
+                        .or()
+                        .eq(RoomDO::getStatus, "")
+                        .or()
+                        .eq(RoomDO::getStatus, "1")
+                )
+
+                // 公共区域强规则：h_room.type = 1 直接排除；名称关键词兜底在 Service 层处理
+                .and(typeWrapper -> typeWrapper
+                        .isNull(RoomDO::getType)
+                        .or()
+                        .ne(RoomDO::getType, 1)
+                )
+
+                // 必须没有当前有效入住单；live_status / clean_state 历史兼容继续由 Service 层兜底
+                .isNull(LiveOrderDO::getId)
+
+                .orderByAsc(RoomDO::getNickNum);
+
+        return this.selectJoinList(RoomStatusJoinRespVO.class, wrapper);
+    }
+
+
+    /**
      * 分页查询房态列表。
      *
      * 说明：

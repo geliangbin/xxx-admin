@@ -122,6 +122,15 @@ public interface RoomService {
      */
     PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO);
 
+    /**
+     * 查询 B 端小程序换房时可选择的目标房间列表。
+     * @param storeId 门店 ID
+     * @param oldRoomId 当前原房间 ID，可为空
+     * @param oldOrderId 当前原入住单 ID，可为空；oldRoomId 为空时会尝试从订单解析原房间
+     * @return 可换房目标房间列表
+     */
+    List<RoomStatusRespVO> getChangeRoomTargetList(Long storeId, Long oldRoomId, Long oldOrderId);
+
 
 
     /**

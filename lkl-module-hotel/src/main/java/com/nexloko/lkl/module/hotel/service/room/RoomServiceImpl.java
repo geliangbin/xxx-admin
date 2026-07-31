@@ -78,6 +78,36 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /**
+     * 换房候选房间过滤：公共区域关键词兜底。
+     *
+     * <p>优先使用 h_room.type = 1 判断公共区域；这些关键词用于兼容历史数据没有维护 type 的情况，
+     * 与 PC 端 changeRoomForm.vue 的 PUBLIC_ROOM_KEYWORDS 保持一致。</p>
+     */
+    private static final List<String> CHANGE_ROOM_PUBLIC_ROOM_KEYWORDS = Arrays.asList(
+            "公共", "公区", "公共区域", "公共房", "健身", "键身", "洗衣", "门禁", "电梯", "大厅", "前台", "走廊"
+    );
+
+    /** 换房候选房间过滤：历史中文空净房状态。 */
+    private static final List<String> CHANGE_ROOM_CLEAN_STATES = Arrays.asList(
+            "干净房", "净房", "空净房", "空干净房"
+    );
+
+    /** 换房候选房间过滤：历史中文空脏房状态。 */
+    private static final List<String> CHANGE_ROOM_DIRTY_STATES = Arrays.asList(
+            "脏房", "空脏房"
+    );
+
+    /** 换房候选房间过滤：维修、停用等异常房态不能作为换房目标。 */
+    private static final List<String> CHANGE_ROOM_ABNORMAL_CLEAN_STATES = Arrays.asList(
+            "维修", "维修房", "停用", "停用房"
+    );
+
+    /** 换房候选房间过滤：clean_state 中这些关键词表示占用/入住，必须排除。 */
+    private static final List<String> CHANGE_ROOM_OCCUPIED_CLEAN_STATE_KEYWORDS = Arrays.asList(
+            "入住中", "在住", "住客", "已入住", "占用"
+    );
+
 
     @Resource
     private RoomMapper roomMapper;
@@ -1504,7 +1534,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     // ==================== 导入名称解析 ====================
-
     /**
      * 导入时根据门店名称查门店，并校验是否与当前页面传入的 storeId 一致
      */
@@ -1969,6 +1998,56 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
 
     @Override
+    public List<RoomStatusRespVO> getChangeRoomTargetList(Long storeId, Long oldRoomId, Long oldOrderId) {
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        Long excludeRoomId = resolveChangeRoomExcludeRoomId(storeId, oldRoomId, oldOrderId);
+
+        /*
+         * Mapper 先排除：非本门店、删除、停用、公共区域强标记、已有入住中订单、当前原房间；
+         * Service 再按 PC 端 changeRoomForm.vue 的 isChangeRoomCandidate 规则做一次最终兜底。
+         */
+        List<RoomStatusJoinRespVO> joinList = roomMapper.selectChangeRoomTargetStatusList(storeId, excludeRoomId);
+        List<RoomStatusRespVO> roomStatusList = buildRoomStatusRespList(storeId, joinList);
+
+        if (CollUtil.isEmpty(roomStatusList)) {
+            return Collections.emptyList();
+        }
+
+        return roomStatusList.stream()
+                .filter(room -> isChangeRoomTargetRoom(room, excludeRoomId))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 解析换房时需要排除的原房间 ID。
+     *
+     * <p>B 端可以直接传 oldRoomId；如果页面只有 oldOrderId，则后端根据原入住单解析 roomId。</p>
+     */
+    private Long resolveChangeRoomExcludeRoomId(Long storeId, Long oldRoomId, Long oldOrderId) {
+        if (oldRoomId != null) {
+            return oldRoomId;
+        }
+        if (oldOrderId == null) {
+            return null;
+        }
+
+        LiveOrderDO oldOrder = liveOrderMapper.selectOne(new LambdaQueryWrapper<LiveOrderDO>()
+                .select(LiveOrderDO::getId, LiveOrderDO::getRoomId)
+                .eq(LiveOrderDO::getId, oldOrderId)
+                .eq(LiveOrderDO::getStoreId, storeId)
+                .eq(LiveOrderDO::getDeleted, false)
+                .last("LIMIT 1"));
+
+        if (oldOrder == null) {
+            throw exception(LIVE_ORDER_NOT_EXISTS);
+        }
+        return oldOrder.getRoomId();
+    }
+
+    @Override
     public List<RoomStatusRespVO> getRoomStatusListByStoreId(Long storeId) {
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
@@ -2158,6 +2237,160 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         return result;
+    }
+
+    /**
+     * 判断房间是否可以作为换房目标。
+     *
+     * <p>该判断与 PC 端 changeRoomForm.vue 的 isChangeRoomCandidate 保持一致：</p>
+     * <ol>
+     *     <li>不能是当前原房间；</li>
+     *     <li>必须启用；</li>
+     *     <li>不能是公共区域/公共房；</li>
+     *     <li>不能存在当前入住单，liveStatus=1 或 clean_state 显示入住也要排除；</li>
+     *     <li>必须是空房：liveStatus=2，或历史 liveStatus=0/null 且 clean_state 表示空净/空脏；</li>
+     *     <li>维修、停用等异常 clean_state 不能换入。</li>
+     * </ol>
+     */
+    private boolean isChangeRoomTargetRoom(RoomStatusRespVO room, Long excludeRoomId) {
+        if (room == null || room.getId() == null) {
+            return false;
+        }
+        if (excludeRoomId != null && Objects.equals(room.getId(), excludeRoomId)) {
+            return false;
+        }
+        if (!isEnabledRoomForChange(room)) {
+            return false;
+        }
+        if (isPublicAreaRoomForChange(room)) {
+            return false;
+        }
+        if (isOccupiedRoomForChange(room)) {
+            return false;
+        }
+        if (!isEmptyRoomForChange(room)) {
+            return false;
+        }
+        return !isAbnormalCleanStateForChange(room.getCleanState());
+    }
+
+    private boolean isEnabledRoomForChange(RoomStatusRespVO room) {
+        if (room == null) {
+            return false;
+        }
+        String status = StrUtil.trimToEmpty(room.getStatus());
+        return StrUtil.isBlank(status) || "1".equals(status);
+    }
+
+    private boolean isPublicAreaRoomForChange(RoomStatusRespVO room) {
+        if (room == null) {
+            return false;
+        }
+
+        // 强规则：h_room.type = 1 表示公共区域/公用房间。
+        if (Objects.equals(room.getType(), 1)) {
+            return true;
+        }
+
+        String roomTypeName = room.getRoomTypeVO() == null ? "" : StrUtil.nullToEmpty(room.getRoomTypeVO().getName());
+        String roomTypeCode = room.getRoomTypeVO() == null ? "" : StrUtil.nullToEmpty(room.getRoomTypeVO().getCode());
+
+        String text = StrUtil.nullToEmpty(room.getNickNum())
+                + " " + StrUtil.nullToEmpty(room.getNum())
+                + " " + roomTypeName
+                + " " + roomTypeCode;
+
+        for (String keyword : CHANGE_ROOM_PUBLIC_ROOM_KEYWORDS) {
+            if (StrUtil.isNotBlank(keyword) && text.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isOccupiedRoomForChange(RoomStatusRespVO room) {
+        if (room == null) {
+            return true;
+        }
+        return room.getLiveOrderVO() != null
+                || Objects.equals(room.getLiveStatus(), ROOM_LIVE_STATUS_LIVING)
+                || isOccupiedByCleanStateForChange(room.getCleanState());
+    }
+
+    private boolean isEmptyRoomForChange(RoomStatusRespVO room) {
+        if (room == null || room.getLiveOrderVO() != null || isOccupiedByCleanStateForChange(room.getCleanState())) {
+            return false;
+        }
+
+        Integer liveStatus = room.getLiveStatus();
+
+        // 已入住是强规则，不能换入。
+        if (Objects.equals(liveStatus, ROOM_LIVE_STATUS_LIVING)) {
+            return false;
+        }
+
+        // 正常新规则：2 = 空房。
+        if (Objects.equals(liveStatus, ROOM_LIVE_STATUS_EMPTY)) {
+            return true;
+        }
+
+        // 历史兼容：0/null 没维护时，再看中文 clean_state。
+        if (Objects.equals(liveStatus, ROOM_LIVE_STATUS_UNKNOWN) || liveStatus == null) {
+            return isEmptyByCleanStateForChange(room.getCleanState());
+        }
+
+        // 其它异常数字状态，为安全起见不允许换。
+        return false;
+    }
+
+    private String normalizeCleanStateForChange(String cleanState) {
+        String state = StrUtil.trimToEmpty(cleanState).replaceAll("\\s+", "");
+        if (StrUtil.isBlank(state)) {
+            return "";
+        }
+        if (CHANGE_ROOM_CLEAN_STATES.contains(state)) {
+            return ROOM_CLEAN_STATE_CLEAN;
+        }
+        if (CHANGE_ROOM_DIRTY_STATES.contains(state)) {
+            return ROOM_CLEAN_STATE_DIRTY;
+        }
+        return state;
+    }
+
+    private boolean isEmptyByCleanStateForChange(String cleanState) {
+        String state = normalizeCleanStateForChange(cleanState);
+        if (StrUtil.isBlank(state)) {
+            return false;
+        }
+        return ROOM_CLEAN_STATE_CLEAN.equals(state)
+                || ROOM_CLEAN_STATE_DIRTY.equals(state)
+                || state.contains("空");
+    }
+
+    private boolean isAbnormalCleanStateForChange(String cleanState) {
+        String state = normalizeCleanStateForChange(cleanState);
+        if (StrUtil.isBlank(state)) {
+            return false;
+        }
+        for (String keyword : CHANGE_ROOM_ABNORMAL_CLEAN_STATES) {
+            if (StrUtil.isNotBlank(keyword) && state.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isOccupiedByCleanStateForChange(String cleanState) {
+        String state = normalizeCleanStateForChange(cleanState);
+        if (StrUtil.isBlank(state)) {
+            return false;
+        }
+        for (String keyword : CHANGE_ROOM_OCCUPIED_CLEAN_STATE_KEYWORDS) {
+            if (StrUtil.isNotBlank(keyword) && state.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
