@@ -200,7 +200,9 @@ public final class LockLogProtocolDecoder {
         String text = joinText(log.getDescription(), log.getContentStr(), log.getContent(), log.getExecuteResult(),
                 log.getSource(), log.getSendCmd(), log.getFunctionMode());
         String rawHex = extractRawHex(log);
-        String cmd = normalizeCommand(firstNotBlank(log.getCmd(), safeSubstring(rawHex, 0, 2)));
+        String storedCmd = normalizeCommand(log.getCmd());
+        String rawCmd = normalizeCommand(safeSubstring(rawHex, 0, 2));
+        String cmd = resolveEffectiveCommand(storedCmd, rawCmd, rawHex, log, text);
         result.setCommandCode(cmd);
         result.setRawHex(rawHex);
 
@@ -244,6 +246,38 @@ public final class LockLogProtocolDecoder {
         result.setExecuteResultName(resultName);
         applyResultStatus(result, log.getType(), result.getExecuteResultCode(), resultName, cmd);
         return result;
+    }
+
+    /**
+     * 真实协议指令以完整原始报文头为准。
+     *
+     * <p>历史 B端日志曾出现 cmd=A4、sendCmd/contentStr=完整 B0 回包的错位数据，
+     * 导致详情里“协议指令=开锁A4，下发指令=完整B0包”。对于 type=2 的设备上传/回包，
+     * 只要完整原始报文是 B0/B1/B2/B3/B4/B5，就必须用报文头作为实际协议指令。</p>
+     */
+    private static String resolveEffectiveCommand(String storedCmd, String rawCmd, String rawHex, LogDO log, String text) {
+        if (isReplyPacketCommand(rawCmd) && shouldPreferRawPacketCommand(storedCmd, rawCmd, rawHex, log, text)) {
+            return rawCmd;
+        }
+        return firstNotBlank(storedCmd, rawCmd);
+    }
+
+    private static boolean shouldPreferRawPacketCommand(String storedCmd, String rawCmd, String rawHex, LogDO log, String text) {
+        if (StrUtil.isBlank(rawCmd) || StrUtil.equalsIgnoreCase(storedCmd, rawCmd)) {
+            return StrUtil.isNotBlank(rawCmd);
+        }
+        if (log != null && log.getType() != null && log.getType() == 2) {
+            return true;
+        }
+        if (isOneOf(storedCmd, "A0", "A1", "A2", "A3", "A4") && isReplyPacketCommand(rawCmd)) {
+            return true;
+        }
+        String joined = joinText(rawHex, text, log == null ? null : log.getSource(), log == null ? null : log.getPlatformSource(), log == null ? null : log.getLogScene());
+        return containsAny(joined, "B端小程序", "B端蓝牙上传", "C端蓝牙上传", "蓝牙上传", "设备回包", "门锁回包");
+    }
+
+    private static boolean isReplyPacketCommand(String cmd) {
+        return isOneOf(cmd, "B0", "B1", "B2", "B3", "B4", "B5");
     }
 
     private static void decodePhysicalRecord(DecodeResult out, LogDO log, String rawHex, String text) {
@@ -762,6 +796,14 @@ public final class LockLogProtocolDecoder {
 
     private static boolean isHex(String value) {
         return StrUtil.isNotBlank(value) && value.matches("(?i)^[0-9a-f]+$") && (value.length() & 1) == 0;
+    }
+
+    private static boolean isOneOf(String value, String... candidates) {
+        if (candidates == null) return false;
+        for (String candidate : candidates) {
+            if (StrUtil.equalsIgnoreCase(value, candidate)) return true;
+        }
+        return false;
     }
 
     private static boolean containsAny(String text, String... keywords) {

@@ -61,8 +61,6 @@ public final class LockLogViewConverter {
         resp.setDeviceId(log.getDeviceId());
         resp.setDeviceMac(log.getDeviceMac());
         resp.setPhone(displayUploadUser(log));
-        resp.setCmd(log.getCmd());
-        resp.setCmdName(cmdName(log.getCmd()));
         resp.setMessageId(log.getMessageId());
         resp.setType(log.getType());
         resp.setSource(normalizeDisplayText(log.getSource()));
@@ -82,10 +80,14 @@ public final class LockLogViewConverter {
         LocalDateTime responseTime = responseTime(log, lockEventTime);
         resp.setResponseTime(responseTime);
         resp.setLockEventTime(lockEventTime);
-        resp.setSendCmd(displaySendCommand(log, platformSource));
 
-        String category = category(log, text);
-        String dataChannel = dataChannel(log, text, platformSource);
+        String effectiveCmd = effectiveCmd(log, rawData, text);
+        resp.setCmd(effectiveCmd);
+        resp.setCmdName(cmdName(effectiveCmd));
+        resp.setSendCmd(displaySendCommand(log, platformSource, effectiveCmd, rawData));
+
+        String category = category(effectiveCmd, log, text);
+        String dataChannel = dataChannel(log, text, platformSource, effectiveCmd);
         LockLogProtocolDecoder.DecodeResult protocol = LockLogProtocolDecoder.decode(log);
 
         resp.setPlatformSource(platformSource);
@@ -202,8 +204,8 @@ public final class LockLogViewConverter {
         return LockLogPlatformConstants.getPlatformSourceName(platformSource);
     }
 
-    private static String category(LogDO log, String text) {
-        String cmd = upper(log.getCmd());
+    private static String category(String effectiveCmd, LogDO log, String text) {
+        String cmd = upper(effectiveCmd);
         if (StrUtil.equals(cmd, "A0")) return "TIME_SYNC";
         if (StrUtil.equals(cmd, "A4")) return "OPEN_LOCK";
         if (isOneOf(cmd, "A1", "A2", "A3")) return "CONFIG";
@@ -226,8 +228,8 @@ public final class LockLogViewConverter {
                 || StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_ADMIN_RCU);
     }
 
-    private static String dataChannel(LogDO log, String text, String platformSource) {
-        String cmd = upper(log.getCmd());
+    private static String dataChannel(LogDO log, String text, String platformSource, String effectiveCmd) {
+        String cmd = upper(effectiveCmd);
         if (isRcuPlatform(platformSource)) {
             if (log.getType() != null && log.getType() == 1) return "BEANCOMM_SEND";
             if (isOneOf(cmd, "B4", "B5") || log.getType() != null && log.getType() == 2) return "BEANCOMM_CALLBACK";
@@ -560,11 +562,32 @@ public final class LockLogViewConverter {
         return firstNotBlank(content, contentStr, sendCmd, description);
     }
 
-    private static String displaySendCommand(LogDO log, String platformSource) {
+    private static String displaySendCommand(LogDO log, String platformSource, String effectiveCmd, String rawData) {
         if (log == null) return null;
+        String cmd = upper(effectiveCmd);
+        String rawHex = normalizeHex(rawData);
+
+        // B0 是“执行结果回包”，协议指令必须显示 B0，下发指令只显示 B0 包内的原始下发指令头（A0/A1/A2/A4），
+        // 不能再把完整 B0 回包展示到“下发指令”字段。
+        if ("B0".equals(cmd)) {
+            String original = originalCommandFromReply(cmd, rawHex);
+            return StrUtil.blankToDefault(original, StrUtil.trimToNull(log.getSendCmd()));
+        }
+
+        // B1/B5 是物理记录，不是某条下发指令本身，详情里的“下发指令”应为空。
+        if ("B1".equals(cmd) || "B5".equals(cmd)) {
+            return null;
+        }
+
+        // B2/B3 是上传类日志，若报文里带了原下发指令头，只展示指令头，不展示完整上传包。
+        if ("B2".equals(cmd) || "B3".equals(cmd) || "B4".equals(cmd)) {
+            String original = originalCommandFromReply(cmd, rawHex);
+            if (StrUtil.isNotBlank(original)) return original;
+        }
+
         String sendCmd = StrUtil.trimToNull(log.getSendCmd());
         if (isRcuPlatform(platformSource)
-                && StrUtil.equalsIgnoreCase(log.getCmd(), "A4")) {
+                && StrUtil.equalsIgnoreCase(effectiveCmd, "A4")) {
             String realCommand = firstNotBlank(
                     extractFirstHex(log.getContent()),
                     extractFirstHex(log.getContentStr()),
@@ -579,6 +602,54 @@ public final class LockLogViewConverter {
             return StrUtil.blankToDefault(realCommand, sendCmd);
         }
         return sendCmd;
+    }
+
+    private static String effectiveCmd(LogDO log, String rawData, String text) {
+        String storedCmd = upper(log == null ? null : log.getCmd());
+        String rawCmd = upper(safeSubstring(normalizeHex(rawData), 0, 2));
+        if (isReplyCommand(rawCmd) && shouldPreferRawCommand(log, storedCmd, rawCmd, text)) {
+            return rawCmd;
+        }
+        return firstNotBlank(storedCmd, rawCmd);
+    }
+
+    private static boolean shouldPreferRawCommand(LogDO log, String storedCmd, String rawCmd, String text) {
+        if (StrUtil.isBlank(rawCmd) || StrUtil.equalsIgnoreCase(storedCmd, rawCmd)) {
+            return StrUtil.isNotBlank(rawCmd);
+        }
+        if (log != null && log.getType() != null && log.getType() == 2) {
+            return true;
+        }
+        if (isOneOf(storedCmd, "A0", "A1", "A2", "A3", "A4") && isReplyCommand(rawCmd)) {
+            return true;
+        }
+        return containsAny(text, "B端小程序", "B端蓝牙上传", "C端蓝牙上传", "蓝牙上传", "门锁回包", "物理记录");
+    }
+
+    private static boolean isReplyCommand(String cmd) {
+        return isOneOf(cmd, "B0", "B1", "B2", "B3", "B4", "B5");
+    }
+
+    private static String originalCommandFromReply(String cmd, String rawHex) {
+        String packet = normalizeHex(rawHex);
+        if (StrUtil.isBlank(packet)) return null;
+        if (packet.startsWith("B0") && packet.length() >= 4) return safeSubstring(packet, 2, 4);
+        // B2: B2 + UTC(4B) + 原下发指令头(1B) + 指令序号(3B) + ...
+        if (packet.startsWith("B2") && packet.length() >= 12) return safeSubstring(packet, 10, 12);
+        // B4 是网关/执行结果上传，业务上对应 A4 执行结果。
+        if (packet.startsWith("B4")) return "A4";
+        return null;
+    }
+
+    private static String normalizeHex(String value) {
+        if (StrUtil.isBlank(value)) return null;
+        String hex = value.replace("0x", "").replace("0X", "").replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
+        return (hex.length() >= 2 && (hex.length() & 1) == 0) ? hex : null;
+    }
+
+    private static String safeSubstring(String value, int begin, int end) {
+        if (value == null || begin < 0 || end <= begin || value.length() < end) return null;
+        return value.substring(begin, end);
     }
 
     private static String ACTION_PASSTHROUGH_TEXT() {

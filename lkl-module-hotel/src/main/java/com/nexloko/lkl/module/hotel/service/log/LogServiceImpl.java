@@ -40,6 +40,7 @@ public class LogServiceImpl implements LogService {
 
     @Override
     public Long createLog(LogSaveReqVO createReqVO) {
+        repairBClientBleProtocolBeforeInsert(createReqVO);
         repairBClientBleDeviceMacBeforeInsert(createReqVO);
         Long id = logMongoRepository.insert(createReqVO);
         triggerFlyRoomAlert(id);
@@ -90,6 +91,133 @@ public class LogServiceImpl implements LogService {
         return logMongoRepository.selectPage(pageReqVO);
     }
 
+
+    /**
+     * 入库前最后一道防线：纠正历史/上游错位的 B端 BLE 协议字段。
+     *
+     * <p>正确语义：</p>
+     * <ul>
+     *     <li>cmd = 当前日志真实协议头，例如 B0/B1/B2/B3；</li>
+     *     <li>sendCmd = B0/B2 等上传包内携带的“原下发指令头”，例如 A0/A2/A4；</li>
+     *     <li>content/contentStr = 完整原始上传报文，不能把完整 B0 包塞进 sendCmd。</li>
+     * </ul>
+     */
+    private void repairBClientBleProtocolBeforeInsert(LogSaveReqVO reqVO) {
+        if (reqVO == null || !isBClientBleLog(reqVO)) {
+            return;
+        }
+        if (reqVO.getType() == null || reqVO.getType() != 2) {
+            return;
+        }
+        String rawHex = findBleUploadPacket(reqVO);
+        if (rawHex == null || rawHex.length() < 2) {
+            return;
+        }
+        String packetCmd = normalizeCmd(rawHex.substring(0, 2));
+        if (!isBleUploadPacketCommand(packetCmd)) {
+            return;
+        }
+
+        String oldCmd = normalizeCmd(reqVO.getCmd());
+        String oldSendCmd = reqVO.getSendCmd();
+
+        reqVO.setCmd(packetCmd);
+        reqVO.setContentStr(rawHex);
+
+        if ("B0".equals(packetCmd)) {
+            String originalCmd = rawHex.length() >= 4 ? normalizeCmd(rawHex.substring(2, 4)) : null;
+            reqVO.setSendCmd(originalCmd);
+            reqVO.setContent(rawHex);
+        } else if ("B1".equals(packetCmd)) {
+            reqVO.setSendCmd(null);
+        } else if ("B2".equals(packetCmd)) {
+            // B2: B2 + UTC(4B) + 原下发指令头(1B) + 指令序号(3B) + 上传模式 + 内容...
+            String originalCmd = rawHex.length() >= 12 ? normalizeCmd(rawHex.substring(10, 12)) : null;
+            reqVO.setSendCmd(originalCmd);
+        } else if ("B3".equals(packetCmd)) {
+            reqVO.setSendCmd(null);
+        }
+
+        if (!packetCmd.equals(oldCmd) || looksLikeBleUploadPacket(oldSendCmd)) {
+            log.warn("[repairBClientBleProtocolBeforeInsert][B端BLE协议字段已纠正 storeId={}, roomId={}, roomNo={}, oldCmd={}, newCmd={}, oldSendCmd={}, newSendCmd={}, raw={}]",
+                    reqVO.getStoreId(), reqVO.getDeviceId(), reqVO.getRoom(), oldCmd, reqVO.getCmd(), oldSendCmd, reqVO.getSendCmd(), rawHex);
+        }
+    }
+
+    private String findBleUploadPacket(LogSaveReqVO reqVO) {
+        String[] candidates = new String[]{reqVO.getContentStr(), reqVO.getContent(), reqVO.getDescription(), reqVO.getSendCmd()};
+        String best = null;
+        for (String candidate : candidates) {
+            String hex = extractHex(candidate);
+            if (!looksLikeBleUploadPacket(hex)) {
+                continue;
+            }
+            if (best == null || hex.length() > best.length()) {
+                best = hex;
+            }
+        }
+        return best;
+    }
+
+    private String extractHex(String text) {
+        if (text == null) {
+            return null;
+        }
+
+        // JDK8 注意：
+        // 1. Java 字符串里不能直接写 \s，必须写成 \\s
+        // 2. Java 字符串里不能直接写 payload\.data，必须写成 payload\\.data
+        String compact = text.trim()
+                .replace("0x", "")
+                .replace("0X", "")
+                .replaceAll("[\\s:：,，、-]", "")
+                .toUpperCase();
+
+        if (compact.matches("(?i)^[0-9a-f]{8,}$") && compact.length() % 2 == 0) {
+            return compact;
+        }
+
+        java.util.regex.Matcher marked = java.util.regex.Pattern
+                .compile("(?i)(?:原始数据|下发指令|payload\\.data|data)\\s*[:：=]\\s*(?:0x)?([0-9a-f]{8,})")
+                .matcher(text);
+
+        if (marked.find()) {
+            String value = marked.group(1).toUpperCase();
+            if (value.length() % 2 == 0) {
+                return value;
+            }
+        }
+
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)(?:0x)?([0-9a-f]{8,})")
+                .matcher(text);
+
+        String longest = null;
+        while (matcher.find()) {
+            String value = matcher.group(1).toUpperCase();
+            if (value.length() % 2 != 0) {
+                continue;
+            }
+            if (longest == null || value.length() > longest.length()) {
+                longest = value;
+            }
+        }
+
+        return longest;
+    }
+
+
+
+    private boolean looksLikeBleUploadPacket(String hex) {
+        if (hex == null || hex.length() < 4) {
+            return false;
+        }
+        return isBleUploadPacketCommand(normalizeCmd(hex.substring(0, 2)));
+    }
+
+    private boolean isBleUploadPacketCommand(String cmd) {
+        return "B0".equals(cmd) || "B1".equals(cmd) || "B2".equals(cmd) || "B3".equals(cmd);
+    }
 
     /**
      * 入库前最后一道防线：B端小程序 BLE 的 B1/B2/B3 回包自身没有真实门锁 MAC，

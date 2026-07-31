@@ -124,7 +124,9 @@ public class LogController {
         }
         LogRespVO resp = BeanUtils.toBean(log, LogRespVO.class);
         RoomLockLogPageRespVO view = LockLogViewConverter.convert(log, log.getRoom(), null);
+        resp.setCmd(view.getCmd());
         resp.setCmdName(view.getCmdName());
+        resp.setSendCmd(view.getSendCmd());
         resp.setPlatformSource(view.getPlatformSource());
         resp.setPlatformSourceName(view.getPlatformSourceName());
         resp.setPhysicalActionMode(view.getPhysicalActionMode());
