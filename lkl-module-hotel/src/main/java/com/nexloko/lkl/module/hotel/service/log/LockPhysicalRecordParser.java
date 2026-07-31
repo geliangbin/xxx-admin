@@ -6,6 +6,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * B1/B5 门锁物理记录严格解析器。
@@ -17,6 +19,8 @@ public final class LockPhysicalRecordParser {
 
     private static final int FULL_PACKET_MIN_HEX_LENGTH = 40;
     private static final int COMPACT_B5_MIN_HEX_LENGTH = 24;
+    private static final Pattern MARKED_RAW_PATTERN = Pattern.compile("(?i)(?:原始数据|raw|data|payload\\.data)\\s*[:：=]\\s*(?:0x)?([0-9a-f]{8,})");
+    private static final Pattern HEX_TOKEN_PATTERN = Pattern.compile("(?i)(?:0x)?([0-9a-f]{8,})");
 
     private LockPhysicalRecordParser() {
     }
@@ -30,8 +34,15 @@ public final class LockPhysicalRecordParser {
             return ParseResult.invalid("不是B1/B5物理记录");
         }
 
-        // 只从 contentStr 读取完整原始包。content 是协议里的 4B 内容字段，description 是展示文本，均不能当原始包。
-        String raw = normalizeHex(logDO.getContentStr());
+        // 优先从 contentStr 提取完整原始包；兼容历史数据里“B1 物理动作回包：原始数据=B1...”这类展示文本。
+        // 禁止把整段中文展示文本直接 normalize 后当原始包，否则会把前缀里的 B1 与真正报文拼成 B1B1...，字段整体错位。
+        String raw = extractRawPacket(logDO.getContentStr(), cmd);
+        if (StrUtil.isBlank(raw)) {
+            raw = extractRawPacket(logDO.getContent(), cmd);
+        }
+        if (StrUtil.isBlank(raw)) {
+            raw = extractRawPacket(logDO.getDescription(), cmd);
+        }
         if (StrUtil.isBlank(raw) || !raw.startsWith(cmd) || (raw.length() & 1) == 1) {
             return ParseResult.invalid("原始HEX为空、指令头不一致或长度不是偶数");
         }
@@ -65,6 +76,39 @@ public final class LockPhysicalRecordParser {
                 .replace("0X", "")
                 .replaceAll("[^0-9A-Fa-f]", "")
                 .toUpperCase(Locale.ROOT);
+    }
+
+    private static String extractRawPacket(String value, String cmd) {
+        if (StrUtil.isBlank(value) || StrUtil.isBlank(cmd)) {
+            return null;
+        }
+        Matcher marked = MARKED_RAW_PATTERN.matcher(value);
+        if (marked.find()) {
+            String raw = normalizeHex(marked.group(1));
+            if (isPacket(raw, cmd)) {
+                return raw;
+            }
+        }
+        String compact = normalizeHex(value);
+        if (isPacket(compact, cmd)) {
+            return compact;
+        }
+        String longest = null;
+        Matcher matcher = HEX_TOKEN_PATTERN.matcher(value);
+        while (matcher.find()) {
+            String raw = normalizeHex(matcher.group(1));
+            if (!isPacket(raw, cmd)) {
+                continue;
+            }
+            if (longest == null || raw.length() > longest.length()) {
+                longest = raw;
+            }
+        }
+        return longest;
+    }
+
+    private static boolean isPacket(String raw, String cmd) {
+        return StrUtil.isNotBlank(raw) && raw.startsWith(cmd) && (raw.length() & 1) == 0;
     }
 
     private static String normalizeHex(String value) {

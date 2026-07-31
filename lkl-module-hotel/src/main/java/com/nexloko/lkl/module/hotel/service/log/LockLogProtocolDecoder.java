@@ -251,13 +251,15 @@ public final class LockLogProtocolDecoder {
         String operationCode = null;
         String resultCode = null;
 
+        String cmd = out == null ? null : out.getCommandCode();
         if (isHex(rawHex)) {
             if (rawHex.length() >= 40) {
                 physicalCode = safeSubstring(rawHex, 16, 18);
                 operationCode = safeSubstring(rawHex, 28, 30);
-                resultCode = safeSubstring(rawHex, 38, 40);
-            } else if (rawHex.length() >= 24) {
-                // 翼数 B5 紧凑格式：B5 + UTC(4B) + physical(1B) + operation(1B) + content + result(1B)
+                resultCode = safeSubstring(rawHex, rawHex.length() - 2, rawHex.length());
+            } else if ("B5".equals(cmd) && rawHex.length() >= 24) {
+                // 翼数 B5 紧凑格式：B5 + UTC(4B) + physical(1B) + operation(1B) + content + result(1B)。
+                // B1 不允许套用 B5 紧凑格式，否则会把内容字段误切成 0C/0E/18，页面就会出现“离合/干接点”的假动作。
                 physicalCode = safeSubstring(rawHex, 10, 12);
                 operationCode = safeSubstring(rawHex, 12, 14);
                 resultCode = safeSubstring(rawHex, rawHex.length() - 2, rawHex.length());
@@ -430,8 +432,9 @@ public final class LockLogProtocolDecoder {
                 setDerivedPhysicalAction(out, "BLUETOOTH_UNLOCK_TRIGGER", "蓝牙触发开锁");
             } else if (containsAny(operation, "CUSTOMER_CARD", "FLOOR", "BUILDING", "ALL_PASS", "SUITE")) {
                 setDerivedPhysicalAction(out, "CREDENTIAL_UNLOCK_TRIGGER", "凭证触发开锁");
-            } else if (containsAny(log == null ? null : log.getPlatformSource(), "C_CLIENT", "小程序")
-                    || containsAny(text, "手机蓝牙", "C端小程序", "蓝牙开锁")) {
+            } else if (containsAny(log == null ? null : log.getPlatformSource(), "C_CLIENT", "B_CLIENT", "小程序")
+                    || containsAny(log == null ? null : log.getLogScene(), "B_CLIENT")
+                    || containsAny(text, "手机蓝牙", "C端小程序", "B端小程序", "蓝牙开锁")) {
                 setDerivedPhysicalAction(out, "BLUETOOTH_UNLOCK_TRIGGER", "蓝牙触发开锁");
             } else {
                 setDerivedPhysicalAction(out, "UNLOCK_TRIGGER", "触发开锁");

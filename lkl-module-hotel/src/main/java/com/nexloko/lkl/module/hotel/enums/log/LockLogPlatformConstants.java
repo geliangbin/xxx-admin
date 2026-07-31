@@ -39,6 +39,7 @@ public final class LockLogPlatformConstants {
     public static final String PLATFORM_UNKNOWN = "UNKNOWN";
 
     public static final String LOG_SCENE_C_CLIENT = "C_CLIENT";
+    public static final String LOG_SCENE_B_CLIENT = "B_CLIENT";
     public static final String LOG_SCENE_FACTORY_TEST = "FACTORY_TEST";
 
 
@@ -60,6 +61,10 @@ public final class LockLogPlatformConstants {
         }
         String text = StrUtil.nullToEmpty(cmd) + " " + StrUtil.nullToEmpty(source) + " " + StrUtil.nullToEmpty(description);
         String lowerText = text.toLowerCase();
+        if (StrUtil.equalsIgnoreCase(scene, LOG_SCENE_B_CLIENT)
+                || text.contains("B端小程序") || lowerText.contains("b_client")) {
+            return PLATFORM_B_CLIENT;
+        }
         if (StrUtil.equalsIgnoreCase(scene, LOG_SCENE_C_CLIENT)) {
             if (text.contains("RCU") || lowerText.contains("beancomm") || text.contains("翼数")) {
                 return PLATFORM_C_CLIENT_RCU;
@@ -67,6 +72,9 @@ public final class LockLogPlatformConstants {
             return PLATFORM_C_CLIENT;
         }
 
+        if (text.contains("B端小程序") || lowerText.contains("b_client")) {
+            return PLATFORM_B_CLIENT;
+        }
         if (text.contains("C端RCU") || text.contains("小程序RCU") || lowerText.contains("c_client_rcu")) {
             return PLATFORM_C_CLIENT_RCU;
         }

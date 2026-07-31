@@ -899,8 +899,96 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (storeId == null || roomId == null) {
             return null;
         }
+        try {
+            List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveListByRoomId(storeId, roomId);
+            String mac = pickBestRoomLockMac(binds);
+            if (isValidLockMac(mac)) {
+                return mac;
+            }
+        } catch (Exception ex) {
+            log.warn("[queryMasterLockMac][查询房间全部绑定失败 storeId={}, roomId={}, reason={}]", storeId, roomId, ex.getMessage());
+        }
         RoomDeviceBindDO masterLock = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
-        return masterLock == null ? null : masterLock.getDeviceMac();
+        if (masterLock != null && isValidLockMac(masterLock.getDeviceMac())) {
+            return masterLock.getDeviceMac();
+        }
+        RoomDeviceBindDO typeLock = roomDeviceBindMapper.selectActiveByRoomDeviceType(storeId, roomId, 1);
+        return typeLock == null ? null : typeLock.getDeviceMac();
+    }
+
+    private String pickBestRoomLockMac(List<RoomDeviceBindDO> binds) {
+        if (CollUtil.isEmpty(binds)) {
+            return null;
+        }
+        for (RoomDeviceBindDO bind : binds) {
+            if (isMasterLockBind(bind) && isValidLockMac(bind.getDeviceMac())) {
+                return bind.getDeviceMac();
+            }
+        }
+        for (RoomDeviceBindDO bind : binds) {
+            if (bind != null && Objects.equals(bind.getDeviceType(), 1) && isValidLockMac(bind.getDeviceMac())) {
+                return bind.getDeviceMac();
+            }
+        }
+        for (RoomDeviceBindDO bind : binds) {
+            if (isProductLockBind(bind) && isValidLockMac(bind.getDeviceMac())) {
+                return bind.getDeviceMac();
+            }
+        }
+        return null;
+    }
+
+    private boolean isMasterLockBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String role = StrUtil.blankToDefault(bind.getBindRole(), "").toUpperCase();
+        return role.contains("MASTER_LOCK");
+    }
+
+    private boolean isProductLockBind(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String productName = StrUtil.blankToDefault(bind.getProductName(), "");
+        return StrUtil.containsIgnoreCase(productName, "门锁") || StrUtil.containsIgnoreCase(productName, "lock");
+    }
+
+    private boolean isValidLockMac(String mac) {
+        String value = normalizeLockMac(mac);
+        return StrUtil.isNotBlank(value) && value.matches("(?i)^[0-9a-f]{12}$") && !isB1PseudoMac(value);
+    }
+
+    private String normalizeLockMac(String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return null;
+        }
+        String value = mac.replace("0x", "").replace("0X", "").replaceAll("[^0-9A-Fa-f]", "").toUpperCase();
+        if (value.length() > 12) {
+            value = value.substring(value.length() - 12);
+        }
+        return value;
+    }
+
+    private boolean isB1PseudoMac(String mac) {
+        String value = normalizeLockMac(mac);
+        if (StrUtil.isBlank(value) || !value.matches("(?i)^[0-9a-f]{12}$")) {
+            return false;
+        }
+        if (!value.startsWith("000")) {
+            return false;
+        }
+        String physical = value.substring(6, 8);
+        if ("FF".equalsIgnoreCase(physical)) {
+            return true;
+        }
+        try {
+            int physicalCode = Integer.parseInt(physical, 16);
+            return (physicalCode >= 0x01 && physicalCode <= 0x1F)
+                    || (physicalCode >= 0xE0 && physicalCode <= 0xF0);
+        } catch (Exception ignore) {
+            return false;
+        }
     }
 
     /**
@@ -949,7 +1037,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         );
 
         if (CollUtil.isNotEmpty(lockLogList)) {
-            lockLogList.forEach(this::decorateLog);
+            lockLogList.forEach(log -> {
+                decorateLog(log);
+                repairBClientPhysicalLogDeviceMacForDisplay(log, roomDeviceId);
+            });
         }
 
         return lockLogList;
@@ -1009,7 +1100,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             return PageResult.empty();
         }
 
-        rawList.forEach(this::decorateLog);
+        rawList.forEach(log -> {
+            decorateLog(log);
+            repairBClientPhysicalLogDeviceMacForDisplay(log, roomDeviceId);
+        });
 
         List<RoomLockLogPageRespVO> filteredList = rawList.stream()
                 .map(log -> LockLogViewConverter.convert(log, roomNum, roomNickNum))
@@ -1284,6 +1378,30 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             }
         }
         return detail.getRoomId();
+    }
+
+    /**
+     * 展示层兜底：已经入库的历史 B1 伪 MAC 也不要再展示到页面。
+     * 只要当前订单房间能解析到真实门锁 MAC，就用真实 MAC 替换 000C9C0C0102 这类伪值。
+     */
+    private void repairBClientPhysicalLogDeviceMacForDisplay(LogDO logDO, String roomLockMac) {
+        if (logDO == null || !isValidLockMac(roomLockMac)) {
+            return;
+        }
+        String cmd = StrUtil.blankToDefault(logDO.getCmd(), "").toUpperCase();
+        if (!"B1".equals(cmd) && !"B2".equals(cmd) && !"B3".equals(cmd)) {
+            return;
+        }
+        String currentMac = normalizeLockMac(logDO.getDeviceMac());
+        if (isValidLockMac(currentMac) && currentMac.equalsIgnoreCase(normalizeLockMac(roomLockMac))) {
+            return;
+        }
+        if (StrUtil.isBlank(currentMac) || isB1PseudoMac(currentMac)) {
+            logDO.setDeviceMac(normalizeLockMac(roomLockMac));
+            if (StrUtil.isNotBlank(logDO.getDescription()) && StrUtil.isNotBlank(currentMac)) {
+                logDO.setDescription(logDO.getDescription().replace(currentMac, normalizeLockMac(roomLockMac)));
+            }
+        }
     }
 
     /**

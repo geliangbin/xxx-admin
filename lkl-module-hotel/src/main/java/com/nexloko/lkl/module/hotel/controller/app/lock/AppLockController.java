@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
@@ -99,9 +100,8 @@ public class AppLockController {
         if (reqVO.getRoomId() == null || reqVO.getRoomId() <= 0) {
             throw exception(LOCK_ROOM_ID_EMPTY);
         }
-        if (StrUtil.isBlank(reqVO.getDeviceMac())) {
-            throw exception(LOCK_MAC_EMPTY);
-        }
+        // B1/B2/B3 回包自身不携带真实门锁 MAC；只要 roomId 有效，后端会按房间当前绑定主门锁兜底。
+        // 因此这里不再强制 deviceMac 必填，避免前端缓存异常时把伪 MAC 当成真实 MAC。
         if (StrUtil.isBlank(reqVO.getContent())) {
             throw exception(LOCK_REPLY_EMPTY);
         }
@@ -126,6 +126,26 @@ public class AppLockController {
                 reqVO.getContent()
         );
         return success(respVO);
+    }
+
+
+    @PostMapping("/broadcast")
+    @Operation(summary = "上报门锁广播电量", description = "B端小程序扫描到门锁广播后，立即上报电量，后台写入房间/设备电量")
+    public CommonResult<LockReplyRespVO> reportLockBroadcast(@Validated @RequestBody LockBroadcastReqVO reqVO) {
+        log.info("【上报门锁广播】请求参数: reqVO={}", reqVO);
+        if (StrUtil.isBlank(reqVO.getDeviceMac())) {
+            throw exception(LOCK_MAC_EMPTY);
+        }
+
+        String phone = null;
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId != null) {
+            AdminUserRespDTO user = adminUserApi.getUser(userId);
+            if (user != null) {
+                phone = user.getMobile();
+            }
+        }
+        return success(appLockService.reportLockBroadcast(reqVO, phone));
     }
 
 

@@ -179,6 +179,9 @@ public final class LockLogViewConverter {
                 log.getPlatformSource(), log.getLogScene(), log.getCmd(), log.getSource(), text);
         if (StrUtil.equals(platform, LockLogPlatformConstants.PLATFORM_UNKNOWN)) {
             String cmd = upper(log.getCmd());
+            if (containsAny(text, "B端小程序", "B_CLIENT")) {
+                return LockLogPlatformConstants.PLATFORM_B_CLIENT;
+            }
             if (containsAny(text, "C端RCU", "小程序RCU", "C_CLIENT_RCU")) {
                 return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
             }
@@ -228,6 +231,10 @@ public final class LockLogViewConverter {
         if (isRcuPlatform(platformSource)) {
             if (log.getType() != null && log.getType() == 1) return "BEANCOMM_SEND";
             if (isOneOf(cmd, "B4", "B5") || log.getType() != null && log.getType() == 2) return "BEANCOMM_CALLBACK";
+        }
+        if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_B_CLIENT)) {
+            if (log.getType() != null && log.getType() == 1) return "B_CLIENT_SEND";
+            if (containsAny(text, "蓝牙上传", "B端小程序") || isOneOf(cmd, "B0", "B1", "B2", "B3")) return "B_CLIENT_UPLOAD";
         }
         if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_C_CLIENT)
                 || StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_FACTORY_TEST)) {
@@ -300,6 +307,8 @@ public final class LockLogViewConverter {
         if (StrUtil.equals(dataChannel, "BEANCOMM_CALLBACK")) return "RCU上报";
         if (StrUtil.equals(dataChannel, "C_CLIENT_SEND")) return "C端下发";
         if (StrUtil.equals(dataChannel, "C_CLIENT_UPLOAD")) return "C端蓝牙上传";
+        if (StrUtil.equals(dataChannel, "B_CLIENT_SEND")) return "B端下发";
+        if (StrUtil.equals(dataChannel, "B_CLIENT_UPLOAD")) return "B端蓝牙上传";
         return "未知";
     }
 

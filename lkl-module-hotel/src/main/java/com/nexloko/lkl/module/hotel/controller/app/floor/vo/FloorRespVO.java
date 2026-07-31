@@ -50,3 +50,4 @@ public class FloorRespVO {
     @Schema(description = "房间列表")
     private List<RoomStatusRespVO> roomCOList;
 }
+
