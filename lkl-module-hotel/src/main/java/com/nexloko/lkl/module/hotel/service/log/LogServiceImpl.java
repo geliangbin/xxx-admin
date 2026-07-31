@@ -4,8 +4,10 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
@@ -37,6 +39,9 @@ public class LogServiceImpl implements LogService {
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
 
     @Override
     public Long createLog(LogSaveReqVO createReqVO) {
@@ -83,12 +88,18 @@ public class LogServiceImpl implements LogService {
 
     @Override
     public LogDO getLog(Long id) {
-        return logMongoRepository.selectByBusinessId(id);
+        LogDO logDO = logMongoRepository.selectByBusinessId(id);
+        repairDeviceMacBeforeResponse(logDO);
+        return logDO;
     }
 
     @Override
     public PageResult<LogDO> getLogPage(LogPageReqVO pageReqVO) {
-        return logMongoRepository.selectPage(pageReqVO);
+        PageResult<LogDO> pageResult = logMongoRepository.selectPage(pageReqVO);
+        if (pageResult != null && pageResult.getList() != null) {
+            pageResult.getList().forEach(this::repairDeviceMacBeforeResponse);
+        }
+        return pageResult;
     }
 
 
@@ -224,32 +235,218 @@ public class LogServiceImpl implements LogService {
      * 一旦上游把 B1 业务字段误当成 MAC，这里强制按房间绑定关系纠正。
      */
     private void repairBClientBleDeviceMacBeforeInsert(LogSaveReqVO reqVO) {
-        if (reqVO == null || reqVO.getStoreId() == null || reqVO.getDeviceId() == null) {
+        if (reqVO == null || reqVO.getStoreId() == null) {
             return;
         }
-        if (!isBClientBleLog(reqVO)) {
-            return;
-        }
+
         String cmd = normalizeCmd(reqVO.getCmd());
-        if (!"B0".equals(cmd) && !"B1".equals(cmd) && !"B2".equals(cmd) && !"B3".equals(cmd)) {
-            return;
-        }
-
-        String roomLockMac = resolveRoomLockMac(reqVO.getStoreId(), reqVO.getDeviceId());
-        if (!isValidMac(roomLockMac)) {
-            return;
-        }
-
         String oldMac = normalizeMac(reqVO.getDeviceMac());
-        if (isValidMac(oldMac) && oldMac.equalsIgnoreCase(roomLockMac) && !isProbablyB1PseudoMac(oldMac)) {
+        if (!shouldRepairDoorLockMac(cmd, reqVO.getPlatformSource(), reqVO.getLogScene(), reqVO.getSource(), reqVO.getDescription(), oldMac)) {
+            return;
+        }
+
+        String rawHex = findBleUploadPacket(reqVO);
+        String roomLockMac = resolveCorrectDoorLockMac(reqVO.getStoreId(), reqVO.getDeviceId(), reqVO.getRoom(), oldMac, rawHex);
+        if (!isValidMac(roomLockMac)) {
+            if (!isValidMac(oldMac) || isProbablyB1PseudoMac(oldMac)) {
+                log.warn("[repairBClientBleDeviceMacBeforeInsert][未能纠正门锁MAC：未找到房间主门锁绑定 storeId={}, roomId={}, roomNo={}, cmd={}, oldMac={}]",
+                        reqVO.getStoreId(), reqVO.getDeviceId(), reqVO.getRoom(), reqVO.getCmd(), oldMac);
+            }
+            return;
+        }
+
+        if (roomLockMac.equalsIgnoreCase(oldMac)) {
             return;
         }
 
         reqVO.setDeviceMac(roomLockMac);
         reqVO.setDescription(replaceMacText(reqVO.getDescription(), oldMac, roomLockMac));
-        reqVO.setContentStr(reqVO.getContentStr());
-        log.warn("[repairBClientBleDeviceMacBeforeInsert][B端BLE日志设备MAC已纠正 storeId={}, roomId={}, roomNo={}, cmd={}, oldMac={}, roomLockMac={}]",
+        log.warn("[repairBClientBleDeviceMacBeforeInsert][门锁日志设备MAC已纠正 storeId={}, roomId={}, roomNo={}, cmd={}, oldMac={}, roomLockMac={}]",
                 reqVO.getStoreId(), reqVO.getDeviceId(), reqVO.getRoom(), reqVO.getCmd(), oldMac, roomLockMac);
+    }
+
+    /**
+     * 查询/详情返回前再兜底纠正一次。
+     *
+     * <p>原因：历史 MongoDB 数据已经把 B1 物理记录里的业务字段误存到了 deviceMac，
+     * 仅靠入库前修复无法改变旧数据，所以列表接口也必须修复后再给前端。</p>
+     */
+    private void repairDeviceMacBeforeResponse(LogDO logDO) {
+        if (logDO == null || logDO.getStoreId() == null) {
+            return;
+        }
+
+        String cmd = normalizeCmd(logDO.getCmd());
+        String oldMac = normalizeMac(logDO.getDeviceMac());
+        if (!shouldRepairDoorLockMac(cmd, logDO.getPlatformSource(), logDO.getLogScene(), logDO.getSource(), logDO.getDescription(), oldMac)) {
+            return;
+        }
+
+        String rawHex = findRawPacket(logDO.getContentStr(), logDO.getContent(), logDO.getDescription(), logDO.getSendCmd());
+        String roomLockMac = resolveCorrectDoorLockMac(logDO.getStoreId(), logDO.getDeviceId(), logDO.getRoom(), oldMac, rawHex);
+        if (!isValidMac(roomLockMac) || roomLockMac.equalsIgnoreCase(oldMac)) {
+            return;
+        }
+
+        logDO.setDeviceMac(roomLockMac);
+        logDO.setDescription(replaceMacText(logDO.getDescription(), oldMac, roomLockMac));
+        log.warn("[repairDeviceMacBeforeResponse][门锁日志展示MAC已纠正 storeId={}, roomId={}, roomNo={}, cmd={}, oldMac={}, roomLockMac={}, logId={}]",
+                logDO.getStoreId(), logDO.getDeviceId(), logDO.getRoom(), logDO.getCmd(), oldMac, roomLockMac, logDO.getId());
+    }
+
+
+    private boolean shouldRepairDoorLockMac(String cmd,
+                                            String platformSource,
+                                            String logScene,
+                                            String source,
+                                            String description,
+                                            String currentMac) {
+        boolean uploadCommand = isBleUploadPacketCommand(cmd) || "B5".equals(cmd);
+        if (!uploadCommand) {
+            return false;
+        }
+
+        String platform = LockLogPlatformConstants.normalizePlatformSource(platformSource, logScene, cmd, source, description);
+        boolean bClientBle = LockLogPlatformConstants.PLATFORM_B_CLIENT.equals(platform)
+                || containsIgnoreCase(logScene, "B_CLIENT")
+                || containsIgnoreCase(source, "B端")
+                || containsIgnoreCase(description, "B端小程序")
+                || containsIgnoreCase(source, "B端蓝牙")
+                || containsIgnoreCase(description, "B端蓝牙");
+
+        // B1/B5 物理记录里常见的 0002C30E0104/0002C4FF0104 不是 MAC，是协议体字段。
+        boolean pseudoPhysicalMac = isProbablyB1PseudoMac(currentMac)
+                && ("B1".equals(cmd) || "B5".equals(cmd) || isBleUploadPacketCommand(cmd));
+
+        return bClientBle || pseudoPhysicalMac;
+    }
+
+    private String resolveCorrectDoorLockMac(Long storeId,
+                                             Long candidateRoomId,
+                                             String roomNo,
+                                             String currentMac,
+                                             String rawHex) {
+        // B0 完整回包里带真实门锁 MAC，优先使用协议中的 MAC。
+        String fromB0Raw = extractDoorLockMacFromB0Raw(rawHex);
+        if (isValidMac(fromB0Raw)) {
+            return fromB0Raw;
+        }
+
+        // 优先按房号/别名找房间。截图这种列表通常有 room 字段，最不容易把 deviceId 误解成 h_device.id。
+        String byRoomNo = resolveRoomNoLockMac(storeId, roomNo);
+        if (isValidMac(byRoomNo)) {
+            return byRoomNo;
+        }
+
+        // 其次把 deviceId 当房间 ID 处理。当前日志链路大量使用 deviceId 保存 roomId。
+        if (candidateRoomId != null && isExistingRoom(storeId, candidateRoomId)) {
+            String byRoomId = resolveRoomLockMac(storeId, candidateRoomId);
+            if (isValidMac(byRoomId)) {
+                return byRoomId;
+            }
+        }
+
+        // 再兜底：如果 deviceId 实际是 h_device.id，则先通过绑定表反查 roomId，再取主门锁 MAC。
+        String byBindDeviceId = resolveBindDeviceIdLockMac(storeId, candidateRoomId);
+        if (isValidMac(byBindDeviceId)) {
+            return byBindDeviceId;
+        }
+
+        // 最后兜底：如果当前 deviceMac 是房间里某个子设备/旧设备 MAC，则取该房间主门锁 MAC。
+        String byCurrentMac = resolveBindMacLockMac(storeId, currentMac);
+        if (isValidMac(byCurrentMac)) {
+            return byCurrentMac;
+        }
+
+        return null;
+    }
+
+    private String resolveRoomNoLockMac(Long storeId, String roomNo) {
+        if (storeId == null || roomNo == null || roomNo.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            RoomDO room = roomMapper.selectByStoreIdAndRoomNoForAlert(storeId, roomNo);
+            if (room == null || room.getId() == null) {
+                return null;
+            }
+            return resolveRoomLockMac(storeId, room.getId());
+        } catch (Exception ex) {
+            log.warn("[resolveRoomNoLockMac][按房号查询主门锁失败 storeId={}, roomNo={}, reason={}]", storeId, roomNo, ex.getMessage());
+            return null;
+        }
+    }
+
+    private boolean isExistingRoom(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return false;
+        }
+        try {
+            return roomMapper.selectByIdAndStoreId(roomId, storeId) != null;
+        } catch (Exception ex) {
+            log.warn("[isExistingRoom][查询房间失败 storeId={}, roomId={}, reason={}]", storeId, roomId, ex.getMessage());
+            return false;
+        }
+    }
+
+    private String resolveBindDeviceIdLockMac(Long storeId, Long deviceId) {
+        if (storeId == null || deviceId == null) {
+            return null;
+        }
+        try {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByStoreIdAndDeviceId(storeId, deviceId);
+            if (bind == null || bind.getRoomId() == null) {
+                return null;
+            }
+            return resolveRoomLockMac(storeId, bind.getRoomId());
+        } catch (Exception ex) {
+            log.warn("[resolveBindDeviceIdLockMac][按绑定设备ID反查主门锁失败 storeId={}, deviceId={}, reason={}]", storeId, deviceId, ex.getMessage());
+            return null;
+        }
+    }
+
+    private String resolveBindMacLockMac(Long storeId, String deviceMac) {
+        if (storeId == null || deviceMac == null || !deviceMac.matches("(?i)^[0-9a-f]{12}$")) {
+            return null;
+        }
+        try {
+            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByStoreIdAndDeviceMac(storeId, deviceMac);
+            if (bind == null || bind.getRoomId() == null) {
+                return null;
+            }
+            return resolveRoomLockMac(storeId, bind.getRoomId());
+        } catch (Exception ex) {
+            log.warn("[resolveBindMacLockMac][按绑定MAC反查主门锁失败 storeId={}, deviceMac={}, reason={}]", storeId, deviceMac, ex.getMessage());
+            return null;
+        }
+    }
+
+    private String extractDoorLockMacFromB0Raw(String rawHex) {
+        String raw = extractHex(rawHex);
+        if (raw == null || raw.length() < 38 || !raw.startsWith("B0")) {
+            return null;
+        }
+        String mac = normalizeMac(raw.substring(26, 38));
+        return isValidMac(mac) ? mac : null;
+    }
+
+    private String findRawPacket(String... values) {
+        String best = null;
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            String hex = extractHex(value);
+            if (hex == null) {
+                continue;
+            }
+            if (looksLikeBleUploadPacket(hex) || hex.startsWith("B5")) {
+                if (best == null || hex.length() > best.length()) {
+                    best = hex;
+                }
+            }
+        }
+        return best;
     }
 
     private boolean isBClientBleLog(LogSaveReqVO reqVO) {

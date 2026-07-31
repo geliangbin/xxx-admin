@@ -205,6 +205,18 @@ public class BeancommRcuOpenAckService {
         reqVO.setPlatformSource(matched.getPlatformSource());
         reqVO.setSource(resolveRcuUploadSourceText(matched.getPlatformSource()));
         reqVO.setSendCmd(matched.getCommandHex());
+
+        // 关键修复：RCU A4 触发的 B1 物理记录，本身不可靠携带真实门锁 MAC。
+        // 如果 profileapi/BLE 上游把 B1 协议体片段误放到 deviceMac（例如 0002C30E0104），
+        // 这里必须用 A4 等待上下文里登记的 doorLockMac 覆盖，避免日志列表显示成假 MAC。
+        String oldDeviceMac = normalizeMac(reqVO.getDeviceMac());
+        if (StrUtil.isNotBlank(matched.getDoorLockMac())) {
+            reqVO.setDeviceMac(matched.getDoorLockMac());
+            if (result != null) {
+                result.setDeviceMac(matched.getDoorLockMac());
+            }
+        }
+
         if (StrUtil.isNotBlank(matched.getUploadUser())) {
             reqVO.setPhone(matched.getUploadUser());
         }
@@ -212,7 +224,9 @@ public class BeancommRcuOpenAckService {
         String append = "，已匹配RCU下发A4：指令序号=" + matched.getMessageId()
                 + "，开门类型=" + StrUtil.blankToDefault(matched.getCommandName(), "-")
                 + "，功能模式=" + StrUtil.blankToDefault(matched.getFunctionMode(), "-")
-                + "，原始上传链路=" + StrUtil.blankToDefault(result.getOriginalPlatformSource(), "-");
+                + "，门锁MAC=" + StrUtil.blankToDefault(matched.getDoorLockMac(), "-")
+                + "，原MAC=" + StrUtil.blankToDefault(oldDeviceMac, "-")
+                + "，原始上传链路=" + StrUtil.blankToDefault(result == null ? null : result.getOriginalPlatformSource(), "-");
         if (!StrUtil.contains(oldDescription, "已匹配RCU下发A4")) {
             reqVO.setDescription(oldDescription + append);
         }
@@ -252,7 +266,7 @@ public class BeancommRcuOpenAckService {
         result.setStoreId(reqVO.getStoreId());
         result.setRoomId(reqVO.getDeviceId());
         result.setRoomNo(reqVO.getRoom());
-        result.setDeviceMac(normalizeMac(reqVO.getDeviceMac()));
+        result.setDeviceMac(firstNotBlank(pending.getDoorLockMac(), normalizeMac(reqVO.getDeviceMac())));
         result.setPassthroughMac(pending.getPassthroughMac());
         result.setMatchedA4MessageId(extractA4MessageIdFromB1(reqVO));
         result.setA4MessageId(pending.getMessageId());
