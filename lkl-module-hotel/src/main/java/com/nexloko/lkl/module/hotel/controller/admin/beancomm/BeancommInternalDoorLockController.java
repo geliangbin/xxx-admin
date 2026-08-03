@@ -56,9 +56,11 @@ public class BeancommInternalDoorLockController {
     private static final String COMMAND_NORMAL = "normal";
     private static final String COMMAND_EMERGENCY = "emergency";
 
+    private static final String BEANCOMM_TYPE_GATEWAY = "gateway";
     private static final String BEANCOMM_TYPE_PLUG_CARD = "plug_card";
     private static final String BEANCOMM_TYPE_DRY_CONTACT = "dry_contact";
 
+    private static final String BIND_ROLE_GATEWAY = "GATEWAY";
     private static final String BIND_ROLE_POWER_SWITCH = "POWER_SWITCH";
     private static final String BIND_ROLE_DRY_CONTACT = "DRY_CONTACT";
     private static final String BIND_ROLE_MASTER_LOCK = "MASTER_LOCK";
@@ -196,6 +198,28 @@ public class BeancommInternalDoorLockController {
 
         List<RoomDeviceBindDO> candidates = new ArrayList<>();
         if (bindList == null || bindList.isEmpty()) {
+            log.warn("【C端RCU远程开锁】房间没有绑定设备，storeId={}, roomId={}", storeId, roomId);
+            return candidates;
+        }
+
+        RoomDeviceBindDO onlineGateway = null;
+        boolean hasGateway = false;
+        for (RoomDeviceBindDO bind : bindList) {
+            if (isRemoteGateway(bind)) {
+                hasGateway = true;
+                if (isBeancommOnline(bind)) {
+                    onlineGateway = bind;
+                    break;
+                }
+            }
+        }
+
+        if (onlineGateway == null) {
+            if (hasGateway) {
+                log.warn("【C端RCU远程开锁】房间有网关但网关不在线，禁止网络开锁，storeId={}, roomId={}", storeId, roomId);
+            } else {
+                log.warn("【C端RCU远程开锁】房间未绑定网关，禁止网络开锁，storeId={}, roomId={}", storeId, roomId);
+            }
             return candidates;
         }
 
@@ -203,10 +227,30 @@ public class BeancommInternalDoorLockController {
             if (bind == null || StrUtil.isBlank(firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()))) {
                 continue;
             }
-            if (isDoorLockPlugCardOrDryContact(bind) || isDoorLockModuleOrMaster(bind)) {
-                candidates.add(bind);
+            if (!isDoorLockPlugCardOrDryContact(bind)) {
+                continue;
             }
+            if (!isBeancommOnline(bind)) {
+                log.warn("【C端RCU远程开锁】门锁相关插卡取电/干接点离线，跳过，storeId={}, roomId={}, bindId={}, mac={}, type={}, role={}",
+                        storeId, roomId, bind.getId(), firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()),
+                        bind.getBeancommDeviceType(), bind.getBindRole());
+                continue;
+            }
+            if (!isChildBelongsToGateway(bind, onlineGateway)) {
+                log.warn("【C端RCU远程开锁】插卡取电/干接点未关联当前在线网关，跳过，storeId={}, roomId={}, bindId={}, mac={}, gatewayBindId={}, onlineGatewayBindId={}",
+                        storeId, roomId, bind.getId(), firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()),
+                        bind.getGatewayBindId(), onlineGateway.getId());
+                continue;
+            }
+            candidates.add(bind);
         }
+
+        if (candidates.isEmpty()) {
+            log.warn("【C端RCU远程开锁】没有可用的在线门锁插卡取电/干接点，禁止网络开锁，storeId={}, roomId={}, onlineGatewayBindId={}",
+                    storeId, roomId, onlineGateway.getId());
+            return candidates;
+        }
+
         candidates.sort(Comparator.comparingInt(this::candidateScore).reversed());
         return candidates;
     }
@@ -230,6 +274,68 @@ public class BeancommInternalDoorLockController {
             score += Math.max(0, 10 - positionNo);
         }
         return score;
+    }
+
+    private boolean isRemoteGateway(RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return false;
+        }
+        String type = StrUtil.trimToEmpty(bind.getBeancommDeviceType()).toLowerCase(Locale.ROOT);
+        String role = StrUtil.trimToEmpty(bind.getBindRole()).toUpperCase(Locale.ROOT);
+        Integer deviceType = bind.getDeviceType();
+        return BEANCOMM_TYPE_GATEWAY.equals(type)
+                || BIND_ROLE_GATEWAY.equals(role)
+                || Integer.valueOf(7).equals(deviceType);
+    }
+
+    private boolean isBeancommOnline(RoomDeviceBindDO bind) {
+        return bind != null && "online".equalsIgnoreCase(StrUtil.trimToEmpty(bind.getBeancommOnlineStatus()));
+    }
+
+    private boolean isChildBelongsToGateway(RoomDeviceBindDO child, RoomDeviceBindDO gateway) {
+        if (child == null || gateway == null) {
+            return false;
+        }
+
+        // 1. 新数据：优先按网关绑定 ID 判断。
+        if (child.getGatewayBindId() != null) {
+            return Objects.equals(child.getGatewayBindId(), gateway.getId());
+        }
+
+        // 2. 新数据：其次按网关设备 ID 判断。
+        if (child.getGatewayDeviceId() != null) {
+            return Objects.equals(child.getGatewayDeviceId(), gateway.getDeviceId());
+        }
+
+        // 3. 新数据：再次按网关 MAC 判断。
+        String childGatewayMac = normalizeMac(child.getGatewayMac());
+        String gatewayMac = normalizeMac(firstNotBlank(gateway.getBeancommMac(), gateway.getDeviceMac(), gateway.getActiveDeviceMac()));
+        if (StrUtil.isNotBlank(childGatewayMac)) {
+            return StrUtil.isNotBlank(gatewayMac) && childGatewayMac.equalsIgnoreCase(gatewayMac);
+        }
+
+        /**
+         * 4. 兼容历史/翼数同步数据。
+         *
+         * profileapi 的 /api/lock/remote-eligibility 已经允许“同门店 + 同房间 + 在线网关 + 在线门锁插卡取电”作为网络开锁能力。
+         * 但这里原来只认 gateway_bind_id / gateway_device_id / gateway_mac，导致 805 这类历史绑定数据：
+         * 预检 available=true，真正调用 PC 后台时却找不到候选 RCU 设备。
+         *
+         * 因此内部开门接口必须和预检接口保持一致：如果子设备和网关同属于一个 roomId，且前面已经确认
+         * 网关在线、子设备在线，就允许作为当前网关下的开门候选。
+         */
+        return Objects.equals(child.getStoreId(), gateway.getStoreId())
+                && Objects.equals(child.getRoomId(), gateway.getRoomId());
+    }
+
+    private String normalizeMac(String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return "";
+        }
+        return mac.replace(":", "")
+                .replace("-", "")
+                .replace(" ", "")
+                .toUpperCase(Locale.ROOT);
     }
 
     private boolean isDoorLockPlugCardOrDryContact(RoomDeviceBindDO bind) {
@@ -256,6 +362,8 @@ public class BeancommInternalDoorLockController {
         return String.join(" ",
                 StrUtil.trimToEmpty(bind.getProductName()),
                 StrUtil.trimToEmpty(bind.getBeancommDeviceName()),
+                StrUtil.trimToEmpty(bind.getBeancommDeviceType()),
+                StrUtil.trimToEmpty(bind.getBindRole()),
                 StrUtil.trimToEmpty(bind.getBeancommRawJson()),
                 StrUtil.trimToEmpty(bind.getBeancommLastStatus())
         );
