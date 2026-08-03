@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
@@ -108,6 +109,53 @@ public class BeancommInternalDoorLockController {
         for (RoomDeviceBindDO bind : candidates) {
             try {
                 BeancommRemoteControlRespVO respVO = doOpen(reqVO, bind, command);
+
+                /**
+                 * C端小程序网络开锁不能再把“未收到 B1/B4”直接等同于真实离线。
+                 *
+                 * 现场实际现象是：A0/A4 已经被翼数云接收，门也已经动作，但 B1/B4 物理回包
+                 * 可能晚于当前等待窗口，或者生产/测试环境回调链路没有及时到达。
+                 * 如果这里直接返回失败，C端就会在网络开锁成功后错误弹出时效密码页。
+                 *
+                 * 因此新的判断是：
+                 * 1）收到 B1/B4 成功回包：成功；
+                 * 2）未收到 B1/B4，但 /room/control 已接收且 /room/status 未明确离线：按成功返回，留在网络开锁页；
+                 * 3）/room/status 明确 online=false、查询不到设备，或 /room/control 抛异常：才按真实离线失败，前端才进入密码/蓝牙兜底。
+                 */
+                if (isCClientRcu(reqVO.getPlatformSource()) && !isRcuAckSuccess(respVO)) {
+                    String failMessage = getRcuAckFailMessage(respVO);
+                    if (isRcuActuallyOffline(respVO)) {
+                        log.warn("【C端RCU远程开锁】状态回查已确认设备真实离线，允许前端进入密码/蓝牙兜底，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
+                                reqVO.getStoreId(),
+                                reqVO.getRoomId(),
+                                reqVO.getOrderId(),
+                                bind.getId(),
+                                bind.getBeancommDeviceType(),
+                                bind.getBindRole(),
+                                firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()),
+                                maskPhone(reqVO.getPhone()),
+                                reqVO.getReason(),
+                                failMessage,
+                                respVO == null ? null : respVO.getStatus(),
+                                respVO == null ? null : respVO.getPayload());
+                        return error(1_002_090_135, "网络开锁失败，设备已离线");
+                    }
+
+                    log.warn("【C端RCU远程开锁】未收到B1/B4回包，但未查到设备真实离线；本次按指令已下发成功返回，避免网络开锁成功后误弹密码，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
+                            reqVO.getStoreId(),
+                            reqVO.getRoomId(),
+                            reqVO.getOrderId(),
+                            bind.getId(),
+                            bind.getBeancommDeviceType(),
+                            bind.getBindRole(),
+                            firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()),
+                            maskPhone(reqVO.getPhone()),
+                            reqVO.getReason(),
+                            failMessage,
+                            respVO == null ? null : respVO.getStatus(),
+                            respVO == null ? null : respVO.getPayload());
+                }
+
                 if (!Boolean.TRUE.equals(respVO.getSuccess())) {
                     String failMessage = StrUtil.blankToDefault(respVO.getMessage(), "RCU远程开锁指令下发失败");
                     log.warn("【C端RCU远程开锁】候选通道已返回失败，不再继续尝试其它候选，避免同一次网络开锁触发多次A4，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}",
@@ -163,6 +211,128 @@ public class BeancommInternalDoorLockController {
         }
         // 该内部接口只给 profileapi/C端兜底调用，未传时也按 C端RCU 下发落日志，不能显示成笼统“RCU网关”。
         return LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU;
+    }
+
+    private boolean isCClientRcu(String platformSource) {
+        String value = StrUtil.trimToEmpty(platformSource);
+        return StrUtil.isBlank(value)
+                || StrUtil.equalsIgnoreCase(value, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU);
+    }
+
+    private boolean isRcuAckSuccess(BeancommRemoteControlRespVO respVO) {
+        if (respVO == null || respVO.getPayload() == null) {
+            return false;
+        }
+
+        Object received = respVO.getPayload().get("rcuAckReceived");
+        Object success = respVO.getPayload().get("rcuAckSuccess");
+
+        return Boolean.TRUE.equals(received) && Boolean.TRUE.equals(success);
+    }
+
+
+    private boolean isRcuActuallyOffline(BeancommRemoteControlRespVO respVO) {
+        if (respVO == null) {
+            return true;
+        }
+        Map<String, Object> status = respVO.getStatus();
+        if (status == null || status.isEmpty()) {
+            // 没有状态回查结果时，只能说明“不确定”，不能当成真实离线。
+            return false;
+        }
+
+        Object missing = firstStatusValue(status, "_beancommStatusMissing", "statusMissing");
+        if (isTrueValue(missing)) {
+            return true;
+        }
+
+        Object online = firstStatusValue(status,
+                "_beancommOnline", "online", "isOnline", "is_online", "deviceOnline", "device_online");
+        if (online != null) {
+            return isFalseValue(online);
+        }
+
+        String statusText = String.valueOf(status).toLowerCase(Locale.ROOT);
+        return statusText.contains("offline")
+                || statusText.contains("off_line")
+                || statusText.contains("离线")
+                || statusText.contains("断线")
+                || statusText.contains("断电");
+    }
+
+    private Object firstStatusValue(Map<String, Object> status, String... keys) {
+        if (status == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            if (key == null) {
+                continue;
+            }
+            if (status.containsKey(key)) {
+                return status.get(key);
+            }
+            for (Map.Entry<String, Object> entry : status.entrySet()) {
+                if (entry != null && entry.getKey() != null && key.equalsIgnoreCase(entry.getKey())) {
+                    return entry.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isTrueValue(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return Boolean.TRUE.equals(value);
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue() != 0;
+        }
+        String text = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        return "true".equals(text)
+                || "1".equals(text)
+                || "yes".equals(text)
+                || "y".equals(text)
+                || "online".equals(text)
+                || "on".equals(text)
+                || "在线".equals(text);
+    }
+
+    private boolean isFalseValue(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return Boolean.FALSE.equals(value);
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue() == 0;
+        }
+        String text = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        return "false".equals(text)
+                || "0".equals(text)
+                || "no".equals(text)
+                || "n".equals(text)
+                || "offline".equals(text)
+                || "off".equals(text)
+                || "离线".equals(text)
+                || "断线".equals(text)
+                || "断电".equals(text);
+    }
+
+    private String getRcuAckFailMessage(BeancommRemoteControlRespVO respVO) {
+        if (respVO == null || respVO.getPayload() == null) {
+            return "网络开锁暂未收到门锁执行回包，设备可能已离线";
+        }
+
+        Object message = respVO.getPayload().get("rcuAckMessage");
+        if (message != null && StrUtil.isNotBlank(String.valueOf(message))) {
+            return String.valueOf(message);
+        }
+
+        return "网络开锁暂未收到门锁执行回包，设备可能已离线";
     }
 
     private CommonResult<BeancommRemoteControlRespVO> validateOrderRoomIfPresent(InternalDoorLockOpenReqVO reqVO) {

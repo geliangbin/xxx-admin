@@ -94,8 +94,13 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final int GATEWAY_TIME_SYNC_MAX_BYTES = 9;
     /** A0 对时和 A4 开锁之间预留时间，避免 RCU/门锁还在处理对时时，A4 紧跟着被丢弃。 */
     private static final long A0_TO_A4_INTERVAL_MILLIS = 1500L;
-    /** 首次 A4 下发后等待 B1 真实执行记录的时间。 */
-    private static final long RCU_A4_FIRST_ACK_WAIT_MILLIS = 2800L;
+    /** 首次 A4 下发后等待 B1 真实执行记录的时间。
+     *
+     * C 端网络开锁需要以后端是否收到 B1/B4 作为“真实成功”依据。部分翼数网关在弱网/刚上电/刚断电边界下，
+     * B1/B4 回包会比云端 code=0 慢几秒。如果这里过短，前端会误判网络开锁失败并弹出密码页。
+     * 前端 REMOTE_UNLOCK_RESPONSE_TIMEOUT 为 15 秒，这里留 8.5 秒给真实执行回包，仍有足够余量返回结果。
+     */
+    private static final long RCU_A4_FIRST_ACK_WAIT_MILLIS = 8500L;
     /** 首次未收到 B1 时自动重发 A4 后，再等待 B1 的时间。 */
     private static final long RCU_A4_RETRY_ACK_WAIT_MILLIS = 3200L;
     /**
@@ -408,9 +413,23 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         respVO.setAction("status");
         if (target == null) {
             respVO.setMessage("未查询到该 RCU 设备状态，请确认房间设备同步关系");
+            Map<String, Object> status = new LinkedHashMap<>();
+            status.put("_beancommOnline", false);
+            status.put("_beancommStatusMissing", true);
+            respVO.setStatus(status);
         } else {
             respVO.setMessage("查询成功");
-            respVO.setStatus(target.getStatus());
+            Map<String, Object> status = target.getStatus() == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(target.getStatus());
+            // 把翼数 /room/status 顶层 online 一并透传给上层。
+            // 这样 C端网络开锁可以区分：
+            // 1）A0/A4 已下发但 B1/B4 回包延迟：online=true，不弹密码；
+            // 2）设备真实离线：online=false，才进入密码/蓝牙兜底。
+            status.put("_beancommOnline", target.getOnline());
+            status.put("_beancommMac", target.getMac());
+            status.put("_beancommType", target.getType());
+            respVO.setStatus(status);
             refreshRoomPowerFromStatus(ctx, target.getStatus(), respVO);
         }
         fillPowerFromRoom(ctx, respVO);
