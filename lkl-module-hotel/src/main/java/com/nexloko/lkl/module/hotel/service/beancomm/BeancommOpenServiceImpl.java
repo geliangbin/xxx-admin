@@ -96,11 +96,11 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final long A0_TO_A4_INTERVAL_MILLIS = 1500L;
     /** 首次 A4 下发后等待 B1 真实执行记录的时间。
      *
-     * C 端网络开锁需要以后端是否收到 B1/B4 作为“真实成功”依据。部分翼数网关在弱网/刚上电/刚断电边界下，
-     * B1/B4 回包会比云端 code=0 慢几秒。如果这里过短，前端会误判网络开锁失败并弹出密码页。
-     * 前端 REMOTE_UNLOCK_RESPONSE_TIMEOUT 为 15 秒，这里留 8.5 秒给真实执行回包，仍有足够余量返回结果。
+     * PC后台人工操作可以多等一会儿展示真实回包；C端住客网络开锁不能长时间卡住页面。
+     * C端必须等待真实 B1/B4 执行回包；超过等待窗口仍未收到，则本次网络开锁未确认，前端进入密码/蓝牙兜底。
      */
     private static final long RCU_A4_FIRST_ACK_WAIT_MILLIS = 8500L;
+    private static final long RCU_A4_C_CLIENT_ACK_WAIT_MILLIS = 6500L;
     /** 首次未收到 B1 时自动重发 A4 后，再等待 B1 的时间。 */
     private static final long RCU_A4_RETRY_ACK_WAIT_MILLIS = 3200L;
     /**
@@ -158,6 +158,14 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
             "payload", "content", "contentStr", "reply", "replyData", "responseData",
             "resultData", "notifyData", "messageData"
     ));
+
+    private long getRcuAckWaitMillis(String platformSource) {
+        String source = StrUtil.trimToEmpty(platformSource);
+        if (LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU.equalsIgnoreCase(source)) {
+            return RCU_A4_C_CLIENT_ACK_WAIT_MILLIS;
+        }
+        return RCU_A4_FIRST_ACK_WAIT_MILLIS;
+    }
 
     @Resource
     private BeancommOpenClient beancommOpenClient;
@@ -331,7 +339,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, targetName, commandTriggerTime,
                 reqVO.getPlatformSource(), reqVO.getUploadUser());
 
-        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, RCU_A4_FIRST_ACK_WAIT_MILLIS);
+        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
         int retryCount = 0;
         BeancommOpenResponse<Object> retryResp = null;
         if (rcuAck == null && RCU_A4_MAX_RETRY_TIMES > 0) {
@@ -535,7 +543,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         saveBeancommDownCommandLog(ctx, commandName, doorLockA4Command, openResp, "门锁模块直连透传", commandTriggerTime,
                 reqVO.getPlatformSource(), reqVO.getUploadUser());
 
-        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, RCU_A4_FIRST_ACK_WAIT_MILLIS);
+        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
         int retryCount = 0;
         BeancommOpenResponse<Object> retryResp = null;
         if (rcuAck == null && RCU_A4_MAX_RETRY_TIMES > 0) {
