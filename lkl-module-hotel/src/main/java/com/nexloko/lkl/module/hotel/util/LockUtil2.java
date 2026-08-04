@@ -615,6 +615,39 @@ public class LockUtil2 {
         return (byte) (sum % 0xFF);
     }
 
+    /**
+     * 计算扇区新密码（用于写卡后更新扇区密钥）
+     * 算法规则：MD5(店标识 + 卡UUID)，取最后6字节作为新的A、B密钥
+     * 
+     * @param storeIdHex 店标识（HEX字符串），例如 "1234567890AB"
+     * @param cardUuidHex 卡UUID（HEX字符串），例如 "7B6E715A"
+     * @return 12位HEX字符串（6字节），例如 "8E5F716D" -> "8E5F716D8E5F" 不对，应该是取MD5最后6字节
+     */
+    public static String calcSectorKey(String storeIdHex, String cardUuidHex) throws Exception {
+        // 将HEX字符串转换为字节数组
+        byte[] storeIdBytes = hexToBytes(storeIdHex);
+        byte[] cardUuidBytes = hexToBytes(cardUuidHex);
+        
+        // 拼接数据
+        byte[] allBytes = new byte[storeIdBytes.length + cardUuidBytes.length];
+        System.arraycopy(storeIdBytes, 0, allBytes, 0, storeIdBytes.length);
+        System.arraycopy(cardUuidBytes, 0, allBytes, storeIdBytes.length, cardUuidBytes.length);
+        
+        // MD5计算
+        MessageDigest md5 = MessageDigest.getInstance("MD5");
+        byte[] md5Bytes = md5.digest(allBytes);
+        
+        // 取最后6字节
+        byte[] last6Bytes = new byte[6];
+        System.arraycopy(md5Bytes, md5Bytes.length - 6, last6Bytes, 0, 6);
+        
+        // 转换为HEX字符串
+        String result = bytesToHex(last6Bytes).toUpperCase(Locale.ROOT);
+        log.info("扇区新密码计算: storeId={}, cardUuid={}, md5={}, newKey={}", 
+                storeIdHex, cardUuidHex, bytesToHex(md5Bytes).toUpperCase(Locale.ROOT), result);
+        return result;
+    }
+
     private static byte[] hexToBytes(String hex) {
         int len = hex.length();
         byte[] result = new byte[len / 2];
