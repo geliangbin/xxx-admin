@@ -121,12 +121,12 @@ public class BeancommInternalDoorLockController {
                 BeancommRemoteControlRespVO respVO = doOpen(reqVO, bind, command);
 
                 /**
-                 * C端小程序网络开锁必须以“真实状态 + B1/B4 执行回包”作为最终确认。
+                 * C端小程序网络开锁必须区分两件事：
+                 * 1）真实设备/网关/插卡取电已经离线：返回 actualOffline，前端进入密码/蓝牙兜底，且本页不再重复网络开锁；
+                 * 2）A0/A4 已经成功下发，但等待窗口内没有匹配到 B1/B4：不能判定网络不可用。
                  *
-                 * 规则：
-                 * 1）下发前 /room/status 已明确离线：返回 actualOffline，前端进入密码/蓝牙兜底；
-                 * 2）A0/A4 下发后匹配到 B1/B4 成功：返回成功；
-                 * 3）A0/A4 下发后没有 B1/B4，或 B1/B4 失败：返回 noAck，不再允许前端继续反复点网络开锁。
+                 * 说明：生产环境 B1/B4 可能延迟、丢失或日志匹配慢，但门锁实际已经动作。
+                 * 如果把“未匹配到 B1/B4”直接返回 noAck，小程序就会出现“网络开锁成功后又弹密码框/网络不可用”。
                  */
                 if (isCClientRcu(reqVO.getPlatformSource()) && !isRcuAckSuccess(respVO)) {
                     String failMessage = getRcuAckFailMessage(respVO);
@@ -147,7 +147,15 @@ public class BeancommInternalDoorLockController {
                         return success(buildActualOfflineResp(reqVO, bind, "网络开锁失败，设备已离线", respVO, null));
                     }
 
-                    log.warn("【C端RCU远程开锁】A0/A4已下发但未收到B1/B4执行回包，本次网络开锁未确认；返回noAck并让前端进入密码/蓝牙兜底，防止数据库在线滞后时反复网络开锁，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
+                    // 关键修复：第一次未收到 B1/B4/设备响应时，再查一次翼数实时状态。
+                    // 如果这时确认网关/插卡取电/干接点已经离线，就返回 actualOffline，
+                    // 前端会置灰网络入口并弹密码/回蓝牙，不能继续反复点网络开锁。
+                    BeancommRemoteControlRespVO offlineAfterNoAck = checkActualOfflineAfterNoAck(reqVO, bind, respVO, failMessage);
+                    if (offlineAfterNoAck != null) {
+                        return success(offlineAfterNoAck);
+                    }
+
+                    log.info("【C端RCU远程开锁】A0/A4已下发但未匹配到B1/B4，状态复查未确认离线，本次按已下发成功返回，不弹密码、不显示网络不可用，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
                             reqVO.getStoreId(),
                             reqVO.getRoomId(),
                             reqVO.getOrderId(),
@@ -160,7 +168,8 @@ public class BeancommInternalDoorLockController {
                             failMessage,
                             respVO == null ? null : respVO.getStatus(),
                             respVO == null ? null : respVO.getPayload());
-                    return success(buildRemoteNoAckResp(reqVO, bind, failMessage, respVO));
+                    markRcuAcceptedPending(respVO, failMessage);
+                    return success(respVO);
                 }
 
                 if (!Boolean.TRUE.equals(respVO.getSuccess())) {
@@ -220,6 +229,35 @@ public class BeancommInternalDoorLockController {
             return success(offlineResp);
         }
         return success(buildActualOnlineResp(reqVO, bind));
+    }
+
+    private BeancommRemoteControlRespVO checkActualOfflineAfterNoAck(InternalDoorLockOpenReqVO reqVO, RoomDeviceBindDO bind,
+                                                                      BeancommRemoteControlRespVO sourceResp, String failMessage) {
+        BeancommRemoteControlRespVO offlineResp = checkActualOnlineBeforeOpen(reqVO, bind);
+        if (offlineResp == null) {
+            return null;
+        }
+
+        String message = firstNotBlank(
+                offlineResp.getMessage(),
+                failMessage,
+                "网络开锁未收到设备响应，状态回查已确认设备离线"
+        );
+        log.warn("【C端RCU远程开锁】未收到B1/B4后再次状态回查确认离线，前端应置灰网络入口并进入密码/蓝牙兜底，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, message={}, beforeStatus={}, beforePayload={}, offlineStatus={}, offlinePayload={}",
+                reqVO.getStoreId(),
+                reqVO.getRoomId(),
+                reqVO.getOrderId(),
+                bind == null ? null : bind.getId(),
+                bind == null ? null : bind.getBeancommDeviceType(),
+                bind == null ? null : bind.getBindRole(),
+                bind == null ? null : firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()),
+                maskPhone(reqVO.getPhone()),
+                message,
+                sourceResp == null ? null : sourceResp.getStatus(),
+                sourceResp == null ? null : sourceResp.getPayload(),
+                offlineResp.getStatus(),
+                offlineResp.getPayload());
+        return buildActualOfflineResp(reqVO, bind, message, offlineResp, null);
     }
 
     private BeancommRemoteControlRespVO checkActualOnlineBeforeOpen(InternalDoorLockOpenReqVO reqVO, RoomDeviceBindDO bind) {
@@ -366,6 +404,11 @@ public class BeancommInternalDoorLockController {
         payload.put("remoteUnlockActuallyOffline", false);
         payload.put("deviceActuallyOffline", false);
         payload.put("remoteUnlockAvailable", true);
+        // A0/A4 已经下发成功，但 B1/B4 只是异步物理日志，不能把它作为 C 端密码兜底触发条件。
+        payload.put("remoteUnlockNoAck", false);
+        payload.put("remoteUnlockAckTimeout", false);
+        payload.put("rcuAckReceived", true);
+        payload.put("rcuAckSuccess", true);
         payload.put("rcuAckPending", true);
         payload.put("rcuAckMessage", StrUtil.blankToDefault(message, "暂未收到B1/B4，但未确认设备离线"));
     }
@@ -425,6 +468,12 @@ public class BeancommInternalDoorLockController {
     private boolean isRcuActuallyOffline(BeancommRemoteControlRespVO respVO) {
         if (respVO == null) {
             return true;
+        }
+        Map<String, Object> payload = respVO.getPayload();
+        if (payload != null) {
+            if (isTrueValue(firstStatusValue(payload, "actualOffline", "remoteUnlockActuallyOffline", "deviceActuallyOffline", "realOffline"))) {
+                return true;
+            }
         }
         Map<String, Object> status = respVO.getStatus();
         if (status == null || status.isEmpty()) {
