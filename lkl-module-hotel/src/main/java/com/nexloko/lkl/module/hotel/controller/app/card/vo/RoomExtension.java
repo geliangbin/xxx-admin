@@ -95,5 +95,8 @@ public class RoomExtension {
     @Schema(description = "读卡扇区（默认05）", example = "05")
     private String sector;
 
+    @Schema(description = "有效期字符串（格式：yyyy-MM-dd HH:mm:ss，优先级高于validSeconds）", example = "2026-08-06 14:00:00")
+    private String validTimeStr;
+
 
 }

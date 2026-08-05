@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.DeleteProductionCardRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.WriteCardSectorDataVO;
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.RoomExtension;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
@@ -94,7 +96,7 @@ public class CardServiceImpl implements CardService {
 
 
     @Override
-    public Map<String, Object> buildCard(RoomExtension roomExtension) {
+    public DeleteProductionCardRespVO buildCard(RoomExtension roomExtension) {
         long startTime = System.currentTimeMillis();
         String traceId = buildTraceId("NEW-CARD");
         log.info("====================【开卡接口开始 traceId={}】====================", traceId);
@@ -256,18 +258,17 @@ public class CardServiceImpl implements CardService {
 
             String buildingHex = isRoomCard ? "00" : building;
             if (buildingHex == null) {
-                buildingHex = isBuildingCard ? "FF" : "00";
+                buildingHex = (isBuildingCard || isMasterCard) ? "FF" : "00";
             }
 
             String floorHex = isRoomCard ? "0000" : floor;
             if (floorHex == null) {
-                floorHex = isFloorCard ? "003F" : "0000";
+                floorHex = isFloorCard ? "003F" : "FFFF";
             }
 
             RoomDO room = null;
             RoomDeviceBindDO mainLockBind = null;
-            String macValue = cardUuidForPwd;
-
+            String macValue;
             if (isRoomCard) {
                 room = roomService.getRoom(actualRoomId, storeId);
                 if (room == null) {
@@ -286,6 +287,8 @@ public class CardServiceImpl implements CardService {
                             traceId, mainLockBind.getId(), mainLockBind.getDeviceMac(), macValue);
                     throw exception(ROOM_MAC_ERROR);
                 }
+            } else {
+                macValue = fullCardNumber;
             }
 
             String timeUTC = LockUtil2.getUTCDateTime(dateTime);
@@ -307,13 +310,13 @@ public class CardServiceImpl implements CardService {
             String cmd = header + body + pwd + crcStr;
 
             // 计算扇区新密码：MD5(店标识 + 卡UUID)，取最后6字节
-            String sectorPassword = "FFFFFFFFFFFF"; // 默认出厂密码
+            String sectorPassword = "FFFFFFFFFFFFFFFF"; // 默认出厂密码
             try {
-                String cardUuidForPwd = normalizeCardUuidForPassword(rawCardNumber);
                 String storeCode = normalizeHex(store.getCode());
                 if (cardUuidForPwd != null && storeCode != null) {
-                    sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
-                    log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId, storeCode, sectorPassword);
+                    // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
+                    // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
+                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId, storeCode, sectorPassword);
                 }
             } catch (Exception e) {
                 log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
@@ -341,27 +344,28 @@ public class CardServiceImpl implements CardService {
                     actualFunctionMode.contains("08") || actualFunctionMode.contains("09") ? "应急卡" : "普通卡");
             card.setUpdater(directCardWithoutApply ? "小程序NFC无续房申请制卡/开卡" : "小程序NFC开卡写卡");
 
-            Map<String, Object> map = new HashMap<String, Object>();
-            map.put("cmd", cmd);
-            map.put("sector", sector != null ? sector : "05");
-            map.put("sectorPassword", sectorPassword);
-            map.put("card", card);
-            map.put("extensionId", roomExtension1 != null ? roomExtension1.getId() : null);
-            map.put("hasExtensionApply", !directCardWithoutApply);
-            map.put("cardWriteMode", cardWriteMode);
-            map.put("sameValidCardRecordExists", sameValidCardRecordExists);
-            map.put("allowRewrite", true);
-            map.put("cardNumbers", cardNumbers);
-            map.put("cardType", cardType != null ? cardType : "ROOM_CARD");
-            map.put("functionMode", actualFunctionMode);
-            map.put("traceId", traceId);
+            List<String> blockDataList = new ArrayList<>();
+            if (cmd != null && cmd.length() == 40) {
+                blockDataList.add(cmd.substring(0, 32));
+                blockDataList.add(cmd.substring(32) + "000000000000000000000002");
+                blockDataList.add("30000000000000000000000000000003");
+            }
+
+            WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
+            sectorDataVO.setSector(sector != null ? Integer.parseInt(sector) : 5);
+            sectorDataVO.setData(blockDataList);
+            sectorDataVO.setSectorPwd(sectorPassword);
+
+            DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
+            respVO.setType("writecard");
+            respVO.setData(Collections.singletonList(sectorDataVO));
 
             long cost = System.currentTimeMillis() - startTime;
             log.info("[开卡][{}] 接口处理成功，耗时={}ms，cardType={}, functionMode={}, mode={}, extensionId={}, orderId={}, roomId={}, cardNumber={}, cardNumbers={}",
                     traceId, cost, cardType, actualFunctionMode, cardWriteMode, roomExtension1 != null ? roomExtension1.getId() : null, actualOrderId, actualRoomId, fullCardNumber, cardNumbers);
             log.info("====================【开卡接口结束：成功 traceId={}】====================", traceId);
 
-            return map;
+            return respVO;
         } catch (Exception e) {
             long cost = System.currentTimeMillis() - startTime;
             log.error("[开卡][{}] 接口异常，耗时={}ms，入参 roomExtension={}", traceId, cost, JSON.toJSONString(roomExtension), e);
@@ -542,6 +546,17 @@ public class CardServiceImpl implements CardService {
             return null;
         }
         return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(date);
+    }
+
+    private Date parseDateTimeString(String dateStr) throws Exception {
+        if (dateStr == null || dateStr.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = dateStr.trim();
+        if (trimmed.length() == 10) {
+            trimmed = trimmed + " 00:00:00";
+        }
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").parse(trimmed);
     }
 
     /**
@@ -913,17 +928,6 @@ public class CardServiceImpl implements CardService {
         }
     }
 
-    private String normalizeCardUuidForPassword(String cardUuid) {
-        if (trimToNull(cardUuid) == null) {
-            return "000000000000";
-        }
-        String clean = cardUuid.replaceAll("[^0-9A-Fa-f]", "").toUpperCase();
-        while (clean.length() < 8) {
-            clean = "0" + clean;
-        }
-        return "0000" + clean;
-    }
-
     private String getCardTypeDescription(String cardType, String functionMode) {
         boolean isEmergency = functionMode.contains("03") || functionMode.contains("06") ||
                 functionMode.contains("08") || functionMode.contains("09");
@@ -972,13 +976,20 @@ public class CardServiceImpl implements CardService {
         if (validTime == null && request.getValidSeconds() != null && request.getValidSeconds() > 0) {
             validTime = new Date(System.currentTimeMillis() + request.getValidSeconds() * 1000L);
         }
+        if (validTime == null && trimToNull(request.getValidTimeStr()) != null) {
+            try {
+                validTime = parseDateTimeString(request.getValidTimeStr());
+            } catch (Exception e) {
+                log.warn("[开卡][{}] validTimeStr解析失败，使用默认有效期，validTimeStr={}", traceId, request.getValidTimeStr());
+            }
+        }
         if (validTime == null) {
             validTime = new Date(System.currentTimeMillis() + 86400 * 1000L);
         }
         context.setExtendStayTime(validTime);
 
-        log.info("[开卡][{}] 通卡/楼层卡/楼栋卡上下文构建完成 storeId={}, roomId={}, orderId={}, validTime={}",
-                traceId, storeId, roomId, orderId, validTime);
+        log.info("[开卡][{}] 通卡/楼层卡/楼栋卡上下文构建完成 storeId={}, roomId={}, orderId={}, validTime={}, validTimeStr={}",
+                traceId, storeId, roomId, orderId, validTime, request.getValidTimeStr());
         return context;
     }
 

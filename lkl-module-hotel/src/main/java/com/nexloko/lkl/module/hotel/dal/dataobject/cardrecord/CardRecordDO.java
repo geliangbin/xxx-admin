@@ -148,5 +148,17 @@ public class CardRecordDO extends BaseDO {
     @TableField(exist = false)
     private Long extensionId;
 
+    /**
+     * 楼层
+     */
+    @TableField(exist = false)
+    private String floorArrName;
+
+    /**
+     * 楼栋
+     */
+    @TableField(exist = false)
+    private String buildArrName;
+
 
 }
