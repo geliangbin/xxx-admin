@@ -102,4 +102,10 @@ public class CardRecordRespVO {
     @ExcelProperty("操作人")
     private String operator;
 
+    @Schema(description = "楼层名称")
+    private String floorArrName;
+
+    @Schema(description = "楼栋名称")
+    private String buildArrName;
+
 }

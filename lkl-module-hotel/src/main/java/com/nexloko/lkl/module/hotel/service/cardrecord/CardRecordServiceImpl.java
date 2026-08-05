@@ -7,21 +7,21 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -49,6 +49,12 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     @Resource
     private LiveOrderMapper liveOrderMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private FloorMapper floorMapper;
 
     @Override
     public Long createCardRecord(CardRecordSaveReqVO createReqVO) {
@@ -110,9 +116,25 @@ public class CardRecordServiceImpl implements CardRecordService {
         Map<Long, RoomDO> roomMap = buildRoomMap(list);
         Map<Long, LiveOrderDO> orderMap = buildOrderMap(list);
 
+
+        Map<Long, BuildDO> buildMap = build_buildFloorNameMap(list);
+        Map<Long, FloorDO> floorMap = buildFloorMap(list);
+
         for (CardRecordDO record : list) {
             if (record == null) {
                 continue;
+            }
+
+            String floorArr = record.getFloorArr();
+            if (StrUtil.isNotBlank(floorArr)) {
+                String floorArrName = convertFloorArrToNames(floorArr, buildMap, floorMap);
+                record.setFloorArrName(floorArrName);
+            }
+
+            String buildArr = record.getBuildArr();
+            if (StrUtil.isNotBlank(buildArr)) {
+                String buildArrName = convertBuildArrToNames(buildArr, buildMap);
+                record.setBuildArrName(buildArrName);
             }
 
             record.setOperator(resolveOperator(record));
@@ -131,6 +153,118 @@ public class CardRecordServiceImpl implements CardRecordService {
                 record.setOrderCode(StrUtil.blankToDefault(order.getCode(), String.valueOf(order.getId())));
             }
         }
+    }
+
+    private Map<Long, BuildDO> build_buildFloorNameMap(List<CardRecordDO> list) {
+        Set<Long> buildIds = new HashSet<>();
+        for (CardRecordDO record : list) {
+            String floorArr = record.getFloorArr();
+            String buildArr = record.getBuildArr();
+
+            if (StrUtil.isNotBlank(floorArr)) {
+                for (String item : floorArr.split(",")) {
+                    if (item.contains("-")) {
+                        try {
+                            buildIds.add(Long.parseLong(item.split("-")[0]));
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            if (StrUtil.isNotBlank(buildArr)) {
+                for (String item : buildArr.split(",")) {
+                    try {
+                        buildIds.add(Long.parseLong(item));
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+
+        if (buildIds.isEmpty()) {
+            return new HashMap<>();
+        }
+
+        List<BuildDO> builds = buildMapper.selectList(
+                new LambdaQueryWrapper<BuildDO>().in(BuildDO::getId, buildIds));
+        return builds.stream().collect(Collectors.toMap(BuildDO::getId, Function.identity()));
+    }
+
+    private Map<Long, FloorDO> buildFloorMap(List<CardRecordDO> list) {
+        Set<Long> floorIds = new HashSet<>();
+        for (CardRecordDO record : list) {
+            String floorArr = record.getFloorArr();
+            if (StrUtil.isNotBlank(floorArr)) {
+                for (String item : floorArr.split(",")) {
+                    if (item.contains("-")) {
+                        try {
+                            floorIds.add(Long.parseLong(item.split("-")[1]));
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+        }
+
+        if (floorIds.isEmpty()) {
+            return new HashMap<>();
+        }
+
+        List<FloorDO> floors = floorMapper.selectList(
+                new LambdaQueryWrapper<FloorDO>().in(FloorDO::getId, floorIds));
+        return floors.stream().collect(Collectors.toMap(FloorDO::getId, Function.identity()));
+    }
+
+    private String convertFloorArrToNames(String floorArr, Map<Long, BuildDO> buildMap, Map<Long, FloorDO> floorMap) {
+        if (StrUtil.isBlank(floorArr)) {
+            return "";
+        }
+
+        List<String> names = new ArrayList<>();
+        for (String item : floorArr.split(",")) {
+            if (StrUtil.isBlank(item) || !item.contains("-")) {
+                continue;
+            }
+            String[] arr = item.split("-");
+            if (arr.length < 2) {
+                continue;
+            }
+
+            try {
+                Long buildId = Long.parseLong(arr[0]);
+                Long floorId = Long.parseLong(arr[1]);
+
+                BuildDO build = buildMap.get(buildId);
+                FloorDO floor = floorMap.get(floorId);
+
+                String buildName = build != null ? build.getName() : arr[0];
+                String floorName = floor != null ? floor.getName() : arr[1];
+
+                names.add(buildName + "-" + floorName);
+            } catch (Exception ignored) {}
+        }
+
+        return String.join(",", names);
+    }
+
+    private String convertBuildArrToNames(String buildArr, Map<Long, BuildDO> buildMap) {
+        if (StrUtil.isBlank(buildArr)) {
+            return "";
+        }
+
+        List<String> names = new ArrayList<>();
+        for (String item : buildArr.split(",")) {
+            if (StrUtil.isBlank(item)) {
+                continue;
+            }
+            try {
+                Long buildId = Long.parseLong(item);
+                BuildDO build = buildMap.get(buildId);
+                names.add(build != null ? build.getName() : item);
+            } catch (Exception ignored) {
+                names.add(item);
+            }
+        }
+
+        return String.join(",", names);
     }
 
     private Map<Long, RoomDO> buildRoomMap(List<CardRecordDO> list) {

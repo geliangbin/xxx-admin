@@ -104,6 +104,23 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .eq(CardRecordDO::getDeleted, false)).intValue();
     }
 
+    /**
+     * 通卡/楼栋卡/楼层卡 幂等查询：按门店+卡号+有效期查询
+     */
+    default Integer countByStoreCardNumbersAndValidTime(Long storeId,
+                                                         List<String> cardNumbers, String validTime) {
+        if (storeId == null || cardNumbers == null || cardNumbers.isEmpty()
+                || validTime == null) {
+            return 0;
+        }
+        return selectCount(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .in(CardRecordDO::getCardNumber, cardNumbers)
+                .eq(CardRecordDO::getValidTime, LocalDateTime.parse(validTime,
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                .eq(CardRecordDO::getDeleted, false)).intValue();
+    }
+
     default int updateStatusByIdAndStoreIdAndOldStatus(Long id,
                                                        Long storeId,
                                                        Integer oldStatus,

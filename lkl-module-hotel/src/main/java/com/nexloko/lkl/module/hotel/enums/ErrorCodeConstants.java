@@ -1209,4 +1209,11 @@ public interface ErrorCodeConstants {
     ErrorCode LOCK_REPLY_EMPTY = new ErrorCode(1_002_091_043,"回包内容不能为空");
     ErrorCode LOCK_ROOM_ID_EMPTY = new ErrorCode(1_002_091_044,"房间ID不能为空");
 
+    ErrorCode STORE_CODE_REQUIRED = new ErrorCode(1_002_091_045,"门店编码不能为空");
+    ErrorCode CARD_TYPE_REQUIRED = new ErrorCode(1_002_091_046,"卡类型不能为空");
+    ErrorCode CARD_TYPE_NOT_SUPPORTED = new ErrorCode(1_002_091_047,"不支持的卡类型");
+    ErrorCode ROOM_NOT_BIND_LOCK = new ErrorCode(1_002_091_048,"房间未绑定主门锁");
+    ErrorCode LOCK_MAC_FORMAT_ERROR = new ErrorCode(1_002_091_049,"门锁MAC格式错误");
+    ErrorCode CARD_REPEAT_REQUEST = new ErrorCode(1_002_091_050,"请勿重复提交制卡请求");
+
 }

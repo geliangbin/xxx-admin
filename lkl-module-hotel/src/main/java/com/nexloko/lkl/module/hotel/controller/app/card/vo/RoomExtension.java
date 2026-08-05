@@ -74,5 +74,29 @@ public class RoomExtension {
 
     private Integer deleted;
 
+    @Schema(description = "卡类型: ROOM_CARD-房卡, FLOOR_CARD-楼层卡, BUILDING_CARD-楼栋卡, MASTER_CARD-通卡", example = "ROOM_CARD")
+    private String cardType;
+
+    @Schema(description = "功能模式: 03-房卡应急, 04-房卡普通, 05-楼层普通, 06-楼层应急, 07-楼栋普通, 08-楼栋应急, 09-通卡应急, 0A-通卡普通", example = "04")
+    private String functionMode;
+
+    @Schema(description = "楼栋标识（楼栋卡/楼层卡时需要）", example = "03")
+    private String building;
+
+    @Schema(description = "楼层标识（楼层卡时需要，bit位格式）", example = "003F")
+    private String floor;
+
+    @Schema(description = "基准ID（房卡用客户基准ID，通卡/楼层/楼栋用通卡基准ID，不传则自动获取）", example = "69B12575")
+    private String baseId;
+
+    @Schema(description = "有效期秒数（默认86400秒=24小时）", example = "86400")
+    private Integer validSeconds;
+
+    @Schema(description = "读卡扇区（默认05）", example = "05")
+    private String sector;
+
+    @Schema(description = "有效期字符串（格式：yyyy-MM-dd HH:mm:ss，优先级高于validSeconds）", example = "2026-08-06 14:00:00")
+    private String validTimeStr;
+
 
 }

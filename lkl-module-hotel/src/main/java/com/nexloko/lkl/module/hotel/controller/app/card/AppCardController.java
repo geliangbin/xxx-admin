@@ -1,21 +1,26 @@
 package com.nexloko.lkl.module.hotel.controller.app.card;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.DeleteProductionCardRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.RoomExtension;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.service.app.card.CardService;
+import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
-import java.util.Map;
+import javax.validation.Valid;
+
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "企业端-卡管理")
 @RestController
@@ -27,11 +32,21 @@ public class AppCardController {
     @Resource
     CardService cardService;
 
+    @Resource
+    CardRecordService cardRecordService;
 
-    @Operation(summary = "开卡/续卡")
+    @GetMapping("/record/page")
+    @Operation(summary = "获得酒店制卡记录分页")
+    public CommonResult<PageResult<CardRecordRespVO>> getCardRecordPage(@Valid CardRecordPageReqVO pageReqVO) {
+        PageResult<CardRecordDO> pageResult = cardRecordService.getCardRecordPage(pageReqVO);
+        return success(BeanUtils.toBean(pageResult, CardRecordRespVO.class));
+    }
+
+
+    @Operation(summary = "开卡/续卡", description = "支持制作房卡、通卡、楼层卡、楼栋卡，通过cardType和functionMode区分")
     @RequestMapping(value = "/nfc-card", method = RequestMethod.POST)
-    public CommonResult<Map<String,Object>> buildCard(@RequestBody RoomExtension roomExtension) {
-        return CommonResult.success(cardService.buildCard(roomExtension));
+    public CommonResult<DeleteProductionCardRespVO> buildCard(@RequestBody RoomExtension roomExtension) {
+        return success(cardService.buildCard(roomExtension));
     }
 
     @Operation(summary = "成功回调")
