@@ -44,6 +44,19 @@ public interface AdvertiseMapper extends BaseMapperX<AdvertiseDO> {
 
 
     /**
+     * 统计当前门店已维护的有效酒店图片数量。
+     *
+     * <p>用于新增图片前校验是否超过 h_store.hotel_image_limit 配置。</p>
+     */
+    default Long countValidByStoreId(Long storeId) {
+        if (storeId == null) {
+            return 0L;
+        }
+        return selectCount(new LambdaQueryWrapperX<AdvertiseDO>()
+                .eq(AdvertiseDO::getStoreId, storeId));
+    }
+
+    /**
      * 根据广告 ID + 门店 ID 查询广告
      *
      * @param id 广告 ID

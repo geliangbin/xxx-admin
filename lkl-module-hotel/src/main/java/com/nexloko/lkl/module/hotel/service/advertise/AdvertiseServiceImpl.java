@@ -8,7 +8,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.advertise.vo.AdvertiseListR
 import com.nexloko.lkl.module.hotel.controller.admin.advertise.vo.AdvertisePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.advertise.vo.AdvertiseSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.advertise.AdvertiseDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.advertise.AdvertiseMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Objects;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.ADVERTISE_IMAGE_LIMIT_REACHED;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.ADVERTISE_NOT_EXISTS;
 
 /**
@@ -33,11 +36,18 @@ public class AdvertiseServiceImpl implements AdvertiseService {
     @Resource
     private AdvertiseMapper advertiseMapper;
 
+    @Resource
+    private StoreMapper storeMapper;
+
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    private static final int DEFAULT_HOTEL_IMAGE_LIMIT = 3;
+
     @Override
     public Long createAdvertise(AdvertiseSaveReqVO createReqVO) {
+        validateCreateImageLimit(createReqVO);
+
         AdvertiseDO advertiseDO = new AdvertiseDO();
         advertiseDO.setStoreId(createReqVO.getStoreId());
         advertiseDO.setTitle(createReqVO.getTitle());
@@ -57,6 +67,39 @@ public class AdvertiseServiceImpl implements AdvertiseService {
     }
 
 
+
+    /**
+     * 新增酒店图片前做后端强校验。
+     *
+     * <p>前端会提前置灰按钮，但不能只依赖前端；接口层必须再次校验，
+     * 避免重复点击、并发请求或绕过页面直接调接口导致超限。</p>
+     */
+    private void validateCreateImageLimit(AdvertiseSaveReqVO createReqVO) {
+        if (createReqVO == null || createReqVO.getStoreId() == null) {
+            return;
+        }
+
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(createReqVO.getStoreId());
+        int limit = resolveHotelImageLimit(store);
+        Long count = advertiseMapper.countValidByStoreId(createReqVO.getStoreId());
+        long currentCount = count == null ? 0L : count;
+
+        if (currentCount >= limit) {
+            String storeName = store == null ? String.valueOf(createReqVO.getStoreId()) : store.getName();
+            throw exception(
+                    ADVERTISE_IMAGE_LIMIT_REACHED.getCode(),
+                    "酒店【" + storeName + "】图片张数达到了 " + limit
+                            + " 张限制。如果需要再配置多几张，请先到门店配置里修改图片张数限制后再上传。"
+            );
+        }
+    }
+
+    private int resolveHotelImageLimit(StoreDO store) {
+        if (store == null || store.getHotelImageLimit() == null || store.getHotelImageLimit() < 1) {
+            return DEFAULT_HOTEL_IMAGE_LIMIT;
+        }
+        return store.getHotelImageLimit();
+    }
 
     @Override
     public void updateAdvertise(AdvertiseSaveReqVO updateReqVO) {

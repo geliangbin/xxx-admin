@@ -64,6 +64,9 @@ public class StorePageReqVO extends PageParam {
     @Schema(description = "品牌标志图片链接", example = "https://www.iocoder.cn")
     private String logoUrl;
 
+    @Schema(description = "酒店图片上传张数限制", example = "3")
+    private Integer hotelImageLimit;
+
     @Schema(description = "联系电话")
     private String contactPhone;
 

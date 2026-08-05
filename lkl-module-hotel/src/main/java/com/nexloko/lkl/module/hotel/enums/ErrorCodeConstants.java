@@ -78,6 +78,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode ADVERTISE_NOT_EXISTS = new ErrorCode(1_002_003_001, "广告管理不存在");
 
+    ErrorCode ADVERTISE_IMAGE_LIMIT_REACHED = new ErrorCode(1_002_003_002, "酒店图片张数达到了张数限制");
+
 
     // =====================================================================================
     // 004 楼层模块 1_002_004_xxx
@@ -130,6 +132,8 @@ public interface ErrorCodeConstants {
     ErrorCode STORE_HAS_RELATED_USER = new ErrorCode(1_002_005_010, "门店部门下已有用户，不能删除");
 
     ErrorCode STORE_ID_REQUIRED = new ErrorCode(1_020_000_001, "请选择门店");
+
+    ErrorCode STORE_IMAGE_LIMIT_INVALID = new ErrorCode(1_002_005_011, "酒店图片上传张数限制配置不正确");
 
     // ========== 楼栋 1-014-001-000 ==========
     ErrorCode BUILD_STORE_ID_REQUIRED = new ErrorCode(1_014_001_000, "请选择所属门店");

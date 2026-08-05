@@ -85,6 +85,10 @@ public class StoreRespVO {
     @ExcelProperty("品牌标志图片链接")
     private String logoUrl;
 
+    @Schema(description = "酒店图片上传张数限制", example = "3")
+    @ExcelProperty("酒店图片上传张数限制")
+    private Integer hotelImageLimit;
+
     @Schema(description = "联系电话")
     @ExcelProperty("联系电话")
     private String contactPhone;

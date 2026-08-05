@@ -61,6 +61,9 @@ public class StoreBasicInfoRespVO {
     @Schema(description = "品牌标志图片链接", example = "https://www.nexloko.com/xxx.png")
     private String logoUrl;
 
+    @Schema(description = "酒店图片上传张数限制", example = "3")
+    private Integer hotelImageLimit;
+
     @Schema(description = "联系电话", example = "16688886666")
     private String contactPhone;
 

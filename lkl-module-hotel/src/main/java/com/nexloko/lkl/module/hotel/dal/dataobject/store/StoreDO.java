@@ -127,6 +127,15 @@ public class StoreDO extends BaseDO {
     private String logoUrl;
 
     /**
+     * 酒店图片上传张数限制。
+     *
+     * <p>用于限制每个门店在“门店管理 - 图片”里最多能维护多少张轮播图片；
+     * C端小程序首页也会按该配置最多展示对应张数。</p>
+     */
+    @TableField("hotel_image_limit")
+    private Integer hotelImageLimit;
+
+    /**
      * 联系电话
      */
     private String contactPhone;

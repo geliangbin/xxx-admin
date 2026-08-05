@@ -131,6 +131,7 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
                 .eqIfPresent(StoreDO::getLongitude, reqVO.getLongitude())
                 .eqIfPresent(StoreDO::getLatitude, reqVO.getLatitude())
                 .eqIfPresent(StoreDO::getLogoUrl, reqVO.getLogoUrl())
+                .eqIfPresent(StoreDO::getHotelImageLimit, reqVO.getHotelImageLimit())
                 .eqIfPresent(StoreDO::getContactPhone, reqVO.getContactPhone())
                 .eqIfPresent(StoreDO::getContactPerson, reqVO.getContactPerson())
                 .eqIfPresent(StoreDO::getCustomerPhone, reqVO.getCustomerPhone())

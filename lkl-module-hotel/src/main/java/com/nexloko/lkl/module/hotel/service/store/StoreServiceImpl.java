@@ -102,10 +102,17 @@ public class StoreServiceImpl implements StoreService {
      */
     private static final int SYSTEM_DEPT_NAME_MAX_LENGTH = 30;
 
+    /** 酒店图片张数限制默认值：未配置时默认允许 3 张。 */
+    private static final int DEFAULT_HOTEL_IMAGE_LIMIT = 3;
+
+    /** 酒店图片张数限制最大值：避免误配置过大导致小程序首页加载过慢。 */
+    private static final int MAX_HOTEL_IMAGE_LIMIT = 20;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createStore(StoreSaveReqVO createReqVO) {
         normalizeAndValidateStoreName(createReqVO);
+        normalizeAndValidateHotelImageLimit(createReqVO);
         validateStoreNameUnique(createReqVO.getName(), null);
 
         buildStoreAddress(createReqVO);
@@ -142,6 +149,7 @@ public class StoreServiceImpl implements StoreService {
         StoreDO oldStore = validateStoreExists(updateReqVO.getId());
 
         normalizeAndValidateStoreName(updateReqVO);
+        normalizeAndValidateHotelImageLimit(updateReqVO);
         validateStoreNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         buildStoreAddress(updateReqVO);
@@ -447,6 +455,36 @@ public class StoreServiceImpl implements StoreService {
                     "门店名称【" + storeName + "】长度为 " + storeName.length()
                             + " 个字符，不能超过 " + SYSTEM_DEPT_NAME_MAX_LENGTH
                             + " 个字符，因为需要同步到系统部门名称"
+            );
+        }
+    }
+
+    /**
+     * 统一处理酒店图片上传张数限制。
+     *
+     * <p>规则：
+     * 1. 新增门店未配置时默认 3 张；
+     * 2. 修改门店时如果前端不传，则不主动覆盖历史值；
+     * 3. 配置范围控制在 1~20 张，避免首页轮播加载过多图片。
+     * </p>
+     */
+    private void normalizeAndValidateHotelImageLimit(StoreSaveReqVO reqVO) {
+        if (reqVO == null) {
+            return;
+        }
+
+        Integer limit = reqVO.getHotelImageLimit();
+        if (limit == null) {
+            if (reqVO.getId() == null) {
+                reqVO.setHotelImageLimit(DEFAULT_HOTEL_IMAGE_LIMIT);
+            }
+            return;
+        }
+
+        if (limit < 1 || limit > MAX_HOTEL_IMAGE_LIMIT) {
+            throw exception(
+                    STORE_IMAGE_LIMIT_INVALID.getCode(),
+                    "酒店图片上传张数限制必须在 1 到 " + MAX_HOTEL_IMAGE_LIMIT + " 张之间"
             );
         }
     }
@@ -774,6 +812,7 @@ public class StoreServiceImpl implements StoreService {
         respVO.setStatus(store.getStatus());
 
         respVO.setLogoUrl(store.getLogoUrl());
+        respVO.setHotelImageLimit(store.getHotelImageLimit());
         respVO.setContactPhone(store.getContactPhone());
         respVO.setContactPerson(store.getContactPerson());
         respVO.setCustomerPhone(store.getCustomerPhone());
