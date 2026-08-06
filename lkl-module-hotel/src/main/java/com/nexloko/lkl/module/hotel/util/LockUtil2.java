@@ -175,6 +175,21 @@ public class LockUtil2 {
     }
 
     /**
+     * 右补 0 到固定十六进制字符长度（與前端 zeroPadding 一致）。
+     */
+    public static String rightPadHex(String value, int totalLen) {
+        if (value == null) {
+            value = "";
+        }
+        String hex = cleanHex(value);
+        StringBuilder sb = new StringBuilder(hex);
+        while (sb.length() < totalLen) {
+            sb.append("0");
+        }
+        return sb.toString();
+    }
+
+    /**
      * 规范化 6B 门店店标识。未激活/空值时按协议默认 FFFFFFFFFFFF。
      */
     public static String normalizeStoreIdHex(String storeId) {

@@ -5,8 +5,6 @@ import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.DeleteProducti
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.RoomExtension;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 
-import java.util.List;
-
 /**
  * 卡片 Service 接口
  *
