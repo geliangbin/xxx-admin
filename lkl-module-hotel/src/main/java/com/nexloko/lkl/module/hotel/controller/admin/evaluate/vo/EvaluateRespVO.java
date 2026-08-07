@@ -70,6 +70,9 @@ public class EvaluateRespVO {
     @ExcelProperty("房间号")
     private String roomNickNum;
 
+    @Schema(description = "楼栋名")
+    private String buildName;
+
     @Schema(description = "提交人手机号码")
     @ExcelProperty("提交人手机号码")
     private String submitPhone;

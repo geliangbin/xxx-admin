@@ -68,4 +68,5 @@ public interface EvaluateService {
      * @return 酒店评价分页
      */
     PageResult<EvaluateRespVO> getEvaluatePage(EvaluatePageReqVO pageReqVO);
+
 }

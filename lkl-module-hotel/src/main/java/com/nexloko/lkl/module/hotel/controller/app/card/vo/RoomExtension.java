@@ -74,7 +74,7 @@ public class RoomExtension {
 
     private Integer deleted;
 
-    @Schema(description = "卡类型: ROOM_CARD-房卡, FLOOR_CARD-楼层卡, BUILDING_CARD-楼栋卡, MASTER_CARD-通卡", example = "ROOM_CARD")
+    @Schema(description = "卡类型：房卡、楼层卡、楼栋卡、通卡", example = "ROOM_CARD")
     private String cardType;
 
     @Schema(description = "功能模式: 03-房卡应急, 04-房卡普通, 05-楼层普通, 06-楼层应急, 07-楼栋普通, 08-楼栋应急, 09-通卡应急, 0A-通卡普通", example = "04")

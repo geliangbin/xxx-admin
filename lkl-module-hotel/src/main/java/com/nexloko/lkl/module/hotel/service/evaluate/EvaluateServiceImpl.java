@@ -7,8 +7,12 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluatePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.evaluate.EvaluateDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.evaluate.EvaluateMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -20,11 +24,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.EVALUATE_BATCH_DELETE_FAILED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.EVALUATE_CREATE_FAILED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.EVALUATE_DELETE_FAILED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.EVALUATE_NOT_EXISTS;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.EVALUATE_UPDATE_FAILED;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
 /**
  * 酒店评价 Service 实现类
@@ -42,6 +42,13 @@ public class EvaluateServiceImpl implements EvaluateService {
 
     @Resource
     private EvaluateMapper evaluateMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -146,6 +153,7 @@ public class EvaluateServiceImpl implements EvaluateService {
         return pageResult;
     }
 
+
     private void validateEvaluateExists(Long id) {
         if (id == null) {
             throw exception(EVALUATE_NOT_EXISTS);
@@ -201,6 +209,7 @@ public class EvaluateServiceImpl implements EvaluateService {
         if (respVO == null) {
             return;
         }
+        respVO.setBuildName((buildBuildName(respVO.getRoomId())));
         respVO.setStatusName(buildStatusName(respVO.getStatus()));
     }
 
@@ -215,5 +224,21 @@ public class EvaluateServiceImpl implements EvaluateService {
             return "未评价";
         }
         return "状态" + status;
+    }
+
+    private String buildBuildName(Long roomId) {
+        if (roomId == null) {
+            return null;
+        }
+
+        RoomDO room = roomMapper.selectById(roomId);
+        if (room == null || room.getBuildId() == null) {
+            return null;
+        }
+        BuildDO buildDO = buildMapper.selectById(room.getBuildId());
+        if (buildDO == null) {
+            return null;
+        }
+        return buildDO.getName();
     }
 }

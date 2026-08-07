@@ -55,4 +55,11 @@ public class AppCardController {
         return ResponseEntity.ok(cardService.cardCallBack(cardRecord));
     }
 
+    @DeleteMapping("/record/delete")
+    @Operation(summary = "删除制卡记录")
+    public CommonResult<Boolean> deleteCardRecord(@RequestParam("id") Long id) {
+        cardRecordService.deleteCardRecord(id);
+        return success(true);
+    }
+
 }

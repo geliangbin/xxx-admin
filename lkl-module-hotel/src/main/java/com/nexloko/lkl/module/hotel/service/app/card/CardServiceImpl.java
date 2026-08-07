@@ -722,6 +722,8 @@ public class CardServiceImpl implements CardService {
                 }
                 if (trimToNull(cardRecord.getCardType()) == null) {
                     cardRecord.setCardType("制作房卡");
+                } else {
+                    cardRecord.setCardType(convertCardTypeToChinese(cardRecord.getCardType()));
                 }
                 if (trimToNull(cardRecord.getPermission()) == null) {
                     cardRecord.setPermission(cardRecord.getCardType().contains("应急卡") ? "应急卡" : "普通卡");
@@ -731,6 +733,9 @@ public class CardServiceImpl implements CardService {
                 }
                 if (cardRecord.getCardContent() == null) {
                     cardRecord.setCardContent(buildCardContent(cardRecord));
+                }
+                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 20) {
+                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 20));
                 }
 
                 try {
@@ -1006,6 +1011,23 @@ public class CardServiceImpl implements CardService {
         }
     }
 
+    private String convertCardTypeToChinese(String cardType) {
+        if (cardType == null) {
+            return "制作房卡";
+        }
+        switch (cardType) {
+            case "ROOM_CARD":
+                return "房卡";
+            case "FLOOR_CARD":
+                return "楼层卡";
+            case "BUILDING_CARD":
+                return "楼栋卡";
+            case "MASTER_CARD":
+                return "通卡";
+            default:
+                return cardType;
+        }
+    }
 
     private void cleanCardRequestLock(long now) {
         Iterator<Map.Entry<String, Long>> iterator = CARD_REQUEST_LOCK.entrySet().iterator();

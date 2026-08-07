@@ -3,6 +3,8 @@ package com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo;
 import cn.idev.excel.annotation.ExcelIgnoreUnannotated;
 import cn.idev.excel.annotation.ExcelProperty;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -82,9 +84,37 @@ public class CardRecordRespVO {
     @Schema(description = "更新人")
     private String updater;
 
-    @Schema(description = "卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）", example = "制作房卡")
-    @ExcelProperty("卡类型/权限")
+    @JsonIgnore
     private String cardType;
+
+    @Schema(description = "卡类型/权限（房卡、楼层卡、楼栋卡、通卡）", example = "楼层卡")
+    @JsonProperty("cardType")
+    public String getCardTypeValue() {
+        return convertCardTypeToChinese(this.cardType);
+    }
+
+    private String convertCardTypeToChinese(String cardType) {
+        if (cardType == null) {
+            return null;
+        }
+        switch (cardType) {
+            case "ROOM_CARD":
+                return "房卡";
+            case "FLOOR_CARD":
+                return "楼层卡";
+            case "BUILDING_CARD":
+                return "楼栋卡";
+            case "MASTER_CARD":
+                return "通卡";
+            case "制作房卡":
+            case "楼层卡":
+            case "楼栋卡":
+            case "通卡":
+                return cardType;
+            default:
+                return cardType;
+        }
+    }
 
     @Schema(description = "卡内容（json格式），列表页面不展示")
     private String cardContent;
