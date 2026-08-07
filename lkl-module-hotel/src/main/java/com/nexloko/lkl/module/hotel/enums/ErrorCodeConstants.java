@@ -135,6 +135,10 @@ public interface ErrorCodeConstants {
 
     ErrorCode STORE_IMAGE_LIMIT_INVALID = new ErrorCode(1_002_005_011, "酒店图片上传张数限制配置不正确");
 
+    ErrorCode STORE_CARD_CONFIG_PERMISSION_DENIED = new ErrorCode(1_002_005_012, "当前账号没有门店写卡配置权限");
+
+    ErrorCode STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID = new ErrorCode(1_002_005_013, "门店写卡配置基准ID类型不正确");
+
     // ========== 楼栋 1-014-001-000 ==========
     ErrorCode BUILD_STORE_ID_REQUIRED = new ErrorCode(1_014_001_000, "请选择所属门店");
 

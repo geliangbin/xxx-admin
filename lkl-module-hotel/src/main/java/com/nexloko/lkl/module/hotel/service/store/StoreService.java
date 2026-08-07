@@ -80,6 +80,22 @@ public interface StoreService {
 
 
     /**
+     * 获得门店写卡配置。
+     */
+    StoreCardConfigRespVO getStoreCardConfig(Long storeId);
+
+    /**
+     * 更新门店写卡配置。
+     */
+    void updateStoreCardConfig(@Valid StoreCardConfigSaveReqVO reqVO);
+
+    /**
+     * 后端生成并回写门店 baseId。
+     */
+    StoreBaseIdGenerateRespVO generateStoreBaseId(@Valid StoreBaseIdGenerateReqVO reqVO);
+
+
+    /**
      * 获得当前登录用户可访问的门店简单列表
      *
      * 规则：

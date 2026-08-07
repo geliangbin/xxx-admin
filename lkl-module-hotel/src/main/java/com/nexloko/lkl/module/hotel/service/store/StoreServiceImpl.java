@@ -8,10 +8,7 @@ import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreBasicInfoRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StorePageReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreSaveReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreSimpleRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.store.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
@@ -19,11 +16,13 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
+import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.system.controller.admin.dept.vo.dept.DeptSaveReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import com.nexloko.lkl.module.system.service.dept.DeptService;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -82,6 +81,9 @@ public class StoreServiceImpl implements StoreService {
     @Resource
     private AdminUserMapper adminUserMapper;
 
+    @Resource
+    private PermissionService permissionService;
+
     /**
      * 门店同步到 system_dept 时的父部门 ID。
      *
@@ -108,11 +110,26 @@ public class StoreServiceImpl implements StoreService {
     /** 酒店图片张数限制最大值：避免误配置过大导致小程序首页加载过慢。 */
     private static final int MAX_HOTEL_IMAGE_LIMIT = 20;
 
+    private static final String BASE_ID_TYPE_GENERAL = "GENERAL";
+    private static final String BASE_ID_TYPE_CUSTOMER = "CUSTOMER";
+    private static final String BASE_ID_TYPE_FLOOR = "FLOOR";
+    private static final String BASE_ID_TYPE_BUILD = "BUILD";
+
+    /** 门店写卡配置允许操作的角色：超级管理员。 */
+    private static final String STORE_CARD_CONFIG_ROLE_SUPER_ADMIN = "super_admin";
+
+    /** 门店写卡配置允许操作的角色：平台管理员。 */
+    private static final String STORE_CARD_CONFIG_ROLE_PLATFORM_ADMIN = "platform_admin";
+
+    /** 门店写卡配置允许操作的角色：平台员工。 */
+    private static final String STORE_CARD_CONFIG_ROLE_PLATFORM_STAFF = "platform_staff";
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createStore(StoreSaveReqVO createReqVO) {
         normalizeAndValidateStoreName(createReqVO);
         normalizeAndValidateHotelImageLimit(createReqVO);
+        prepareCardWriteConfigForCreate(createReqVO);
         validateStoreNameUnique(createReqVO.getName(), null);
 
         buildStoreAddress(createReqVO);
@@ -150,6 +167,7 @@ public class StoreServiceImpl implements StoreService {
 
         normalizeAndValidateStoreName(updateReqVO);
         normalizeAndValidateHotelImageLimit(updateReqVO);
+        prepareCardWriteConfigForUpdate(updateReqVO, oldStore);
         validateStoreNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         buildStoreAddress(updateReqVO);
@@ -384,6 +402,108 @@ public class StoreServiceImpl implements StoreService {
         return stores.stream()
                 .map(this::convertToSimpleRespVO)
                 .collect(Collectors.toList());
+    }
+
+
+    @Override
+    public StoreCardConfigRespVO getStoreCardConfig(Long storeId) {
+        assertCanManageStoreCardConfig();
+
+        StoreDO store = validateStoreExists(storeId);
+        validateCurrentUserCanAccessStore(storeId);
+        return buildStoreCardConfigRespVO(store);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateStoreCardConfig(StoreCardConfigSaveReqVO reqVO) {
+        if (reqVO == null || reqVO.getStoreId() == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+
+        assertCanManageStoreCardConfig();
+
+        StoreDO store = validateStoreExists(reqVO.getStoreId());
+        validateCurrentUserCanAccessStore(reqVO.getStoreId());
+
+        StoreDO updateObj = new StoreDO();
+        updateObj.setId(store.getId());
+        updateObj.setCardSector(CardWriteConfigUtil.normalizeCardSector(reqVO.getCardSector()));
+        updateObj.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(reqVO.getCardSectorPwd()));
+        updateObj.setBaseIdGeneral(normalizeOrGenerateBaseId(reqVO.getBaseIdGeneral(), store.getBaseIdGeneral()));
+        updateObj.setBaseIdCustomer(normalizeOrGenerateBaseId(reqVO.getBaseIdCustomer(), store.getBaseIdCustomer()));
+        updateObj.setBaseIdFloor(normalizeOrGenerateBaseId(reqVO.getBaseIdFloor(), store.getBaseIdFloor()));
+        updateObj.setBaseIdBuild(normalizeOrGenerateBaseId(reqVO.getBaseIdBuild(), store.getBaseIdBuild()));
+
+        int rows = storeMapper.updateById(updateObj);
+        if (rows <= 0) {
+            throw exception(STORE_UPDATE_FAILED);
+        }
+
+        log.info("[updateStoreCardConfig][门店写卡配置更新成功 storeId={}, cardSector={}, baseIdGeneral={}, baseIdCustomer={}, baseIdFloor={}, baseIdBuild={}]",
+                store.getId(), updateObj.getCardSector(), updateObj.getBaseIdGeneral(), updateObj.getBaseIdCustomer(),
+                updateObj.getBaseIdFloor(), updateObj.getBaseIdBuild());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public StoreBaseIdGenerateRespVO generateStoreBaseId(StoreBaseIdGenerateReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID);
+        }
+
+        assertCanManageStoreCardConfig();
+
+        String type = normalizeBaseIdType(reqVO.getBaseIdType());
+        String baseId = CardWriteConfigUtil.generateBaseId();
+        Long storeId = reqVO.getStoreId();
+
+        /*
+         * 新增门店时还没有 storeId：
+         * 仍然必须走后台生成，返回给前端填入表单，等“确定”新增门店时一起保存。
+         * 这一步不回写数据库，因为门店还不存在。
+         */
+        if (storeId == null) {
+            StoreBaseIdGenerateRespVO respVO = new StoreBaseIdGenerateRespVO();
+            respVO.setStoreId(null);
+            respVO.setBaseIdType(type);
+            respVO.setBaseId(baseId);
+            log.info("[generateStoreBaseId][新增门店场景，仅后台生成不回写 type={}, baseId={}]", type, baseId);
+            return respVO;
+        }
+
+        StoreDO store = validateStoreExists(storeId);
+        validateCurrentUserCanAccessStore(storeId);
+
+        int rows;
+        switch (type) {
+            case BASE_ID_TYPE_GENERAL:
+                rows = storeMapper.updateBaseIdGeneral(store.getId(), baseId);
+                break;
+            case BASE_ID_TYPE_CUSTOMER:
+                rows = storeMapper.updateBaseIdCustomer(store.getId(), baseId);
+                break;
+            case BASE_ID_TYPE_FLOOR:
+                rows = storeMapper.updateBaseIdFloor(store.getId(), baseId);
+                break;
+            case BASE_ID_TYPE_BUILD:
+                rows = storeMapper.updateBaseIdBuild(store.getId(), baseId);
+                break;
+            default:
+                throw exception(STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID);
+        }
+
+        if (rows <= 0) {
+            throw exception(CARD_RECORD_BASE_ID_UPDATE_FAILED);
+        }
+
+        StoreBaseIdGenerateRespVO respVO = new StoreBaseIdGenerateRespVO();
+        respVO.setStoreId(store.getId());
+        respVO.setBaseIdType(type);
+        respVO.setBaseId(baseId);
+
+        log.info("[generateStoreBaseId][编辑门店场景，后台生成并回写成功 storeId={}, type={}, baseId={}]", store.getId(), type, baseId);
+        return respVO;
     }
 
     /**
@@ -788,6 +908,153 @@ public class StoreServiceImpl implements StoreService {
                 STORE_HAS_RELATED_BUILD.getCode(),
                 "门店【" + storeNames + "】已绑定楼栋，不能删除，请先解除楼栋关联后再删除"
         );
+    }
+
+    /**
+     * 当前登录用户是否可以维护门店写卡配置。
+     *
+     * 允许：super_admin、platform_admin、platform_staff。
+     * 禁止：store_manager、store_admin、store_staff 等门店层角色。
+     */
+    private boolean canManageStoreCardConfig() {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId == null) {
+            return false;
+        }
+        return permissionService.hasAnyRoles(userId,
+                STORE_CARD_CONFIG_ROLE_SUPER_ADMIN,
+                STORE_CARD_CONFIG_ROLE_PLATFORM_ADMIN,
+                STORE_CARD_CONFIG_ROLE_PLATFORM_STAFF);
+    }
+
+    /**
+     * 写卡配置操作权限断言。
+     */
+    private void assertCanManageStoreCardConfig() {
+        if (canManageStoreCardConfig()) {
+            return;
+        }
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        log.warn("[assertCanManageStoreCardConfig][当前账号无门店写卡配置权限 userId={}]", userId);
+        throw exception(STORE_CARD_CONFIG_PERMISSION_DENIED);
+    }
+
+    /**
+     * 新增门店时处理写卡配置。
+     *
+     * 有权限角色：保存前端传入的后台生成值或手工输入值；
+     * 无权限角色：不接受抓包传入的写卡配置，只保存系统默认扇区和默认密码。
+     */
+    private void prepareCardWriteConfigForCreate(StoreSaveReqVO reqVO) {
+        if (canManageStoreCardConfig()) {
+            normalizeAndValidateCardWriteConfig(reqVO, true);
+            return;
+        }
+
+        reqVO.setCardSector(CardWriteConfigUtil.DEFAULT_CARD_SECTOR);
+        reqVO.setCardSectorPwd(CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD);
+        reqVO.setBaseIdGeneral(null);
+        reqVO.setBaseIdCustomer(null);
+        reqVO.setBaseIdFloor(null);
+        reqVO.setBaseIdBuild(null);
+    }
+
+    /**
+     * 修改门店时处理写卡配置。
+     *
+     * 有权限角色：允许修改；
+     * 无权限角色：保留数据库旧值，防止隐藏字段或抓包修改写卡配置。
+     */
+    private void prepareCardWriteConfigForUpdate(StoreSaveReqVO reqVO, StoreDO oldStore) {
+        if (canManageStoreCardConfig()) {
+            normalizeAndValidateCardWriteConfig(reqVO, false);
+            return;
+        }
+
+        reqVO.setCardSector(oldStore.getCardSector());
+        reqVO.setCardSectorPwd(oldStore.getCardSectorPwd());
+        reqVO.setBaseIdGeneral(oldStore.getBaseIdGeneral());
+        reqVO.setBaseIdCustomer(oldStore.getBaseIdCustomer());
+        reqVO.setBaseIdFloor(oldStore.getBaseIdFloor());
+        reqVO.setBaseIdBuild(oldStore.getBaseIdBuild());
+    }
+
+    /**
+     * 规范化 baseId 类型。
+     */
+    private String normalizeBaseIdType(String baseIdType) {
+        String type = StrUtil.trimToEmpty(baseIdType).toUpperCase();
+        switch (type) {
+            case BASE_ID_TYPE_GENERAL:
+            case BASE_ID_TYPE_CUSTOMER:
+            case BASE_ID_TYPE_FLOOR:
+            case BASE_ID_TYPE_BUILD:
+                return type;
+            default:
+                throw exception(STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID);
+        }
+    }
+
+    /**
+     * 统一处理门店写卡配置。
+     *
+     * 创建门店：前端不传时使用历史默认值，保证老门店可直接制卡；
+     * 修改门店：前端传什么就以后端规则清洗后保存，制卡端只读取后台配置。
+     */
+    private void normalizeAndValidateCardWriteConfig(StoreSaveReqVO reqVO, boolean create) {
+        if (reqVO == null) {
+            return;
+        }
+
+        if (create || reqVO.getCardSector() != null) {
+            reqVO.setCardSector(CardWriteConfigUtil.normalizeCardSector(reqVO.getCardSector()));
+        }
+        if (create || StrUtil.isNotBlank(reqVO.getCardSectorPwd())) {
+            reqVO.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(reqVO.getCardSectorPwd()));
+        }
+
+        reqVO.setBaseIdGeneral(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdGeneral()));
+        reqVO.setBaseIdCustomer(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdCustomer()));
+        reqVO.setBaseIdFloor(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdFloor()));
+        reqVO.setBaseIdBuild(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdBuild()));
+    }
+
+    /**
+     * 构建门店写卡配置响应。
+     */
+    private StoreCardConfigRespVO buildStoreCardConfigRespVO(StoreDO store) {
+        StoreCardConfigRespVO respVO = new StoreCardConfigRespVO();
+        respVO.setStoreId(store.getId());
+        respVO.setCardSector(CardWriteConfigUtil.resolveCardSector(store));
+        respVO.setCardSectorPwd(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        respVO.setBaseIdGeneral(normalizeBaseIdSilently(store.getBaseIdGeneral()));
+        respVO.setBaseIdCustomer(normalizeBaseIdSilently(store.getBaseIdCustomer()));
+        respVO.setBaseIdFloor(normalizeBaseIdSilently(store.getBaseIdFloor()));
+        respVO.setBaseIdBuild(normalizeBaseIdSilently(store.getBaseIdBuild()));
+        return respVO;
+    }
+
+    /**
+     * 保存写卡配置时：用户填写则按用户值保存；用户留空则优先保留已有合法值；已有值也为空/非法时自动生成。
+     */
+    private String normalizeOrGenerateBaseId(String newValue, String oldValue) {
+        String input = normalizeBaseIdSilently(newValue);
+        if (StrUtil.isNotBlank(input)) {
+            return input;
+        }
+        String old = normalizeBaseIdSilently(oldValue);
+        if (StrUtil.isNotBlank(old)) {
+            return old;
+        }
+        return CardWriteConfigUtil.generateBaseId();
+    }
+
+    private String normalizeBaseIdSilently(String value) {
+        try {
+            return CardWriteConfigUtil.normalizeBaseId(value);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**

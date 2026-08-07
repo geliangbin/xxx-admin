@@ -38,6 +38,7 @@ import com.nexloko.lkl.module.hotel.service.writecard.dto.BuildFloorIndexDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
+import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -91,17 +92,12 @@ public class WriteCardServiceImpl implements WriteCardService {
     private static final String COMMAND_HEADER = "A4";
 
     /**
-     * 写卡固定扇区
-     *
-     * 旧代码固定写死 sector = 5。
-     * 如果后续要改成从 h_store.cardSector 取，可以在这里调整。
+     * 历史默认写卡扇区。真实写卡参数已统一通过 CardWriteConfigUtil 从 h_store 读取。
      */
     private static final Integer DEFAULT_CARD_SECTOR = 5;
 
     /**
-     * 默认扇区密码
-     *
-     * 旧代码固定 FFFFFFFFFFFFFFFF。
+     * 历史默认扇区密码。真实写卡参数已统一通过 CardWriteConfigUtil 从 h_store 读取。
      */
     private static final String DEFAULT_SECTOR_PWD = "FFFFFFFFFFFFFFFF";
 
@@ -121,20 +117,12 @@ public class WriteCardServiceImpl implements WriteCardService {
     private static final String DELETE_CARD_EMPTY_BLOCK = "00000000000000000000000000000000";
 
     /**
-     * 删卡默认写卡扇区
-     *
-     * 原代码固定为 5：
-     *
-     * json.put("sector", 5)
+     * 历史删卡默认写卡扇区。真实删卡扇区已改为读取 h_store.cardSector。
      */
     private static final Integer DELETE_CARD_DEFAULT_SECTOR = 5;
 
     /**
-     * 默认扇区密码
-     *
-     * 原代码固定为：
-     *
-     * FFFFFFFFFFFFFFFF
+     * 历史默认扇区密码。真实删卡密码已改为读取 h_store.cardSectorPwd。
      */
     private static final String DEFAULT_SECTOR_PASSWORD = "FFFFFFFFFFFFFFFF";
 
@@ -225,11 +213,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
 
     /**
-     * 删卡扇区。
-     *
-     * 原逻辑固定 sector = 5。
-     * 你旧代码注释写的是“读卡扇区，到时候从数据库读取”，
-     * 这里为了保持原逻辑不变，仍然固定为 5。
+     * 历史删卡扇区。保留常量只做兼容，真实写卡参数统一从 h_store 读取。
      */
     private static final Integer DELETE_CARD_SECTOR = 5;
 
@@ -317,10 +301,11 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 这里仍然只生成清卡指令。
          * 真正操作发卡器的动作由前端或本地写卡器服务完成。
          */
-        DeleteProductionCardRespVO respVO = buildDeleteProductionCardCommand();
+        StoreDO store = getStoreForWriteCardConfig(storeId);
+        DeleteProductionCardRespVO respVO = buildDeleteProductionCardCommand(store);
 
         log.info("[deleteProductionCard][删卡指令生成完成，storeId={}, cardNumber={}, respType={}, sector={}]",
-                storeId, cardNumber, respVO.getType(), DELETE_CARD_SECTOR);
+                storeId, cardNumber, respVO.getType(), CardWriteConfigUtil.resolveCardSector(store));
 
         return respVO;
     }
@@ -358,27 +343,27 @@ public class WriteCardServiceImpl implements WriteCardService {
      *   "type": "writecard",
      *   "data": [
      *     {
-     *       "sector": 5,
+     *       "sector": h_store.cardSector,
      *       "data": [
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000"
      *       ],
-     *       "sector_pwd": "FFFFFFFFFFFFFFFF"
+     *       "sector_pwd": h_store.cardSectorPwd
      *     }
      *   ]
      * }
      */
-    private DeleteProductionCardRespVO buildDeleteProductionCardCommand() {
+    private DeleteProductionCardRespVO buildDeleteProductionCardCommand(StoreDO store) {
         List<String> cmdList = new ArrayList<>();
         cmdList.add(EMPTY_CARD_DATA);
         cmdList.add(EMPTY_CARD_DATA);
         cmdList.add(EMPTY_CARD_DATA);
 
         WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
-        sectorDataVO.setSector(DELETE_CARD_SECTOR);
+        sectorDataVO.setSector(CardWriteConfigUtil.resolveCardSector(store));
         sectorDataVO.setData(cmdList);
-        sectorDataVO.setSectorPwd(DEFAULT_SECTOR_PASSWORD);
+        sectorDataVO.setSectorPwd(CardWriteConfigUtil.resolveCardSectorPwd(store));
 
         DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
         respVO.setType(WRITE_CARD_TYPE);
@@ -894,7 +879,7 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 2. cmdStr[32, end) + 固定补位
          * 3. 300000...
          */
-        JSONObject writeCardJson = buildWriteCardJson(cmdStr);
+        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store);
 
         /*
          * 13. 保存制卡记录
@@ -1120,7 +1105,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * if (hCardRecord.getBaseId().contains("否")) {
      *     if (store.getBaseIdCustomer() == null) {
      *         bId = getUTCDateTime(now);
-     *         storeMapper.updateStoreBaseIdCustomer(bId, store.getId());
+     *         storeMapper.updateBaseIdCustomer(store.getId(), bId);
      *     } else {
      *         bId = store.getBaseIdCustomer();
      *     }
@@ -1151,7 +1136,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
 
         String requestBaseId = StrUtil.trimToEmpty(reqVO.getBaseId());
-        String storeBaseIdCustomer = StrUtil.trimToEmpty(store.getBaseIdCustomer());
+        String storeBaseIdCustomer = normalizeBaseIdForUse(store.getBaseIdCustomer());
 
         boolean reuseOldBaseId = StrUtil.contains(requestBaseId, "否");
 
@@ -1204,17 +1189,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 当前北京时间 -> Unix秒 -> 8位HEX
      */
     private String generateCurrentBaseId() {
-        String now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
-                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-
-        String baseId = getUTCDateTime(now);
-
-        if (StrUtil.isBlank(baseId) || baseId.length() != 8) {
-            log.warn("[制房卡失败][生成客户卡baseId异常][now={}, baseId={}]", now, baseId);
-            throw exception(PRODUCTION_CARD_CMD_BUILD_ERROR);
-        }
-
-        return baseId.toUpperCase(Locale.ROOT);
+        return CardWriteConfigUtil.generateBaseId();
     }
     /**
      * 生成制卡指令
@@ -3026,7 +3001,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         reqVO.setCreateTime(LocalDateTime.now());
 
         // 7. 生成删卡写卡指令
-        JSONObject result = buildDeleteCardCommand();
+        StoreDO store = getStoreForWriteCardConfig(storeId);
+        JSONObject result = buildDeleteCardCommand(store);
 
         log.info("[deleteProductionCard][删卡指令生成完成，storeId={}, cardNumber={}, result={}]",
                 storeId,
@@ -3046,29 +3022,29 @@ public class WriteCardServiceImpl implements WriteCardService {
      *   "type": "writecard",
      *   "data": [
      *     {
-     *       "sector": 5,
+     *       "sector": h_store.cardSector,
      *       "data": [
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000"
      *       ],
-     *       "sector_pwd": "FFFFFFFFFFFFFFFF"
+     *       "sector_pwd": h_store.cardSectorPwd
      *     }
      *   ]
      * }
      *
      * @return 写卡器指令 JSON
      */
-    private JSONObject buildDeleteCardCommand() {
+    private JSONObject buildDeleteCardCommand(StoreDO store) {
         List<String> cmdList = new ArrayList<>();
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
 
         JSONObject sectorObject = new JSONObject();
-        sectorObject.put("sector", DELETE_CARD_DEFAULT_SECTOR);
+        sectorObject.put("sector", CardWriteConfigUtil.resolveCardSector(store));
         sectorObject.put("data", cmdList);
-        sectorObject.put("sector_pwd", DEFAULT_SECTOR_PASSWORD);
+        sectorObject.put("sector_pwd", CardWriteConfigUtil.resolveCardSectorPwd(store));
 
         JSONArray dataArray = new JSONArray();
         dataArray.add(sectorObject);
@@ -3341,7 +3317,7 @@ public class WriteCardServiceImpl implements WriteCardService {
                 maskCardNumber(cardNumber)
         );
 
-        JSONObject writeCardJson = buildWriteCardJson(cmdStr);
+        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store);
 
         log.info(
                 "[制通卡][{}][写卡JSON构建完成] storeId={}, cardType={}, cardNumber={}, writeCardJson={}",
@@ -3428,10 +3404,14 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         record.setFloorArr(floorParam);
 
-        List<Integer> selectedBuildCodeList = new ArrayList<>();
-        List<Integer> selectedFloorNumberList = new ArrayList<>();
+        List<BuildDO> allBuildList = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(allBuildList)) {
+            log.info("[制通卡][楼层卡][失败] 当前门店没有楼栋 storeId={}", storeId);
+            throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
+        }
 
-        String currentBuildCode = null;
+        Map<Long, BuildDO> selectedBuildMap = new LinkedHashMap<>();
+        Map<Long, FloorDO> selectedFloorMap = new LinkedHashMap<>();
 
         String[] floorArr = floorParam.split(",");
         for (String item : floorArr) {
@@ -3480,59 +3460,39 @@ public class WriteCardServiceImpl implements WriteCardService {
                 throw exception(CARD_RECORD_FLOOR_NUMBER_EMPTY);
             }
 
-            String buildCode = StrUtil.trim(build.getCode());
-
-            if (currentBuildCode == null) {
-                currentBuildCode = buildCode;
-            }
-
-            selectedBuildCodeList.add(parseInteger(buildCode, CARD_RECORD_BUILD_CODE_FORMAT_ERROR));
-            selectedFloorNumberList.add(parseInteger(String.valueOf(floor.getFloorNumber()), CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR));
+            selectedBuildMap.put(build.getId(), build);
+            selectedFloorMap.put(floor.getId(), floor);
         }
 
-        if (StrUtil.isBlank(currentBuildCode)) {
+        if (selectedBuildMap.isEmpty() || selectedFloorMap.isEmpty()) {
             throw exception(CARD_RECORD_FLOOR_FORMAT_ERROR);
         }
 
-        // 4. 楼层卡只能选择单栋楼
-        Integer currentBuildCodeValue = parseInteger(currentBuildCode, CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
-        for (Integer buildCode : selectedBuildCodeList) {
-            if (!Objects.equals(currentBuildCodeValue, buildCode)) {
-                log.info("[制通卡][楼层卡][失败] 选择了多栋楼 storeId={}, selectedBuildCodeList={}",
-                        storeId, selectedBuildCodeList);
-                throw exception(CARD_RECORD_FLOOR_ONLY_ONE_BUILD);
-            }
+        // 4. 楼层卡只能选择单栋楼。这里必须按 buildId 判断，不能按 build.code 判断。
+        if (selectedBuildMap.size() != 1) {
+            log.info("[制通卡][楼层卡][失败] 选择了多栋楼 storeId={}, selectedBuildIds={}",
+                    storeId, selectedBuildMap.keySet());
+            throw exception(CARD_RECORD_FLOOR_ONLY_ONE_BUILD);
         }
 
-        // 5. 查询当前门店下，相同楼栋 code 的所有楼栋
-        List<BuildDO> sameCodeBuildList = buildMapper.selectListByStoreIdAndCode(storeId, currentBuildCode);
+        BuildDO selectedBuild = selectedBuildMap.values().iterator().next();
+        Long selectedBuildId = selectedBuild.getId();
 
-        // 6. 查询这些楼栋下的全部楼层，必须加 storeId
-        List<Integer> allFloorNumberList = new ArrayList<>();
-        for (BuildDO build : sameCodeBuildList) {
-            List<FloorDO> floorList = floorMapper.selectListByStoreIdAndBuildId(storeId, build.getId());
-            for (FloorDO floor : floorList) {
-                if (floor.getFloorNumber() != null) {
-                    allFloorNumberList.add(parseInteger(String.valueOf(floor.getFloorNumber()), CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR));
-                }
-            }
-        }
+        // 5. A4 楼层卡的楼栋/楼层字段是 bit 掩码，必须使用后台维护的 bitNumber。
+        //    不能使用 build.code / floorNumber 重新压缩计算，否则 2 楼在当前楼栋只有一个楼层时会被误写成 0001，
+        //    门锁实际配置为 02 时刷卡就会报楼层标识错误。
+        String buildNum = buildBuildBitMask(storeId, allBuildList, Collections.singleton(selectedBuildId));
+        List<FloorDO> allFloorList = floorMapper.selectListByStoreIdAndBuildId(storeId, selectedBuildId);
+        String floorNum = buildFloorBitMask(storeId, selectedBuildId, allFloorList, selectedFloorMap.keySet());
 
-        // 7. 查询当前门店全部楼栋 code
-        List<Integer> allBuildCodeList = buildMapper.selectListByStoreId(storeId)
-                .stream()
-                .map(BuildDO::getCode)
-                .filter(StrUtil::isNotBlank)
-                .map(code -> parseInteger(code, CARD_RECORD_BUILD_CODE_FORMAT_ERROR))
-                .collect(Collectors.toList());
-
-        selectedBuildCodeList = distinctAndSort(selectedBuildCodeList);
-        selectedFloorNumberList = distinctAndSort(selectedFloorNumberList);
-        allBuildCodeList = distinctAndSort(allBuildCodeList);
-        allFloorNumberList = distinctAndSort(allFloorNumberList);
-
-        String buildNum = LockUtil5.buildCalculate(allBuildCodeList, selectedBuildCodeList);
-        String floorNum = LockUtil5.floorCalculate(allFloorNumberList, selectedFloorNumberList);
+        log.info("[制通卡][楼层卡] 权限bit计算完成 storeId={}, buildId={}, buildCode={}, buildBitNumber={}, selectedFloorIds={}, buildNum={}, floorNum={}",
+                storeId,
+                selectedBuildId,
+                selectedBuild.getCode(),
+                selectedBuild.getBitNumber(),
+                selectedFloorMap.keySet(),
+                buildNum,
+                floorNum);
 
         String baseId = resolveBaseIdFloor(store, deleteCard);
 
@@ -3554,6 +3514,163 @@ public class WriteCardServiceImpl implements WriteCardService {
                 storeId, buildNum, floorNum, functionMode, baseId);
 
         return cmdStr;
+    }
+
+    /**
+     * 计算 A4 楼栋权限 bit 掩码。
+     *
+     * 关键说明：
+     * 1. A4 指令中的楼栋字段只有 1B，它不是 h_build.code；
+     * 2. h_build.code 是后台展示/业务编码，可能是 676571 这种 6 位编码；
+     * 3. 真正能写进 A4 的是 1~8 的 bit 位号，优先使用 h_build.bit_number；
+     * 4. 老数据 bit_number 为空时，才按当前门店楼栋列表顺序兜底。
+     */
+    private String buildBuildBitMask(Long storeId,
+                                    List<BuildDO> allBuildList,
+                                    Set<Long> selectedBuildIds) {
+        if (CollUtil.isEmpty(allBuildList) || CollUtil.isEmpty(selectedBuildIds)) {
+            log.info("[制通卡][楼栋bit计算失败] 数据为空 storeId={}, allBuildSize={}, selectedBuildIds={}",
+                    storeId, allBuildList == null ? 0 : allBuildList.size(), selectedBuildIds);
+            throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
+        }
+
+        Map<Long, Integer> buildBitMap = new LinkedHashMap<>();
+        Set<Integer> usedBits = new LinkedHashSet<>();
+
+        for (int i = 0; i < allBuildList.size(); i++) {
+            BuildDO build = allBuildList.get(i);
+            if (build == null || build.getId() == null) {
+                continue;
+            }
+
+            Integer bitNumber = parseBitNumber(build.getBitNumber());
+            if (bitNumber == null) {
+                bitNumber = i + 1;
+                log.info("[制通卡][楼栋bit计算] 楼栋bitNumber为空，按列表顺序兜底 storeId={}, buildId={}, buildCode={}, fallbackBit={}",
+                        storeId, build.getId(), build.getCode(), bitNumber);
+            }
+
+            validateProtocolBitNumber("楼栋", storeId, build.getId(), build.getCode(), bitNumber, 8,
+                    CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
+            if (!usedBits.add(bitNumber)) {
+                log.info("[制通卡][楼栋bit计算失败] 楼栋bitNumber重复 storeId={}, buildId={}, buildCode={}, bitNumber={}",
+                        storeId, build.getId(), build.getCode(), bitNumber);
+                throw exception(CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
+            }
+
+            buildBitMap.put(build.getId(), bitNumber);
+        }
+
+        List<Integer> selectedBits = new ArrayList<>();
+        for (Long buildId : selectedBuildIds) {
+            Integer bitNumber = buildBitMap.get(buildId);
+            if (bitNumber == null) {
+                log.info("[制通卡][楼栋bit计算失败] 选中楼栋不在当前门店楼栋列表中 storeId={}, buildId={}, selectedBuildIds={}",
+                        storeId, buildId, selectedBuildIds);
+                throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
+            }
+            selectedBits.add(bitNumber);
+        }
+
+        String mask = toProtocolBitMaskHex(selectedBits, 8, 2, CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
+        log.info("[制通卡][楼栋bit计算完成] storeId={}, selectedBuildIds={}, selectedBits={}, mask={}",
+                storeId, selectedBuildIds, selectedBits, mask);
+        return mask;
+    }
+
+    /**
+     * 计算 A4 楼层权限 bit 掩码。
+     *
+     * 关键说明：
+     * 1. A4 指令中的楼层字段是 2B bit 掩码，不是 h_floor.floor_number；
+     * 2. 必须优先使用 h_floor.bit_number，这个值要和门锁 A2-0x06 设置的楼层标识保持一致；
+     * 3. 老数据 bit_number 为空时，才按当前楼栋楼层列表顺序兜底。
+     */
+    private String buildFloorBitMask(Long storeId,
+                                     Long buildId,
+                                     List<FloorDO> allFloorList,
+                                     Set<Long> selectedFloorIds) {
+        if (CollUtil.isEmpty(allFloorList) || CollUtil.isEmpty(selectedFloorIds)) {
+            log.info("[制通卡][楼层bit计算失败] 数据为空 storeId={}, buildId={}, allFloorSize={}, selectedFloorIds={}",
+                    storeId, buildId, allFloorList == null ? 0 : allFloorList.size(), selectedFloorIds);
+            throw exception(CARD_RECORD_FLOOR_NOT_EXISTS);
+        }
+
+        Map<Long, Integer> floorBitMap = new LinkedHashMap<>();
+        Set<Integer> usedBits = new LinkedHashSet<>();
+
+        for (int i = 0; i < allFloorList.size(); i++) {
+            FloorDO floor = allFloorList.get(i);
+            if (floor == null || floor.getId() == null) {
+                continue;
+            }
+
+            Integer bitNumber = parseBitNumber(floor.getBitNumber());
+            if (bitNumber == null) {
+                bitNumber = i + 1;
+                log.info("[制通卡][楼层bit计算] 楼层bitNumber为空，按楼层列表顺序兜底 storeId={}, buildId={}, floorId={}, floorNumber={}, fallbackBit={}",
+                        storeId, buildId, floor.getId(), floor.getFloorNumber(), bitNumber);
+            }
+
+            validateProtocolBitNumber("楼层", storeId, floor.getId(), String.valueOf(floor.getFloorNumber()), bitNumber, 16,
+                    CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR);
+            if (!usedBits.add(bitNumber)) {
+                log.info("[制通卡][楼层bit计算失败] 同一楼栋下楼层bitNumber重复 storeId={}, buildId={}, floorId={}, floorNumber={}, bitNumber={}",
+                        storeId, buildId, floor.getId(), floor.getFloorNumber(), bitNumber);
+                throw exception(CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR);
+            }
+
+            floorBitMap.put(floor.getId(), bitNumber);
+        }
+
+        List<Integer> selectedBits = new ArrayList<>();
+        for (Long floorId : selectedFloorIds) {
+            Integer bitNumber = floorBitMap.get(floorId);
+            if (bitNumber == null) {
+                log.info("[制通卡][楼层bit计算失败] 选中楼层不在当前楼栋楼层列表中 storeId={}, buildId={}, floorId={}, selectedFloorIds={}",
+                        storeId, buildId, floorId, selectedFloorIds);
+                throw exception(CARD_RECORD_FLOOR_NOT_EXISTS);
+            }
+            selectedBits.add(bitNumber);
+        }
+
+        String mask = toProtocolBitMaskHex(selectedBits, 16, 4, CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR);
+        log.info("[制通卡][楼层bit计算完成] storeId={}, buildId={}, selectedFloorIds={}, selectedBits={}, mask={}",
+                storeId, buildId, selectedFloorIds, selectedBits, mask);
+        return mask;
+    }
+
+    private void validateProtocolBitNumber(String type,
+                                           Long storeId,
+                                           Long sourceId,
+                                           String displayCode,
+                                           Integer bitNumber,
+                                           int maxBit,
+                                           ErrorCode errorCode) {
+        if (bitNumber == null || bitNumber < 1 || bitNumber > maxBit) {
+            log.info("[制通卡][{}bit计算失败] bitNumber超出协议范围 storeId={}, sourceId={}, displayCode={}, bitNumber={}, allowRange=1~{}",
+                    type, storeId, sourceId, displayCode, bitNumber, maxBit);
+            throw exception(errorCode);
+        }
+    }
+
+    private String toProtocolBitMaskHex(Collection<Integer> selectedBits,
+                                        int maxBit,
+                                        int hexWidth,
+                                        ErrorCode errorCode) {
+        if (CollUtil.isEmpty(selectedBits)) {
+            throw exception(errorCode);
+        }
+
+        int mask = 0;
+        for (Integer bitNumber : selectedBits) {
+            if (bitNumber == null || bitNumber < 1 || bitNumber > maxBit) {
+                throw exception(errorCode);
+            }
+            mask |= (1 << (bitNumber - 1));
+        }
+
+        return String.format(Locale.ROOT, "%0" + hexWidth + "X", mask);
     }
 
     /**
@@ -3608,16 +3725,15 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         record.setBuildArr(buildParam);
 
-        // 1. 当前门店全部楼栋 code
-        List<Integer> allBuildCodeList = buildMapper.selectListByStoreId(storeId)
-                .stream()
-                .map(BuildDO::getCode)
-                .filter(StrUtil::isNotBlank)
-                .map(code -> parseInteger(code, CARD_RECORD_BUILD_CODE_FORMAT_ERROR))
-                .collect(Collectors.toList());
+        List<BuildDO> allBuildList = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(allBuildList)) {
+            log.info("[制通卡][楼栋卡][失败] 当前门店没有楼栋 storeId={}", storeId);
+            throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
+        }
 
-        // 2. 选中的楼栋 code
-        List<Integer> selectedBuildCodeList = new ArrayList<>();
+        // A4 楼栋卡的楼栋字段是 bit 掩码，必须使用后台维护的 bitNumber。
+        // 不能把 build.code 当 bit 位；code 是业务楼栋编码/展示编码，不是协议 bit 位。
+        Set<Long> selectedBuildIds = new LinkedHashSet<>();
 
         String[] buildArr = buildParam.split(",");
         for (String buildIdStr : buildArr) {
@@ -3627,7 +3743,6 @@ public class WriteCardServiceImpl implements WriteCardService {
 
             Long buildId = parseLong(buildIdStr, CARD_RECORD_BUILD_NOT_EXISTS);
 
-            // 核心修改：必须根据 id + storeId 查询
             BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
             if (build == null) {
                 log.info("[制通卡][楼栋卡][失败] 楼栋不存在或不属于当前门店 storeId={}, buildId={}",
@@ -3640,13 +3755,10 @@ public class WriteCardServiceImpl implements WriteCardService {
                 throw exception(CARD_RECORD_BUILD_CODE_EMPTY);
             }
 
-            selectedBuildCodeList.add(parseInteger(build.getCode(), CARD_RECORD_BUILD_CODE_FORMAT_ERROR));
+            selectedBuildIds.add(build.getId());
         }
 
-        selectedBuildCodeList = distinctAndSort(selectedBuildCodeList);
-        allBuildCodeList = distinctAndSort(allBuildCodeList);
-
-        String buildNum = LockUtil5.buildCalculate(allBuildCodeList, selectedBuildCodeList);
+        String buildNum = buildBuildBitMask(storeId, allBuildList, selectedBuildIds);
 
         // 楼栋卡 floor_num 固定 0000
         String floorNum = "0000";
@@ -3797,7 +3909,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * data[1] = cmd2 + "000000000000000000000002"
      * data[2] = "30000000000000000000000000000003"
      */
-    private JSONObject buildWriteCardJson(String cmdStr) {
+    private JSONObject buildWriteCardJson(String cmdStr, StoreDO store) {
         if (StrUtil.isBlank(cmdStr)) {
             throw exception(PRODUCTION_CARD_CMD_BUILD_ERROR);
         }
@@ -3822,9 +3934,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         cmdList.add("30000000000000000000000000000003");
 
         JSONObject sectorJson = new JSONObject();
-        sectorJson.put("sector", 5);
+        sectorJson.put("sector", CardWriteConfigUtil.resolveCardSector(store));
         sectorJson.put("data", cmdList);
-        sectorJson.put("sector_pwd", "FFFFFFFFFFFFFFFF");
+        sectorJson.put("sector_pwd", CardWriteConfigUtil.resolveCardSectorPwd(store));
 
         JSONArray jsonArray = new JSONArray();
         jsonArray.add(sectorJson);
@@ -3872,7 +3984,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 //        cmdList.add("30000000000000000000000000000003");
 //
 //        JSONObject sectorJson = new JSONObject();
-//        sectorJson.put("sector", 5);
+//        sectorJson.put("sector", CardWriteConfigUtil.resolveCardSector(store));
 //        sectorJson.put("data", cmdList);
 //        sectorJson.put("sector_pwd", "FFFFFFFFFFFFFFFF");
 //
@@ -4048,52 +4160,77 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
     /**
-     * 获取楼层卡 baseId
-     *
-     * 旧逻辑：
-     * store.baseIdFloor == null 或 deleteCard=true 时，生成新的 baseId 并更新门店；
-     * 否则复用 store.baseIdFloor。
+     * 获取楼层卡 baseId。
+     * 若门店已有合法 baseIdFloor 且不是重置制卡，则复用；否则后端统一生成并回写。
      */
     private String resolveBaseIdFloor(StoreDO store, Boolean deleteCard) {
-        if (StrUtil.isBlank(store.getBaseIdFloor()) || Boolean.TRUE.equals(deleteCard)) {
-            String baseId = getUTCDateTime(formatNow());
+        String oldBaseId = normalizeBaseIdForUse(store.getBaseIdFloor());
+        if (StrUtil.isBlank(oldBaseId) || Boolean.TRUE.equals(deleteCard)) {
+            String baseId = CardWriteConfigUtil.generateBaseId();
             int rows = storeMapper.updateBaseIdFloor(store.getId(), baseId);
             if (rows <= 0) {
                 throw exception(CARD_RECORD_BASE_ID_UPDATE_FAILED);
             }
             return baseId;
         }
-        return store.getBaseIdFloor();
+        return oldBaseId;
     }
 
     /**
-     * 获取楼栋卡 baseId
+     * 获取楼栋卡 baseId。
      */
     private String resolveBaseIdBuild(StoreDO store, Boolean deleteCard) {
-        if (StrUtil.isBlank(store.getBaseIdBuild()) || Boolean.TRUE.equals(deleteCard)) {
-            String baseId = getUTCDateTime(formatNow());
+        String oldBaseId = normalizeBaseIdForUse(store.getBaseIdBuild());
+        if (StrUtil.isBlank(oldBaseId) || Boolean.TRUE.equals(deleteCard)) {
+            String baseId = CardWriteConfigUtil.generateBaseId();
             int rows = storeMapper.updateBaseIdBuild(store.getId(), baseId);
             if (rows <= 0) {
                 throw exception(CARD_RECORD_BASE_ID_UPDATE_FAILED);
             }
             return baseId;
         }
-        return store.getBaseIdBuild();
+        return oldBaseId;
     }
 
     /**
-     * 获取全通卡 baseId
+     * 获取全通卡 baseId。
      */
     private String resolveBaseIdGeneral(StoreDO store, Boolean deleteCard) {
-        if (StrUtil.isBlank(store.getBaseIdGeneral()) || Boolean.TRUE.equals(deleteCard)) {
-            String baseId = getUTCDateTime(formatNow());
+        String oldBaseId = normalizeBaseIdForUse(store.getBaseIdGeneral());
+        if (StrUtil.isBlank(oldBaseId) || Boolean.TRUE.equals(deleteCard)) {
+            String baseId = CardWriteConfigUtil.generateBaseId();
             int rows = storeMapper.updateBaseIdGeneral(store.getId(), baseId);
             if (rows <= 0) {
                 throw exception(CARD_RECORD_BASE_ID_UPDATE_FAILED);
             }
             return baseId;
         }
-        return store.getBaseIdGeneral();
+        return oldBaseId;
+    }
+
+    /**
+     * 历史数据可能为空、带 0x 或格式非法；非法时按未配置处理，避免继续写出错误卡。
+     */
+    private String normalizeBaseIdForUse(String value) {
+        try {
+            return CardWriteConfigUtil.normalizeBaseId(value);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 获取门店写卡配置。PC 端删卡/制卡都不能再使用前端硬编码扇区和密码，统一从 h_store 读取。
+     */
+    private StoreDO getStoreForWriteCardConfig(Long storeId) {
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        if (store == null) {
+            throw exception(PRODUCTION_CARD_STORE_NOT_EXISTS);
+        }
+        return store;
     }
 
     /**

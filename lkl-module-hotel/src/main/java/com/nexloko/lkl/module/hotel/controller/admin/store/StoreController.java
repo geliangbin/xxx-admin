@@ -47,6 +47,16 @@ public class StoreController {
     private static final String STORE_CODE_VISIBLE_ROLE_PREFIX = "platform";
     private static final String STORE_CODE_VISIBLE_SUPER_ADMIN_ROLE = "super_admin";
 
+    /**
+     * 门店写卡配置允许查看/操作的角色。
+     *
+     * 允许：super_admin / platform_admin / platform_staff。
+     * 禁止：store_manager / store_admin / store_staff 等门店层角色。
+     */
+    private static final String STORE_CARD_CONFIG_MANAGE_SUPER_ADMIN_ROLE = "super_admin";
+    private static final String STORE_CARD_CONFIG_MANAGE_PLATFORM_ADMIN_ROLE = "platform_admin";
+    private static final String STORE_CARD_CONFIG_MANAGE_PLATFORM_STAFF_ROLE = "platform_staff";
+
     @Resource
     private StoreService storeService;
 
@@ -97,6 +107,7 @@ public class StoreController {
         StoreDO store = storeService.getStore(id);
         StoreRespVO respVO = BeanUtils.toBean(store, StoreRespVO.class);
         maskStoreCodeIfNecessary(respVO);
+        maskStoreCardConfigIfNecessary(respVO);
         return success(respVO);
     }
 
@@ -106,6 +117,7 @@ public class StoreController {
         List<StoreDO> list = storeService.getStoreList();
         List<StoreRespVO> respList = BeanUtils.toBean(list, StoreRespVO.class);
         maskStoreCodeIfNecessary(respList);
+        maskStoreCardConfigIfNecessary(respList);
         return success(respList);
     }
 
@@ -116,6 +128,7 @@ public class StoreController {
         PageResult<StoreDO> pageResult = storeService.getStorePage(pageReqVO);
         PageResult<StoreRespVO> respPageResult = BeanUtils.toBean(pageResult, StoreRespVO.class);
         maskStoreCodeIfNecessary(respPageResult);
+        maskStoreCardConfigIfNecessary(respPageResult);
         return success(respPageResult);
     }
 
@@ -129,8 +142,32 @@ public class StoreController {
         List<StoreDO> list = storeService.getStorePage(pageReqVO).getList();
         List<StoreRespVO> respList = BeanUtils.toBean(list, StoreRespVO.class);
         maskStoreCodeIfNecessary(respList);
+        maskStoreCardConfigIfNecessary(respList);
         // 导出 Excel
         ExcelUtils.write(response, "门店.xls", "数据", StoreRespVO.class, respList);
+    }
+
+
+    @GetMapping("/card-config")
+    @Operation(summary = "获得门店写卡配置")
+    @PreAuthorize("@ss.hasPermission('hotel:store:query') || @ss.hasAnyRoles('super_admin', 'platform_admin', 'platform_staff')")
+    public CommonResult<StoreCardConfigRespVO> getStoreCardConfig(@RequestParam("storeId") Long storeId) {
+        return success(storeService.getStoreCardConfig(storeId));
+    }
+
+    @PutMapping("/card-config")
+    @Operation(summary = "更新门店写卡配置")
+    @PreAuthorize("@ss.hasPermission('hotel:store:update') || @ss.hasAnyRoles('super_admin', 'platform_admin', 'platform_staff')")
+    public CommonResult<Boolean> updateStoreCardConfig(@Valid @RequestBody StoreCardConfigSaveReqVO reqVO) {
+        storeService.updateStoreCardConfig(reqVO);
+        return success(true);
+    }
+
+    @PostMapping("/card-config/generate-base-id")
+    @Operation(summary = "生成并保存门店 baseId")
+    @PreAuthorize("@ss.hasPermission('hotel:store:update') || @ss.hasAnyRoles('super_admin', 'platform_admin', 'platform_staff')")
+    public CommonResult<StoreBaseIdGenerateRespVO> generateStoreBaseId(@Valid @RequestBody StoreBaseIdGenerateReqVO reqVO) {
+        return success(storeService.generateStoreBaseId(reqVO));
     }
 
     @GetMapping("/get-basic-info")
@@ -140,6 +177,7 @@ public class StoreController {
             @RequestParam(value = "storeId", required = false) Long storeId) {
         StoreBasicInfoRespVO respVO = storeService.getStoreBasicInfo(storeId);
         maskStoreCodeIfNecessary(respVO);
+        maskStoreCardConfigIfNecessary(respVO);
         return success(respVO);
     }
 
@@ -192,6 +230,23 @@ public class StoreController {
     }
 
     /**
+     * 当前登录用户是否可以查看/维护门店写卡配置。
+     *
+     * 规则：当前启用角色中只要存在 super_admin / platform_admin / platform_staff，
+     * 就允许查看和操作；门店角色全部不允许。
+     */
+    private boolean canManageStoreCardConfig() {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId == null) {
+            return false;
+        }
+        return permissionService.hasAnyRoles(userId,
+                STORE_CARD_CONFIG_MANAGE_SUPER_ADMIN_ROLE,
+                STORE_CARD_CONFIG_MANAGE_PLATFORM_ADMIN_ROLE,
+                STORE_CARD_CONFIG_MANAGE_PLATFORM_STAFF_ROLE);
+    }
+
+    /**
      * 单条门店响应脱敏。
      */
     private void maskStoreCodeIfNecessary(StoreRespVO respVO) {
@@ -234,5 +289,65 @@ public class StoreController {
             return;
         }
         maskStoreCodeIfNecessary(pageResult.getList());
+    }
+
+    /**
+     * 单条门店写卡配置脱敏。
+     */
+    private void maskStoreCardConfigIfNecessary(StoreRespVO respVO) {
+        if (respVO == null || canManageStoreCardConfig()) {
+            return;
+        }
+        respVO.setCardSector(null);
+        respVO.setCardSectorPwd(null);
+        respVO.setBaseIdGeneral(null);
+        respVO.setBaseIdCustomer(null);
+        respVO.setBaseIdFloor(null);
+        respVO.setBaseIdBuild(null);
+    }
+
+    /**
+     * 当前门店基本信息中的写卡配置脱敏。
+     */
+    private void maskStoreCardConfigIfNecessary(StoreBasicInfoRespVO respVO) {
+        if (respVO == null || canManageStoreCardConfig()) {
+            return;
+        }
+        respVO.setCardSector(null);
+        respVO.setCardSectorPwd(null);
+        respVO.setBaseIdGeneral(null);
+        respVO.setBaseIdCustomer(null);
+        respVO.setBaseIdFloor(null);
+        respVO.setBaseIdBuild(null);
+    }
+
+    /**
+     * 门店列表写卡配置脱敏。
+     */
+    private void maskStoreCardConfigIfNecessary(List<StoreRespVO> respList) {
+        if (respList == null || respList.isEmpty() || canManageStoreCardConfig()) {
+            return;
+        }
+
+        for (StoreRespVO respVO : respList) {
+            if (respVO != null) {
+                respVO.setCardSector(null);
+                respVO.setCardSectorPwd(null);
+                respVO.setBaseIdGeneral(null);
+                respVO.setBaseIdCustomer(null);
+                respVO.setBaseIdFloor(null);
+                respVO.setBaseIdBuild(null);
+            }
+        }
+    }
+
+    /**
+     * 门店分页写卡配置脱敏。
+     */
+    private void maskStoreCardConfigIfNecessary(PageResult<StoreRespVO> pageResult) {
+        if (pageResult == null) {
+            return;
+        }
+        maskStoreCardConfigIfNecessary(pageResult.getList());
     }
 }
