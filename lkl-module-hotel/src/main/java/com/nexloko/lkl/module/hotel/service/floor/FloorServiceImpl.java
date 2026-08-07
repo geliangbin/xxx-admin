@@ -69,6 +69,11 @@ public class FloorServiceImpl implements FloorService {
         // 3. 新增。code 由后端统一生成，前端不能指定。
         FloorDO floor = BeanUtils.toBean(createReqVO, FloorDO.class);
         floor.setCode(null);
+        floor.setBitNumber(resolveFloorBitNumberForCreate(
+                createReqVO.getStoreId(),
+                createReqVO.getBuildId(),
+                createReqVO.getBitNumber()
+        ));
         insertFloorWithGeneratedCode(floor);
         return floor.getId();
     }
@@ -130,14 +135,21 @@ public class FloorServiceImpl implements FloorService {
         String prefix = batchReqVO.getPrefix() == null ? "" : batchReqVO.getPrefix().trim();
         String suffix = batchReqVO.getSuffix() == null ? "楼" : batchReqVO.getSuffix().trim();
 
-        // 7. 组装批量新增数据
+        // 7. 组装批量新增数据。
+        // 楼层映射编号是门锁协议 1~16 的“角标序号”，不是实际楼层号。
+        Map<Integer, String> floorBitNumberMap = allocateBatchFloorBitNumbers(
+                batchReqVO.getStoreId(),
+                batchReqVO.getBuildId(),
+                floorNumbers
+        );
+
         List<FloorDO> floorList = new ArrayList<>();
         for (Integer floorNumber : floorNumbers) {
             FloorDO floor = new FloorDO();
             floor.setStoreId(batchReqVO.getStoreId());
             floor.setBuildId(batchReqVO.getBuildId());
             floor.setFloorNumber(floorNumber);
-            floor.setBitNumber(buildDefaultBitNumber(floorNumber));
+            floor.setBitNumber(floorBitNumberMap.get(floorNumber));
             floor.setName(prefix + floorNumber + suffix);
             floor.setDescription(batchReqVO.getDescription());
             floor.setRemark(batchReqVO.getRemark());
@@ -163,8 +175,16 @@ public class FloorServiceImpl implements FloorService {
         // 3. 校验同楼栋下楼层号是否重复（排除自己）
         validateFloorNumberUnique(updateReqVO.getBuildId(), updateReqVO.getFloorNumber(), updateReqVO.getId());
 
-        // 4. 更新
+        // 4. 更新。映射编号为空时保留旧值；旧值也为空时自动分配 1~16 未占用编号。
+        FloorDO oldFloor = floorMapper.selectById(updateReqVO.getId());
         FloorDO updateObj = BeanUtils.toBean(updateReqVO, FloorDO.class);
+        updateObj.setBitNumber(resolveFloorBitNumberForUpdate(
+                updateReqVO.getStoreId(),
+                updateReqVO.getBuildId(),
+                updateReqVO.getBitNumber(),
+                oldFloor == null ? null : oldFloor.getBitNumber(),
+                updateReqVO.getId()
+        ));
         int updateCount = floorMapper.updateById(updateObj);
         if (updateCount <= 0) {
             throw exception(FLOOR_UPDATE_FAILED);
@@ -248,9 +268,11 @@ public class FloorServiceImpl implements FloorService {
         floor.setStoreId(reqVO.getStoreId());
         floor.setCode(null);
 
-        if (StrUtil.isBlank(floor.getBitNumber())) {
-            floor.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
-        }
+        floor.setBitNumber(resolveFloorBitNumberForCreate(
+                reqVO.getStoreId(),
+                reqVO.getBuildId(),
+                reqVO.getBitNumber()
+        ));
 
         insertFloorWithGeneratedCode(floor);
         return floor.getId();
@@ -278,9 +300,13 @@ public class FloorServiceImpl implements FloorService {
         updateObj.setStoreId(reqVO.getStoreId());
         updateObj.setCode(null); // 唯一编码创建后不可修改
 
-        if (StrUtil.isBlank(updateObj.getBitNumber())) {
-            updateObj.setBitNumber(buildDefaultBitNumber(reqVO.getFloorNumber()));
-        }
+        updateObj.setBitNumber(resolveFloorBitNumberForUpdate(
+                reqVO.getStoreId(),
+                reqVO.getBuildId(),
+                reqVO.getBitNumber(),
+                oldFloor.getBitNumber(),
+                oldFloor.getId()
+        ));
 
         LambdaUpdateWrapper<FloorDO> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.eq(FloorDO::getId, reqVO.getId())
@@ -542,7 +568,14 @@ public class FloorServiceImpl implements FloorService {
             throw exception(FLOOR_BATCH_NOTHING_TO_ADD, message.toString());
         }
 
-        // 9. 插入可新增楼层
+        // 9. 插入可新增楼层。
+        // 楼层映射编号是门锁协议 1~16 的“角标序号”，不能再默认等于实际楼层号。
+        Map<Integer, String> floorBitNumberMap = allocateBatchFloorBitNumbers(
+                reqVO.getStoreId(),
+                reqVO.getBuildId(),
+                addFloors
+        );
+
         int count = 0;
         List<Integer> realAddedFloors = new ArrayList<>();
         List<Integer> duplicateDuringInsertFloors = new ArrayList<>();
@@ -552,7 +585,7 @@ public class FloorServiceImpl implements FloorService {
                     .storeId(reqVO.getStoreId())
                     .buildId(reqVO.getBuildId())
                     .floorNumber(floorNumber)
-                    .bitNumber(buildDefaultBitNumber(floorNumber))
+                    .bitNumber(floorBitNumberMap.get(floorNumber))
                     .name(buildFloorName(reqVO.getPrefix(), floorNumber, reqVO.getSuffix()))
                     .description(reqVO.getDescription())
                     .remark(reqVO.getRemark())
@@ -848,30 +881,155 @@ public class FloorServiceImpl implements FloorService {
     }
 
     /**
-     * 构建默认楼层映射编号
+     * 解析并规范化楼层协议映射编号。
      *
-     * 1  -> 01
-     * 8  -> 08
-     * 10 -> 10
-     * -1 -> B01
+     * 重点：
+     * 1. h_floor.bit_number 表示门锁协议里的楼层角标序号，只允许 1~16；
+     * 2. 它不是真实楼层号。比如真实楼层是 8 楼，但它可能是当前楼栋的第 2 个可开楼层，
+     *    那么 bit_number 应该是 02，楼层卡 A4 楼层掩码应该写 0002；
+     * 3. 旧逻辑把 8 楼默认写成 08，会导致楼层卡刷卡时只给 bit8 权限，门锁若存的是角标 02 就会拒开。
      */
-    private String buildDefaultBitNumber(Integer floorNumber) {
-        if (floorNumber == null) {
-            return "";
+    private String normalizeProtocolFloorBitNumber(String rawBitNumber) {
+        if (StrUtil.isBlank(rawBitNumber)) {
+            return null;
         }
 
-        int abs = Math.abs(floorNumber);
-        String numberText = String.valueOf(abs);
-
-        if (abs < 10) {
-            numberText = "0" + abs;
+        String text = StrUtil.trim(rawBitNumber);
+        if (!text.matches("\\d+")) {
+            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
         }
 
-        if (floorNumber < 0) {
-            return "B" + numberText;
+        int bitNumber;
+        try {
+            bitNumber = Integer.parseInt(text);
+        } catch (NumberFormatException ex) {
+            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
         }
 
-        return numberText;
+        if (bitNumber < 1 || bitNumber > 16) {
+            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
+        }
+
+        return String.format(Locale.ROOT, "%02d", bitNumber);
+    }
+
+    private String safeNormalizeExistingProtocolFloorBitNumber(String rawBitNumber, Long floorId) {
+        if (StrUtil.isBlank(rawBitNumber)) {
+            return null;
+        }
+        try {
+            return normalizeProtocolFloorBitNumber(rawBitNumber);
+        } catch (RuntimeException ex) {
+            log.warn("【楼层映射编号】发现历史非法数据，已跳过并等待重新分配：floorId={}, bitNumber={}", floorId, rawBitNumber);
+            return null;
+        }
+    }
+
+    private String resolveFloorBitNumberForCreate(Long storeId, Long buildId, String reqBitNumber) {
+        String bitNumber = normalizeProtocolFloorBitNumber(reqBitNumber);
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = nextAvailableFloorBitNumber(storeId, buildId, null);
+        }
+        validateFloorBitNumberUnique(storeId, buildId, bitNumber, null);
+        return bitNumber;
+    }
+
+    private String resolveFloorBitNumberForUpdate(Long storeId, Long buildId, String reqBitNumber, String oldBitNumber, Long excludeId) {
+        String bitNumber = normalizeProtocolFloorBitNumber(reqBitNumber);
+
+        // 修改时如果前端留空，优先保留原来的合法映射，避免改楼层名称/描述时把已下发到门锁的映射编号改掉。
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = safeNormalizeExistingProtocolFloorBitNumber(oldBitNumber, excludeId);
+        }
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = nextAvailableFloorBitNumber(storeId, buildId, excludeId);
+        }
+
+        validateFloorBitNumberUnique(storeId, buildId, bitNumber, excludeId);
+        return bitNumber;
+    }
+
+    private Map<Integer, String> allocateBatchFloorBitNumbers(Long storeId, Long buildId, List<Integer> floorNumbers) {
+        if (CollUtil.isEmpty(floorNumbers)) {
+            return Collections.emptyMap();
+        }
+
+        Set<Integer> used = loadUsedFloorBitNumbers(storeId, buildId, null);
+        Map<Integer, String> result = new LinkedHashMap<>();
+
+        for (Integer floorNumber : floorNumbers) {
+            Integer next = null;
+            for (int i = 1; i <= 16; i++) {
+                if (!used.contains(i)) {
+                    next = i;
+                    break;
+                }
+            }
+
+            if (next == null) {
+                throw exception(FLOOR_BIT_NUMBER_NOT_AVAILABLE);
+            }
+
+            used.add(next);
+            result.put(floorNumber, String.format(Locale.ROOT, "%02d", next));
+        }
+
+        return result;
+    }
+
+    private String nextAvailableFloorBitNumber(Long storeId, Long buildId, Long excludeId) {
+        Set<Integer> used = loadUsedFloorBitNumbers(storeId, buildId, excludeId);
+        for (int i = 1; i <= 16; i++) {
+            if (!used.contains(i)) {
+                return String.format(Locale.ROOT, "%02d", i);
+            }
+        }
+        throw exception(FLOOR_BIT_NUMBER_NOT_AVAILABLE);
+    }
+
+    private Set<Integer> loadUsedFloorBitNumbers(Long storeId, Long buildId, Long excludeId) {
+        List<FloorDO> floors = floorMapper.selectListByStoreIdAndBuildId(storeId, buildId);
+        Set<Integer> used = new LinkedHashSet<>();
+
+        if (CollUtil.isEmpty(floors)) {
+            return used;
+        }
+
+        for (FloorDO floor : floors) {
+            if (floor == null || Objects.equals(floor.getId(), excludeId)) {
+                continue;
+            }
+
+            String normalized = safeNormalizeExistingProtocolFloorBitNumber(floor.getBitNumber(), floor.getId());
+            if (StrUtil.isBlank(normalized)) {
+                continue;
+            }
+            used.add(Integer.parseInt(normalized));
+        }
+
+        return used;
+    }
+
+    private void validateFloorBitNumberUnique(Long storeId, Long buildId, String bitNumber, Long excludeId) {
+        if (StrUtil.isBlank(bitNumber)) {
+            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
+        }
+
+        List<FloorDO> floors = floorMapper.selectListByStoreIdAndBuildId(storeId, buildId);
+        if (CollUtil.isEmpty(floors)) {
+            return;
+        }
+
+        for (FloorDO floor : floors) {
+            if (floor == null || Objects.equals(floor.getId(), excludeId)) {
+                continue;
+            }
+
+            String existsBitNumber = safeNormalizeExistingProtocolFloorBitNumber(floor.getBitNumber(), floor.getId());
+            if (bitNumber.equals(existsBitNumber)) {
+                throw exception(FLOOR_BIT_NUMBER_DUPLICATE);
+            }
+        }
     }
 
     /**

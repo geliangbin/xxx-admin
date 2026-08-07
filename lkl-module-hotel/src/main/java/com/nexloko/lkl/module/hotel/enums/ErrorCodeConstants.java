@@ -740,7 +740,11 @@ public interface ErrorCodeConstants {
 
     ErrorCode FLOOR_BATCH_NOTHING_TO_ADD = new ErrorCode(1_020_003_007, "批量添加失败，没有可添加的楼层，{}");
 
-    ErrorCode FLOOR_BUILD_ID_REQUIRED = new ErrorCode(1_020_003_007, "请选择所属楼栋");
+    ErrorCode FLOOR_BIT_NUMBER_RANGE_ERROR = new ErrorCode(1_020_003_008, "楼层映射编号必须是 1~16 的数字，例如 01、02、16");
+    ErrorCode FLOOR_BIT_NUMBER_DUPLICATE = new ErrorCode(1_020_003_009, "当前楼栋下楼层映射编号已存在，请使用 01~16 中未占用的编号");
+    ErrorCode FLOOR_BIT_NUMBER_NOT_AVAILABLE = new ErrorCode(1_020_003_010, "当前楼栋下 1~16 的楼层映射编号已用完，不能再新增楼层");
+
+    ErrorCode FLOOR_BUILD_ID_REQUIRED = new ErrorCode(1_020_003_011, "请选择所属楼栋");
 
 
     ErrorCode FLOOR_HAS_RELATED_ROOM = new ErrorCode(1_003_003_003, "当前楼层下已存在房间，不能删除");

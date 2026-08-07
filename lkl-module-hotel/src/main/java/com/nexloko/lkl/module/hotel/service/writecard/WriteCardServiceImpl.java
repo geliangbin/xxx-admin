@@ -3598,6 +3598,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         Map<Long, Integer> floorBitMap = new LinkedHashMap<>();
         Set<Integer> usedBits = new LinkedHashSet<>();
+        boolean legacyPhysicalFloorBitNumber = isLegacyPhysicalFloorBitNumberList(allFloorList);
 
         for (int i = 0; i < allFloorList.size(); i++) {
             FloorDO floor = allFloorList.get(i);
@@ -3605,11 +3606,20 @@ public class WriteCardServiceImpl implements WriteCardService {
                 continue;
             }
 
-            Integer bitNumber = parseBitNumber(floor.getBitNumber());
-            if (bitNumber == null) {
+            Integer configuredBitNumber = parseBitNumber(floor.getBitNumber());
+            Integer bitNumber;
+            if (legacyPhysicalFloorBitNumber) {
+                // 兼容旧数据：历史逻辑把真实楼层号 8 写成 bit_number=08。
+                // 协议要求的是当前楼栋下的映射角标，必须按排序后的 1~16 位置兜底。
+                bitNumber = i + 1;
+                log.warn("[制通卡][楼层bit计算][兼容旧数据] 检测到bitNumber疑似真实楼层号，按楼层列表顺序计算 storeId={}, buildId={}, floorId={}, floorNumber={}, oldBitNumber={}, fixedBit={}",
+                        storeId, buildId, floor.getId(), floor.getFloorNumber(), floor.getBitNumber(), bitNumber);
+            } else if (configuredBitNumber == null) {
                 bitNumber = i + 1;
                 log.info("[制通卡][楼层bit计算] 楼层bitNumber为空，按楼层列表顺序兜底 storeId={}, buildId={}, floorId={}, floorNumber={}, fallbackBit={}",
                         storeId, buildId, floor.getId(), floor.getFloorNumber(), bitNumber);
+            } else {
+                bitNumber = configuredBitNumber;
             }
 
             validateProtocolBitNumber("楼层", storeId, floor.getId(), String.valueOf(floor.getFloorNumber()), bitNumber, 16,
@@ -3638,6 +3648,53 @@ public class WriteCardServiceImpl implements WriteCardService {
         log.info("[制通卡][楼层bit计算完成] storeId={}, buildId={}, selectedFloorIds={}, selectedBits={}, mask={}",
                 storeId, buildId, selectedFloorIds, selectedBits, mask);
         return mask;
+    }
+
+
+    /**
+     * 识别迁移前的历史错误数据：bit_number 被写成真实楼层号，而不是协议角标。
+     *
+     * 示例：当前楼栋真实楼层为 2、8，旧数据会存 bit_number=02、08；
+     * 但门锁 A4 楼层字段需要第 1、2 个角标，即 0001、0002。
+     */
+    private boolean isLegacyPhysicalFloorBitNumberList(List<FloorDO> allFloorList) {
+        if (CollUtil.isEmpty(allFloorList)) {
+            return false;
+        }
+
+        boolean hasAny = false;
+        boolean hasOrdinalMismatch = false;
+        Set<Integer> configuredSet = new LinkedHashSet<>();
+
+        for (int i = 0; i < allFloorList.size(); i++) {
+            FloorDO floor = allFloorList.get(i);
+            if (floor == null || floor.getFloorNumber() == null) {
+                return false;
+            }
+
+            Integer configured = parseBitNumber(floor.getBitNumber());
+            if (configured == null) {
+                return false;
+            }
+
+            int physicalFloorNumber = Math.abs(floor.getFloorNumber());
+            if (physicalFloorNumber < 1 || physicalFloorNumber > 16) {
+                return false;
+            }
+            if (!Objects.equals(configured, physicalFloorNumber)) {
+                return false;
+            }
+            if (!configuredSet.add(configured)) {
+                return false;
+            }
+
+            hasAny = true;
+            if (!Objects.equals(configured, i + 1)) {
+                hasOrdinalMismatch = true;
+            }
+        }
+
+        return hasAny && hasOrdinalMismatch;
     }
 
     private void validateProtocolBitNumber(String type,
