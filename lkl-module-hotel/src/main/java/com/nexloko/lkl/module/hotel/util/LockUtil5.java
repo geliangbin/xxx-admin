@@ -522,8 +522,8 @@ public class LockUtil5 {
             floorList2.add(i + j);
         }
 
-        // 保留原逻辑，不修改判断写法
-        if (8 > floorNum) {
+        // 1~8 属于低字节；旧逻辑使用 8 > floorNum 会把第 8 位误分到高字节。
+        if (floorNum != null && floorNum <= 8) {
             for (Integer num : floorList1) {
                 if (Objects.equals(num, floorNum)) {
                     bit1.append('1');

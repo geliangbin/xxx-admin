@@ -160,6 +160,9 @@ public interface ErrorCodeConstants {
 
     ErrorCode BUILD_HAS_RELATED_FLOOR = new ErrorCode(1_002_006_007, "楼栋已绑定楼层，不能删除");
     ErrorCode BUILD_CODE_GENERATE_FAILED = new ErrorCode(1_002_006_008, "楼栋唯一编码生成失败，请稍后重试");
+    ErrorCode BUILD_BIT_NUMBER_RANGE_ERROR = new ErrorCode(1_002_006_009, "楼栋映射编号必须是 1~8 的数字，例如 01、02、08");
+    ErrorCode BUILD_BIT_NUMBER_DUPLICATE = new ErrorCode(1_002_006_010, "当前门店下楼栋映射编号已存在，请使用 01~08 中未占用的编号");
+    ErrorCode BUILD_BIT_NUMBER_NOT_AVAILABLE = new ErrorCode(1_002_006_011, "当前门店下 1~8 的楼栋映射编号已用完，不能再新增楼栋");
 
 
     // =====================================================================================

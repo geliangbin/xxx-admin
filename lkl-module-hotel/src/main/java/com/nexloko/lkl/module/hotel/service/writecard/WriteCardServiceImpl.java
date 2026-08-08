@@ -3523,7 +3523,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 1. A4 指令中的楼栋字段只有 1B，它不是 h_build.code；
      * 2. h_build.code 是后台展示/业务编码，可能是 676571 这种 6 位编码；
      * 3. 真正能写进 A4 的是 1~8 的 bit 位号，优先使用 h_build.bit_number；
-     * 4. 老数据 bit_number 为空时，才按当前门店楼栋列表顺序兜底。
+     * 4. bit_number 是协议持久化配置，禁止在制卡时按列表顺序临时推导；缺失即失败。
      */
     private String buildBuildBitMask(Long storeId,
                                     List<BuildDO> allBuildList,
@@ -3545,9 +3545,9 @@ public class WriteCardServiceImpl implements WriteCardService {
 
             Integer bitNumber = parseBitNumber(build.getBitNumber());
             if (bitNumber == null) {
-                bitNumber = i + 1;
-                log.info("[制通卡][楼栋bit计算] 楼栋bitNumber为空，按列表顺序兜底 storeId={}, buildId={}, buildCode={}, fallbackBit={}",
-                        storeId, build.getId(), build.getCode(), bitNumber);
+                log.error("[制通卡][楼栋bit计算失败] 楼栋bitNumber未配置或非法，禁止按列表顺序兜底 storeId={}, buildId={}, buildCode={}, rawBitNumber={}",
+                        storeId, build.getId(), build.getCode(), build.getBitNumber());
+                throw exception(CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
             }
 
             validateProtocolBitNumber("楼栋", storeId, build.getId(), build.getCode(), bitNumber, 8,
@@ -3584,7 +3584,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 关键说明：
      * 1. A4 指令中的楼层字段是 2B bit 掩码，不是 h_floor.floor_number；
      * 2. 必须优先使用 h_floor.bit_number，这个值要和门锁 A2-0x06 设置的楼层标识保持一致；
-     * 3. 老数据 bit_number 为空时，才按当前楼栋楼层列表顺序兜底。
+     * 3. bit_number 是协议持久化配置，禁止在制卡时按真实楼层号或列表顺序临时推导；缺失即失败。
      */
     private String buildFloorBitMask(Long storeId,
                                      Long buildId,
@@ -3598,7 +3598,6 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         Map<Long, Integer> floorBitMap = new LinkedHashMap<>();
         Set<Integer> usedBits = new LinkedHashSet<>();
-        boolean legacyPhysicalFloorBitNumber = isLegacyPhysicalFloorBitNumberList(allFloorList);
 
         for (int i = 0; i < allFloorList.size(); i++) {
             FloorDO floor = allFloorList.get(i);
@@ -3606,20 +3605,11 @@ public class WriteCardServiceImpl implements WriteCardService {
                 continue;
             }
 
-            Integer configuredBitNumber = parseBitNumber(floor.getBitNumber());
-            Integer bitNumber;
-            if (legacyPhysicalFloorBitNumber) {
-                // 兼容旧数据：历史逻辑把真实楼层号 8 写成 bit_number=08。
-                // 协议要求的是当前楼栋下的映射角标，必须按排序后的 1~16 位置兜底。
-                bitNumber = i + 1;
-                log.warn("[制通卡][楼层bit计算][兼容旧数据] 检测到bitNumber疑似真实楼层号，按楼层列表顺序计算 storeId={}, buildId={}, floorId={}, floorNumber={}, oldBitNumber={}, fixedBit={}",
-                        storeId, buildId, floor.getId(), floor.getFloorNumber(), floor.getBitNumber(), bitNumber);
-            } else if (configuredBitNumber == null) {
-                bitNumber = i + 1;
-                log.info("[制通卡][楼层bit计算] 楼层bitNumber为空，按楼层列表顺序兜底 storeId={}, buildId={}, floorId={}, floorNumber={}, fallbackBit={}",
-                        storeId, buildId, floor.getId(), floor.getFloorNumber(), bitNumber);
-            } else {
-                bitNumber = configuredBitNumber;
+            Integer bitNumber = parseBitNumber(floor.getBitNumber());
+            if (bitNumber == null) {
+                log.error("[制通卡][楼层bit计算失败] 楼层bitNumber未配置或非法，禁止按真实楼层号/列表顺序兜底 storeId={}, buildId={}, floorId={}, floorNumber={}, rawBitNumber={}",
+                        storeId, buildId, floor.getId(), floor.getFloorNumber(), floor.getBitNumber());
+                throw exception(CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR);
             }
 
             validateProtocolBitNumber("楼层", storeId, floor.getId(), String.valueOf(floor.getFloorNumber()), bitNumber, 16,
@@ -3650,52 +3640,6 @@ public class WriteCardServiceImpl implements WriteCardService {
         return mask;
     }
 
-
-    /**
-     * 识别迁移前的历史错误数据：bit_number 被写成真实楼层号，而不是协议角标。
-     *
-     * 示例：当前楼栋真实楼层为 2、8，旧数据会存 bit_number=02、08；
-     * 但门锁 A4 楼层字段需要第 1、2 个角标，即 0001、0002。
-     */
-    private boolean isLegacyPhysicalFloorBitNumberList(List<FloorDO> allFloorList) {
-        if (CollUtil.isEmpty(allFloorList)) {
-            return false;
-        }
-
-        boolean hasAny = false;
-        boolean hasOrdinalMismatch = false;
-        Set<Integer> configuredSet = new LinkedHashSet<>();
-
-        for (int i = 0; i < allFloorList.size(); i++) {
-            FloorDO floor = allFloorList.get(i);
-            if (floor == null || floor.getFloorNumber() == null) {
-                return false;
-            }
-
-            Integer configured = parseBitNumber(floor.getBitNumber());
-            if (configured == null) {
-                return false;
-            }
-
-            int physicalFloorNumber = Math.abs(floor.getFloorNumber());
-            if (physicalFloorNumber < 1 || physicalFloorNumber > 16) {
-                return false;
-            }
-            if (!Objects.equals(configured, physicalFloorNumber)) {
-                return false;
-            }
-            if (!configuredSet.add(configured)) {
-                return false;
-            }
-
-            hasAny = true;
-            if (!Objects.equals(configured, i + 1)) {
-                hasOrdinalMismatch = true;
-            }
-        }
-
-        return hasAny && hasOrdinalMismatch;
-    }
 
     private void validateProtocolBitNumber(String type,
                                            Long storeId,

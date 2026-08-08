@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
+import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,9 @@ import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -68,6 +71,7 @@ public class BuildServiceImpl implements BuildService {
         // 3. 转换对象。code 始终由后端生成，忽略前端传入值。
         BuildDO build = BeanUtils.toBean(createReqVO, BuildDO.class);
         build.setCode(null);
+        build.setBitNumber(resolveBuildBitNumberForCreate(createReqVO.getStoreId(), createReqVO.getBitNumber()));
 
         // 4. 生成固定 6 位编码并插入；数据库唯一索引负责并发兜底。
         insertBuildWithGeneratedCode(build);
@@ -100,6 +104,7 @@ public class BuildServiceImpl implements BuildService {
             BuildDO build = BeanUtils.toBean(item, BuildDO.class);
             build.setStoreId(batchReqVO.getStoreId());
             build.setCode(null);
+            build.setBitNumber(resolveBuildBitNumberForCreate(batchReqVO.getStoreId(), item.getBitNumber()));
 
             insertBuildWithGeneratedCode(build);
         }
@@ -129,6 +134,12 @@ public class BuildServiceImpl implements BuildService {
         // 5. 转换更新对象。唯一编码创建后不可修改。
         BuildDO updateObj = BeanUtils.toBean(updateReqVO, BuildDO.class);
         updateObj.setCode(null);
+        updateObj.setBitNumber(resolveBuildBitNumberForUpdate(
+                updateReqVO.getStoreId(),
+                updateReqVO.getBitNumber(),
+                oldBuild.getBitNumber(),
+                oldBuild.getId()
+        ));
 
         /*
          * 重要：
@@ -338,6 +349,105 @@ public class BuildServiceImpl implements BuildService {
         }
 
         throw exception(BUILD_NAME_EXISTS);
+    }
+
+
+    /**
+     * 解析并规范化楼栋协议映射编号。
+     *
+     * 重点：h_build.bit_number 不是 h_build.code，也不是楼栋名称里的数字；
+     * 它只表示门锁协议里的楼栋角标序号，只允许 01~08。
+     */
+    private String normalizeProtocolBuildBitNumber(String rawBitNumber) {
+        try {
+            return ProtocolBitNumberUtils.normalizeOrdinal(rawBitNumber, ProtocolBitNumberUtils.MAX_BUILD_BIT_NUMBER);
+        } catch (IllegalArgumentException ex) {
+            throw exception(BUILD_BIT_NUMBER_RANGE_ERROR);
+        }
+    }
+
+    private String safeNormalizeExistingProtocolBuildBitNumber(String rawBitNumber, Long buildId) {
+        if (StrUtil.isBlank(rawBitNumber)) {
+            return null;
+        }
+        try {
+            return normalizeProtocolBuildBitNumber(rawBitNumber);
+        } catch (RuntimeException ex) {
+            log.warn("【楼栋映射编号】发现历史非法数据，已跳过并等待重新分配：buildId={}, bitNumber={}", buildId, rawBitNumber);
+            return null;
+        }
+    }
+
+    private String resolveBuildBitNumberForCreate(Long storeId, String reqBitNumber) {
+        String bitNumber = normalizeProtocolBuildBitNumber(reqBitNumber);
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = nextAvailableBuildBitNumber(storeId, null);
+        }
+        validateBuildBitNumberUnique(storeId, bitNumber, null);
+        return bitNumber;
+    }
+
+    private String resolveBuildBitNumberForUpdate(Long storeId, String reqBitNumber, String oldBitNumber, Long excludeId) {
+        String bitNumber = normalizeProtocolBuildBitNumber(reqBitNumber);
+
+        // 修改楼栋名称/描述时，如果前端留空，优先保留旧的合法映射编号，避免已下发门锁的 A2-06 失配。
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = safeNormalizeExistingProtocolBuildBitNumber(oldBitNumber, excludeId);
+        }
+        if (StrUtil.isBlank(bitNumber)) {
+            bitNumber = nextAvailableBuildBitNumber(storeId, excludeId);
+        }
+
+        validateBuildBitNumberUnique(storeId, bitNumber, excludeId);
+        return bitNumber;
+    }
+
+    private String nextAvailableBuildBitNumber(Long storeId, Long excludeId) {
+        Set<Integer> used = loadUsedBuildBitNumbers(storeId, excludeId);
+        for (int i = 1; i <= ProtocolBitNumberUtils.MAX_BUILD_BIT_NUMBER; i++) {
+            if (!used.contains(i)) {
+                return String.format(java.util.Locale.ROOT, "%02d", i);
+            }
+        }
+        throw exception(BUILD_BIT_NUMBER_NOT_AVAILABLE);
+    }
+
+    private Set<Integer> loadUsedBuildBitNumbers(Long storeId, Long excludeId) {
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        Set<Integer> used = new LinkedHashSet<>();
+        if (CollUtil.isEmpty(builds)) {
+            return used;
+        }
+        for (BuildDO build : builds) {
+            if (build == null || Objects.equals(build.getId(), excludeId)) {
+                continue;
+            }
+            String normalized = safeNormalizeExistingProtocolBuildBitNumber(build.getBitNumber(), build.getId());
+            if (StrUtil.isBlank(normalized)) {
+                continue;
+            }
+            used.add(Integer.parseInt(normalized));
+        }
+        return used;
+    }
+
+    private void validateBuildBitNumberUnique(Long storeId, String bitNumber, Long excludeId) {
+        if (StrUtil.isBlank(bitNumber)) {
+            throw exception(BUILD_BIT_NUMBER_RANGE_ERROR);
+        }
+        List<BuildDO> builds = buildMapper.selectListByStoreId(storeId);
+        if (CollUtil.isEmpty(builds)) {
+            return;
+        }
+        for (BuildDO build : builds) {
+            if (build == null || Objects.equals(build.getId(), excludeId)) {
+                continue;
+            }
+            String existsBitNumber = safeNormalizeExistingProtocolBuildBitNumber(build.getBitNumber(), build.getId());
+            if (bitNumber.equals(existsBitNumber)) {
+                throw exception(BUILD_BIT_NUMBER_DUPLICATE);
+            }
+        }
     }
 
     /**

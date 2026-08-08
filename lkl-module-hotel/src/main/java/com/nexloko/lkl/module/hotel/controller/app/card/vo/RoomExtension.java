@@ -80,13 +80,13 @@ public class RoomExtension {
     @Schema(description = "功能模式: 03-房卡应急, 04-房卡普通, 05-楼层普通, 06-楼层应急, 07-楼栋普通, 08-楼栋应急, 09-通卡应急, 0A-通卡普通", example = "04")
     private String functionMode;
 
-    @Schema(description = "楼栋标识（楼栋卡/楼层卡时需要）", example = "03")
+    @Schema(description = "楼栋ID列表：楼栋卡传 buildId,buildId；楼层卡可不传，后端会根据 floor=buildId-floorId 计算协议bit", example = "12,13")
     private String building;
 
-    @Schema(description = "楼层标识（楼层卡时需要，bit位格式）", example = "003F")
+    @Schema(description = "楼层ID映射：楼层卡传 buildId-floorId,buildId-floorId，后端根据 h_build/h_floor.bit_number 计算 A4 bit 掩码", example = "12-101,12-102")
     private String floor;
 
-    @Schema(description = "基准ID（房卡用客户基准ID，通卡/楼层/楼栋用通卡基准ID，不传则自动获取）", example = "69B12575")
+    @Schema(description = "基准ID已废弃，后端统一从门店写卡配置 baseIdCustomer/baseIdFloor/baseIdBuild/baseIdGeneral 获取", example = "69B12575")
     private String baseId;
 
     @Schema(description = "有效期秒数（默认86400秒=24小时）", example = "86400")

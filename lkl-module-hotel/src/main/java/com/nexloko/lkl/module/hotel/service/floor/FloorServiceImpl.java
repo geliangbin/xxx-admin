@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
+import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -890,27 +891,11 @@ public class FloorServiceImpl implements FloorService {
      * 3. 旧逻辑把 8 楼默认写成 08，会导致楼层卡刷卡时只给 bit8 权限，门锁若存的是角标 02 就会拒开。
      */
     private String normalizeProtocolFloorBitNumber(String rawBitNumber) {
-        if (StrUtil.isBlank(rawBitNumber)) {
-            return null;
-        }
-
-        String text = StrUtil.trim(rawBitNumber);
-        if (!text.matches("\\d+")) {
-            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
-        }
-
-        int bitNumber;
         try {
-            bitNumber = Integer.parseInt(text);
-        } catch (NumberFormatException ex) {
+            return ProtocolBitNumberUtils.normalizeOrdinal(rawBitNumber, ProtocolBitNumberUtils.MAX_FLOOR_BIT_NUMBER);
+        } catch (IllegalArgumentException ex) {
             throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
         }
-
-        if (bitNumber < 1 || bitNumber > 16) {
-            throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
-        }
-
-        return String.format(Locale.ROOT, "%02d", bitNumber);
     }
 
     private String safeNormalizeExistingProtocolFloorBitNumber(String rawBitNumber, Long floorId) {
