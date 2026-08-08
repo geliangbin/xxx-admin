@@ -51,8 +51,8 @@ public class AppCardController {
 
     @Operation(summary = "成功回调")
     @RequestMapping(value = "/nfc-back", method = RequestMethod.POST)
-    public ResponseEntity<Boolean> cardBack(@RequestBody CardRecordDO cardRecord) {
-        return ResponseEntity.ok(cardService.cardCallBack(cardRecord));
+    public CommonResult<Boolean> cardBack(@RequestBody CardRecordDO cardRecord) {
+        return success(cardService.cardCallBack(cardRecord));
     }
 
     @DeleteMapping("/record/delete")

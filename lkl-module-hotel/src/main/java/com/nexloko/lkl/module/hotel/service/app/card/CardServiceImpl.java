@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.app.card;
 
+import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -31,8 +32,7 @@ import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService
 import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
-import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
-import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
+import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import com.nexloko.lkl.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -46,6 +46,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
@@ -98,13 +99,13 @@ public class CardServiceImpl implements CardService {
     private StoreMapper storeMapper;
 
     @Resource
+    private CardRecordService cardRecordService;
+
+    @Resource
     private BuildMapper buildMapper;
 
     @Resource
     private FloorMapper floorMapper;
-
-    @Resource
-    private CardRecordService cardRecordService;
 
 
     @Override
@@ -133,7 +134,7 @@ public class CardServiceImpl implements CardService {
             String floor = trimToNull(roomExtension.getFloor());
             String reqBaseId = trimToNull(roomExtension.getBaseId());
             Integer validSeconds = roomExtension.getValidSeconds();
-            String reqSector = trimToNull(roomExtension.getSector());
+            String sector = trimToNull(roomExtension.getSector());
 
             boolean isRoomCard = cardType == null || "ROOM_CARD".equals(cardType);
             boolean isFloorCard = "FLOOR_CARD".equals(cardType);
@@ -179,6 +180,7 @@ public class CardServiceImpl implements CardService {
             }
             CARD_REQUEST_LOCK.put(repeatKey, now);
             cleanExtensionCardRequestLock(now);
+
 
             RoomExtension roomExtension1 = null;
             if (isRoomCard) {
@@ -247,30 +249,53 @@ public class CardServiceImpl implements CardService {
             }
 
             String actualFunctionMode = determineFunctionMode(cardType, functionMode);
+            String cardUuidForPwd = normalizeCardUuidForPassword(rawCardNumber);
 
-            if (reqBaseId != null || reqSector != null) {
-                log.info("[开卡][{}] 前端传入 baseId/sector 已忽略，统一使用后端门店写卡配置。storeId={}, reqBaseId={}, reqSector={}",
-                        traceId, store.getId(), reqBaseId, reqSector);
+            String actualBaseId = reqBaseId;
+            if (actualBaseId == null) {
+                if (isRoomCard) {
+                    actualBaseId = normalizeHex(store.getBaseIdCustomer());
+                } else if (isFloorCard) {
+                    actualBaseId = normalizeHex(store.getBaseIdFloor());
+                } else if (isBuildingCard) {
+                    actualBaseId = normalizeHex(store.getBaseIdBuild());
+                } else {
+                    actualBaseId = normalizeHex(store.getBaseIdGeneral());
+                }
+                if (actualBaseId == null || actualBaseId.length() != 8) {
+                    actualBaseId = LockUtil2.getUTCDateTime(formatDateTime(new Date()));
+                    log.info("[开卡][{}] 门店基准ID为空或格式错误，重新生成并更新 baseId={}, storeId={}, type={}",
+                            traceId, actualBaseId, store.getId(), cardType);
+                    if (isRoomCard) {
+                        storeMapper.updateStoreBaseIdCustomer(actualBaseId, store.getId());
+                    } else {
+                        storeMapper.updateBaseIdGeneral(store.getId(), actualBaseId);
+                    }
+                }
             }
+            String buildingHex;
+            String floorHex;
 
-            String actualBaseId = resolveBaseIdForCard(traceId, store, cardType, isRoomCard, isFloorCard, isBuildingCard, isMasterCard);
-            Integer cardSector = CardWriteConfigUtil.resolveCardSector(store);
-            String sectorPassword = CardWriteConfigUtil.resolveCardSectorPwd(store);
-
-            BuildingFloorMaskPair buildingFloorMask = resolveBuildingFloorMaskForCard(
-                    traceId,
-                    storeId,
-                    roomId,
-                    cardType,
-                    building,
-                    floor,
-                    isRoomCard,
-                    isFloorCard,
-                    isBuildingCard,
-                    isMasterCard
-            );
-            String buildingHex = buildingFloorMask.getBuildingHex();
-            String floorHex = buildingFloorMask.getFloorHex();
+            if (isRoomCard) {
+                buildingHex = "00";
+                floorHex = "0000";
+            } else if (isMasterCard) {
+                buildingHex = "FF";
+                floorHex = "FFFF";
+            } else if (isFloorCard) {
+                // 楼层卡：floor 参数格式为 buildId-floorId,buildId-floorId 或 buildId-floorId
+                // 例如：30-497,30-501,30-495,30-503 或 30-497
+                buildingHex = calculateFloorCardBuildingHex(storeId, floor);
+                floorHex = calculateFloorCardFloorHex(storeId, floor);
+            } else if (isBuildingCard) {
+                // 楼栋卡：build 参数格式为 buildId,buildId 或 buildId
+                // 例如：30,34 或 30
+                buildingHex = calculateBuildingCardBuildingHex(storeId, building);
+                floorHex = "0000";
+            } else {
+                buildingHex = "00";
+                floorHex = "FFFF";
+            }
 
             RoomDO room = null;
             RoomDeviceBindDO mainLockBind = null;
@@ -315,6 +340,19 @@ public class CardServiceImpl implements CardService {
             String crcStr = String.format("%02X", crc & 0xFF);
             String cmd = header + body + pwd + crcStr;
 
+            // 计算扇区新密码：MD5(店标识 + 卡UUID)，取最后6字节
+            String sectorPassword = "FFFFFFFFFFFF"; // 默认出厂密码 (12位)
+            try {
+                String storeCode = normalizeHex(store.getCode());
+                if (cardUuidForPwd != null && storeCode != null) {
+                    // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
+                    // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
+                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId, storeCode, sectorPassword);
+                }
+            } catch (Exception e) {
+                log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
+            }
+
             log.info("[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
                     traceId, cardType, actualFunctionMode, roomExtension1 != null ? roomExtension1.getId() : null, actualOrderId, actualRoomId, storeId,
                     room != null ? room.getNickNum() : null, messageId, timeUTC, dateTime, actualBaseId, macValue, hotelUuid, buildingHex, floorHex, body, pwd, crcStr, cmd, cmd.length());
@@ -341,14 +379,13 @@ public class CardServiceImpl implements CardService {
             if (cmd != null && cmd.length() == 40) {
                 blockDataList.add(cmd.substring(0, 32));
                 blockDataList.add(cmd.substring(32) + "000000000000000000000002");
-                blockDataList.add("30000000000000000000000000000003");
+                blockDataList.add(LockUtil2.rightPadHex(sectorPassword, 32));
             }
 
             WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
-            sectorDataVO.setSector(cardSector);
+            sectorDataVO.setSector(sector != null ? Integer.parseInt(sector) : 5);
             sectorDataVO.setData(blockDataList);
             sectorDataVO.setSectorPwd(sectorPassword);
-            card.setCardContent(buildCardContent(card, cardSector, sectorPassword));
 
             DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
             respVO.setType("writecard");
@@ -683,7 +720,6 @@ public class CardServiceImpl implements CardService {
             log.info("[开卡成功回调][{}] 原始入参 cardRecord={}", traceId, JSON.toJSONString(cardRecord));
 
             if (cardRecord == null) {
-                log.warn("[开卡成功回调][{}] 请求参数为空", traceId);
                 throw exception(PRODUCTION_CARD_REQ_EMPTY);
             }
 
@@ -750,25 +786,50 @@ public class CardServiceImpl implements CardService {
                 if (cardRecord.getCardContent() == null) {
                     cardRecord.setCardContent(buildCardContent(cardRecord));
                 }
-                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 20) {
-                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 20));
+                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
+                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
                 }
 
-                try {
-                    cardRecordMapper.insert(cardRecord);
-                    log.info("[开卡成功回调][{}] 制卡记录保存成功 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
-                            traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
-                } catch (DuplicateKeyException e) {
-                    int updated = refreshExistingCardRecordAfterWrite(traceId, cardRecord, cardNumbers, dateTime,
-                            SecurityFrameworkUtils.getLoginUsername());
-                    log.warn("[开卡成功回调][{}] 制卡记录重复，已刷新已存在制卡记录并按幂等成功处理 updated={}, extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}",
-                            traceId, updated, extensionId, orderId, roomId, fullCardNumber, dateTime, e);
-                }
+                cardRecordMapper.insert(cardRecord);
+                log.info("[开卡成功回调][{}] 制卡记录保存成功 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
+                        traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
             } else {
-                int updated = refreshExistingCardRecordAfterWrite(traceId, cardRecord, cardNumbers, dateTime,
-                        SecurityFrameworkUtils.getLoginUsername());
-                log.info("[开卡成功回调][{}] 制卡记录已存在，已更新制卡记录时间，不重复新增记录 updated={}, extensionId={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
-                        traceId, updated, extensionId, orderId, roomId, cardNumbers, dateTime);
+                // 防抖动已注释掉，每次都插入新记录
+                cardRecord.setId(null);
+                cardRecord.setCardNumber(fullCardNumber);
+                if (cardRecord.getType() == null) {
+                    cardRecord.setType("nfc");
+                }
+                if (cardRecord.getStatus() == null) {
+                    cardRecord.setStatus(1);
+                }
+                if (cardRecord.getCreateTime() == null) {
+                    cardRecord.setCreateTime(LocalDateTime.now());
+                }
+                if (trimToNull(cardRecord.getUpdater()) == null) {
+                    cardRecord.setUpdater(SecurityFrameworkUtils.getLoginUsername());
+                }
+                if (trimToNull(cardRecord.getCardType()) == null) {
+                    cardRecord.setCardType("制作房卡");
+                } else {
+                    cardRecord.setCardType(convertCardTypeToChinese(cardRecord.getCardType()));
+                }
+                if (trimToNull(cardRecord.getPermission()) == null) {
+                    cardRecord.setPermission(cardRecord.getCardType().contains("应急卡") ? "应急卡" : "普通卡");
+                }
+                if (trimToNull(cardRecord.getCreator()) == null) {
+                    cardRecord.setCreator(SecurityFrameworkUtils.getLoginUsername());
+                }
+                if (cardRecord.getCardContent() == null) {
+                    cardRecord.setCardContent(buildCardContent(cardRecord));
+                }
+                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
+                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
+                }
+
+                cardRecordMapper.insert(cardRecord);
+                log.info("[开卡成功回调][{}] 防抖动已注释，制卡记录仍保存 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
+                        traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
             }
 
             markRoomExtensionCardSuccess(cardRecord, "开卡写卡成功回调", traceId);
@@ -876,14 +937,6 @@ public class CardServiceImpl implements CardService {
     }
 
     private String buildCardContent(CardRecordDO cardRecord) {
-        StoreDO store = null;
-        if (cardRecord != null && cardRecord.getStoreId() != null) {
-            store = storeMapper.selectByIdAndDeletedFalse(cardRecord.getStoreId());
-        }
-        return buildCardContent(cardRecord, CardWriteConfigUtil.resolveCardSector(store), CardWriteConfigUtil.resolveCardSectorPwd(store));
-    }
-
-    private String buildCardContent(CardRecordDO cardRecord, Integer cardSector, String sectorPassword) {
         if (cardRecord == null || trimToNull(cardRecord.getCmd()) == null) {
             return null;
         }
@@ -893,7 +946,7 @@ public class CardServiceImpl implements CardService {
 
             JSONArray dataArray = new JSONArray();
             JSONObject sectorObject = new JSONObject();
-            sectorObject.put("sector", cardSector == null ? CardWriteConfigUtil.DEFAULT_CARD_SECTOR : cardSector);
+            sectorObject.put("sector", 5);
 
             JSONArray cmdDataArray = new JSONArray();
             String cmd = cardRecord.getCmd();
@@ -904,7 +957,7 @@ public class CardServiceImpl implements CardService {
             cmdDataArray.add(cmd.substring(Math.min(64, cmdLen), Math.min(96, cmdLen)));
 
             sectorObject.put("data", cmdDataArray);
-            sectorObject.put("sector_pwd", CardWriteConfigUtil.normalizeSectorPwd(sectorPassword));
+            sectorObject.put("sector_pwd", "FFFFFFFFFFFFFFFF");
 
             dataArray.add(sectorObject);
             jsonObject.put("data", dataArray);
@@ -912,300 +965,6 @@ public class CardServiceImpl implements CardService {
             return jsonObject.toJSONString();
         } catch (Exception e) {
             log.warn("[开卡成功回调] 构建cardContent异常 cmd={}", cardRecord.getCmd(), e);
-            return null;
-        }
-    }
-
-
-
-    /**
-     * 统一解析 A4 指令中的楼栋 1B bit mask 和楼层 2B bit mask。
-     *
-     * <p>小程序原逻辑直接使用前端传入 building/floor，导致楼层卡经常写成 003F 或真实楼层号。
-     * 这里改成：优先根据 buildId / floorId 查询 h_build.bit_number、h_floor.bit_number，再转 A4 bit mask。</p>
-     */
-    private BuildingFloorMaskPair resolveBuildingFloorMaskForCard(String traceId,
-                                                                  Long storeId,
-                                                                  Long roomId,
-                                                                  String cardType,
-                                                                  String building,
-                                                                  String floor,
-                                                                  boolean isRoomCard,
-                                                                  boolean isFloorCard,
-                                                                  boolean isBuildingCard,
-                                                                  boolean isMasterCard) {
-        if (isRoomCard) {
-            return new BuildingFloorMaskPair("00", "0000");
-        }
-        if (isMasterCard) {
-            return new BuildingFloorMaskPair("FF", "FFFF");
-        }
-        if (isBuildingCard) {
-            Set<Long> selectedBuildIds = parseIdSet(building);
-            if (selectedBuildIds.isEmpty()) {
-                log.warn("[开卡][{}] 楼栋卡缺少 buildId 列表，cardType={}, building={}", traceId, cardType, building);
-                throw exception(CARD_RECORD_BUILD_REQUIRED);
-            }
-            String buildMask = buildBuildBitMaskForApp(traceId, storeId, selectedBuildIds);
-            return new BuildingFloorMaskPair(buildMask, "0000");
-        }
-        if (isFloorCard) {
-            Map<Long, Set<Long>> buildFloorMap = parseBuildFloorIdMap(floor);
-
-            // 兼容：如果前端没有传 buildId-floorId，但传了 roomId，则按房间绑定的楼栋/楼层制单楼层卡。
-            if (buildFloorMap.isEmpty() && roomId != null) {
-                RoomDO room = roomService.getRoom(roomId, storeId);
-                if (room != null && room.getBuildId() != null && room.getFloorId() != null) {
-                    buildFloorMap.computeIfAbsent(room.getBuildId(), key -> new LinkedHashSet<>()).add(room.getFloorId());
-                }
-            }
-
-            // 兼容老调用：已经传入 HEX 掩码时仍可使用，但会打印告警。最终建议全部改为 buildId-floorId。
-            if (buildFloorMap.isEmpty() && isHexMask(building, 2) && isHexMask(floor, 4)) {
-                log.warn("[开卡][{}] 楼层卡仍在使用前端 HEX 掩码兼容路径，建议改为传 floor=buildId-floorId。storeId={}, building={}, floor={}",
-                        traceId, storeId, building, floor);
-                return new BuildingFloorMaskPair(building.toUpperCase(Locale.ROOT), floor.toUpperCase(Locale.ROOT));
-            }
-
-            if (buildFloorMap.isEmpty()) {
-                log.warn("[开卡][{}] 楼层卡缺少楼层ID参数，floor={}, roomId={}", traceId, floor, roomId);
-                throw exception(CARD_RECORD_FLOOR_REQUIRED);
-            }
-            if (buildFloorMap.size() != 1) {
-                log.warn("[开卡][{}] 楼层卡只能选择单栋楼，buildFloorMap={}", traceId, buildFloorMap);
-                throw exception(CARD_RECORD_FLOOR_ONLY_ONE_BUILD);
-            }
-
-            Long selectedBuildId = buildFloorMap.keySet().iterator().next();
-            Set<Long> selectedFloorIds = buildFloorMap.get(selectedBuildId);
-            String buildMask = buildBuildBitMaskForApp(traceId, storeId, Collections.singleton(selectedBuildId));
-            String floorMask = buildFloorBitMaskForApp(traceId, storeId, selectedBuildId, selectedFloorIds);
-            return new BuildingFloorMaskPair(buildMask, floorMask);
-        }
-        return new BuildingFloorMaskPair("00", "0000");
-    }
-
-    private String buildBuildBitMaskForApp(String traceId, Long storeId, Set<Long> selectedBuildIds) {
-        List<BuildDO> allBuildList = buildMapper.selectListByStoreId(storeId);
-        if (allBuildList == null || allBuildList.isEmpty()) {
-            throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
-        }
-
-        Map<Long, Integer> buildBitMap = new LinkedHashMap<>();
-        Set<Integer> usedBits = new LinkedHashSet<>();
-        for (int i = 0; i < allBuildList.size(); i++) {
-            BuildDO build = allBuildList.get(i);
-            if (build == null || build.getId() == null) {
-                continue;
-            }
-            Integer bitNumber = parseProtocolBitNumberForApp("楼栋", traceId, build.getBitNumber(), ProtocolBitNumberUtils.MAX_BUILD_BIT_NUMBER);
-            if (bitNumber == null) {
-                bitNumber = i + 1;
-                log.warn("[开卡][{}] 楼栋 bitNumber 为空，按列表顺序兼容计算。storeId={}, buildId={}, fallbackBit={}",
-                        traceId, storeId, build.getId(), bitNumber);
-            }
-            if (bitNumber < 1 || bitNumber > ProtocolBitNumberUtils.MAX_BUILD_BIT_NUMBER || !usedBits.add(bitNumber)) {
-                log.warn("[开卡][{}] 楼栋 bitNumber 非法或重复，storeId={}, buildId={}, bitNumber={}", traceId, storeId, build.getId(), build.getBitNumber());
-                throw exception(CARD_RECORD_BUILD_CODE_FORMAT_ERROR);
-            }
-            buildBitMap.put(build.getId(), bitNumber);
-        }
-
-        List<Integer> selectedBits = new ArrayList<>();
-        for (Long buildId : selectedBuildIds) {
-            Integer bitNumber = buildBitMap.get(buildId);
-            if (bitNumber == null) {
-                log.warn("[开卡][{}] 选中楼栋不存在或不属于门店，storeId={}, buildId={}", traceId, storeId, buildId);
-                throw exception(CARD_RECORD_BUILD_NOT_EXISTS);
-            }
-            selectedBits.add(bitNumber);
-        }
-        return ProtocolBitNumberUtils.toBuildMaskHex(selectedBits);
-    }
-
-    private String buildFloorBitMaskForApp(String traceId, Long storeId, Long buildId, Set<Long> selectedFloorIds) {
-        List<FloorDO> allFloorList = floorMapper.selectListByStoreIdAndBuildId(storeId, buildId);
-        if (allFloorList == null || allFloorList.isEmpty() || selectedFloorIds == null || selectedFloorIds.isEmpty()) {
-            throw exception(CARD_RECORD_FLOOR_NOT_EXISTS);
-        }
-
-        Map<Long, Integer> floorBitMap = new LinkedHashMap<>();
-        Set<Integer> usedBits = new LinkedHashSet<>();
-        for (int i = 0; i < allFloorList.size(); i++) {
-            FloorDO item = allFloorList.get(i);
-            if (item == null || item.getId() == null) {
-                continue;
-            }
-            Integer bitNumber = parseProtocolBitNumberForApp("楼层", traceId, item.getBitNumber(), ProtocolBitNumberUtils.MAX_FLOOR_BIT_NUMBER);
-            if (bitNumber == null) {
-                bitNumber = i + 1;
-                log.warn("[开卡][{}] 楼层 bitNumber 为空，按当前楼栋楼层顺序兼容计算。storeId={}, buildId={}, floorId={}, fallbackBit={}",
-                        traceId, storeId, buildId, item.getId(), bitNumber);
-            }
-            if (bitNumber < 1 || bitNumber > ProtocolBitNumberUtils.MAX_FLOOR_BIT_NUMBER || !usedBits.add(bitNumber)) {
-                log.warn("[开卡][{}] 楼层 bitNumber 非法或重复，storeId={}, buildId={}, floorId={}, bitNumber={}",
-                        traceId, storeId, buildId, item.getId(), item.getBitNumber());
-                throw exception(CARD_RECORD_FLOOR_NUMBER_FORMAT_ERROR);
-            }
-            floorBitMap.put(item.getId(), bitNumber);
-        }
-
-        List<Integer> selectedBits = new ArrayList<>();
-        for (Long floorId : selectedFloorIds) {
-            Integer bitNumber = floorBitMap.get(floorId);
-            if (bitNumber == null) {
-                log.warn("[开卡][{}] 选中楼层不存在或不属于楼栋，storeId={}, buildId={}, floorId={}", traceId, storeId, buildId, floorId);
-                throw exception(CARD_RECORD_FLOOR_NOT_EXISTS);
-            }
-            selectedBits.add(bitNumber);
-        }
-        return ProtocolBitNumberUtils.toFloorMaskHex(selectedBits);
-    }
-
-    private Integer parseProtocolBitNumberForApp(String type, String traceId, String rawBitNumber, int max) {
-        try {
-            return ProtocolBitNumberUtils.parseOrdinal(rawBitNumber, max);
-        } catch (IllegalArgumentException ex) {
-            log.warn("[开卡][{}] {} bitNumber 非法 rawBitNumber={}, max={}", traceId, type, rawBitNumber, max);
-            return null;
-        }
-    }
-
-    private Set<Long> parseIdSet(String text) {
-        Set<Long> result = new LinkedHashSet<>();
-        if (trimToNull(text) == null) {
-            return result;
-        }
-        String[] arr = text.split(",");
-        for (String item : arr) {
-            if (trimToNull(item) == null) {
-                continue;
-            }
-            try {
-                result.add(Long.parseLong(item.trim()));
-            } catch (NumberFormatException ex) {
-                throw exception(CARD_RECORD_BUILD_REQUIRED);
-            }
-        }
-        return result;
-    }
-
-    private Map<Long, Set<Long>> parseBuildFloorIdMap(String text) {
-        Map<Long, Set<Long>> result = new LinkedHashMap<>();
-        if (trimToNull(text) == null) {
-            return result;
-        }
-        String[] arr = text.split(",");
-        for (String item : arr) {
-            if (trimToNull(item) == null) {
-                continue;
-            }
-            String[] pair = item.trim().split("-");
-            if (pair.length != 2) {
-                return Collections.emptyMap();
-            }
-            try {
-                Long buildId = Long.parseLong(pair[0].trim());
-                Long floorId = Long.parseLong(pair[1].trim());
-                result.computeIfAbsent(buildId, key -> new LinkedHashSet<>()).add(floorId);
-            } catch (NumberFormatException ex) {
-                throw exception(CARD_RECORD_FLOOR_FORMAT_ERROR);
-            }
-        }
-        return result;
-    }
-
-    private boolean isHexMask(String text, int len) {
-        return text != null && text.matches("(?i)^[0-9a-f]{" + len + "}$");
-    }
-
-    private static class BuildingFloorMaskPair {
-        private final String buildingHex;
-        private final String floorHex;
-
-        private BuildingFloorMaskPair(String buildingHex, String floorHex) {
-            this.buildingHex = buildingHex;
-            this.floorHex = floorHex;
-        }
-
-        private String getBuildingHex() {
-            return buildingHex;
-        }
-
-        private String getFloorHex() {
-            return floorHex;
-        }
-    }
-
-    /**
-     * 统一从门店写卡配置解析制卡基准 ID。
-     *
-     * 前端不再传 baseId，也不再决定生成逻辑：
-     * - 房卡使用 baseIdCustomer；
-     * - 通卡/总卡使用 baseIdGeneral；
-     * - 楼层卡使用 baseIdFloor；
-     * - 楼栋卡使用 baseIdBuild；
-     * - 若为空或历史脏数据非法，则后端自动生成并回写 h_store。
-     */
-    private String resolveBaseIdForCard(String traceId,
-                                        StoreDO store,
-                                        String cardType,
-                                        boolean isRoomCard,
-                                        boolean isFloorCard,
-                                        boolean isBuildingCard,
-                                        boolean isMasterCard) {
-        if (store == null || store.getId() == null) {
-            throw exception(PRODUCTION_CARD_STORE_NOT_EXISTS);
-        }
-
-        String baseId;
-        String baseIdName;
-        java.util.function.Function<StoreDO, String> getter;
-        java.util.function.BiFunction<Long, String, Integer> updater;
-
-        if (isFloorCard) {
-            baseIdName = "baseIdFloor";
-            getter = StoreDO::getBaseIdFloor;
-            updater = storeMapper::updateBaseIdFloor;
-        } else if (isBuildingCard) {
-            baseIdName = "baseIdBuild";
-            getter = StoreDO::getBaseIdBuild;
-            updater = storeMapper::updateBaseIdBuild;
-        } else if (isMasterCard) {
-            baseIdName = "baseIdGeneral";
-            getter = StoreDO::getBaseIdGeneral;
-            updater = storeMapper::updateBaseIdGeneral;
-        } else {
-            // 默认房卡/续卡走客户基准 ID，保持原来房卡逻辑。
-            baseIdName = "baseIdCustomer";
-            getter = StoreDO::getBaseIdCustomer;
-            updater = storeMapper::updateBaseIdCustomer;
-        }
-
-        baseId = normalizeBaseIdForUse(getter.apply(store));
-        if (baseId != null) {
-            return baseId;
-        }
-
-        baseId = CardWriteConfigUtil.generateBaseId();
-        Integer rows = updater.apply(store.getId(), baseId);
-        if (rows == null || rows <= 0) {
-            log.error("[开卡/续卡][{}] 自动生成并回写门店基准ID失败 storeId={}, cardType={}, field={}, baseId={}",
-                    traceId, store.getId(), cardType, baseIdName, baseId);
-            throw exception(CARD_RECORD_BASE_ID_UPDATE_FAILED);
-        }
-        log.info("[开卡/续卡][{}] 自动生成并回写门店基准ID成功 storeId={}, cardType={}, field={}, baseId={}",
-                traceId, store.getId(), cardType, baseIdName, baseId);
-        return baseId;
-    }
-
-    /**
-     * 历史库里可能存在空值、带 0x、非 8 位十六进制等脏数据；制卡时按“无可用配置”处理并重新生成。
-     */
-    private String normalizeBaseIdForUse(String value) {
-        try {
-            return CardWriteConfigUtil.normalizeBaseId(value);
-        } catch (IllegalArgumentException ex) {
             return null;
         }
     }
@@ -1319,5 +1078,153 @@ public class CardServiceImpl implements CardService {
             return roomExtension.getExtendStayTime();
         }
         return new Date(System.currentTimeMillis() + 86400 * 1000L);
+    }
+
+    /**
+     * 计算楼层卡的楼栋标识 (bit掩码)
+     * floor 参数格式：buildId-floorId,buildId-floorId 或 buildId-floorId
+     */
+    private String calculateFloorCardBuildingHex(Long storeId, String floorParam) {
+        if (StrUtil.isBlank(floorParam)) {
+            return "00";
+        }
+        try {
+            List<Integer> allBuildCodeList = buildMapper.selectListByStoreId(storeId)
+                    .stream()
+                    .map(BuildDO::getCode)
+                    .filter(c -> StrUtil.isNotBlank(c))
+                    .map(c -> Integer.parseInt(c.trim()))
+                    .collect(Collectors.toList());
+
+            Set<Integer> selectedBuildCodes = new LinkedHashSet<>();
+            String[] floorArr = floorParam.split(",");
+            for (String item : floorArr) {
+                if (StrUtil.isBlank(item) || !item.contains("-")) {
+                    continue;
+                }
+                String[] arr = item.split("-");
+                if (arr.length != 2) {
+                    continue;
+                }
+                Long buildId = Long.parseLong(arr[0].trim());
+                BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
+                if (build != null && StrUtil.isNotBlank(build.getCode())) {
+                    selectedBuildCodes.add(Integer.parseInt(build.getCode().trim()));
+                }
+            }
+
+            if (selectedBuildCodes.isEmpty()) {
+                return "00";
+            }
+
+            List<Integer> selectedList = new ArrayList<>(selectedBuildCodes);
+            Collections.sort(selectedList);
+            Collections.sort(allBuildCodeList);
+            return LockUtil5.buildCalculate(allBuildCodeList, selectedList);
+        } catch (Exception e) {
+            log.warn("[开卡] 计算楼层卡楼栋标识异常 storeId={}, floor={}", storeId, floorParam, e);
+            return "00";
+        }
+    }
+
+    /**
+     * 计算楼层卡的楼层标识 (bit掩码)
+     * floor 参数格式：buildId-floorId,buildId-floorId 或 buildId-floorId
+     */
+    private String calculateFloorCardFloorHex(Long storeId, String floorParam) {
+        if (StrUtil.isBlank(floorParam)) {
+            return "FFFF";
+        }
+        try {
+            // 解析第一个楼层项，获取楼栋code
+            String[] floorArr = floorParam.split(",");
+            if (floorArr.length == 0 || StrUtil.isBlank(floorArr[0]) || !floorArr[0].contains("-")) {
+                return "FFFF";
+            }
+            String[] firstArr = floorArr[0].split("-");
+            Long buildId = Long.parseLong(firstArr[0].trim());
+            BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
+            if (build == null || StrUtil.isBlank(build.getCode())) {
+                return "FFFF";
+            }
+
+            // 查询该楼栋下所有楼层
+            List<FloorDO> allFloors = floorMapper.selectListByStoreIdAndBuildId(storeId, build.getId());
+            List<Integer> allFloorNumbers = allFloors.stream()
+                    .filter(f -> f.getFloorNumber() != null)
+                    .map(f -> f.getFloorNumber())
+                    .collect(Collectors.toList());
+
+            // 解析选中的楼层
+            Set<Integer> selectedFloorNumbers = new LinkedHashSet<>();
+            for (String item : floorArr) {
+                if (StrUtil.isBlank(item) || !item.contains("-")) {
+                    continue;
+                }
+                String[] arr = item.split("-");
+                if (arr.length != 2) {
+                    continue;
+                }
+                Long floorId = Long.parseLong(arr[1].trim());
+                FloorDO floor = floorMapper.selectByIdAndStoreId(floorId, storeId);
+                if (floor != null && floor.getFloorNumber() != null) {
+                    selectedFloorNumbers.add(floor.getFloorNumber());
+                }
+            }
+
+            if (selectedFloorNumbers.isEmpty()) {
+                return "FFFF";
+            }
+
+            List<Integer> selectedList = new ArrayList<>(selectedFloorNumbers);
+            Collections.sort(selectedList);
+            Collections.sort(allFloorNumbers);
+            return LockUtil5.floorCalculate(allFloorNumbers, selectedList);
+        } catch (Exception e) {
+            log.warn("[开卡] 计算楼层卡楼层标识异常 storeId={}, floor={}", storeId, floorParam, e);
+            return "FFFF";
+        }
+    }
+
+    /**
+     * 计算楼栋卡的楼栋标识 (bit掩码)
+     * build 参数格式：buildId,buildId 或 buildId
+     */
+    private String calculateBuildingCardBuildingHex(Long storeId, String buildParam) {
+        if (StrUtil.isBlank(buildParam)) {
+            return "FF";
+        }
+        try {
+            List<Integer> allBuildCodeList = buildMapper.selectListByStoreId(storeId)
+                    .stream()
+                    .map(BuildDO::getCode)
+                    .filter(c -> StrUtil.isNotBlank(c))
+                    .map(c -> Integer.parseInt(c.trim()))
+                    .collect(Collectors.toList());
+
+            List<Integer> selectedBuildCodes = new ArrayList<>();
+            String[] buildArr = buildParam.split(",");
+            for (String buildIdStr : buildArr) {
+                if (StrUtil.isBlank(buildIdStr)) {
+                    continue;
+                }
+                Long buildId = Long.parseLong(buildIdStr.trim());
+                BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
+                if (build != null && StrUtil.isNotBlank(build.getCode())) {
+                    selectedBuildCodes.add(Integer.parseInt(build.getCode().trim()));
+                }
+            }
+
+            if (selectedBuildCodes.isEmpty()) {
+                return "FF";
+            }
+
+            Collections.sort(selectedBuildCodes);
+            Collections.sort(allBuildCodeList);
+            return LockUtil5.buildCalculate(allBuildCodeList, selectedBuildCodes);
+        } catch (Exception e) {
+            log.warn("[开卡] 计算楼栋卡楼栋标识异常 storeId={}, build={}", storeId, buildParam, e);
+            return "FF";
+        }
     }
 }
