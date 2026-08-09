@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.app.device;
 
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
@@ -55,7 +56,7 @@ public class AppRoomDeviceController {
     @PostMapping("/bind")
     @Operation(summary = "房间绑定设备")
     public CommonResult<Boolean> bindDevice(@Valid @RequestBody RoomBindDeviceReqVO reqVO) {
-        roomService.bindDevice(reqVO);
+        roomService.bindDeviceNew(reqVO);
         return success(true);
     }
 

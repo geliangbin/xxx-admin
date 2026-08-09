@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.app.card;
 
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
@@ -11,6 +12,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.service.app.card.CardService;
 import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +44,13 @@ public class AppCardController {
         return success(BeanUtils.toBean(pageResult, CardRecordRespVO.class));
     }
 
+    @GetMapping("/record/detail")
+    @Operation(summary = "获得酒店制卡记录详情")
+    public CommonResult<CardRecordRespVO> getCardRecordByCardNumber(@Parameter String cardNumber) {
+        CardRecordDO cardRecordDO = cardRecordService.getCardRecordByCardNumber(StrUtil.padPre(cardNumber,12,"0"));
+        return success(BeanUtils.toBean(cardRecordDO, CardRecordRespVO.class));
+    }
+
 
     @Operation(summary = "开卡/续卡", description = "支持制作房卡、通卡、楼层卡、楼栋卡，通过cardType和functionMode区分")
     @RequestMapping(value = "/nfc-card", method = RequestMethod.POST)
@@ -58,7 +67,7 @@ public class AppCardController {
     @DeleteMapping("/record/delete")
     @Operation(summary = "删除制卡记录")
     public CommonResult<Boolean> deleteCardRecord(@RequestParam("id") Long id) {
-        cardRecordService.deleteCardRecord(id);
+        cardRecordService.deleteCardRecordNew(id);
         return success(true);
     }
 

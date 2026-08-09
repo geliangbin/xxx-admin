@@ -37,6 +37,13 @@ public interface CardRecordService {
     void deleteCardRecord(Long id);
 
     /**
+     * 删除酒店制卡记录
+     *
+     * @param id 编号
+     */
+    void deleteCardRecordNew(Long id);
+
+    /**
     * 批量删除酒店制卡记录
     *
     * @param ids 编号
@@ -59,4 +66,12 @@ public interface CardRecordService {
      */
     PageResult<CardRecordDO> getCardRecordPage(CardRecordPageReqVO pageReqVO);
 
+
+    /**
+     * 获得卡信息记录
+     *
+     * @param mac
+     * @return 酒店制卡记录
+     */
+    CardRecordDO getCardRecordByCardNumber(String mac);
 }

@@ -34,4 +34,7 @@ public class RoomBindDeviceReqVO {
 
     @Schema(description = "备注", example = "房间管理换绑主门锁")
     private String remark;
+
+    @Schema(description = "绑定类型")
+    private String bindRole;
 }

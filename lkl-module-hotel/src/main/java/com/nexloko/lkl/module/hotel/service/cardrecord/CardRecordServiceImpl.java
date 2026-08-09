@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.cardrecord;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
@@ -26,9 +27,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CARD_RECORD_NOT_ALLOW_DELETE;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CARD_RECORD_NOT_ALLOW_UPDATE;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CARD_RECORD_NOT_EXISTS;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
 /**
  * 酒店制卡记录 Service 实现类
@@ -75,6 +74,17 @@ public class CardRecordServiceImpl implements CardRecordService {
         throw exception(CARD_RECORD_NOT_ALLOW_DELETE);
     }
 
+    /**
+     * b端小程序运行删除
+     * @param id
+     */
+    @Override
+    public void deleteCardRecordNew(Long id) {
+        cardRecordMapper.update(null, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, id)
+                .set(CardRecordDO::getDeleted, true));
+    }
+
     @Override
     public void deleteCardRecordListByIds(List<Long> ids) {
         // 发卡记录是审计流水，不允许通过管理后台批量删除。
@@ -93,6 +103,15 @@ public class CardRecordServiceImpl implements CardRecordService {
         CardRecordDO cardRecord = cardRecordMapper.selectById(id);
         fillDisplayFields(Collections.singletonList(cardRecord));
         return cardRecord;
+    }
+
+    @Override
+    public CardRecordDO getCardRecordByCardNumber(String cardNumber) {
+        CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumber(cardNumber);
+        List<CardRecordDO> list = new ArrayList<>();
+        list.add(cardRecord);
+        fillDisplayFields(list);
+        return CollUtil.isEmpty(list) ? new CardRecordDO() : list.get(0);
     }
 
     @Override
@@ -138,14 +157,24 @@ public class CardRecordServiceImpl implements CardRecordService {
             }
 
             record.setOperator(resolveOperator(record));
-
             RoomDO room = roomMap.get(record.getRoomId());
             if (room != null) {
                 record.setRoomNickNum(room.getNickNum());
                 record.setRoomNum(room.getNum());
                 record.setRoomNo(resolveRoomNo(room));
                 record.setRoomName(room.getName());
+                //房卡补充楼栋楼层信息
+                if (StrUtil.isBlank(buildArr)) {
+                    Long buildId = room.getBuildId();
+                    record.setBuildArrName(roomMap.get(buildId) != null ? roomMap.get(buildId).getName() : null);
+                }
+                if (StrUtil.isBlank(floorArr)) {
+                    Long floorId = room.getFloorId();
+                    record.setFloorArrName(roomMap.get(floorId) != null ? roomMap.get(floorId).getName() : null);
+                }
             }
+
+
             normalizeRoomDisplay(record);
 
             LiveOrderDO order = orderMap.get(record.getOrderId());
@@ -154,6 +183,7 @@ public class CardRecordServiceImpl implements CardRecordService {
             }
         }
     }
+
 
     private Map<Long, BuildDO> build_buildFloorNameMap(List<CardRecordDO> list) {
         Set<Long> buildIds = new HashSet<>();
@@ -166,7 +196,8 @@ public class CardRecordServiceImpl implements CardRecordService {
                     if (item.contains("-")) {
                         try {
                             buildIds.add(Long.parseLong(item.split("-")[0]));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
             }
@@ -175,7 +206,8 @@ public class CardRecordServiceImpl implements CardRecordService {
                 for (String item : buildArr.split(",")) {
                     try {
                         buildIds.add(Long.parseLong(item));
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    }
                 }
             }
         }
@@ -198,7 +230,8 @@ public class CardRecordServiceImpl implements CardRecordService {
                     if (item.contains("-")) {
                         try {
                             floorIds.add(Long.parseLong(item.split("-")[1]));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
             }
@@ -239,7 +272,8 @@ public class CardRecordServiceImpl implements CardRecordService {
                 String floorName = floor != null ? floor.getName() : arr[1];
 
                 names.add(buildName + "-" + floorName);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
 
         return String.join(",", names);

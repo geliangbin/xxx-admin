@@ -110,4 +110,8 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "楼栋数组")
     private String buildArr;
 
+    //b端小程序排除房卡获取制卡列表
+    @Schema(description = "排除房卡")
+    private boolean excludeRoom;
+
 }

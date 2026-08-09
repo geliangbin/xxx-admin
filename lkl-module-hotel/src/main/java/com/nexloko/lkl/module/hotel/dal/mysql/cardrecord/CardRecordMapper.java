@@ -1,29 +1,26 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.cardrecord;
 
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
-import java.util.*;
-import java.util.stream.Collectors;
-
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.github.yulichang.wrapper.MPJLambdaWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.CardRecordCountByOrderRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import org.apache.ibatis.annotations.Mapper;
-import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.*;
-import org.apache.ibatis.annotations.Param;
+
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImpl.CARD_STATUS_EFFECTIVE;
 
@@ -108,7 +105,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
      * 通卡/楼栋卡/楼层卡 幂等查询：按门店+卡号+有效期查询
      */
     default Integer countByStoreCardNumbersAndValidTime(Long storeId,
-                                                         List<String> cardNumbers, String validTime) {
+                                                        List<String> cardNumbers, String validTime) {
         if (storeId == null || cardNumbers == null || cardNumbers.isEmpty()
                 || validTime == null) {
             return 0;
@@ -150,9 +147,9 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
      * 4. 可排除刚刚插入的新记录，避免把新卡也改掉。
      */
     default int rewriteEffectiveByStoreIdAndCardNumber(Long storeId,
-                                                        String cardNumber,
-                                                        Integer newStatus,
-                                                        Long excludeId) {
+                                                       String cardNumber,
+                                                       Integer newStatus,
+                                                       Long excludeId) {
         if (storeId == null || StrUtil.isBlank(cardNumber) || newStatus == null) {
             return 0;
         }
@@ -178,9 +175,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
         return update(updateObj, wrapper);
     }
-
-
-
 
 
 //    /**
@@ -225,7 +219,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 //                .set(CardRecordDO::getUpdateTime, LocalDateTime.now()));
 //    }
 //
-
 
 
     /**
@@ -295,7 +288,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
     }
 
 
-
     /**
      * 根据门店ID + 卡号 查询最新一条制卡记录
      *
@@ -333,11 +325,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 //                .eq(CardRecordDO::getStoreId, storeId)
 //                .set(CardRecordDO::getStatus, status));
 //    }
-
-
-
-
-
 
 
     /**
@@ -423,6 +410,12 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                     .or()
                     .eq(RoomDO::getName, roomNo));
         }
+
+        //排除房卡
+        if (reqVO.isExcludeRoom()) {
+            wrapper.isNull(CardRecordDO::getRoomId);
+        }
+
 
         String cardNumber = normalizeCardNumber(reqVO.getCardNumber());
         if (StrUtil.isNotBlank(cardNumber)) {
@@ -706,7 +699,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
     }
 
 
-
     /**
      * 按订单ID批量统计发卡数量
      *
@@ -888,8 +880,6 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .eq(CardRecordDO::getValidTime, validTime)
                 .eq(CardRecordDO::getStatus, status));
     }
-
-
 
 
     default int invalidByOrderIdAndStoreId(Long orderId,

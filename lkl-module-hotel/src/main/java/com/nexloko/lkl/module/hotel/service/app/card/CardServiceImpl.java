@@ -33,9 +33,10 @@ import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
+import com.nexloko.lkl.module.system.api.user.AdminUserApi;
+import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
 import com.nexloko.lkl.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -64,6 +65,9 @@ public class CardServiceImpl implements CardService {
 
     @Resource
     private OAuth2AccessTokenRedisDAO oAuth2AccessTokenRedisDAO;
+
+    @Resource
+    private AdminUserApi adminUserApi;
 
     /** 同一张卡同一订单开卡请求，2 秒内只允许处理一次。 */
     private static final long CARD_REPEAT_INTERVAL_MS = 2000L;
@@ -789,6 +793,9 @@ public class CardServiceImpl implements CardService {
                 if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
                     cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
                 }
+                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
+                    cardRecord.setBaseId(cardRecord.getCmd().substring(24, 32));
+                }
 
                 cardRecordMapper.insert(cardRecord);
                 log.info("[开卡成功回调][{}] 制卡记录保存成功 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
@@ -827,6 +834,16 @@ public class CardServiceImpl implements CardService {
                     cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
                 }
 
+                String phone = null;
+                Long userId = SecurityFrameworkUtils.getLoginUserId();
+                if (userId != null) {
+                    AdminUserRespDTO user = adminUserApi.getUser(userId);
+                    if (user != null) {
+                        phone = user.getMobile();
+                        log.info("【上报门锁回包】从token获取用户手机号: userId={}, phone={}", userId, phone);
+                    }
+                }
+                cardRecord.setCreator(phone);
                 cardRecordMapper.insert(cardRecord);
                 log.info("[开卡成功回调][{}] 防抖动已注释，制卡记录仍保存 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
                         traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());

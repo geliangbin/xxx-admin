@@ -152,6 +152,13 @@ public interface RoomService {
     void bindDevice(RoomBindDeviceReqVO reqVO);
 
     /**
+     * 房间绑定设备
+     *
+     * @param reqVO 绑定请求
+     */
+    void bindDeviceNew(RoomBindDeviceReqVO reqVO);
+
+    /**
      * 房间解绑设备
      *
      * @param reqVO 解绑请求

@@ -16,6 +16,7 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
@@ -25,20 +26,19 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
-import com.nexloko.lkl.module.hotel.service.room.RoomService;
-import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
-import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -47,7 +47,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -147,6 +146,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Resource
     private UserStoreService userStoreService;
 
+    @Resource
+    private DeviceMapper deviceMapper;
+
     // ==================== 新增 ====================
 
     @Override
@@ -199,7 +201,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         return room.getId();
     }
-
 
 
     @Override
@@ -930,7 +931,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
     @Override
     public PageResult<RoomDO> getRoomPage(RoomPageReqVO pageReqVO) {
         // 1. 请求对象不能为空
@@ -1267,7 +1267,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
     /**
      * 校验同一门店 + 同一楼层下房间别名不能重复
      *
@@ -1317,6 +1316,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ROOM_DEVICE_ID_DUPLICATE);
         }
     }
+
     /**
      * 校验房间号是否重复
      *
@@ -1504,7 +1504,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
     private StoreDO getRequiredStore(Long storeId) {
         StoreDO store = storeMapper.selectById(storeId);
         if (store == null) {
@@ -1534,6 +1533,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     // ==================== 导入名称解析 ====================
+
     /**
      * 导入时根据门店名称查门店，并校验是否与当前页面传入的 storeId 一致
      */
@@ -2394,9 +2394,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
 
-
-
-
     /**
      * 校验办理入住请求
      *
@@ -2729,6 +2726,37 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         roomDeviceBindService.bindDevice(newReqVO);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindDeviceNew(RoomBindDeviceReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(ROOM_PARAM_REQUIRED);
+        }
+        String mac = normalizeDeviceMac(StrUtil.blankToDefault(reqVO.getDeviceMac(), reqVO.getDeviceId()));
+        DeviceDO deviceDO = deviceMapper.selectByDeviceMac(mac);
+
+
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO newReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO();
+        newReqVO.setRoomId(reqVO.getRoomId() == null ? reqVO.getId() : reqVO.getRoomId());
+        newReqVO.setStoreId(reqVO.getStoreId());
+        newReqVO.setDeviceMac(mac);
+        newReqVO.setBindRole("MASTER_LOCK");
+        if (deviceDO != null && deviceDO.getDeviceType() != null) {
+            if (deviceDO.getDeviceType() == 7) {
+                newReqVO.setBindRole("GETWAY");
+            }
+        }
+        newReqVO.setPositionNo(1);
+        newReqVO.setPrimaryFlag(1);
+        newReqVO.setForceRebind(Boolean.TRUE.equals(reqVO.getForceRebind()));
+        newReqVO.setRemark(StrUtil.blankToDefault(
+                reqVO.getRemark(),
+                Boolean.TRUE.equals(reqVO.getForceRebind()) ? "B端小程序换绑网关" : "B端小程序管理绑定网关"
+        ));
+        roomDeviceBindService.bindDevice(newReqVO);
+    }
+
     /**
      * 房间解绑主门锁。
      */
@@ -2806,8 +2834,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
-
-
 
 
     private boolean hasStorePermission(Long storeId) {
