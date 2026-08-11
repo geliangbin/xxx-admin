@@ -286,9 +286,15 @@ public class SocialClientServiceImpl implements SocialClientService {
     public WxMaPhoneNumberInfo getWxMaPhoneNumberInfo(Integer userType, String phoneCode) {
         WxMaService service = getWxMaService(userType);
         try {
+            log.info("[getPhoneNumber][userType({}) 调用微信手机号接口，phoneCode长度({})]",
+                    userType, phoneCode == null ? 0 : phoneCode.length());
             return service.getUserService().getPhoneNumber(phoneCode);
         } catch (WxErrorException e) {
-            log.error("[getPhoneNumber][userType({}) phoneCode({}) 获得手机号失败]", userType, phoneCode, e);
+            log.error("[getPhoneNumber][userType({}) 获得手机号失败，微信返回错误]", userType, e);
+            throw exception(SOCIAL_CLIENT_WEIXIN_MINI_APP_PHONE_CODE_ERROR);
+        } catch (LinkageError e) {
+            log.error("[getPhoneNumber][userType({}) WxJava运行期依赖不完整或版本冲突，请检查 weixin-java-common / miniapp / starter 是否同版本]",
+                    userType, e);
             throw exception(SOCIAL_CLIENT_WEIXIN_MINI_APP_PHONE_CODE_ERROR);
         }
     }
