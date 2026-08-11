@@ -844,10 +844,10 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
      * 根据卡号查询最新一条制卡记录
      */
 
-    default CardRecordDO selectLatestByCardNumber(String cardNumber) {
+    default CardRecordDO selectLatestByCardNumber(String storeId,String cardNumber) {
         return selectOne(new LambdaQueryWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getCardNumber, cardNumber)
-                .eq(CardRecordDO::getDeleted, false)
+                .eq(CardRecordDO::getStoreId,storeId)
                 .orderByDesc(CardRecordDO::getCreateTime)
                 .orderByDesc(CardRecordDO::getId)
                 .last("LIMIT 1"));

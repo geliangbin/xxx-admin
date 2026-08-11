@@ -106,8 +106,8 @@ public class CardRecordServiceImpl implements CardRecordService {
     }
 
     @Override
-    public CardRecordDO getCardRecordByCardNumber(String cardNumber) {
-        CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumber(cardNumber);
+    public CardRecordDO getCardRecordByCardNumber(String storeId,String cardNumber) {
+        CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumber(storeId,cardNumber);
         List<CardRecordDO> list = new ArrayList<>();
         list.add(cardRecord);
         fillDisplayFields(list);

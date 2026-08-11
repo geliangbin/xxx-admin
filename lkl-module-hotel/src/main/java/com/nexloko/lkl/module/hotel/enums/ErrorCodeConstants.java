@@ -969,6 +969,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode LIVE_ORDER_GUEST_DELETE_FAILED = new ErrorCode(1020001014, "入住人删除失败");
 
+    ErrorCode LIVE_ORDER_SCAN_ADD_GUEST_FAILED = new ErrorCode(1020001015, "扫码添加同住人失败：{}");
+
     ErrorCode OPERATION_LOG_TYPE_REQUIRED = new ErrorCode(1020010004, "操作日志类型不能为空");
 
     ErrorCode OPERATION_LOG_TYPE_INVALID = new ErrorCode(1020010006, "不支持的操作日志类型：{}");

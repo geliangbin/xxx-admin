@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.app.liveorder;
 
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
@@ -13,6 +14,8 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
+import com.nexloko.lkl.module.system.api.social.SocialClientApi;
+import com.nexloko.lkl.module.system.api.social.dto.SocialWxPhoneNumberInfoRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -22,8 +25,11 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "企业端 - 订单管理")
@@ -39,9 +45,11 @@ public class AppLiveOrderController {
     @Resource
     private RoomService roomService;
 
-
     @Resource
     private RoomExtensionService roomExtensionService;
+
+    @Resource
+    private SocialClientApi socialClientApi;
 
 
     @PutMapping("/change-room")
@@ -103,6 +111,35 @@ public class AppLiveOrderController {
     @PostMapping("/add/guest")
     @Operation(summary = "新增入住人")
     public CommonResult<Long> addGuest(@Valid @RequestBody LiveOrderGuestAddReqVO reqVO) {
+        return success(liveOrderService.addGuest(reqVO));
+    }
+
+    @PostMapping("/add/guest/qrcode")
+    @Operation(summary = "扫码新增入住人")
+    @PermitAll
+    public CommonResult<Long> addGuestQrcode(@Valid @RequestBody LiveOrderGuestAddReqVO reqVO) {
+        String phoneCode = reqVO.getPhoneCode();
+        if (StrUtil.isBlank(phoneCode)) {
+            throw exception(LIVE_ORDER_GUEST_PHONE_REQUIRED);
+        }
+
+        SocialWxPhoneNumberInfoRespDTO phoneInfo = socialClientApi.getWxMaPhoneNumberInfo(2, phoneCode);
+        if (phoneInfo == null || StrUtil.isBlank(phoneInfo.getPhoneNumber())) {
+            throw exception(LIVE_ORDER_SCAN_ADD_GUEST_FAILED, "获取手机号失败");
+        }
+
+        String phone = phoneInfo.getPhoneNumber();
+        String name = phone.substring(phone.length() - 4);
+
+        reqVO.setPhone(phone);
+        reqVO.setName(name);
+
+        log.info("[addGuestQrcode][扫码添加同住人，storeId={}, orderId={}, phone={}, name={}]",
+                reqVO.getStoreId(),
+                reqVO.getOrderId(),
+                maskPhone(phone),
+                name);
+
         return success(liveOrderService.addGuest(reqVO));
     }
 

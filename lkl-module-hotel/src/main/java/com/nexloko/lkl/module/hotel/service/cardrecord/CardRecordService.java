@@ -73,5 +73,5 @@ public interface CardRecordService {
      * @param mac
      * @return 酒店制卡记录
      */
-    CardRecordDO getCardRecordByCardNumber(String mac);
+    CardRecordDO getCardRecordByCardNumber(String storeId,String mac);
 }

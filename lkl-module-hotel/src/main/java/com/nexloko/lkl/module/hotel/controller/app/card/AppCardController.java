@@ -46,8 +46,8 @@ public class AppCardController {
 
     @GetMapping("/record/detail")
     @Operation(summary = "获得酒店制卡记录详情")
-    public CommonResult<CardRecordRespVO> getCardRecordByCardNumber(@Parameter String cardNumber) {
-        CardRecordDO cardRecordDO = cardRecordService.getCardRecordByCardNumber(StrUtil.padPre(cardNumber,12,"0"));
+    public CommonResult<CardRecordRespVO> getCardRecordByCardNumber(@Parameter String storeId,@Parameter String cardNumber) {
+        CardRecordDO cardRecordDO = cardRecordService.getCardRecordByCardNumber(storeId,StrUtil.padPre(cardNumber,12,"0"));
         return success(BeanUtils.toBean(cardRecordDO, CardRecordRespVO.class));
     }
 

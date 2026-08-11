@@ -19,18 +19,22 @@ public class LiveOrderGuestAddReqVO {
     @NotNull(message = "入住单ID不能为空")
     private Long orderId;
 
-    @Schema(description = "入住人姓名", requiredMode = Schema.RequiredMode.REQUIRED, example = "张三")
-    @NotBlank(message = "入住人姓名不能为空")
+    @Schema(description = "入住人姓名", example = "张三")
     private String name;
 
-    @Schema(description = "手机号", requiredMode = Schema.RequiredMode.REQUIRED, example = "13800138000")
-    @NotBlank(message = "手机号不能为空")
+    @Schema(description = "手机号", example = "13800138000")
     private String phone;
+
+    @Schema(description = "微信手机号授权码（扫码添加同住人使用）", example = "xxxxx")
+    private String phoneCode;
 
     public void setPhone(String phone) {
         this.phone = phone == null ? null : phone.trim();
     }
 
+    public void setName(String name) {
+        this.name = name == null ? null : name.trim();
+    }
 
     @Schema(description = "身份证号", example = "440xxxxxxxxxxxxxxx")
     private String idNumber;

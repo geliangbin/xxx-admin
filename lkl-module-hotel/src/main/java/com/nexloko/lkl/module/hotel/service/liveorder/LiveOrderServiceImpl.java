@@ -3110,7 +3110,8 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     public LiveOrderQrcodeRespVO addGuestQrcode(LiveOrderQrcodeReqVO reqVO) {
         LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
-        String pagePath = "subpackages/store/pages/live/qrcodeAddGuest/qrcodeAddGuest";
+        // 小程序码的 page 参数需要使用分包路径
+        String pagePath = "subpackages/store/pages/live/scanAddGuest/scanAddGuest";
         String scene = "orderId=" + reqVO.getOrderId() + "&storeId=" + reqVO.getStoreId();
 
         respVO.setContent(pagePath + "?" + scene);
@@ -3131,14 +3132,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
             log.info("[generateQrcode] 开始生成小程序码，orderId={}, envVersion={}", reqVO.getOrderId(), envVersion);
 
-            // 调用微信接口生成小程序码
+            // 调用微信接口生成小程序码（圆形，支持环境版本）
             String url = "https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=" + accessToken;
 
             JSONObject params = new JSONObject();
             params.put("scene", scene);
             params.put("page", pagePath);
             params.put("env_version", envVersion);
-            params.put("width", 300);
+            params.put("width", 500);
             params.put("check_path", false);
 
             log.info("[generateQrcode] 请求参数: {}", params.toString());
@@ -3153,7 +3154,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                     .post(body)
                     .build();
 
-            try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
+            // 创建带超时配置的OkHttpClient
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+
+            try (okhttp3.Response response = client.newCall(request).execute()) {
                 if (response.body() != null) {
                     byte[] bytes = response.body().bytes();
                     if (bytes != null && bytes.length > 0 && bytes[0] == '{') {
@@ -3166,14 +3174,14 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                         // 返回的是图片二进制数据
                         String base64 = cn.hutool.core.codec.Base64.encode(bytes);
                         respVO.setQrcodeBase64("data:image/png;base64," + base64);
-                        log.info("[generateQrcode] 小程序二维码生成成功，orderId={}, base64长度={}",
+                        log.info("[generateQrcode] 小程序码生成成功，orderId={}, base64长度={}",
                                 reqVO.getOrderId(), base64.length());
                     }
                 }
             }
 
         } catch (Exception e) {
-            log.error("[generateQrcode] 小程序二维码生成失败，orderId={}", reqVO.getOrderId(), e);
+            log.error("[generateQrcode] 小程序码生成失败，orderId={}", reqVO.getOrderId(), e);
         }
 
         return respVO;
@@ -3188,12 +3196,18 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         );
 
         try {
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+
             okhttp3.Request request = new okhttp3.Request.Builder()
                     .url(url)
                     .get()
                     .build();
 
-            try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
+            try (okhttp3.Response response = client.newCall(request).execute()) {
                 if (response.body() != null) {
                     String body = response.body().string();
                     JSONObject result = JSONObject.parseObject(body);
