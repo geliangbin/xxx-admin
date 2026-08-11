@@ -796,6 +796,16 @@ public class CardServiceImpl implements CardService {
                 if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
                     cardRecord.setBaseId(cardRecord.getCmd().substring(24, 32));
                 }
+                // 从 token 获取当前登录用户手机号，不依赖前端上传
+                Long userId = SecurityFrameworkUtils.getLoginUserId();
+                if (userId != null) {
+                    AdminUserRespDTO user = adminUserApi.getUser(userId);
+                    if (user != null) {
+                        String name=user.getNickname();
+                        cardRecord.setCreator(name);
+                        cardRecord.setUpdater(name);
+                    }
+                }
 
                 cardRecordMapper.insert(cardRecord);
                 log.info("[开卡成功回调][{}] 制卡记录保存成功 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
@@ -834,16 +844,16 @@ public class CardServiceImpl implements CardService {
                     cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
                 }
 
-                String phone = null;
+                // 从 token 获取当前登录用户手机号，不依赖前端上传
                 Long userId = SecurityFrameworkUtils.getLoginUserId();
                 if (userId != null) {
                     AdminUserRespDTO user = adminUserApi.getUser(userId);
                     if (user != null) {
-                        phone = user.getMobile();
-                        log.info("【上报门锁回包】从token获取用户手机号: userId={}, phone={}", userId, phone);
+                        String name=user.getNickname();
+                        cardRecord.setCreator(name);
+                        cardRecord.setUpdater(name);
                     }
                 }
-                cardRecord.setCreator(phone);
                 cardRecordMapper.insert(cardRecord);
                 log.info("[开卡成功回调][{}] 防抖动已注释，制卡记录仍保存 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
                         traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
