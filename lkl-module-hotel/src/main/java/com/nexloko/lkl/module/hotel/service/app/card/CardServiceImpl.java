@@ -74,6 +74,12 @@ public class CardServiceImpl implements CardService {
 
     private static final ConcurrentHashMap<String, Long> CARD_REQUEST_LOCK = new ConcurrentHashMap<String, Long>();
 
+    /** 后台发卡记录来源：手机 NFC 制卡。历史值 nfc 继续兼容查询和展示。 */
+    private static final String CARD_SOURCE_MOBILE_NFC = "手机NFC制卡";
+
+    /** 历史手机 NFC 制卡来源值。 */
+    private static final String CARD_SOURCE_MOBILE_NFC_LEGACY = "nfc";
+
 
     @Resource
     private CardRecordMapper cardRecordMapper;
@@ -368,7 +374,7 @@ public class CardServiceImpl implements CardService {
             card.setOrderId(actualOrderId);
             card.setRoomId(actualRoomId);
             card.setCardNumber(fullCardNumber);
-            card.setType("nfc");
+            card.setType(CARD_SOURCE_MOBILE_NFC);
             card.setValidTime(validTime.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime());
             card.setCreateTime(LocalDateTime.now());
             card.setBaseId(actualBaseId);
@@ -726,6 +732,10 @@ public class CardServiceImpl implements CardService {
             if (cardRecord == null) {
                 throw exception(PRODUCTION_CARD_REQ_EMPTY);
             }
+            if (cardRecord.getValidTime() == null) {
+                log.warn("[开卡成功回调][{}] 参数错误：validTime为空，cardRecord={}", traceId, JSON.toJSONString(cardRecord));
+                throw exception(WRITE_CARD_VALID_TIME_REQUIRED);
+            }
 
             Long extensionId = cardRecord.getExtensionId();
             Long orderId = cardRecord.getOrderId();
@@ -741,13 +751,18 @@ public class CardServiceImpl implements CardService {
                     traceId, extensionId, hotelId, orderId, roomId, cardRecord.getCardNumber(), fullCardNumber, cardNumbers, validTime,
                     cardRecord.getCmd(), cardRecord.getBaseId(), cardRecord.getStatus(), isUniversalCard);
 
+            if (hotelId == null) {
+                log.warn("[开卡成功回调][{}] 参数错误：storeId为空，cardRecord={}", traceId, JSON.toJSONString(cardRecord));
+                throw exception(STORE_ID_REQUIRED);
+            }
             if (fullCardNumber == null || cardNumbers.isEmpty()) {
                 log.warn("[开卡成功回调][{}] 参数错误：卡号为空或格式错误，cardRecord={}", traceId, JSON.toJSONString(cardRecord));
                 throw exception(PRODUCTION_CARD_CARD_NUMBER_EMPTY_ERROR);
             }
-            if (validTime == null) {
-                log.warn("[开卡成功回调][{}] 参数错误：validTime为空，cardRecord={}", traceId, JSON.toJSONString(cardRecord));
-                throw exception(WRITE_CARD_VALID_TIME_REQUIRED);
+            if (!isUniversalCard && (orderId == null || roomId == null)) {
+                log.warn("[开卡成功回调][{}] 参数错误：房卡回调缺少orderId或roomId，orderId={}, roomId={}, cardNumber={}",
+                        traceId, orderId, roomId, fullCardNumber);
+                throw exception(PRODUCTION_CARD_ORDER_NOT_EXISTS);
             }
             if (trimToNull(cardRecord.getCmd()) == null) {
                 log.warn("[开卡成功回调][{}] 参数错误：cmd为空，orderId={}, roomId={}, cardNumber={}", traceId, orderId, roomId, fullCardNumber);
@@ -761,109 +776,37 @@ public class CardServiceImpl implements CardService {
             log.info("[开卡成功回调][{}] 幂等查询结果 count={}, isUniversalCard={}, hotelId={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
                     traceId, count, isUniversalCard, hotelId, orderId, roomId, cardNumbers, dateTime);
 
-            if (count == null || count == 0) {
-                cardRecord.setId(null);
-                cardRecord.setCardNumber(fullCardNumber);
-                if (cardRecord.getType() == null) {
-                    cardRecord.setType("nfc");
-                }
-                if (cardRecord.getStatus() == null) {
-                    cardRecord.setStatus(1);
-                }
-                if (cardRecord.getCreateTime() == null) {
-                    cardRecord.setCreateTime(LocalDateTime.now());
-                }
-                if (trimToNull(cardRecord.getUpdater()) == null) {
-                    cardRecord.setUpdater(SecurityFrameworkUtils.getLoginUsername());
-                }
-                if (trimToNull(cardRecord.getCardType()) == null) {
-                    cardRecord.setCardType("制作房卡");
-                } else {
-                    cardRecord.setCardType(convertCardTypeToChinese(cardRecord.getCardType()));
-                }
-                if (trimToNull(cardRecord.getPermission()) == null) {
-                    cardRecord.setPermission(cardRecord.getCardType().contains("应急卡") ? "应急卡" : "普通卡");
-                }
-                if (trimToNull(cardRecord.getCreator()) == null) {
-                    cardRecord.setCreator(SecurityFrameworkUtils.getLoginUsername());
-                }
-                if (cardRecord.getCardContent() == null) {
-                    cardRecord.setCardContent(buildCardContent(cardRecord));
-                }
-                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
-                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
-                }
-                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
-                    cardRecord.setBaseId(cardRecord.getCmd().substring(24, 32));
-                }
-                // 从 token 获取当前登录用户手机号，不依赖前端上传
-                Long userId = SecurityFrameworkUtils.getLoginUserId();
-                if (userId != null) {
-                    AdminUserRespDTO user = adminUserApi.getUser(userId);
-                    if (user != null) {
-                        String name=user.getNickname();
-                        cardRecord.setCreator(name);
-                        cardRecord.setUpdater(name);
-                    }
-                }
+            prepareMobileNfcCardRecordForInsert(cardRecord, fullCardNumber);
 
-                cardRecordMapper.insert(cardRecord);
-                log.info("[开卡成功回调][{}] 制卡记录保存成功 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
-                        traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
+            /*
+             * 手机 NFC 的 /nfc-back 是“真实写入手机 NFC 成功后”的回调。
+             * 所以这里和写卡器 /production/write-result(success=true) 保持一致：
+             * 1. 先插入本次新记录为 生效中；
+             * 2. 插入成功后，再把同门店同卡号其它仍生效记录改为 已重制；
+             * 3. 如果前端显式传 status=4/3/2 等非生效状态，则只落本次失败/失效记录，不影响旧生效卡。
+             */
+            boolean writeSuccess = cardRecord.getStatus() == null || Integer.valueOf(1).equals(cardRecord.getStatus());
+            cardRecord.setStatus(writeSuccess ? 1 : cardRecord.getStatus());
+            cardRecordMapper.insert(cardRecord);
+
+            if (writeSuccess) {
+                int rewriteCount = cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumbers(
+                        hotelId,
+                        cardNumbers,
+                        2,
+                        cardRecord.getId()
+                );
+                log.info("[开卡成功回调][{}] 手机NFC写卡成功，旧生效记录已改为已重制 rewriteCount={}, newRecordId={}, storeId={}, cardNumbers={}",
+                        traceId, rewriteCount, cardRecord.getId(), hotelId, cardNumbers);
+                markRoomExtensionCardSuccess(cardRecord, "手机NFC写卡成功回调", traceId);
             } else {
-                // 防抖动已注释掉，每次都插入新记录
-                cardRecord.setId(null);
-                cardRecord.setCardNumber(fullCardNumber);
-                if (cardRecord.getType() == null) {
-                    cardRecord.setType("nfc");
-                }
-                if (cardRecord.getStatus() == null) {
-                    cardRecord.setStatus(1);
-                }
-                if (cardRecord.getCreateTime() == null) {
-                    cardRecord.setCreateTime(LocalDateTime.now());
-                }
-                if (trimToNull(cardRecord.getUpdater()) == null) {
-                    cardRecord.setUpdater(SecurityFrameworkUtils.getLoginUsername());
-                }
-                if (trimToNull(cardRecord.getCardType()) == null) {
-                    cardRecord.setCardType("制作房卡");
-                } else {
-                    cardRecord.setCardType(convertCardTypeToChinese(cardRecord.getCardType()));
-                }
-                if (trimToNull(cardRecord.getPermission()) == null) {
-                    cardRecord.setPermission(cardRecord.getCardType().contains("应急卡") ? "应急卡" : "普通卡");
-                }
-                if (trimToNull(cardRecord.getCreator()) == null) {
-                    cardRecord.setCreator(SecurityFrameworkUtils.getLoginUsername());
-                }
-                if (cardRecord.getCardContent() == null) {
-                    cardRecord.setCardContent(buildCardContent(cardRecord));
-                }
-                if (trimToNull(cardRecord.getCmd()) != null && cardRecord.getCmd().length() > 32) {
-                    cardRecord.setCmd(cardRecord.getCmd().substring(0, 31));
-                }
-
-                // 从 token 获取当前登录用户手机号，不依赖前端上传
-                Long userId = SecurityFrameworkUtils.getLoginUserId();
-                if (userId != null) {
-                    AdminUserRespDTO user = adminUserApi.getUser(userId);
-                    if (user != null) {
-                        String name=user.getNickname();
-                        cardRecord.setCreator(name);
-                        cardRecord.setUpdater(name);
-                    }
-                }
-                cardRecordMapper.insert(cardRecord);
-                log.info("[开卡成功回调][{}] 防抖动已注释，制卡记录仍保存 extensionId={}, orderId={}, roomId={}, cardNumber={}, validTime={}, cmd={}",
-                        traceId, extensionId, orderId, roomId, fullCardNumber, dateTime, cardRecord.getCmd());
+                log.info("[开卡成功回调][{}] 手机NFC回调为非成功状态，仅保存本次记录，不重制旧生效卡 newRecordId={}, status={}, storeId={}, cardNumbers={}",
+                        traceId, cardRecord.getId(), cardRecord.getStatus(), hotelId, cardNumbers);
             }
 
-            markRoomExtensionCardSuccess(cardRecord, "开卡写卡成功回调", traceId);
-
             long cost = System.currentTimeMillis() - startTime;
-            log.info("[开卡成功回调][{}] 接口处理成功，耗时={}ms，extensionId={}, orderId={}, roomId={}, cardNumber={}",
-                    traceId, cost, extensionId, orderId, roomId, fullCardNumber);
+            log.info("[开卡成功回调][{}] 接口处理成功，耗时={}ms，extensionId={}, orderId={}, roomId={}, cardNumber={}, newRecordId={}, status={}",
+                    traceId, cost, extensionId, orderId, roomId, fullCardNumber, cardRecord.getId(), cardRecord.getStatus());
             log.info("====================【开卡成功回调结束：成功 traceId={}】====================", traceId);
             return true;
         } catch (Exception e) {
@@ -871,6 +814,46 @@ public class CardServiceImpl implements CardService {
             log.error("[开卡成功回调][{}] 接口异常，耗时={}ms，入参 cardRecord={}", traceId, cost, JSON.toJSONString(cardRecord), e);
             log.info("====================【开卡成功回调结束：异常 traceId={}】====================", traceId);
             throw exception(CARD_API_ERROR);
+        }
+    }
+
+    private void prepareMobileNfcCardRecordForInsert(CardRecordDO cardRecord, String fullCardNumber) {
+        cardRecord.setId(null);
+        cardRecord.setCardNumber(fullCardNumber);
+        cardRecord.setType(normalizeCardSource(cardRecord.getType()));
+
+        if (cardRecord.getCreateTime() == null) {
+            cardRecord.setCreateTime(LocalDateTime.now());
+        }
+        if (trimToNull(cardRecord.getUpdater()) == null) {
+            cardRecord.setUpdater(SecurityFrameworkUtils.getLoginUsername());
+        }
+        if (trimToNull(cardRecord.getCreator()) == null) {
+            cardRecord.setCreator(SecurityFrameworkUtils.getLoginUsername());
+        }
+
+        String normalizedCardType = normalizeCardTypeForRecord(cardRecord.getCardType());
+        String normalizedPermission = normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType());
+        cardRecord.setCardType(normalizedCardType);
+        cardRecord.setPermission(normalizedPermission);
+
+        if (cardRecord.getCardContent() == null) {
+            cardRecord.setCardContent(buildCardContent(cardRecord));
+        }
+
+        String cmd = trimToNull(cardRecord.getCmd());
+        if (cmd != null && cmd.length() >= 32 && trimToNull(cardRecord.getBaseId()) == null) {
+            cardRecord.setBaseId(cmd.substring(24, 32));
+        }
+
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId != null) {
+            AdminUserRespDTO user = adminUserApi.getUser(userId);
+            if (user != null && trimToNull(user.getUsername()) != null) {
+                String name = user.getUsername();
+                cardRecord.setCreator(name);
+                cardRecord.setUpdater(name);
+            }
         }
     }
 
@@ -941,9 +924,9 @@ public class CardServiceImpl implements CardService {
                 .set(CardRecordDO::getCreateTime, new Date())
                 .set(CardRecordDO::getValidTime, cardRecord.getValidTime())
                 .set(CardRecordDO::getCmd, trimToNull(cardRecord.getCmd()))
-                .set(CardRecordDO::getType, trimToNull(cardRecord.getType()) == null ? "nfc" : trimToNull(cardRecord.getType()))
-                .set(CardRecordDO::getCardType, trimToNull(cardRecord.getCardType()))
-                .set(CardRecordDO::getPermission, trimToNull(cardRecord.getCardType()) != null && cardRecord.getCardType().contains("应急卡") ? "应急卡" : "普通卡")
+                .set(CardRecordDO::getType, normalizeCardSource(cardRecord.getType()))
+                .set(CardRecordDO::getCardType, normalizeCardTypeForRecord(cardRecord.getCardType()))
+                .set(CardRecordDO::getPermission, normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType()))
                 .set(CardRecordDO::getStatus, cardRecord.getStatus() == null ? 1 : cardRecord.getStatus())
                 .set(CardRecordDO::getUpdater, trimToNull(updateBy) == null ? "小程序NFC重复写卡成功回调" : updateBy)
                 .set(CardRecordDO::getCardContent, trimToNull(cardRecord.getCardContent()) == null ? buildCardContent(cardRecord) : trimToNull(cardRecord.getCardContent()));
@@ -1001,7 +984,11 @@ public class CardServiceImpl implements CardService {
             return functionMode.toUpperCase();
         }
 
-        switch (cardType) {
+        String type = trimToNull(cardType);
+        if (type == null) {
+            type = "ROOM_CARD";
+        }
+        switch (type) {
             case "ROOM_CARD":
                 return "04";
             case "FLOOR_CARD":
@@ -1016,39 +1003,89 @@ public class CardServiceImpl implements CardService {
     }
 
     private String getCardTypeDescription(String cardType, String functionMode) {
-        boolean isEmergency = functionMode.contains("03") || functionMode.contains("06") ||
-                functionMode.contains("08") || functionMode.contains("09");
-
-        switch (cardType) {
-            case "ROOM_CARD":
-                return isEmergency ? "制作房卡应急卡" : "制作房卡";
-            case "FLOOR_CARD":
-                return isEmergency ? "制作楼层卡应急卡" : "制作楼层卡";
-            case "BUILDING_CARD":
-                return isEmergency ? "制作楼栋卡应急卡" : "制作楼栋卡";
-            case "MASTER_CARD":
-                return isEmergency ? "制作通卡应急卡" : "制作通卡";
-            default:
-                return "制作房卡";
-        }
+        return normalizeCardTypeForRecord(cardType);
     }
 
     private String convertCardTypeToChinese(String cardType) {
-        if (cardType == null) {
+        return normalizeCardTypeForRecord(cardType);
+    }
+
+    private String normalizeCardSource(String source) {
+        String value = trimToNull(source);
+        if (value == null || CARD_SOURCE_MOBILE_NFC_LEGACY.equalsIgnoreCase(value)) {
+            return CARD_SOURCE_MOBILE_NFC;
+        }
+        return value;
+    }
+
+    private String normalizeCardTypeForRecord(String cardType) {
+        String value = trimToNull(cardType);
+        if (value == null) {
             return "制作房卡";
         }
-        switch (cardType) {
+        switch (value) {
             case "ROOM_CARD":
-                return "房卡";
+            case "房卡":
+            case "普通房卡":
+            case "制作房卡应急卡":
+            case "制作房卡普通卡":
+            case "制作房卡":
+                return "制作房卡";
             case "FLOOR_CARD":
+            case "制作楼层卡":
+            case "制作楼层卡应急卡":
+            case "楼层卡应急卡":
+            case "楼层卡普通卡":
+            case "楼层卡":
                 return "楼层卡";
             case "BUILDING_CARD":
+            case "制作楼栋卡":
+            case "制作楼栋卡应急卡":
+            case "楼栋卡应急卡":
+            case "楼栋卡普通卡":
+            case "楼栋卡":
                 return "楼栋卡";
             case "MASTER_CARD":
+            case "制作通卡":
+            case "制作通卡应急卡":
+            case "全通卡":
+            case "通卡应急卡":
+            case "通卡普通卡":
+            case "通卡":
                 return "通卡";
+            case "普通卡":
+            case "应急卡":
+                return "制作房卡";
+            case "离线制作房卡":
+            case "离线制客房卡":
+                return "离线制客房卡";
             default:
-                return cardType;
+                if (value.contains("楼层")) {
+                    return "楼层卡";
+                }
+                if (value.contains("楼栋")) {
+                    return "楼栋卡";
+                }
+                if (value.contains("通卡") || value.contains("全通")) {
+                    return "通卡";
+                }
+                if (value.contains("房卡")) {
+                    return "制作房卡";
+                }
+                return value;
         }
+    }
+
+    private String normalizePermissionForRecord(String permission, String cardType) {
+        String value = trimToNull(permission);
+        if ("普通卡".equals(value) || "应急卡".equals(value)) {
+            return value;
+        }
+        String type = trimToNull(cardType);
+        if (type != null && type.contains("应急")) {
+            return "应急卡";
+        }
+        return "普通卡";
     }
 
     private void cleanCardRequestLock(long now) {

@@ -972,9 +972,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setRoomId(roomId);
         newRecord.setCardNumber(cardNumber);
 
-        newRecord.setType(reqVO.getType());
-        newRecord.setCardType(reqVO.getCardType());
-        newRecord.setPermission(reqVO.getPermission());
+        newRecord.setType(normalizeRecordSource(reqVO.getType()));
 
         /*
          * 普通房卡有效期以订单离店时间为准。
@@ -999,7 +997,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         String operatorName = getOperatorName();
         newRecord.setCreator(operatorName);
         newRecord.setUpdater(operatorName);
-        newRecord.setCardType(StrUtil.blankToDefault(reqVO.getCardType(), "制作房卡"));
+        newRecord.setCardType(normalizeRecordCardType(reqVO.getCardType()));
+        newRecord.setPermission(normalizeRecordPermission(reqVO.getPermission(), reqVO.getCardType()));
         newRecord.setCardContent(appendWriteResultToCardContent(
                 newRecord.getCardContent(),
                 false,
@@ -1437,7 +1436,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setOrderId(reqVO.getOrderId());
         newRecord.setRoomId(reqVO.getRoomId());
         newRecord.setCardNumber(cardNumber);
-        newRecord.setType(reqVO.getType());
+        newRecord.setType(normalizeRecordSource(reqVO.getType()));
         newRecord.setCreateTime(LocalDateTime.now());
 
         // 旧逻辑：有效期以订单离店时间为准
@@ -1454,9 +1453,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         String operatorName = getOperatorName();
         newRecord.setCreator(operatorName);
         newRecord.setUpdater(operatorName);
-        newRecord.setCardType(StrUtil.blankToDefault(reqVO.getCardType(), "制作房卡"));
+        newRecord.setCardType(normalizeRecordCardType(reqVO.getCardType()));
         newRecord.setCardContent(writeCardJson == null ? null : writeCardJson.toString());
-        newRecord.setPermission(reqVO.getPermission());
+        newRecord.setPermission(normalizeRecordPermission(reqVO.getPermission(), reqVO.getCardType()));
         newRecord.setFloorArr(reqVO.getFloorArr());
         newRecord.setBuildArr(reqVO.getBuildArr());
 
@@ -2161,6 +2160,107 @@ public class WriteCardServiceImpl implements WriteCardService {
             default:
                 return "未知卡类型：" + cardTypeCode;
         }
+    }
+
+    /**
+     * 发卡来源统一保存。
+     *
+     * <p>写卡器入口如果前端漏传 type，也统一落“写卡器发卡”，避免列表来源为空。</p>
+     */
+    private String normalizeRecordSource(String source) {
+        return StrUtil.blankToDefault(StrUtil.trim(source), CARD_SOURCE_WRITE_CARD);
+    }
+
+    /**
+     * cardType 只保存“卡种”，不能再保存普通卡/应急卡权限。
+     */
+    private String normalizeRecordCardType(String cardType) {
+        String value = StrUtil.trimToNull(cardType);
+        if (value == null) {
+            return "制作房卡";
+        }
+
+        switch (value) {
+            case "ROOM_CARD":
+            case "房卡":
+            case "普通房卡":
+            case "普通卡":
+            case "应急卡":
+            case "制作房卡普通卡":
+            case "制作房卡应急卡":
+            case "制作房卡":
+                return "制作房卡";
+            case "FLOOR_CARD":
+            case "制作楼层卡":
+            case "制作楼层卡普通卡":
+            case "制作楼层卡应急卡":
+            case "楼层卡普通卡":
+            case "楼层卡应急卡":
+            case "楼层卡":
+                return "楼层卡";
+            case "BUILDING_CARD":
+            case "制作楼栋卡":
+            case "制作楼栋卡普通卡":
+            case "制作楼栋卡应急卡":
+            case "楼栋卡普通卡":
+            case "楼栋卡应急卡":
+            case "楼栋卡":
+                return "楼栋卡";
+            case "MASTER_CARD":
+            case "制作通卡":
+            case "制作通卡普通卡":
+            case "制作通卡应急卡":
+            case "全通卡":
+            case "通卡普通卡":
+            case "通卡应急卡":
+            case "通卡":
+                return "通卡";
+            case "CB":
+            case "离线制作房卡":
+            case "离线制客房卡":
+                return "离线制客房卡";
+            case "CC":
+            case "多卡开门":
+                return "多卡开门";
+            case "CD":
+            case "临时制卡":
+                return "临时制卡";
+            default:
+                if (value.contains("楼层")) {
+                    return "楼层卡";
+                }
+                if (value.contains("楼栋")) {
+                    return "楼栋卡";
+                }
+                if (value.contains("通卡") || value.contains("全通")) {
+                    return "通卡";
+                }
+                if (value.contains("房卡")) {
+                    return "制作房卡";
+                }
+                return value;
+        }
+    }
+
+    /**
+     * permission 只保存“普通卡/应急卡”。
+     *
+     * <p>兼容旧前端把普通卡/应急卡误传到 cardType 的情况。</p>
+     */
+    private String normalizeRecordPermission(String permission, String cardType) {
+        String value = StrUtil.trimToNull(permission);
+        if ("普通卡".equals(value) || "应急卡".equals(value)) {
+            return value;
+        }
+
+        String rawCardType = StrUtil.trimToNull(cardType);
+        if ("普通卡".equals(rawCardType) || "应急卡".equals(rawCardType)) {
+            return rawCardType;
+        }
+        if (rawCardType != null && rawCardType.contains("应急")) {
+            return "应急卡";
+        }
+        return "普通卡";
     }
 
 
@@ -3179,9 +3279,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         // 3. 初始化制卡记录
         CardRecordDO record = new CardRecordDO();
         record.setStoreId(storeId);
-        record.setCardType(cardType);
+        record.setCardType(normalizeRecordCardType(cardType));
         record.setCardNumber(cardNumber);
-        record.setPermission(permission);
+        record.setPermission(normalizeRecordPermission(permission, cardType));
         record.setType(CARD_SOURCE_WRITE_CARD);
         record.setValidTime(validTime);
 
@@ -4035,9 +4135,14 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         LocalDateTime now = LocalDateTime.now();
 
+        String rawRecordCardType = record.getCardType();
+
         record.setId(null);
         record.setStoreId(storeId);
         record.setCardNumber(cardNumber);
+        record.setType(normalizeRecordSource(record.getType()));
+        record.setCardType(normalizeRecordCardType(rawRecordCardType));
+        record.setPermission(normalizeRecordPermission(record.getPermission(), rawRecordCardType));
         record.setCmd(cmdStr);
         record.setCardContent(writeCardJson == null ? null : writeCardJson.toString());
         record.setStatus(CARD_STATUS_VALID);

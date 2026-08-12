@@ -176,6 +176,51 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         return update(updateObj, wrapper);
     }
 
+    /**
+     * 将同一门店、多种卡号格式下所有仍然“生效中”的旧记录批量改为指定状态。
+     *
+     * <p>手机 NFC 可能上报 8 位卡 UUID，而后台保存时会补齐成 12 位 0000xxxx；
+     * 这里同时兼容历史 8 位/12 位记录，避免旧记录漏改导致列表出现多条“生效中”。</p>
+     */
+    default int rewriteEffectiveByStoreIdAndCardNumbers(Long storeId,
+                                                        Collection<String> cardNumbers,
+                                                        Integer newStatus,
+                                                        Long excludeId) {
+        if (storeId == null || CollUtil.isEmpty(cardNumbers) || newStatus == null) {
+            return 0;
+        }
+
+        List<String> normalizedNumbers = cardNumbers.stream()
+                .map(StrUtil::trimToNull)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (CollUtil.isEmpty(normalizedNumbers)) {
+            return 0;
+        }
+
+        CardRecordDO updateObj = new CardRecordDO();
+        updateObj.setStatus(newStatus);
+        updateObj.setUpdateTime(LocalDateTime.now());
+
+        String loginUsername = SecurityFrameworkUtils.getLoginUsername();
+        if (StrUtil.isNotBlank(loginUsername)) {
+            updateObj.setUpdater(loginUsername);
+        }
+
+        LambdaUpdateWrapper<CardRecordDO> wrapper = new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .in(CardRecordDO::getCardNumber, normalizedNumbers)
+                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getDeleted, false);
+
+        if (excludeId != null) {
+            wrapper.ne(CardRecordDO::getId, excludeId);
+        }
+
+        return update(updateObj, wrapper);
+    }
+
 
 //    /**
 //     * 根据门店 ID + 卡号查询最新一条制卡记录
@@ -424,7 +469,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
         String type = normalizeExactText(reqVO.getType());
         if (StrUtil.isNotBlank(type)) {
-            wrapper.eq(CardRecordDO::getType, type);
+            appendCardSourceFilter(wrapper, type);
         }
 
         LocalDateTime validTimeStart = resolveRangeStart(
@@ -593,6 +638,24 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
 
     /**
+     * 发卡来源筛选统一口径。
+     *
+     * <p>历史手机端 NFC 记录保存为 nfc，新数据保存为“手机NFC制卡”。
+     * 页面选择“手机NFC制卡”时，需要同时查出历史值和新值。</p>
+     */
+    default void appendCardSourceFilter(MPJLambdaWrapper<CardRecordDO> wrapper, String source) {
+        if (StrUtil.isBlank(source)) {
+            return;
+        }
+        String value = StrUtil.trim(source);
+        if ("手机NFC制卡".equals(value) || "nfc".equalsIgnoreCase(value)) {
+            wrapper.in(CardRecordDO::getType, Arrays.asList("手机NFC制卡", "nfc"));
+            return;
+        }
+        wrapper.eq(CardRecordDO::getType, value);
+    }
+
+    /**
      * 发卡记录“卡类型/权限”筛选统一口径。
      *
      * 协议口径：
@@ -650,7 +713,17 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
      * 普通卡/应急卡用 permission 兜底时，只能在这些房卡别名里兜底，避免把通卡/楼层卡/楼栋卡误查出来。
      */
     default Collection<String> getRoomCardTypeAliases() {
-        return Arrays.asList("房卡", "普通房卡", "制作房卡", "离线制作房卡", "离线制客房卡", "临时制卡");
+        return Arrays.asList(
+                "ROOM_CARD",
+                "房卡",
+                "普通房卡",
+                "制作房卡",
+                "制作房卡普通卡",
+                "制作房卡应急卡",
+                "离线制作房卡",
+                "离线制客房卡",
+                "临时制卡"
+        );
     }
 
     /**
@@ -662,9 +735,16 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         }
 
         switch (StrUtil.trim(cardType)) {
+            case "制作房卡":
+            case "房卡":
+                return Arrays.asList("制作房卡", "房卡", "普通房卡", "ROOM_CARD", "制作房卡应急卡", "制作房卡普通卡");
+            case "楼层卡":
+                return Arrays.asList("楼层卡", "制作楼层卡", "FLOOR_CARD", "制作楼层卡应急卡", "楼层卡应急卡", "楼层卡普通卡");
+            case "楼栋卡":
+                return Arrays.asList("楼栋卡", "制作楼栋卡", "BUILDING_CARD", "制作楼栋卡应急卡", "楼栋卡应急卡", "楼栋卡普通卡");
             case "通卡":
             case "全通卡":
-                return Arrays.asList("通卡", "全通卡");
+                return Arrays.asList("通卡", "全通卡", "制作通卡", "MASTER_CARD", "制作通卡应急卡", "通卡应急卡", "通卡普通卡");
             case "离线制客房卡":
             case "离线制作房卡":
                 return Arrays.asList("离线制客房卡", "离线制作房卡");

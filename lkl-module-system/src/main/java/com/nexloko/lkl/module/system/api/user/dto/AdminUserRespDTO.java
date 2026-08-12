@@ -45,4 +45,11 @@ public class AdminUserRespDTO {
      */
     private String avatar;
 
+
+    /**
+     *
+     * 用户名
+     */
+    private  String username;
+
 }

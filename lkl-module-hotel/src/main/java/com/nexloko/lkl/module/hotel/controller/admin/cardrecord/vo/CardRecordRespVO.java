@@ -52,9 +52,16 @@ public class CardRecordRespVO {
     @ExcelProperty("卡号")
     private String cardNumber;
 
-    @Schema(description = "类型（nfc/写卡器）", example = "写卡器发卡")
+    @Schema(description = "发卡来源（手机NFC制卡/写卡器发卡）", example = "手机NFC制卡")
     @ExcelProperty("发卡来源")
     private String type;
+
+    public String getType() {
+        if (type == null) {
+            return null;
+        }
+        return "nfc".equalsIgnoreCase(type.trim()) ? "手机NFC制卡" : type;
+    }
 
     @Schema(description = "有效截止时间：房卡可使用的截止时间，不是操作时间")
     @ExcelProperty("有效截止时间")
@@ -87,7 +94,7 @@ public class CardRecordRespVO {
     @JsonIgnore
     private String cardType;
 
-    @Schema(description = "卡类型/权限（房卡、楼层卡、楼栋卡、通卡）", example = "楼层卡")
+    @Schema(description = "卡类型（制作房卡、楼层卡、楼栋卡、通卡）", example = "楼层卡")
     @JsonProperty("cardType")
     public String getCardTypeValue() {
         return convertCardTypeToChinese(this.cardType);
@@ -97,29 +104,64 @@ public class CardRecordRespVO {
         if (cardType == null) {
             return null;
         }
-        switch (cardType) {
+        String value = cardType.trim();
+        switch (value) {
             case "ROOM_CARD":
-                return "房卡";
+            case "房卡":
+            case "普通房卡":
+            case "普通卡":
+            case "应急卡":
+            case "制作房卡应急卡":
+            case "制作房卡普通卡":
+            case "制作房卡":
+                return "制作房卡";
             case "FLOOR_CARD":
+            case "制作楼层卡":
+            case "制作楼层卡应急卡":
+            case "楼层卡应急卡":
+            case "楼层卡普通卡":
+            case "楼层卡":
                 return "楼层卡";
             case "BUILDING_CARD":
+            case "制作楼栋卡":
+            case "制作楼栋卡应急卡":
+            case "楼栋卡应急卡":
+            case "楼栋卡普通卡":
+            case "楼栋卡":
                 return "楼栋卡";
             case "MASTER_CARD":
-                return "通卡";
-            case "制作房卡":
-            case "楼层卡":
-            case "楼栋卡":
+            case "制作通卡":
+            case "制作通卡应急卡":
+            case "全通卡":
+            case "通卡应急卡":
+            case "通卡普通卡":
             case "通卡":
-                return cardType;
+                return "通卡";
+            case "离线制作房卡":
+            case "离线制客房卡":
+                return "离线制客房卡";
             default:
-                return cardType;
+                if (value.contains("楼层")) {
+                    return "楼层卡";
+                }
+                if (value.contains("楼栋")) {
+                    return "楼栋卡";
+                }
+                if (value.contains("通卡") || value.contains("全通")) {
+                    return "通卡";
+                }
+                if (value.contains("房卡")) {
+                    return "制作房卡";
+                }
+                return value;
         }
     }
+
 
     @Schema(description = "卡内容（json格式），列表页面不展示")
     private String cardContent;
 
-    @Schema(description = "权限（应急开门/普通开门）")
+    @Schema(description = "开门权限（普通卡/应急卡）")
     private String permission;
 
     @Schema(description = "楼层数组")

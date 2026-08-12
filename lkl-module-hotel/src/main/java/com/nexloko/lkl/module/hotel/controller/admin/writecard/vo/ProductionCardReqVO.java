@@ -34,7 +34,7 @@ public class ProductionCardReqVO {
     @NotBlank(message = "卡号不能为空")
     private String cardNumber;
 
-    @Schema(description = "类型：nfc / 写卡器", example = "写卡器")
+    @Schema(description = "发卡来源：手机NFC制卡 / 写卡器发卡", example = "写卡器发卡")
     private String type;
 
     /**
@@ -50,14 +50,14 @@ public class ProductionCardReqVO {
     @NotBlank(message = "baseId参数不能为空")
     private String baseId;
 
-    @Schema(description = "卡类型：普通卡 / 应急卡", requiredMode = Schema.RequiredMode.REQUIRED, example = "普通卡")
+    @Schema(description = "卡类型：制作房卡/楼层卡/楼栋卡/通卡", requiredMode = Schema.RequiredMode.REQUIRED, example = "制作房卡")
     @NotBlank(message = "卡类型不能为空")
     private String cardType;
 
-    @Schema(description = "状态：1=生效中，2=已重制，3=已失效", example = "1")
+    @Schema(description = "状态：0=已过期，1=生效中，2=已重制，3=已失效，4=制卡失败，5=待写卡确认", example = "1")
     private Integer status;
 
-    @Schema(description = "权限")
+    @Schema(description = "开门权限：普通卡/应急卡", example = "普通卡")
     private String permission;
 
     @Schema(description = "楼层数组")

@@ -48,7 +48,7 @@ public class CardRecord extends BaseDO {
      */
     private String cardNumber;
     /**
-     * 类型（nfc/写卡器）
+     * 发卡来源（手机NFC制卡/写卡器发卡；历史值 nfc 兼容为手机NFC制卡）
      */
     private String type;
     /**
@@ -74,7 +74,7 @@ public class CardRecord extends BaseDO {
      * 操作人
      */
     /**
-     * 卡类型/权限（普通卡、应急卡、制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）
+     * 卡类型（制作房卡、楼层卡、楼栋卡、通卡/全通卡、离线制客房卡、多卡开门、临时制卡）
      */
     private String cardType;
     /**
@@ -82,7 +82,7 @@ public class CardRecord extends BaseDO {
      */
     private String cardContent;
     /**
-     * 权限（应急开门/普通开门）
+     * 开门权限（普通卡/应急卡）
      */
     private String permission;
     /**
