@@ -253,6 +253,8 @@ lkl:
   iot:
     message-bus:
       type: redis # 消息总线的类型
+    mqtt:
+      secret-key: 993fd3a53adfdbaa066a51e34255d11a96af1efa7ebd0b9364942a0dca2ae462
 
   ##文件存储地址
   file:
