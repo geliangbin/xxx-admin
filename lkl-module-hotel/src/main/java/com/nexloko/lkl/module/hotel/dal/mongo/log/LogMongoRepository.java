@@ -138,6 +138,32 @@ public class LogMongoRepository {
         return mongoTemplate.exists(query, COLLECTION_NAME);
     }
 
+    /**
+     * 根据 messageId 和 cmd 查询下发指令日志（用于B0回包时获取functionMode）
+     *
+     * @param cmd       指令类型
+     * @param messageId 消息ID
+     * @return 日志记录
+     */
+    public LogDO findDownCommandLogByMessageId(String cmd, String messageId) {
+        if (StrUtil.isBlank(cmd) || StrUtil.isBlank(messageId)) {
+            return null;
+        }
+        Query query = new Query();
+        query.addCriteria(Criteria.where("cmd").is(cmd)
+                .and("messageId").is(messageId)
+                .and("type").is(1)
+                .and("deleted").is(false));
+        query.with(Sort.by(Sort.Direction.DESC, "create_time"));
+        query.limit(1);
+
+        List<Document> documents = mongoTemplate.find(query, Document.class, COLLECTION_NAME);
+        if (documents.isEmpty()) {
+            return null;
+        }
+        return toLogDO(documents.get(0));
+    }
+
     public boolean updateByBusinessId(LogSaveReqVO reqVO) {
         if (reqVO == null || reqVO.getId() == null) {
             return false;

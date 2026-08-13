@@ -21,6 +21,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.LockB0SourceEnum;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +50,9 @@ public class AppLockServiceImpl implements AppLockService {
 
     @Resource
     private LogService logService;
+
+    @Resource
+    private LogMongoRepository logMongoRepository;
 
     @Resource
     private DeviceMapper deviceMapper;
@@ -263,6 +268,16 @@ public class AppLockServiceImpl implements AppLockService {
             logService.createLog(logVO);
             log.info("【AppLockService】B0日志保存完成: roomId={}, roomNo={}, deviceMac={}, originalCmd={}, messageId={}, executeResult={}",
                     logVO.getDeviceId(), logVO.getRoom(), logVO.getDeviceMac(), cmd, logVO.getMessageId(), logVO.getExecuteResult());
+
+            // A2指令执行成功时，如果是基准ID设置（0A/0B/0E），更新门店对应基准字段
+            if (CODE_A2.equalsIgnoreCase(cmd) && isB0SuccessCode(executeResult)) {
+                try {
+                    updateStoreBaseIdByB0Reply(storeId, message, cmd);
+                } catch (Exception ex) {
+                    log.error("【AppLockService】【processB0Reply】【更新门店基准ID失败】storeId={}, messageId={}, error={}",
+                            storeId, message, ex.getMessage(), ex);
+                }
+            }
         } catch (Exception ex) {
             log.error("【AppLockService】【processB0Reply】【写入Mongo门锁日志失败】roomId={}, roomNo={}, deviceMac={}, originalCmd={}, messageId={}, error={}",
                     room.getId(), room.getNum(), reportDeviceMac, cmd, message, ex.getMessage(), ex);
@@ -934,6 +949,61 @@ public class AppLockServiceImpl implements AppLockService {
         }
     }
 
+    /**
+     * B0回包成功后，更新门店基准ID字段
+     *
+     * @param storeId   门店ID
+     * @param messageId 消息ID
+     * @param cmd       指令类型
+     */
+    private void updateStoreBaseIdByB0Reply(Long storeId, String messageId, String cmd) {
+        LogDO downLog = logMongoRepository.findDownCommandLogByMessageId(cmd, messageId);
+        if (downLog == null || StrUtil.isBlank(downLog.getFunctionMode())) {
+            log.warn("【AppLockService】未找到下发指令日志或functionMode为空: messageId={}", messageId);
+            return;
+        }
+
+        String functionMode = downLog.getFunctionMode().toUpperCase();
+        // 从完整指令hex中提取content部分（基准ID值）
+        // A2指令结构: A2(2) + messageId(6) + timeUTC(8) + functionMode(2) + content(12) + pwd(6) + crc(2) = 38 chars
+        String fullCmdHex = downLog.getContent();
+        String baseIdValue = null;
+        if (StrUtil.isNotBlank(fullCmdHex) && fullCmdHex.length() >= 30) {
+            baseIdValue = fullCmdHex.substring(18, 30);
+        }
+
+        if (StrUtil.isBlank(baseIdValue)) {
+            log.warn("【AppLockService】无法从下发指令中提取基准ID值: messageId={}, fullCmdHex={}", messageId, fullCmdHex);
+            return;
+        }
+
+        String fieldName;
+        switch (functionMode) {
+            case "0A":
+                fieldName = "客户基准ID(baseIdCustomer)";
+                storeMapper.updateStoreBaseIdCustomer(baseIdValue, storeId);
+                break;
+            case "0B":
+                fieldName = "楼栋基准ID(baseIdBuild)";
+                storeMapper.update(null, new LambdaUpdateWrapper<StoreDO>()
+                        .eq(StoreDO::getId, storeId)
+                        .set(StoreDO::getBaseIdBuild, baseIdValue));
+                break;
+            case "0E":
+                fieldName = "楼层基准ID(baseIdFloor)";
+                storeMapper.update(null, new LambdaUpdateWrapper<StoreDO>()
+                        .eq(StoreDO::getId, storeId)
+                        .set(StoreDO::getBaseIdFloor, baseIdValue));
+                break;
+            default:
+                log.info("【AppLockService】A2指令functionMode={}不是基准ID设置，跳过更新门店基准字段", functionMode);
+                return;
+        }
+
+        log.info("【AppLockService】B0回包成功，已更新门店基准ID: storeId={}, functionMode={}, fieldName={}, baseIdValue={}",
+                storeId, functionMode, fieldName, baseIdValue);
+    }
+
     private String buildB0Description(String cmd, String message, String source, String sourceText, String executeResult, String executeResultText, int power, String version, String utcTimeStr, String deviceMac, String rawHex) {
         return String.format("B端小程序B0门锁回包：指令=%s，序号=%s，来源=%s(%s)，结果=%s(%s)，电量=%d%%，版本=%s，时间=%s，设备MAC=%s，原始数据=%s",
                 cmd, message, source, sourceText, executeResult, executeResultText, power, version, utcTimeStr, deviceMac, rawHex);
@@ -957,7 +1027,7 @@ public class AppLockServiceImpl implements AppLockService {
 
     private void saveBClientDownCommandLog(String cmd, String commandHex, String messageId,
                                            Long storeId, String storeCode, String macValue, String phone,
-                                           String description) {
+                                           String functionMode, String description) {
         try {
             RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(macValue);
             Long roomId = null;
@@ -991,10 +1061,13 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setContentStr(description);
             logVO.setDescription(description);
             logVO.setStoreCode(storeCode);
+            if (StrUtil.isNotBlank(functionMode)) {
+                logVO.setFunctionMode(functionMode);
+            }
 
             logService.createLog(logVO);
-            log.info("【AppLockService】【saveBClientDownCommandLog】B端小程序下发指令日志保存成功: cmd={}, messageId={}, mac={}, roomId={}",
-                    cmd, messageId, macValue, roomId);
+            log.info("【AppLockService】【saveBClientDownCommandLog】B端小程序下发指令日志保存成功: cmd={}, messageId={}, mac={}, roomId={}, functionMode={}",
+                    cmd, messageId, macValue, roomId, functionMode);
         } catch (Exception ex) {
             log.error("【AppLockService】【saveBClientDownCommandLog】【写入Mongo门锁日志失败】cmd={}, mac={}, error={}",
                     cmd, macValue, ex.getMessage(), ex);
@@ -1038,6 +1111,7 @@ public class AppLockServiceImpl implements AppLockService {
                 cmd2 = command.substring(32);
             }
             saveBClientDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
+                    bleFunctionMode,
                     "B端小程序下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode + "，下发指令=" + command);
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1059,6 +1133,7 @@ public class AppLockServiceImpl implements AppLockService {
             String messageId = generateMessageId();
             command = buildA0Command(storeCode, macValue, messageId);
             saveBClientDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
+                    null,
                     "B端小程序下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1069,6 +1144,7 @@ public class AppLockServiceImpl implements AppLockService {
             String messageId = generateMessageId();
             command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode);
             saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
+                    functionMode,
                     "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1078,6 +1154,7 @@ public class AppLockServiceImpl implements AppLockService {
             String messageId = generateMessageId();
             command = buildA2Command(storeCode, macValue, content, functionMode, messageId);
             saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
+                    functionMode,
                     "B端小程序下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1182,6 +1259,15 @@ public class AppLockServiceImpl implements AppLockService {
         if (A2_FUNCTION_MODE.equals(mode)) {
             cmdContent = storeCode;  // 激活时 content 为 shopId
             log.info("【AppLockService】A2-09激活: storeCode={}, content={}", storeCode, cmdContent);
+        } else if ("0A".equalsIgnoreCase(mode) || "0B".equalsIgnoreCase(mode) || "0E".equalsIgnoreCase(mode)) {
+            // 基准ID设置（0A/0B/0E）：前端不传时间时，后端根据当前时间自动生成
+            if (StrUtil.isBlank(content)) {
+                cmdContent = LockUtil2.getUTCTime();
+                log.info("【AppLockService】A2-{}基准ID: 后端自动生成当前时间 content={}", mode, cmdContent);
+            } else {
+                cmdContent = content;
+                log.info("【AppLockService】A2-{}基准ID: 使用前端传入 content={}", mode, cmdContent);
+            }
         } else {
             cmdContent = StrUtil.blankToDefault(content, macValue);
         }
