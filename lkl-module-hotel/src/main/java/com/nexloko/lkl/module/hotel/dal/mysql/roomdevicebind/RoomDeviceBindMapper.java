@@ -111,6 +111,10 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
         return selectActiveByRoomRolePosition(storeId, roomId, "MASTER_LOCK", 1);
     }
 
+    default RoomDeviceBindDO selectDevcieByRoomId(Long storeId, Long roomId,String  bindRole) {
+        return selectActiveByRoomRolePosition(storeId, roomId, bindRole, 1);
+    }
+
     default boolean existsMasterLockByRoomId(Long storeId, Long roomId) {
         return selectMasterLockByRoomId(storeId, roomId) != null;
     }

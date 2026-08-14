@@ -1,12 +1,12 @@
 package com.nexloko.lkl.module.hotel.service.roomdevicebind;
 
-import java.util.*;
-import javax.validation.*;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
-import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.pojo.PageParam;
+
+import javax.validation.Valid;
+import java.util.List;
 
 /**
  * 房间设备当前绑定 Service 接口
@@ -38,10 +38,10 @@ public interface RoomDeviceBindService {
     void deleteRoomDeviceBind(Long id);
 
     /**
-    * 批量删除房间设备当前绑定
-    *
-    * @param ids 编号
-    */
+     * 批量删除房间设备当前绑定
+     *
+     * @param ids 编号
+     */
     void deleteRoomDeviceBindListByIds(List<Long> ids);
 
     /**
@@ -60,8 +60,7 @@ public interface RoomDeviceBindService {
      */
     PageResult<RoomDeviceBindDO> getRoomDeviceBindPage(RoomDeviceBindPageReqVO pageReqVO);
 
-    
-    
+
     void bindDevice(@Valid RoomBindDeviceReqVO reqVO);
 
 
@@ -96,8 +95,9 @@ public interface RoomDeviceBindService {
      *
      * @param storeId 门店ID
      * @param roomId 房间ID
+     * @param  deviceType 设备类型
      * @return 门锁详情，包含设备信息
      */
-    AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId);
+    AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType);
 
 }

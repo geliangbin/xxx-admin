@@ -1,6 +1,5 @@
 package com.nexloko.lkl.module.hotel.controller.app.device;
 
-import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
@@ -18,14 +17,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
 import javax.validation.constraints.NotBlank;
-
 import java.util.List;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
@@ -55,8 +52,8 @@ public class AppRoomDeviceController {
 
     @GetMapping("/detail")
     @Operation(summary = "获取设备详情")
-    public CommonResult<AppLockDetailRespVO> getDeviceDetail(@Valid AppLockDetailReqVO reqVO) {
-        return success(roomDeviceBindService.getLockDetail(reqVO.getStoreId(), reqVO.getRoomId()));
+    public CommonResult<AppLockDetailRespVO> getDeviceDetail(@Valid AppDeviceDetailReqVO reqVO) {
+        return success(roomDeviceBindService.getDeviceDetail(reqVO.getStoreId(), reqVO.getRoomId(),reqVO.getDeviceType()));
     }
 
 

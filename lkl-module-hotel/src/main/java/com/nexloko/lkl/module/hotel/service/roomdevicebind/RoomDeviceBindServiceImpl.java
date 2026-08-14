@@ -510,8 +510,16 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
 
     @Override
-    public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId) {
-        RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+    public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType) {
+        if (deviceType == null) {
+            return null;
+        }
+        String deviceTypeStr = "MASTER_LOCK";
+        if (deviceType == 7) {
+            deviceTypeStr = "GETWAY";
+        }
+
+        RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectDevcieByRoomId(storeId, roomId, deviceTypeStr);
         if (deviceBindDo == null) {
             return null;
         }
