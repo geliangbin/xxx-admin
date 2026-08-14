@@ -34,7 +34,7 @@ public class ProductionCardReqVO {
     @NotBlank(message = "卡号不能为空")
     private String cardNumber;
 
-    @Schema(description = "发卡来源：手机NFC制卡 / 写卡器发卡", example = "写卡器发卡")
+    @Schema(description = "发卡来源：B端NFC制卡 / C端小程序制卡 / 写卡器发卡", example = "写卡器发卡")
     private String type;
 
     /**

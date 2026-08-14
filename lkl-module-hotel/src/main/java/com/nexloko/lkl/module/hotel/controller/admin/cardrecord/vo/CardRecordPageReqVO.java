@@ -38,7 +38,7 @@ public class CardRecordPageReqVO extends PageParam {
     @Schema(description = "完整卡号，精确匹配")
     private String cardNumber;
 
-    @Schema(description = "发卡来源（手机NFC制卡/写卡器发卡；历史值nfc会按手机NFC制卡兼容）", example = "手机NFC制卡")
+    @Schema(description = "发卡来源（B端NFC制卡/C端小程序制卡/写卡器发卡；历史手机NFC制卡/nfc按备注兼容拆分）", example = "C端小程序制卡")
     private String type;
 
     /**
@@ -103,6 +103,9 @@ public class CardRecordPageReqVO extends PageParam {
 
     @Schema(description = "开门权限（普通卡/应急卡）")
     private String permission;
+
+    @Schema(description = "备注，精确匹配")
+    private String remark;
 
     @Schema(description = "楼层数组")
     private String floorArr;

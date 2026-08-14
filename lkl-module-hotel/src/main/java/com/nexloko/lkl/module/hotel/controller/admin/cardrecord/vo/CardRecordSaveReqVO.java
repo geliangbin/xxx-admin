@@ -53,6 +53,9 @@ public class CardRecordSaveReqVO {
     @Schema(description = "开门权限（普通卡/应急卡）")
     private String permission;
 
+    @Schema(description = "备注")
+    private String remark;
+
     @Schema(description = "楼层数组")
     private String floorArr;
 

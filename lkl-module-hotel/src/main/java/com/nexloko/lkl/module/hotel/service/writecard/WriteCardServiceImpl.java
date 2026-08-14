@@ -973,6 +973,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setCardNumber(cardNumber);
 
         newRecord.setType(normalizeRecordSource(reqVO.getType()));
+        // 写卡器发卡不写备注，备注只保留给 C 端客人自助续卡。
+        newRecord.setRemark(null);
 
         /*
          * 普通房卡有效期以订单离店时间为准。
@@ -1437,6 +1439,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         newRecord.setRoomId(reqVO.getRoomId());
         newRecord.setCardNumber(cardNumber);
         newRecord.setType(normalizeRecordSource(reqVO.getType()));
+        // 写卡器发卡不写备注，备注只保留给 C 端客人自助续卡。
+        newRecord.setRemark(null);
         newRecord.setCreateTime(LocalDateTime.now());
 
         // 旧逻辑：有效期以订单离店时间为准
@@ -3283,6 +3287,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         record.setCardNumber(cardNumber);
         record.setPermission(normalizeRecordPermission(permission, cardType));
         record.setType(CARD_SOURCE_WRITE_CARD);
+        // 写卡器发卡不写备注，备注只保留给 C 端客人自助续卡。
+        record.setRemark(null);
         record.setValidTime(validTime);
 
         log.info(
@@ -4141,6 +4147,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         record.setStoreId(storeId);
         record.setCardNumber(cardNumber);
         record.setType(normalizeRecordSource(record.getType()));
+        // 写卡器发卡不写备注，备注只保留给 C 端客人自助续卡。
+        record.setRemark(null);
         record.setCardType(normalizeRecordCardType(rawRecordCardType));
         record.setPermission(normalizeRecordPermission(record.getPermission(), rawRecordCardType));
         record.setCmd(cmdStr);

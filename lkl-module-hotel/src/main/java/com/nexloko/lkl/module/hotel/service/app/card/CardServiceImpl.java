@@ -74,10 +74,13 @@ public class CardServiceImpl implements CardService {
 
     private static final ConcurrentHashMap<String, Long> CARD_REQUEST_LOCK = new ConcurrentHashMap<String, Long>();
 
-    /** 后台发卡记录来源：手机 NFC 制卡。历史值 nfc 继续兼容查询和展示。 */
-    private static final String CARD_SOURCE_MOBILE_NFC = "手机NFC制卡";
+    /** B 端小程序/后台入口 NFC 制卡来源。 */
+    private static final String CARD_SOURCE_B_NFC = "B端NFC制卡";
 
-    /** 历史手机 NFC 制卡来源值。 */
+    /** 历史手机 NFC 制卡来源值：旧代码曾保存为“手机NFC制卡”。 */
+    private static final String CARD_SOURCE_MOBILE_NFC_OLD = "手机NFC制卡";
+
+    /** 历史手机 NFC 制卡来源值：更早版本曾保存为 nfc。 */
     private static final String CARD_SOURCE_MOBILE_NFC_LEGACY = "nfc";
 
 
@@ -374,7 +377,7 @@ public class CardServiceImpl implements CardService {
             card.setOrderId(actualOrderId);
             card.setRoomId(actualRoomId);
             card.setCardNumber(fullCardNumber);
-            card.setType(CARD_SOURCE_MOBILE_NFC);
+            card.setType(CARD_SOURCE_B_NFC);
             card.setValidTime(validTime.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime());
             card.setCreateTime(LocalDateTime.now());
             card.setBaseId(actualBaseId);
@@ -821,6 +824,8 @@ public class CardServiceImpl implements CardService {
         cardRecord.setId(null);
         cardRecord.setCardNumber(fullCardNumber);
         cardRecord.setType(normalizeCardSource(cardRecord.getType()));
+        // B 端 NFC 制卡不写备注，避免和 C 端“客人自助续卡”混在一起。
+        cardRecord.setRemark(null);
 
         if (cardRecord.getCreateTime() == null) {
             cardRecord.setCreateTime(LocalDateTime.now());
@@ -925,6 +930,7 @@ public class CardServiceImpl implements CardService {
                 .set(CardRecordDO::getValidTime, cardRecord.getValidTime())
                 .set(CardRecordDO::getCmd, trimToNull(cardRecord.getCmd()))
                 .set(CardRecordDO::getType, normalizeCardSource(cardRecord.getType()))
+                .set(CardRecordDO::getRemark, null)
                 .set(CardRecordDO::getCardType, normalizeCardTypeForRecord(cardRecord.getCardType()))
                 .set(CardRecordDO::getPermission, normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType()))
                 .set(CardRecordDO::getStatus, cardRecord.getStatus() == null ? 1 : cardRecord.getStatus())
@@ -1012,8 +1018,10 @@ public class CardServiceImpl implements CardService {
 
     private String normalizeCardSource(String source) {
         String value = trimToNull(source);
-        if (value == null || CARD_SOURCE_MOBILE_NFC_LEGACY.equalsIgnoreCase(value)) {
-            return CARD_SOURCE_MOBILE_NFC;
+        if (value == null
+                || CARD_SOURCE_MOBILE_NFC_LEGACY.equalsIgnoreCase(value)
+                || CARD_SOURCE_MOBILE_NFC_OLD.equals(value)) {
+            return CARD_SOURCE_B_NFC;
         }
         return value;
     }

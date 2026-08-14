@@ -32,6 +32,21 @@ import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImp
 @Mapper
 public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
+    /** B 端 NFC 制卡：B 端小程序/后台入口，不写备注。 */
+    String CARD_SOURCE_B_NFC = "B端NFC制卡";
+
+    /** C 端小程序客人自助续卡。 */
+    String CARD_SOURCE_C_CLIENT_MINI_PROGRAM = "C端小程序制卡";
+
+    /** 老版本统一手机 NFC 来源值，需要按备注拆分为 B 端或 C 端。 */
+    String CARD_SOURCE_MOBILE_NFC_OLD = "手机NFC制卡";
+
+    /** 更早历史来源值。 */
+    String CARD_SOURCE_MOBILE_NFC_LEGACY = "nfc";
+
+    /** C 端客人自助续卡备注。 */
+    String C_CLIENT_SELF_RENEW_REMARK = "客人自助续卡";
+
 
     /**
      * 入住期非客人开锁核验：查询事件时间仍有效、且确实属于当前门店/订单/房间的房卡。
@@ -518,6 +533,11 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
             wrapper.eq(CardRecordDO::getPermission, permission);
         }
 
+        String remark = normalizeExactText(reqVO.getRemark());
+        if (StrUtil.isNotBlank(remark)) {
+            wrapper.eq(CardRecordDO::getRemark, remark);
+        }
+
         String floorArr = normalizeExactText(reqVO.getFloorArr());
         if (StrUtil.isNotBlank(floorArr)) {
             wrapper.eq(CardRecordDO::getFloorArr, floorArr);
@@ -640,19 +660,77 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
     /**
      * 发卡来源筛选统一口径。
      *
-     * <p>历史手机端 NFC 记录保存为 nfc，新数据保存为“手机NFC制卡”。
-     * 页面选择“手机NFC制卡”时，需要同时查出历史值和新值。</p>
+     * <p>新版来源严格拆成三类：</p>
+     * <ul>
+     *     <li>B端NFC制卡：B 端小程序/后台 NFC 写卡，remark 必须为空；</li>
+     *     <li>C端小程序制卡：C 端客人自助续卡，remark 固定“客人自助续卡”；</li>
+     *     <li>写卡器发卡：PC 发卡器入口，remark 必须为空。</li>
+     * </ul>
+     *
+     * <p>历史值“手机NFC制卡”或“nfc”无法仅靠 type 判断来源，按 remark 拆分：</p>
+     * <ul>
+     *     <li>remark = 客人自助续卡 => C端小程序制卡；</li>
+     *     <li>remark 为空或不是客人自助续卡 => B端NFC制卡。</li>
+     * </ul>
      */
     default void appendCardSourceFilter(MPJLambdaWrapper<CardRecordDO> wrapper, String source) {
         if (StrUtil.isBlank(source)) {
             return;
         }
+
         String value = StrUtil.trim(source);
-        if ("手机NFC制卡".equals(value) || "nfc".equalsIgnoreCase(value)) {
-            wrapper.in(CardRecordDO::getType, Arrays.asList("手机NFC制卡", "nfc"));
+
+        /*
+         * 这里必须使用 or(consumer) 这种写法，不能写成：
+         *
+         *     q.eq(...).or().and(...)
+         *
+         * 在 MPJLambdaWrapper 的嵌套 and 场景里，or().and(...) 容易被拼成：
+         *
+         *     t.type = 'B端NFC制卡'
+         *     AND t.type IN ('手机NFC制卡', 'nfc')
+         *
+         * 这两个条件互相冲突，所以 PC 端筛选“B端NFC制卡”时会查不到新记录。
+         */
+        if (CARD_SOURCE_C_CLIENT_MINI_PROGRAM.equals(value)) {
+            wrapper.and(q -> q
+                    .eq(CardRecordDO::getType, CARD_SOURCE_C_CLIENT_MINI_PROGRAM)
+                    .or(legacy -> legacy
+                            .in(CardRecordDO::getType, getMobileNfcLegacySourceValues())
+                            .eq(CardRecordDO::getRemark, C_CLIENT_SELF_RENEW_REMARK)));
             return;
         }
+
+        if (CARD_SOURCE_B_NFC.equals(value)) {
+            wrapper.and(q -> q
+                    .eq(CardRecordDO::getType, CARD_SOURCE_B_NFC)
+                    .or(legacy -> legacy
+                            .in(CardRecordDO::getType, getMobileNfcLegacySourceValues())
+                            .and(remark -> remark
+                                    .isNull(CardRecordDO::getRemark)
+                                    .or()
+                                    .eq(CardRecordDO::getRemark, "")
+                                    .or()
+                                    .ne(CardRecordDO::getRemark, C_CLIENT_SELF_RENEW_REMARK))));
+            return;
+        }
+
+        // 老筛选值兼容：如果外部还传“手机NFC制卡/nfc”，查出所有 NFC 来源。
+        if (CARD_SOURCE_MOBILE_NFC_OLD.equals(value) || CARD_SOURCE_MOBILE_NFC_LEGACY.equalsIgnoreCase(value)) {
+            wrapper.in(CardRecordDO::getType, getAllMobileNfcSourceValues());
+            return;
+        }
+
         wrapper.eq(CardRecordDO::getType, value);
+    }
+
+    default Collection<String> getMobileNfcLegacySourceValues() {
+        return Arrays.asList(CARD_SOURCE_MOBILE_NFC_OLD, CARD_SOURCE_MOBILE_NFC_LEGACY);
+    }
+
+    default Collection<String> getAllMobileNfcSourceValues() {
+        return Arrays.asList(CARD_SOURCE_B_NFC, CARD_SOURCE_C_CLIENT_MINI_PROGRAM,
+                CARD_SOURCE_MOBILE_NFC_OLD, CARD_SOURCE_MOBILE_NFC_LEGACY);
     }
 
     /**
@@ -762,7 +840,9 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .innerJoin(LiveOrderDO.class, LiveOrderDO::getId, CardRecordDO::getOrderId)
                 .eq(CardRecordDO::getOrderId, orderId)
                 .eq(CardRecordDO::getRoomId, roomId)
-                .eq(CardRecordDO::getStoreId, storeId)
+                // 新数据要求 h_card_record.store_id 必须正确；这里兼容历史 C 端遗留的 store_id 为空记录，
+                // 通过 h_live_order.store_id 继续保证门店隔离，不会串门店。
+                .and(q -> q.eq(CardRecordDO::getStoreId, storeId).or().isNull(CardRecordDO::getStoreId))
                 .eq(LiveOrderDO::getStoreId, storeId)
                 .orderByDesc(CardRecordDO::getId);
 

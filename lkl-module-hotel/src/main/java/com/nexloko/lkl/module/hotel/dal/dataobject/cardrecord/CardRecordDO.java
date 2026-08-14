@@ -51,7 +51,7 @@ public class CardRecordDO extends BaseDO {
     @TableField("cardNumber")
     private String cardNumber;
     /**
-     * 发卡来源（手机NFC制卡/写卡器发卡；历史值 nfc 兼容为手机NFC制卡）
+     * 发卡来源（B端NFC制卡/C端小程序制卡/写卡器发卡；历史手机NFC制卡/nfc按备注兼容拆分）
      */
     private String type;
     /**
@@ -92,6 +92,12 @@ public class CardRecordDO extends BaseDO {
      * 开门权限（普通卡/应急卡）
      */
     private String permission;
+
+    /**
+     * 备注，例如 C 端小程序自助续卡写入：客人自助续卡。
+     */
+    private String remark;
+
     /**
      * 楼层数组
      */

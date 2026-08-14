@@ -52,7 +52,7 @@ public class CardRecordRespVO {
     @ExcelProperty("卡号")
     private String cardNumber;
 
-    @Schema(description = "发卡来源（手机NFC制卡/写卡器发卡）", example = "手机NFC制卡")
+    @Schema(description = "发卡来源（B端NFC制卡/C端小程序制卡/写卡器发卡）", example = "C端小程序制卡")
     @ExcelProperty("发卡来源")
     private String type;
 
@@ -60,7 +60,22 @@ public class CardRecordRespVO {
         if (type == null) {
             return null;
         }
-        return "nfc".equalsIgnoreCase(type.trim()) ? "手机NFC制卡" : type;
+        String value = type.trim();
+        if ("C端小程序制卡".equals(value) || "B端NFC制卡".equals(value)) {
+            return value;
+        }
+        if ("nfc".equalsIgnoreCase(value) || "手机NFC制卡".equals(value)) {
+            return "客人自助续卡".equals(trimToNull(remark)) ? "C端小程序制卡" : "B端NFC制卡";
+        }
+        return value;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trim = value.trim();
+        return trim.length() == 0 ? null : trim;
     }
 
     @Schema(description = "有效截止时间：房卡可使用的截止时间，不是操作时间")
@@ -163,6 +178,10 @@ public class CardRecordRespVO {
 
     @Schema(description = "开门权限（普通卡/应急卡）")
     private String permission;
+
+    @Schema(description = "备注")
+    @ExcelProperty("备注")
+    private String remark;
 
     @Schema(description = "楼层数组")
     private String floorArr;
