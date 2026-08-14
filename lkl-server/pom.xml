@@ -39,6 +39,13 @@
             <version>${revision}</version>
         </dependency>
 
+        <!-- 第三方API开放模块 -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-module-open-api</artifactId>
+            <version>${revision}</version>
+        </dependency>
+
         <!-- spring boot 配置所需依赖 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

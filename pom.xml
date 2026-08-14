@@ -16,6 +16,7 @@
         <module>lkl-module-system</module>
         <module>lkl-module-infra</module>
         <module>lkl-module-hotel</module>
+        <module>lkl-module-open-api</module>
     </modules>
 
     <name>${project.artifactId}</name>
