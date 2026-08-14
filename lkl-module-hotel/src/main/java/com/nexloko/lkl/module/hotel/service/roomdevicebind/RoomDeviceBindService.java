@@ -64,8 +64,7 @@ public interface RoomDeviceBindService {
     
     void bindDevice(@Valid RoomBindDeviceReqVO reqVO);
 
-    
-    
+
     void unbindDevice(@Valid RoomUnbindDeviceReqVO reqVO);
 
     List<RoomDeviceBindInfoRespVO> getRoomDeviceBindList(Long storeId, Long roomId);
@@ -91,5 +90,14 @@ public interface RoomDeviceBindService {
      * @return 门锁详情，包含设备信息
      */
     AppLockDetailRespVO getLockDetail(Long storeId, Long roomId);
+
+    /**
+     * 根据门店ID和房间ID获取主门锁详情
+     *
+     * @param storeId 门店ID
+     * @param roomId 房间ID
+     * @return 门锁详情，包含设备信息
+     */
+    AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId);
 
 }

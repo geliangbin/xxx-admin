@@ -165,6 +165,13 @@ public interface RoomService {
      */
     void unbindDevice(RoomUnbindDeviceReqVO reqVO);
 
+    /**
+     * 房间解绑设备新
+     *
+     * @param reqVO 解绑请求
+     */
+    void unbindDeviceNew(RoomUnbindDeviceReqVO reqVO);
+
 
 
     /**

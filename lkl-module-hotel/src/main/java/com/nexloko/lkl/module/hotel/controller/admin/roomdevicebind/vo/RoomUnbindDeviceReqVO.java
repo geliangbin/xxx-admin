@@ -27,4 +27,7 @@ public class RoomUnbindDeviceReqVO {
 
     @Schema(description = "备注")
     private String remark;
+
+    @Schema(description = "类型")
+    private Long deviceType;
 }

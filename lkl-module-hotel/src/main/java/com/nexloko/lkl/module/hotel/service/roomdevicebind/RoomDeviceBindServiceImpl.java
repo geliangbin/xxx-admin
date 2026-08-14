@@ -509,4 +509,34 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     }
 
 
+    @Override
+    public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId) {
+        RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
+        if (deviceBindDo == null) {
+            return null;
+        }
+        DeviceDO device = deviceMapper.selectById(deviceBindDo.getDeviceId());
+        if (device == null) {
+            return null;
+        }
+        RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
+        AppLockDetailRespVO respVO = new AppLockDetailRespVO();
+        respVO.setDeviceId(device.getId());
+        respVO.setDeviceMac(device.getDeviceMac());
+        respVO.setDeviceSn(device.getDeviceSn());
+        respVO.setDeviceName(device.getDeviceName());
+        respVO.setProductName(device.getProductName());
+        respVO.setDeviceType(device.getDeviceType());
+        respVO.setBindRole(deviceBindDo.getBindRole());
+        respVO.setLockStatus(device.getLockStatus());
+        //电量取room表
+        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower() : Integer.valueOf(roomDO.getPower()));
+        respVO.setOnlineStatus(device.getOnlineStatus());
+        respVO.setActivationStatus(device.getActivationStatus());
+        respVO.setBindTime(deviceBindDo.getBindTime());
+        respVO.setOperatorName(deviceBindDo.getOperatorName());
+        return respVO;
+    }
+
+
 }

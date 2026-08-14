@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DevicePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DeviceRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomBindDeviceReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomDeviceBindInfoRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
@@ -52,6 +53,12 @@ public class AppRoomDeviceController {
         return success(roomDeviceBindService.getLockDetail(reqVO.getStoreId(), reqVO.getRoomId()));
     }
 
+    @GetMapping("/detail")
+    @Operation(summary = "获取设备详情")
+    public CommonResult<AppLockDetailRespVO> getDeviceDetail(@Valid AppLockDetailReqVO reqVO) {
+        return success(roomDeviceBindService.getLockDetail(reqVO.getStoreId(), reqVO.getRoomId()));
+    }
+
 
     @PostMapping("/bind")
     @Operation(summary = "房间绑定设备")
@@ -59,6 +66,14 @@ public class AppRoomDeviceController {
         roomService.bindDeviceNew(reqVO);
         return success(true);
     }
+
+    @PostMapping("/ubbind")
+    @Operation(summary = "房间解绑设备")
+    public CommonResult<Boolean> unbindDevice(@Valid @RequestBody RoomUnbindDeviceReqVO reqVO) {
+        roomService.unbindDeviceNew(reqVO);
+        return success(true);
+    }
+
 
     @GetMapping("/get-by-mac")
     @Operation(summary = "根据设备MAC全局查询已绑定房间")

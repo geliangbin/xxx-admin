@@ -2699,7 +2699,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     /**
-     * 房间绑定主门锁。
+     * 房间绑定设备。
      *
      * 兼容旧接口：前端仍可传 id + deviceId，内部转换为新接口：roomId + deviceMac + MASTER_LOCK。
      */
@@ -2774,6 +2774,32 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         newReqVO.setBindRole("MASTER_LOCK");
         newReqVO.setPositionNo(1);
         newReqVO.setRemark("后台房间管理解绑主门锁");
+        roomDeviceBindService.unbindDevice(newReqVO);
+    }
+
+    /**
+     * 房间解绑设备。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unbindDeviceNew(RoomUnbindDeviceReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(ROOM_PARAM_REQUIRED);
+        }
+
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO newReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
+        newReqVO.setStoreId(reqVO.getStoreId());
+        newReqVO.setRoomId(reqVO.getId());
+        newReqVO.setBindRole("MASTER_LOCK");
+        newReqVO.setRemark("房间管理解绑主门锁");
+        if (newReqVO != null && newReqVO.getDeviceType() != null) {
+            if (newReqVO.getDeviceType() == 7) {
+                newReqVO.setBindRole("GETWAY");
+                newReqVO.setRemark("房间管理解绑蓝牙网关");
+            }
+        }
+        newReqVO.setPositionNo(1);
         roomDeviceBindService.unbindDevice(newReqVO);
     }
 
