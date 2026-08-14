@@ -14,8 +14,7 @@ public class OpenLockReqVO {
     @NotBlank(message = "设备MAC地址不能为空")
     private String macValue;
 
-    @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "31")
-    @NotNull(message = "门店ID不能为空")
+    @Schema(description = "门店ID",  example = "31")
     private Long storeId;
 
     @Schema(description = "功能模式（02=普通开锁，04=应急开锁，默认02）", example = "02")

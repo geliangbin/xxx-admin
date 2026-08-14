@@ -90,6 +90,18 @@ public class OpenApiSignatureValidator {
     }
 
     /**
+     * 排序查询字符串
+     *
+     * @param queryString 查询字符串
+     * @return 排序后的查询字符串
+     */
+    private String sortQueryString(String queryString) {
+        String[] pairs = queryString.split("&");
+        java.util.Arrays.sort(pairs);
+        return String.join("&", pairs);
+    }
+
+    /**
      * 构建签名字符串
      *
      * @param request   请求对象
@@ -108,7 +120,7 @@ public class OpenApiSignatureValidator {
         // 2. 请求体
         String requestBody = (String) request.getAttribute("requestBody");
         if (requestBody != null && !requestBody.isEmpty()) {
-            sb.append(requestBody);
+            sb.append(normalizeJson(requestBody));
         }
 
         // 3. 请求头（appId、timestamp、nonce排序后拼接）
@@ -125,16 +137,13 @@ public class OpenApiSignatureValidator {
         return sb.toString();
     }
 
-    /**
-     * 排序查询字符串
-     *
-     * @param queryString 查询字符串
-     * @return 排序后的查询字符串
-     */
-    private String sortQueryString(String queryString) {
-        String[] pairs = queryString.split("&");
-        java.util.Arrays.sort(pairs);
-        return String.join("&", pairs);
+    private String normalizeJson(String json) {
+        try {
+            // 只去除换行符，保留所有空格
+            return json.replaceAll("\\r?\\n", "").trim();
+        } catch (Exception e) {
+            return json;
+        }
     }
 
 }

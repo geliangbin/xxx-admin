@@ -12,18 +12,20 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 
 @Tag(name = "第三方API - 制卡功能")
 @RestController
 @RequestMapping("/open-api/v1/card")
 @Validated
+@PermitAll
 public class OpenApiCardController {
 
     @Resource
     private OpenApiCardService cardService;
 
-    @PostMapping("/make-room-card")
+    @PostMapping("/make-room")
     @Operation(summary = "制作房卡")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -31,7 +33,7 @@ public class OpenApiCardController {
         return cardService.makeRoomCard(reqVO);
     }
 
-    @PostMapping("/make-floor-card")
+    @PostMapping("/make-floor")
     @Operation(summary = "制作楼层卡")
     @OpenApiSignature
     @ApiLevel("premium")
@@ -39,7 +41,7 @@ public class OpenApiCardController {
         return cardService.makeFloorCard(reqVO);
     }
 
-    @PostMapping("/make-building-card")
+    @PostMapping("/make-building")
     @Operation(summary = "制作楼栋卡")
     @OpenApiSignature
     @ApiLevel("premium")
@@ -47,7 +49,7 @@ public class OpenApiCardController {
         return cardService.makeBuildingCard(reqVO);
     }
 
-    @PostMapping("/make-card")
+    @PostMapping("/make/all")
     @Operation(summary = "通用制卡")
     @OpenApiSignature
     @ApiLevel("basic")

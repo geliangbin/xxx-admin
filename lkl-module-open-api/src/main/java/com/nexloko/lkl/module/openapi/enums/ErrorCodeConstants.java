@@ -38,6 +38,7 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_ROOM_OCCUPIED = new ErrorCode(1_001_004_005, "房间已被占用");
     ErrorCode OPEN_API_ROOM_ORDER_NOT_EXISTS = new ErrorCode(1_001_004_006, "入住单不存在");
     ErrorCode OPEN_API_ROOM_GUEST_CHECKED_OUT = new ErrorCode(1_001_004_007, "客人已退房");
+    ErrorCode OPEN_API_ROOM_NOT_EXISTS = new ErrorCode(1_001_004_009, "房间不存在");
 
     // ========== 制卡功能 1-001-005-000 ==========
     ErrorCode OPEN_API_CARD_NUMBER_EMPTY = new ErrorCode(1_001_005_000, "卡号为空");
@@ -55,5 +56,7 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_LOCK_NOT_ACTIVATED = new ErrorCode(1_001_006_003, "门锁未激活");
     ErrorCode OPEN_API_LOCK_NOT_BOUND = new ErrorCode(1_001_006_004, "门锁未绑定房间");
     ErrorCode OPEN_API_LOCK_FUNCTION_MODE_ERROR = new ErrorCode(1_001_006_005, "功能模式参数错误");
+
+    ErrorCode OPEN_API_APP_STORE_NOT_MATCH = new ErrorCode(1_001_000_007, "appId与storeId不匹配");
 
 }

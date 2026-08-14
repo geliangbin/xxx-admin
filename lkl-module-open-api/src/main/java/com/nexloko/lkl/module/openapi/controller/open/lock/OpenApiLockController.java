@@ -12,12 +12,14 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 
 @Tag(name = "第三方API - 门锁功能")
 @RestController
 @RequestMapping("/open-api/v1/lock")
 @Validated
+@PermitAll
 public class OpenApiLockController {
 
     @Resource

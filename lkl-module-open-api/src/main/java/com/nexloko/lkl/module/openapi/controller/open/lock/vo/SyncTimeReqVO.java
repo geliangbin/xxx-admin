@@ -14,8 +14,7 @@ public class SyncTimeReqVO {
     @NotBlank(message = "设备MAC地址不能为空")
     private String macValue;
 
-    @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "31")
-    @NotNull(message = "门店ID不能为空")
+    @Schema(description = "门店ID", example = "31")
     private Long storeId;
 
 }
