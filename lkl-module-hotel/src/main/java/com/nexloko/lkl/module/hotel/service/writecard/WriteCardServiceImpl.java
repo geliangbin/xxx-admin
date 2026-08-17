@@ -841,7 +841,7 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 应急卡 = 03
          * 普通卡 = 04
          */
-        String functionMode = resolveFunctionMode(reqVO.getCardType());
+        String functionMode = resolveFunctionMode(reqVO.getPermission(), reqVO.getCardType());
 
         /*
          * 10. 解析 / 生成 baseId
@@ -1079,6 +1079,16 @@ public class WriteCardServiceImpl implements WriteCardService {
         reqVO.setCardNumber(StrUtil.trim(reqVO.getCardNumber()));
         reqVO.setCardType(StrUtil.trim(reqVO.getCardType()));
         reqVO.setBaseId(StrUtil.trim(reqVO.getBaseId()));
+
+        /*
+         * 房卡权限独立于 cardType：
+         * - cardType 只表示“制作房卡”；
+         * - permission 才表示“普通卡 / 应急卡”。
+         *
+         * 为兼容旧前端：permission 为空时按普通卡处理；
+         * 但一旦传入，只允许普通卡 / 应急卡，避免传错后仍生成普通卡。
+         */
+        reqVO.setPermission(normalizeRoomCardPermission(reqVO.getPermission(), reqVO.getCardType()));
     }
 
     /**
@@ -1091,11 +1101,59 @@ public class WriteCardServiceImpl implements WriteCardService {
      *     cType = "03";
      * }
      */
-    private String resolveFunctionMode(String cardType) {
-        if (StrUtil.isNotBlank(cardType) && cardType.contains("应急卡")) {
+    private String resolveFunctionMode(String permission, String cardType) {
+        String normalizedPermission = normalizeRoomCardPermission(permission, cardType);
+        if ("应急卡".equals(normalizedPermission)) {
             return CARD_FUNCTION_EMERGENCY;
         }
-        return CARD_FUNCTION_NORMAL;
+        if ("普通卡".equals(normalizedPermission)) {
+            return CARD_FUNCTION_NORMAL;
+        }
+        throw exception(CARD_RECORD_PERMISSION_INVALID);
+    }
+
+    /**
+     * 解析房卡权限。
+     *
+     * <p>核心规则：房卡 A4 功能码不能再从 cardType 判断，必须从 permission 判断。</p>
+     *
+     * <ul>
+     *     <li>permission = 普通卡 / 普通权限 / NORMAL / 1 -> 普通卡 -> 0x04</li>
+     *     <li>permission = 应急卡 / 应急权限 / EMERGENCY / 2 -> 应急卡 -> 0x03</li>
+     *     <li>permission 为空时，为兼容旧前端，才从 cardType 兜底判断；仍判断不到则默认普通卡。</li>
+     * </ul>
+     */
+    private String normalizeRoomCardPermission(String permission, String cardType) {
+        String value = StrUtil.trimToNull(permission);
+        if (value != null) {
+            if ("普通卡".equals(value) || "普通权限".equals(value)
+                    || "NORMAL".equalsIgnoreCase(value) || "1".equals(value)) {
+                return "普通卡";
+            }
+            if ("应急卡".equals(value) || "应急权限".equals(value)
+                    || "EMERGENCY".equalsIgnoreCase(value) || "2".equals(value)) {
+                return "应急卡";
+            }
+            if (value.contains("普通")) {
+                return "普通卡";
+            }
+            if (value.contains("应急")) {
+                return "应急卡";
+            }
+            throw exception(CARD_RECORD_PERMISSION_INVALID);
+        }
+
+        String rawCardType = StrUtil.trimToNull(cardType);
+        if (rawCardType != null) {
+            if (rawCardType.contains("应急")) {
+                return "应急卡";
+            }
+            if (rawCardType.contains("普通")) {
+                return "普通卡";
+            }
+        }
+
+        return "普通卡";
     }
 
     /**
