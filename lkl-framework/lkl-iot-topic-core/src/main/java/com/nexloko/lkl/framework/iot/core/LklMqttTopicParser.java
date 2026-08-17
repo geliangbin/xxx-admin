@@ -1,0 +1,75 @@
+package com.nexloko.lkl.framework.iot.core;
+
+import java.util.Arrays;
+import java.util.Optional;
+
+/**
+ * LKL MQTT Topic 解析器。
+ *
+ * <p>仅解析业务 Topic：sys/{productKey}/{gatewayMac}/thing/event|service。
+ * EMQX 的 $SYS/... 系统 Topic 不在这里解析。</p>
+ */
+public final class LklMqttTopicParser {
+
+    private LklMqttTopicParser() {
+    }
+
+    public static Optional<LklMqttTopicInfo> tryParse(String topic) {
+        try {
+            return Optional.of(parse(topic));
+        } catch (RuntimeException ex) {
+            return Optional.empty();
+        }
+    }
+
+    public static LklMqttTopicInfo parse(String topic) {
+        if (topic == null || topic.trim().isEmpty()) {
+            throw new IllegalArgumentException("MQTT topic不能为空");
+        }
+        String[] levels = topic.split("/", -1);
+        int offset = 0;
+        boolean shared = false;
+        String group = null;
+        if (levels.length >= 3 && "$share".equals(levels[0])) {
+            shared = true;
+            group = levels[1];
+            offset = 2;
+        }
+        if (levels.length - offset != 5) {
+            throw new IllegalArgumentException("非法LKL业务Topic，格式必须是sys/{productKey}/{gatewayMac}/thing/event|service: " + topic);
+        }
+        String root = levels[offset];
+        if (!LklMqttTopicBuilder.ROOT.equals(root)) {
+            throw new IllegalArgumentException("非法Topic根路径，必须是sys: " + topic);
+        }
+        String productKey = requireLevel(levels[offset + 1], "productKey", topic);
+        String deviceMac = normalizeMac(requireLevel(levels[offset + 2], "gatewayMac", topic));
+        String domain = requireLevel(levels[offset + 3], "domain", topic);
+        if (!LklMqttTopicBuilder.THING.equals(domain)) {
+            throw new IllegalArgumentException("非法业务域，必须是thing: " + topic);
+        }
+        String[] path = Arrays.copyOfRange(levels, offset + 4, levels.length);
+        String action = path[0];
+        if (!LklMqttTopicBuilder.EVENT.equals(action) && !LklMqttTopicBuilder.SERVICE.equals(action)) {
+            throw new IllegalArgumentException("非法业务动作，只允许event/service: " + topic);
+        }
+        return new LklMqttTopicInfo(shared, group, root, productKey, deviceMac, domain, path);
+    }
+
+    public static String normalizeMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        return mac.replace(":", "")
+                .replace("-", "")
+                .replace(" ", "")
+                .toUpperCase();
+    }
+
+    private static String requireLevel(String value, String name, String topic) {
+        if (value == null || value.trim().isEmpty() || "+".equals(value) || "#".equals(value)) {
+            throw new IllegalArgumentException("Topic中的" + name + "不能为空或通配符: " + topic);
+        }
+        return value.trim();
+    }
+}

@@ -1,0 +1,2 @@
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+com.nexloko.lkl.framework.iot.bridge.config.LklIotBridgeAutoConfiguration

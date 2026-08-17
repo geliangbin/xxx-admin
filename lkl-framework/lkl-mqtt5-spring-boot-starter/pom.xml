@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.nexloko</groupId>
+        <artifactId>lkl-framework</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>lkl-mqtt5-spring-boot-starter</artifactId>
+    <packaging>jar</packaging>
+    <name>${project.artifactId}</name>
+    <description>LKL MQTT 5.0 HiveMQ Client Starter</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-iot-topic-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!--
+            HiveMQ MQTT Client 主包：同时支持 MQTT 3.1.1 / MQTT 5.0。
+            当前系统使用 EMQX TCP 1883 直连，不走 WebSocket / Proxy。
+
+            注意：hivemq-mqtt-client-websocket 当前中央仓库最新可用版本与 hivemq-mqtt-client 1.3.17
+            不是完全同步发布，继续强行引入 websocket/proxy 可选模块会导致 IDEA Maven 依赖变红。
+            所以当前 Starter 只保留主包，WebSocket / Proxy 后续确实需要时再单独打开并固定可用版本。
+        -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client</artifactId>
+        </dependency>
+    </dependencies>
+</project>

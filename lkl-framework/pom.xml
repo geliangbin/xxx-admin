@@ -28,6 +28,12 @@
         <module>lkl-spring-boot-starter-biz-tenant</module>
         <module>lkl-spring-boot-starter-biz-data-permission</module>
         <module>lkl-spring-boot-starter-biz-ip</module>
+
+        <module>lkl-iot-topic-core</module>
+        <module>lkl-mqtt3-spring-boot-starter</module>
+        <module>lkl-mqtt5-spring-boot-starter</module>
+        <module>lkl-kafka-mqtt-spring-boot-starter</module>
+        <module>lkl-iot-bridge-spring-boot-starter</module>
     </modules>
 
     <artifactId>lkl-framework</artifactId>

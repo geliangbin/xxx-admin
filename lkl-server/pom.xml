@@ -65,6 +65,51 @@
             <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
         </dependency>
 
+        <!--
+            IoT Topic Core：统一 Topic 构建、解析、订阅模型、消息模型、HEX/byte[] 工具。
+            当前业务 Topic 严格收敛为：
+            1）上行：sys/{productKey}/{gatewayMac}/thing/event
+            2）下行：sys/{productKey}/{gatewayMac}/thing/service
+        -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-iot-topic-core</artifactId>
+        </dependency>
+
+        <!--
+            IoT MQTT5：当前 lkl-server 主用客户端。
+            MQTT3 starter 继续保留在 lkl-framework 里，但当前运行期不引入，避免两个 starter 同时创建 LklMqttTemplate。
+        -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-mqtt5-spring-boot-starter</artifactId>
+        </dependency>
+
+        <!--
+            MQTT3 组件暂时保留，不在 lkl-server 启用。
+            后续如果必须兼容 MQTT 3.1.1 老设备，再打开本依赖，并确保 application-*.yaml 中 mqtt3/mqtt5 只启用一个。
+
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-mqtt3-spring-boot-starter</artifactId>
+        </dependency>
+        -->
+
+        <!--
+            Kafka 与 Bridge 当前关闭：当前设备量不大，先走 MQTT5 直连处理。
+            后续设备量上来后，再按需打开 Kafka starter + Bridge starter。
+
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-kafka-mqtt-spring-boot-starter</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-iot-bridge-spring-boot-starter</artifactId>
+        </dependency>
+        -->
+
     </dependencies>
 
     <build>
