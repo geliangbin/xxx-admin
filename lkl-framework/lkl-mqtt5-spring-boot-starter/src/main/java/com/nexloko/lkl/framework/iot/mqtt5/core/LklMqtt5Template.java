@@ -3,14 +3,17 @@ package com.nexloko.lkl.framework.iot.mqtt5.core;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
 import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
+import com.nexloko.lkl.framework.iot.core.LklMqttRetainHandling;
+import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicMatcher;
 import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -52,8 +55,10 @@ public class LklMqtt5Template implements LklMqttTemplate {
                 .qos(toQos(request.getQos()))
                 .retain(request.isRetained());
         if (request.getContentType() != null) {
-            builder.contentType(request.getContentType())
-                    .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8);
+            builder.contentType(request.getContentType());
+        }
+        if (Boolean.TRUE.equals(request.getPayloadUtf8())) {
+            builder.payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8);
         }
         if (request.getMessageExpiry() != null) {
             builder.messageExpiryInterval(request.getMessageExpiry().getSeconds());
@@ -89,7 +94,7 @@ public class LklMqtt5Template implements LklMqttTemplate {
 
     @Override
     public CompletableFuture<Void> publish(String topic, String payload, int qos) {
-        return publish(topic, payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8), qos, false);
+        return publish(LklMqttPublishRequest.of(topic, payload).qos(qos));
     }
 
     @Override
@@ -99,17 +104,36 @@ public class LklMqtt5Template implements LklMqttTemplate {
 
     @Override
     public CompletableFuture<Void> subscribe(String topicFilter, int qos) {
-        if (!hasText(topicFilter)) {
+        return subscribe(LklMqttSubscription.of(topicFilter, qos));
+    }
+
+    @Override
+    public CompletableFuture<Void> subscribe(LklMqttSubscription subscription) {
+        if (subscription == null) {
+            return failed("MQTT订阅配置不能为空");
+        }
+        if (!hasText(subscription.getTopicFilter())) {
             return failed("MQTT topicFilter不能为空");
         }
+        if (!LklMqttTopicMatcher.isValidTopicFilter(subscription.getTopicFilter())) {
+            return failed("非法MQTT topicFilter: " + subscription.getTopicFilter());
+        }
+        if (subscription.isNoLocal() && LklMqttTopicMatcher.isSharedSubscription(subscription.getTopicFilter())) {
+            return failed("MQTT5共享订阅不允许开启noLocal: " + subscription.getTopicFilter());
+        }
         if (!isConnected()) {
-            return failed("MQTT5客户端尚未连接，禁止订阅: topicFilter=" + topicFilter);
+            return failed("MQTT5客户端尚未连接，禁止订阅: topicFilter=" + subscription.getTopicFilter());
         }
         return client.subscribeWith()
-                .topicFilter(topicFilter.trim())
-                .qos(toQos(qos))
+                .topicFilter(subscription.getTopicFilter().trim())
+                .qos(toQos(subscription.getQos()))
+                .noLocal(subscription.isNoLocal())
+                .retainAsPublished(subscription.isRetainAsPublished())
+                .retainHandling(toRetainHandling(subscription.getRetainHandling()))
                 .send()
-                .thenAccept(ack -> log.info("【MQTT5订阅成功】topicFilter={}, qos={}", topicFilter, qos));
+                .thenAccept(ack -> log.info("【MQTT5订阅成功】topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}",
+                        subscription.getTopicFilter(), subscription.getQos(), subscription.isNoLocal(),
+                        subscription.isRetainAsPublished(), subscription.getRetainHandling()));
     }
 
     @Override
@@ -138,6 +162,19 @@ public class LklMqtt5Template implements LklMqttTemplate {
 
     private MqttQos toQos(int qos) {
         return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+    }
+
+    private Mqtt5RetainHandling toRetainHandling(LklMqttRetainHandling retainHandling) {
+        LklMqttRetainHandling value = retainHandling == null ? LklMqttRetainHandling.SEND : retainHandling;
+        switch (value) {
+            case DO_NOT_SEND:
+                return Mqtt5RetainHandling.DO_NOT_SEND;
+            case SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST:
+                return Mqtt5RetainHandling.SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST;
+            case SEND:
+            default:
+                return Mqtt5RetainHandling.SEND;
+        }
     }
 
     private boolean hasText(String value) {

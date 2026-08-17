@@ -269,7 +269,7 @@ lkl:
 
       # 由三元组接口返回推导：clientId=productKey.deviceMac，username=deviceMac&productKey，password=device_secret。
       # 建议正式环境给后台服务单独创建 server/client 身份；当前值仅用于联调测试。
-      client-id: 6cf1296.DC0D3080D2EA
+      client-id: e6cf1296.DC0D3080D2EA
       username: DC0D3080D2EA&e6cf1296
       password: 5d372619129201fe1cccedd44ae0d868
 
@@ -289,6 +289,16 @@ lkl:
       web-socket-server-path: /mqtt
       web-socket-subprotocol: mqtt
 
+      # 代理连接：默认关闭。需要走企业代理/跳板时再开启。protocol 支持 HTTP、SOCKS_4、SOCKS_5。
+      proxy:
+        enabled: false
+        protocol: HTTP
+        host: 127.0.0.1
+        port: 8080
+        # username:
+        # password:
+        handshake-timeout-millis: 10000
+
       # 自动重连：HiveMQ Client 负责指数退避重连；组件在重连成功后会重新订阅默认 Topic。
       auto-reconnect: true
       reconnect-initial-delay-seconds: 1
@@ -299,12 +309,18 @@ lkl:
         # 业务上行：网关 -> 云端，后台统一用共享订阅消费。
         - topic-filter: $share/group/sys/+/+/thing/event
           qos: 1
+          # 共享订阅不能开启 no-local，否则 MQTT5 协议会认为订阅选项非法。
+          no-local: false
+          retain-as-published: true
+          retain-handling: SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST
         # EMQX 系统 Topic：客户端上线，用于后续同步网关在线状态。
         - topic-filter: $SYS/brokers/+/clients/+/connected
           qos: 0
+          retain-handling: DO_NOT_SEND
         # EMQX 系统 Topic：客户端离线，用于后续同步网关离线状态。
         - topic-filter: $SYS/brokers/+/clients/+/disconnected
           qos: 0
+          retain-handling: DO_NOT_SEND
 
       # 后台服务端客户端默认不配置遗嘱，避免污染设备业务 Topic。
       # 真正建议开启遗嘱的是网关设备端：网关异常掉线时由 EMQX 自动发布离线事件。

@@ -11,7 +11,7 @@ import java.util.Map;
 /**
  * MQTT 发布请求。
  *
- * <p>业务下行请优先使用 {@link #ofHex(String, String)} 或 {@link #of(String, byte[])}，
+ * <p>业务下行请优先使用 {@link #ofHex(String, String)} 或 {@link #of(String, byte[])},
  * 保证网关收到的是原始 byte[]，不是字符串编码后的内容。</p>
  */
 public class LklMqttPublishRequest {
@@ -22,12 +22,19 @@ public class LklMqttPublishRequest {
     private boolean retained = false;
     private Duration messageExpiry;
     private String contentType;
+    /**
+     * MQTT5 Payload Format Indicator。true 表示 UTF-8 文本；false/null 表示未声明或二进制。
+     *
+     * <p>注意：contentType 不能自动等于 UTF-8。酒店门锁/蓝牙网关链路大量使用 byte[] 透传，
+     * 如果错误设置 UTF_8，Broker 与调试工具会把二进制载荷当文本理解。</p>
+     */
+    private Boolean payloadUtf8;
     private String responseTopic;
     private byte[] correlationData;
     private final Map<String, String> userProperties = new LinkedHashMap<>();
 
     public static LklMqttPublishRequest of(String topic, String payload) {
-        return new LklMqttPublishRequest().topic(topic).payload(payload);
+        return new LklMqttPublishRequest().topic(topic).payload(payload).payloadUtf8(true);
     }
 
     public static LklMqttPublishRequest of(String topic, byte[] payload) {
@@ -45,6 +52,7 @@ public class LklMqttPublishRequest {
 
     public LklMqttPublishRequest payload(String payload) {
         this.payload = payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8);
+        this.payloadUtf8 = true;
         return this;
     }
 
@@ -55,6 +63,7 @@ public class LklMqttPublishRequest {
 
     public LklMqttPublishRequest payloadHex(String payloadHex) {
         this.payload = LklHexUtils.fromHex(payloadHex);
+        this.payloadUtf8 = false;
         return this;
     }
 
@@ -75,6 +84,11 @@ public class LklMqttPublishRequest {
 
     public LklMqttPublishRequest contentType(String contentType) {
         this.contentType = contentType;
+        return this;
+    }
+
+    public LklMqttPublishRequest payloadUtf8(boolean payloadUtf8) {
+        this.payloadUtf8 = payloadUtf8;
         return this;
     }
 
@@ -121,6 +135,10 @@ public class LklMqttPublishRequest {
 
     public String getContentType() {
         return contentType;
+    }
+
+    public Boolean getPayloadUtf8() {
+        return payloadUtf8;
     }
 
     public String getResponseTopic() {

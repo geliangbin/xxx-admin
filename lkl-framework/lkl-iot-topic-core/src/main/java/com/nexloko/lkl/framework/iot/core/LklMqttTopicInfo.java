@@ -23,7 +23,7 @@ public class LklMqttTopicInfo {
         this.productKey = productKey;
         this.deviceMac = deviceMac;
         this.domain = domain;
-        this.path = path == null ? new String[0] : path;
+        this.path = path == null ? new String[0] : Arrays.copyOf(path, path.length);
     }
 
     public boolean isSharedSubscription() {
@@ -51,14 +51,21 @@ public class LklMqttTopicInfo {
     }
 
     public String[] getPath() {
-        return path;
+        return Arrays.copyOf(path, path.length);
     }
 
     /**
-     * thing 后面的业务动作，当前只会是 event 或 service。
+     * thing 后面的完整业务路径，例如 event、service、event/property/post。
      */
     public String getThingPath() {
         return String.join("/", path);
+    }
+
+    /**
+     * thing 后面的第一段动作，当前只允许 event 或 service。
+     */
+    public String getThingAction() {
+        return path.length == 0 ? null : path[0];
     }
 
     public boolean isThingPath(String pathExpression) {
@@ -70,11 +77,11 @@ public class LklMqttTopicInfo {
     }
 
     public boolean isEvent() {
-        return isBusinessTopic() && path.length == 1 && LklMqttTopicBuilder.EVENT.equals(path[0]);
+        return isBusinessTopic() && path.length >= 1 && LklMqttTopicBuilder.EVENT.equals(path[0]);
     }
 
     public boolean isService() {
-        return isBusinessTopic() && path.length == 1 && LklMqttTopicBuilder.SERVICE.equals(path[0]);
+        return isBusinessTopic() && path.length >= 1 && LklMqttTopicBuilder.SERVICE.equals(path[0]);
     }
 
     @Override

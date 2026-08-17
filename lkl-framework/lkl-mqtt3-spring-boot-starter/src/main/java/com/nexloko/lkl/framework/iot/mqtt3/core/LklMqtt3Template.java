@@ -3,7 +3,9 @@ package com.nexloko.lkl.framework.iot.mqtt3.core;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient;
 import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
+import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicMatcher;
 import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import org.slf4j.Logger;
@@ -71,17 +73,29 @@ public class LklMqtt3Template implements LklMqttTemplate {
 
     @Override
     public CompletableFuture<Void> subscribe(String topicFilter, int qos) {
-        if (!hasText(topicFilter)) {
+        return subscribe(LklMqttSubscription.of(topicFilter, qos));
+    }
+
+    @Override
+    public CompletableFuture<Void> subscribe(LklMqttSubscription subscription) {
+        if (subscription == null) {
+            return failed("MQTT订阅配置不能为空");
+        }
+        if (!hasText(subscription.getTopicFilter())) {
             return failed("MQTT topicFilter不能为空");
         }
+        if (!LklMqttTopicMatcher.isValidTopicFilter(subscription.getTopicFilter())) {
+            return failed("非法MQTT topicFilter: " + subscription.getTopicFilter());
+        }
         if (!isConnected()) {
-            return failed("MQTT3客户端尚未连接，禁止订阅: topicFilter=" + topicFilter);
+            return failed("MQTT3客户端尚未连接，禁止订阅: topicFilter=" + subscription.getTopicFilter());
         }
         return client.subscribeWith()
-                .topicFilter(topicFilter.trim())
-                .qos(toQos(qos))
+                .topicFilter(subscription.getTopicFilter().trim())
+                .qos(toQos(subscription.getQos()))
                 .send()
-                .thenAccept(ack -> log.info("【MQTT3订阅成功】topicFilter={}, qos={}", topicFilter, qos));
+                .thenAccept(ack -> log.info("【MQTT3订阅成功】topicFilter={}, qos={}，MQTT5增强订阅选项已忽略",
+                        subscription.getTopicFilter(), subscription.getQos()));
     }
 
     @Override

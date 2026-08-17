@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -50,6 +51,10 @@ public class MqttKafkaConsumerContainer implements SmartLifecycle {
         }
         List<String> topics = properties.getConsumer().getSubscribeTopics();
         if (topics == null || topics.isEmpty()) {
+            topics = Collections.singletonList(properties.getTopics().getCommandDown());
+        }
+        topics.removeIf(topic -> topic == null || topic.trim().isEmpty());
+        if (topics.isEmpty()) {
             topics = Collections.singletonList(properties.getTopics().getCommandDown());
         }
         consumer.subscribe(topics);
@@ -91,7 +96,9 @@ public class MqttKafkaConsumerContainer implements SmartLifecycle {
                     handler.handle(record);
                 }
             } catch (Exception ex) {
-                publishDlt(consumerRecord, ex);
+                if (!publishDlt(consumerRecord, ex)) {
+                    throw new IllegalStateException("Kafka MQTT消息处理失败且DLT写入失败，offset不提交，等待下次重试", ex);
+                }
             }
         }
         if (!matched) {
@@ -100,13 +107,22 @@ public class MqttKafkaConsumerContainer implements SmartLifecycle {
         }
     }
 
-    private void publishDlt(ConsumerRecord<String, String> consumerRecord, Exception ex) {
+    private boolean publishDlt(ConsumerRecord<String, String> consumerRecord, Exception ex) {
         MqttKafkaRecord deadLetter = new MqttKafkaRecord();
         deadLetter.setKafkaTopic(properties.getTopics().getDeadLetter());
         deadLetter.setKey(consumerRecord.key());
         deadLetter.setPayload(consumerRecord.value());
         deadLetter.getHeaders().put("error", ex.getClass().getName() + ":" + ex.getMessage());
-        kafkaTemplate.send(deadLetter);
+        try {
+            kafkaTemplate.send(deadLetter).join();
+            log.warn("【Kafka MQTT消息已写入DLT】sourceTopic={}, key={}, dltTopic={}",
+                    consumerRecord.topic(), consumerRecord.key(), properties.getTopics().getDeadLetter());
+            return true;
+        } catch (Exception dltEx) {
+            log.error("【Kafka MQTT消息写入DLT失败】sourceTopic={}, key={}, dltTopic={}",
+                    consumerRecord.topic(), consumerRecord.key(), properties.getTopics().getDeadLetter(), dltEx);
+            return false;
+        }
     }
 
     @Override
@@ -118,7 +134,20 @@ public class MqttKafkaConsumerContainer implements SmartLifecycle {
             // ignore
         }
         if (executor != null) {
-            executor.shutdownNow();
+            executor.shutdown();
+            try {
+                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                executor.shutdownNow();
+            }
+        }
+        try {
+            consumer.close(Duration.ofSeconds(5));
+        } catch (Exception ex) {
+            log.warn("【Kafka MQTT消费者关闭异常】groupId={}", properties.getConsumer().getGroupId(), ex);
         }
         log.info("【Kafka MQTT消费者停止】groupId={}", properties.getConsumer().getGroupId());
     }

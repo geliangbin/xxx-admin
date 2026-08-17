@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Bean;
 /**
  * MQTT-Kafka 桥接自动配置。
  */
-@EnableConfigurationProperties(LklIotBridgeProperties.class)
+@EnableConfigurationProperties({LklIotBridgeProperties.class, LklMqttKafkaProperties.class})
 public class LklIotBridgeAutoConfiguration {
 
     @Bean

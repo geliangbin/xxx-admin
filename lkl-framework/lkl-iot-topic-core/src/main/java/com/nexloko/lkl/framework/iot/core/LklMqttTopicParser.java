@@ -6,8 +6,9 @@ import java.util.Optional;
 /**
  * LKL MQTT Topic 解析器。
  *
- * <p>仅解析业务 Topic：sys/{productKey}/{gatewayMac}/thing/event|service。
- * EMQX 的 $SYS/... 系统 Topic 不在这里解析。</p>
+ * <p>默认业务 Topic：sys/{productKey}/{gatewayMac}/thing/event|service。</p>
+ * <p>为了兼容后续扩展，也允许：sys/{productKey}/{gatewayMac}/thing/event/xxx 或
+ * sys/{productKey}/{gatewayMac}/thing/service/xxx。EMQX 的 $SYS/... 系统 Topic 不在这里解析。</p>
  */
 public final class LklMqttTopicParser {
 
@@ -26,17 +27,17 @@ public final class LklMqttTopicParser {
         if (topic == null || topic.trim().isEmpty()) {
             throw new IllegalArgumentException("MQTT topic不能为空");
         }
-        String[] levels = topic.split("/", -1);
+        String[] levels = topic.trim().split("/", -1);
         int offset = 0;
         boolean shared = false;
         String group = null;
         if (levels.length >= 3 && "$share".equals(levels[0])) {
             shared = true;
-            group = levels[1];
+            group = requireLevel(levels[1], "shareGroup", topic);
             offset = 2;
         }
-        if (levels.length - offset != 5) {
-            throw new IllegalArgumentException("非法LKL业务Topic，格式必须是sys/{productKey}/{gatewayMac}/thing/event|service: " + topic);
+        if (levels.length - offset < 5) {
+            throw new IllegalArgumentException("非法LKL业务Topic，格式必须是sys/{productKey}/{gatewayMac}/thing/event|service[/path...]: " + topic);
         }
         String root = levels[offset];
         if (!LklMqttTopicBuilder.ROOT.equals(root)) {
@@ -52,6 +53,9 @@ public final class LklMqttTopicParser {
         String action = path[0];
         if (!LklMqttTopicBuilder.EVENT.equals(action) && !LklMqttTopicBuilder.SERVICE.equals(action)) {
             throw new IllegalArgumentException("非法业务动作，只允许event/service: " + topic);
+        }
+        for (String level : path) {
+            requireLevel(level, "thingPath", topic);
         }
         return new LklMqttTopicInfo(shared, group, root, productKey, deviceMac, domain, path);
     }

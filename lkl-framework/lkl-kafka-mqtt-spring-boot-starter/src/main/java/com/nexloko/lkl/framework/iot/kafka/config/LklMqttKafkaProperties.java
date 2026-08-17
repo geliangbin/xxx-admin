@@ -1,11 +1,14 @@
 package com.nexloko.lkl.framework.iot.kafka.config;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * MQTT-Kafka 转发组件配置。
  */
+@ConfigurationProperties(prefix = "lkl.iot.kafka")
 public class LklMqttKafkaProperties {
 
     /** 是否启用 Kafka 组件；未部署 Kafka 时保持 false，避免启动后持续报错。 */

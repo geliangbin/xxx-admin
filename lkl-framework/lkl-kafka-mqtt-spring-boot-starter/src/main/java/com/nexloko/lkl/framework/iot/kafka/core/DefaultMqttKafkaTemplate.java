@@ -26,8 +26,14 @@ public class DefaultMqttKafkaTemplate implements MqttKafkaTemplate {
 
     @Override
     public CompletableFuture<Void> send(MqttKafkaRecord record) {
+        if (record == null) {
+            return failed("Kafka记录不能为空");
+        }
+        if (!hasText(record.getKafkaTopic())) {
+            return failed("Kafka topic不能为空");
+        }
         String value = MqttKafkaRecordConverter.toJson(record);
-        ProducerRecord<String, String> producerRecord = new ProducerRecord<>(record.getKafkaTopic(), record.getKey(), value);
+        ProducerRecord<String, String> producerRecord = new ProducerRecord<>(record.getKafkaTopic().trim(), record.getKey(), value);
         if (record.getHeaders() != null) {
             for (Map.Entry<String, String> entry : record.getHeaders().entrySet()) {
                 producerRecord.headers().add(new RecordHeader(entry.getKey(),
@@ -39,7 +45,10 @@ public class DefaultMqttKafkaTemplate implements MqttKafkaTemplate {
 
     @Override
     public CompletableFuture<Void> send(String topic, String key, String value) {
-        return sendRecord(new ProducerRecord<>(topic, key, value));
+        if (!hasText(topic)) {
+            return failed("Kafka topic不能为空");
+        }
+        return sendRecord(new ProducerRecord<>(topic.trim(), key, value));
     }
 
     private CompletableFuture<Void> sendRecord(ProducerRecord<String, String> producerRecord) {
@@ -55,6 +64,16 @@ public class DefaultMqttKafkaTemplate implements MqttKafkaTemplate {
             }
         };
         producer.send(producerRecord, callback);
+        return future;
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private CompletableFuture<Void> failed(String message) {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        future.completeExceptionally(new IllegalArgumentException(message));
         return future;
     }
 }

@@ -1,15 +1,23 @@
 package com.nexloko.lkl.framework.iot.mqtt5.core;
 
 import com.hivemq.client.mqtt.MqttClient;
+import com.hivemq.client.mqtt.MqttProxyProtocol;
+import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
 import com.nexloko.lkl.framework.iot.core.LklMqttConnectionListener;
+import com.nexloko.lkl.framework.iot.core.LklMqttRetainHandling;
+import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicMatcher;
 import com.nexloko.lkl.framework.iot.mqtt5.config.LklMqtt5Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * HiveMQ MQTT5 客户端工厂。
@@ -20,31 +28,58 @@ public class LklMqtt5ClientFactory {
 
     public Mqtt5AsyncClient create(LklMqtt5Properties properties, AtomicBoolean connected,
                                    List<LklMqttConnectionListener> listeners) {
+        List<LklMqttConnectionListener> safeListeners = listeners == null ? Collections.emptyList() : listeners;
+        AtomicReference<Mqtt5AsyncClient> clientRef = new AtomicReference<>();
+
         com.hivemq.client.mqtt.MqttClientBuilder builder = MqttClient.builder()
                 .identifier(requireText(properties.getClientId(), "lkl.iot.mqtt5.client-id"))
                 .serverHost(requireText(properties.getHost(), "lkl.iot.mqtt5.host"))
                 .serverPort(properties.getPort())
                 .addConnectedListener(context -> {
                     connected.set(true);
-                    log.info("【MQTT5连接成功】clientId={}, broker={}:{}",
-                            properties.getClientId(), properties.getHost(), properties.getPort());
-                    listeners.forEach(listener -> listener.onConnected(properties.getClientId()));
+                    log.info("【MQTT5连接成功】clientId={}, broker={}:{}, autoReconnect={}, resubscribeOnReconnect={}",
+                            properties.getClientId(), properties.getHost(), properties.getPort(),
+                            properties.isAutoReconnect(), properties.isResubscribeOnReconnect());
+                    safeListeners.forEach(listener -> listener.onConnected(properties.getClientId()));
+                    subscribeConfiguredTopics(clientRef.get(), properties);
                 })
                 .addDisconnectedListener(context -> {
                     connected.set(false);
                     Throwable cause = context.getCause();
                     log.warn("【MQTT5连接断开】clientId={}, cause={}", properties.getClientId(),
-                            cause == null ? "unknown" : cause.getMessage());
-                    listeners.forEach(listener -> listener.onDisconnected(properties.getClientId(), cause));
+                            cause == null ? "normal" : cause.getMessage(), cause);
+                    safeListeners.forEach(listener -> listener.onDisconnected(properties.getClientId(), cause));
                 });
 
         if (properties.isSslEnabled()) {
             builder.sslWithDefaultConfig();
         }
         if (properties.isWebSocketEnabled()) {
-            throw new IllegalStateException("当前 lkl-mqtt5-spring-boot-starter 使用 TCP 精简依赖，"
-                    + "未引入 hivemq-mqtt-client-websocket。当前 EMQX 地址为 TCP 1883，"
-                    + "请保持 lkl.iot.mqtt5.web-socket-enabled=false；后续确实需要 WebSocket 时，再单独引入可用版本的 WebSocket 模块。");
+            builder.webSocketConfig()
+                    .serverPath(resolveWebSocketServerPath(properties.getWebSocketServerPath()))
+                    .subprotocol(resolveWebSocketSubprotocol(properties.getWebSocketSubprotocol()))
+                    .applyWebSocketConfig();
+            log.info("【MQTT5启用WebSocket】clientId={}, path={}, subprotocol={}",
+                    properties.getClientId(), properties.getWebSocketServerPath(), properties.getWebSocketSubprotocol());
+        }
+        if (properties.getProxy() != null && properties.getProxy().isEnabled()) {
+            var proxyBuilder = builder.transportConfig()
+                    .proxyConfig()
+                    .protocol(toProxyProtocol(properties.getProxy().getProtocol()))
+                    .host(requireText(properties.getProxy().getHost(), "lkl.iot.mqtt5.proxy.host"))
+                    .port(properties.getProxy().getPort());
+            if (hasText(properties.getProxy().getUsername())) {
+                proxyBuilder.username(properties.getProxy().getUsername().trim());
+            }
+            if (properties.getProxy().getPassword() != null) {
+                proxyBuilder.password(properties.getProxy().getPassword());
+            }
+            proxyBuilder.handshakeTimeout(properties.getProxy().getHandshakeTimeoutMillis(), TimeUnit.MILLISECONDS)
+                    .applyProxyConfig()
+                    .applyTransportConfig();
+            log.info("【MQTT5启用代理】clientId={}, protocol={}, proxy={}:{}",
+                    properties.getClientId(), properties.getProxy().getProtocol(),
+                    properties.getProxy().getHost(), properties.getProxy().getPort());
         }
         if (properties.isAutoReconnect()) {
             builder.automaticReconnect()
@@ -52,11 +87,114 @@ public class LklMqtt5ClientFactory {
                     .maxDelay(properties.getReconnectMaxDelaySeconds(), TimeUnit.SECONDS)
                     .applyAutomaticReconnect();
         }
-        return builder.useMqttVersion5().buildAsync();
+        Mqtt5AsyncClient client = builder.useMqttVersion5().buildAsync();
+        clientRef.set(client);
+        return client;
+    }
+
+    private void subscribeConfiguredTopics(Mqtt5AsyncClient client, LklMqtt5Properties properties) {
+        if (client == null) {
+            log.warn("【MQTT5默认订阅跳过】client尚未初始化，clientId={}", properties.getClientId());
+            return;
+        }
+        if (!properties.isResubscribeOnReconnect()) {
+            log.info("【MQTT5默认订阅跳过】resubscribeOnReconnect=false, clientId={}", properties.getClientId());
+            return;
+        }
+        List<LklMqttSubscription> subscriptions = properties.getSubscriptions();
+        if (subscriptions == null || subscriptions.isEmpty()) {
+            log.warn("【MQTT5未配置默认订阅】clientId={}", properties.getClientId());
+            return;
+        }
+        for (LklMqttSubscription subscription : subscriptions) {
+            if (subscription == null || !hasText(subscription.getTopicFilter())) {
+                log.warn("【MQTT5默认订阅跳过】topicFilter为空，clientId={}", properties.getClientId());
+                continue;
+            }
+            if (!LklMqttTopicMatcher.isValidTopicFilter(subscription.getTopicFilter())) {
+                log.error("【MQTT5默认订阅跳过】非法topicFilter，clientId={}, topicFilter={}",
+                        properties.getClientId(), subscription.getTopicFilter());
+                continue;
+            }
+            if (subscription.isNoLocal() && LklMqttTopicMatcher.isSharedSubscription(subscription.getTopicFilter())) {
+                log.error("【MQTT5默认订阅跳过】共享订阅不能启用noLocal，clientId={}, topicFilter={}",
+                        properties.getClientId(), subscription.getTopicFilter());
+                continue;
+            }
+            client.subscribeWith()
+                    .topicFilter(subscription.getTopicFilter().trim())
+                    .qos(toQos(subscription.getQos()))
+                    .noLocal(subscription.isNoLocal())
+                    .retainAsPublished(subscription.isRetainAsPublished())
+                    .retainHandling(toRetainHandling(subscription.getRetainHandling()))
+                    .send()
+                    .whenComplete((ack, ex) -> {
+                        if (ex != null) {
+                            log.error("【MQTT5默认订阅失败】clientId={}, topicFilter={}, qos={}, retainHandling={}",
+                                    properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
+                                    subscription.getRetainHandling(), ex);
+                            return;
+                        }
+                        log.info("【MQTT5默认订阅成功】clientId={}, topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}",
+                                properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
+                                subscription.isNoLocal(), subscription.isRetainAsPublished(), subscription.getRetainHandling());
+                    });
+        }
+    }
+
+    private String resolveWebSocketServerPath(String value) {
+        String path = hasText(value) ? value.trim() : "mqtt";
+        while (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        return path.isEmpty() ? "mqtt" : path;
+    }
+
+    private String resolveWebSocketSubprotocol(String value) {
+        return hasText(value) ? value.trim() : "mqtt";
+    }
+
+    private MqttQos toQos(int qos) {
+        return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+    }
+
+    private Mqtt5RetainHandling toRetainHandling(LklMqttRetainHandling retainHandling) {
+        LklMqttRetainHandling value = retainHandling == null ? LklMqttRetainHandling.SEND : retainHandling;
+        switch (value) {
+            case DO_NOT_SEND:
+                return Mqtt5RetainHandling.DO_NOT_SEND;
+            case SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST:
+                return Mqtt5RetainHandling.SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST;
+            case SEND:
+            default:
+                return Mqtt5RetainHandling.SEND;
+        }
+    }
+
+    private MqttProxyProtocol toProxyProtocol(String protocol) {
+        if (!hasText(protocol)) {
+            return MqttProxyProtocol.HTTP;
+        }
+        String value = protocol.trim().replace('-', '_').toUpperCase();
+        switch (value) {
+            case "SOCKS4":
+            case "SOCKS_4":
+                return MqttProxyProtocol.SOCKS_4;
+            case "SOCKS5":
+            case "SOCKS_5":
+                return MqttProxyProtocol.SOCKS_5;
+            case "HTTP":
+            default:
+                return MqttProxyProtocol.HTTP;
+        }
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
     }
 
     private String requireText(String value, String propertyName) {
-        if (value == null || value.trim().isEmpty()) {
+        if (!hasText(value)) {
             throw new IllegalArgumentException(propertyName + "不能为空");
         }
         return value.trim();

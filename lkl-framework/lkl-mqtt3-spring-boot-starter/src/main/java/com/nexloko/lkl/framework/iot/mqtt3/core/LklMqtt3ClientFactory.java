@@ -1,10 +1,12 @@
 package com.nexloko.lkl.framework.iot.mqtt3.core;
 
 import com.hivemq.client.mqtt.MqttClient;
+import com.hivemq.client.mqtt.MqttProxyProtocol;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient;
 import com.nexloko.lkl.framework.iot.core.LklMqttConnectionListener;
 import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicMatcher;
 import com.nexloko.lkl.framework.iot.mqtt3.config.LklMqtt3Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +56,33 @@ public class LklMqtt3ClientFactory {
         if (properties.isSslEnabled()) {
             builder.sslWithDefaultConfig();
         }
+        if (properties.isWebSocketEnabled()) {
+            builder.webSocketConfig()
+                    .serverPath(resolveWebSocketServerPath(properties.getWebSocketServerPath()))
+                    .subprotocol(resolveWebSocketSubprotocol(properties.getWebSocketSubprotocol()))
+                    .applyWebSocketConfig();
+            log.info("【MQTT3启用WebSocket】clientId={}, path={}, subprotocol={}",
+                    properties.getClientId(), properties.getWebSocketServerPath(), properties.getWebSocketSubprotocol());
+        }
+        if (properties.getProxy() != null && properties.getProxy().isEnabled()) {
+            var proxyBuilder = builder.transportConfig()
+                    .proxyConfig()
+                    .protocol(toProxyProtocol(properties.getProxy().getProtocol()))
+                    .host(requireText(properties.getProxy().getHost(), "lkl.iot.mqtt3.proxy.host"))
+                    .port(properties.getProxy().getPort());
+            if (hasText(properties.getProxy().getUsername())) {
+                proxyBuilder.username(properties.getProxy().getUsername().trim());
+            }
+            if (properties.getProxy().getPassword() != null) {
+                proxyBuilder.password(properties.getProxy().getPassword());
+            }
+            proxyBuilder.handshakeTimeout(properties.getProxy().getHandshakeTimeoutMillis(), TimeUnit.MILLISECONDS)
+                    .applyProxyConfig()
+                    .applyTransportConfig();
+            log.info("【MQTT3启用代理】clientId={}, protocol={}, proxy={}:{}",
+                    properties.getClientId(), properties.getProxy().getProtocol(),
+                    properties.getProxy().getHost(), properties.getProxy().getPort());
+        }
         if (properties.isAutoReconnect()) {
             builder.automaticReconnect()
                     .initialDelay(properties.getReconnectInitialDelaySeconds(), TimeUnit.SECONDS)
@@ -85,6 +114,11 @@ public class LklMqtt3ClientFactory {
                 log.warn("【MQTT3默认订阅跳过】topicFilter为空，clientId={}", properties.getClientId());
                 continue;
             }
+            if (!LklMqttTopicMatcher.isValidTopicFilter(subscription.getTopicFilter())) {
+                log.error("【MQTT3默认订阅跳过】非法topicFilter，clientId={}, topicFilter={}",
+                        properties.getClientId(), subscription.getTopicFilter());
+                continue;
+            }
             client.subscribeWith()
                     .topicFilter(subscription.getTopicFilter().trim())
                     .qos(toQos(subscription.getQos()))
@@ -101,8 +135,38 @@ public class LklMqtt3ClientFactory {
         }
     }
 
+    private String resolveWebSocketServerPath(String value) {
+        String path = hasText(value) ? value.trim() : "mqtt";
+        while (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        return path.isEmpty() ? "mqtt" : path;
+    }
+
+    private String resolveWebSocketSubprotocol(String value) {
+        return hasText(value) ? value.trim() : "mqtt";
+    }
+
     private MqttQos toQos(int qos) {
         return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+    }
+
+    private MqttProxyProtocol toProxyProtocol(String protocol) {
+        if (!hasText(protocol)) {
+            return MqttProxyProtocol.HTTP;
+        }
+        String value = protocol.trim().replace('-', '_').toUpperCase();
+        switch (value) {
+            case "SOCKS4":
+            case "SOCKS_4":
+                return MqttProxyProtocol.SOCKS_4;
+            case "SOCKS5":
+            case "SOCKS_5":
+                return MqttProxyProtocol.SOCKS_5;
+            case "HTTP":
+            default:
+                return MqttProxyProtocol.HTTP;
+        }
     }
 
     private boolean hasText(String value) {

@@ -40,13 +40,15 @@ public class KafkaToMqttCommandHandler implements MqttKafkaRecordHandler {
         }
         byte[] payload = record.resolvePayloadBytes();
         int qos = record.getMqttQos() < 0 || record.getMqttQos() > 2 ? 1 : record.getMqttQos();
-        mqttTemplate.publish(LklMqttPublishRequest.of(topic, payload).qos(qos).retained(record.isRetained()))
-                .thenRun(() -> log.info("【Kafka转MQTT成功】topic={}, key={}, qos={}, payloadBytes={}",
-                        topic, record.getKey(), qos, payload.length))
-                .exceptionally(ex -> {
-                    log.error("【Kafka转MQTT失败】topic={}, key={}, payloadHex={}",
-                            topic, record.getKey(), record.getPayloadHex(), ex);
-                    return null;
-                });
+        try {
+            mqttTemplate.publish(LklMqttPublishRequest.of(topic, payload).qos(qos).retained(record.isRetained()))
+                    .thenRun(() -> log.info("【Kafka转MQTT成功】topic={}, key={}, qos={}, payloadBytes={}",
+                            topic, record.getKey(), qos, payload.length))
+                    .join();
+        } catch (Exception ex) {
+            log.error("【Kafka转MQTT失败】topic={}, key={}, payloadHex={}",
+                    topic, record.getKey(), record.getPayloadHex(), ex);
+            throw new IllegalStateException("Kafka下行命令转MQTT失败: topic=" + topic + ", key=" + record.getKey(), ex);
+        }
     }
 }

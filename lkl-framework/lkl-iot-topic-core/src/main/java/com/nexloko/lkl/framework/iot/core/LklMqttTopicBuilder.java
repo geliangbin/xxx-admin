@@ -3,14 +3,14 @@ package com.nexloko.lkl.framework.iot.core;
 /**
  * LKL MQTT Topic 构建器。
  *
- * <p>业务 Topic 只保留两个：</p>
+ * <p>核心业务 Topic 保持单一上下行：</p>
  * <ul>
  *     <li>上行：sys/{productKey}/{gatewayMac}/thing/event</li>
  *     <li>下行：sys/{productKey}/{gatewayMac}/thing/service</li>
  * </ul>
  *
- * <p>EMQX 自带的 $SYS/brokers/+/clients/+/connected、disconnected 属于 Broker 系统 Topic，
- * 不通过本构建器创建。</p>
+ * <p>同时提供可扩展方法构建 event/service 后缀路径，例如 thing/event/property/post，
+ * 便于后续把历史多层级 Topic 作为兼容能力逐步打开。</p>
  */
 public final class LklMqttTopicBuilder {
 
@@ -38,14 +38,28 @@ public final class LklMqttTopicBuilder {
     }
 
     /**
-     * 构建业务 Topic。action 只允许 event/service。
+     * 构建基础业务 Topic。action 只允许 event/service。
      */
     public static String thing(String productKey, String gatewayMac, String action) {
-        String normalizedAction = normalizeAction(action);
-        return ROOT + "/" + requireText(productKey, "productKey")
-                + "/" + LklMqttTopicParser.normalizeMac(requireText(gatewayMac, "gatewayMac"))
-                + "/" + THING
-                + "/" + normalizedAction;
+        return thing(productKey, gatewayMac, action, new String[0]);
+    }
+
+    /**
+     * 构建可扩展业务 Topic：sys/{productKey}/{gatewayMac}/thing/{event|service}/{path...}。
+     */
+    public static String thing(String productKey, String gatewayMac, String action, String... path) {
+        StringBuilder builder = new StringBuilder();
+        builder.append(ROOT)
+                .append('/').append(requireTopicLevel(productKey, "productKey"))
+                .append('/').append(LklMqttTopicParser.normalizeMac(requireTopicLevel(gatewayMac, "gatewayMac")))
+                .append('/').append(THING)
+                .append('/').append(normalizeAction(action));
+        if (path != null) {
+            for (String level : path) {
+                builder.append('/').append(requireTopicLevel(level, "thingPath"));
+            }
+        }
+        return builder.toString();
     }
 
     /**
@@ -59,7 +73,14 @@ public final class LklMqttTopicBuilder {
      * 后台按指定共享组订阅上行消息。
      */
     public static String sharedEvent(String group) {
-        return "$share/" + requireText(group, "group") + "/" + ROOT + "/+/+/" + THING + "/" + EVENT;
+        return "$share/" + requireTopicLevel(group, "group") + "/" + ROOT + "/+/+/" + THING + "/" + EVENT;
+    }
+
+    /**
+     * 后台按指定共享组订阅所有上行业务消息：$share/group/sys/+/+/thing/event/#。
+     */
+    public static String sharedEventAll(String group) {
+        return "$share/" + requireTopicLevel(group, "group") + "/" + ROOT + "/+/+/" + THING + "/" + EVENT + "/#";
     }
 
     /**
@@ -134,21 +155,25 @@ public final class LklMqttTopicBuilder {
 
     @Deprecated
     public static String sharedAll(String group) {
-        return sharedEvent(group);
+        return sharedEventAll(group);
     }
 
     private static String normalizeAction(String action) {
-        String value = requireText(action, "action").replaceFirst("^/+", "");
+        String value = requireTopicLevel(action, "action").replaceFirst("^/+", "");
         if (EVENT.equals(value) || SERVICE.equals(value)) {
             return value;
         }
         throw new IllegalArgumentException("LKL业务Topic只允许event/service: " + action);
     }
 
-    private static String requireText(String value, String name) {
+    private static String requireTopicLevel(String value, String name) {
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalArgumentException(name + "不能为空");
         }
-        return value.trim();
+        String trimmed = value.trim();
+        if (trimmed.contains("/") || trimmed.contains("+") || trimmed.contains("#")) {
+            throw new IllegalArgumentException(name + "不能包含/、+、#: " + value);
+        }
+        return trimmed;
     }
 }

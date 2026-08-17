@@ -1,8 +1,11 @@
 package com.nexloko.lkl.framework.iot.bridge.config;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
 /**
  * MQTT 与 Kafka 双向桥接配置。
  */
+@ConfigurationProperties(prefix = "lkl.iot.bridge")
 public class LklIotBridgeProperties {
 
     /** MQTT 上行 event -> Kafka。 */
