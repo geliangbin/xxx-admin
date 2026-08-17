@@ -73,6 +73,15 @@ public class OpenApiRoomController {
         return roomService.bindDevice(reqVO);
     }
 
+    @PostMapping("/room/unbind")
+    @Operation(summary = "房间解绑门锁")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> unbindDevice(@RequestBody @Valid UnbindDeviceReqVO reqVO) {
+        return roomService.unbindDevice(reqVO);
+    }
+
+
     @GetMapping("/hotel")
     @Operation(summary = "根据appId获取门店信息")
     @OpenApiSignature

@@ -13,6 +13,8 @@ public class OpenApiLogDO {
     @Id
     private String id;
 
+    private Long storeId;
+
     private String appId;
 
     private String appName;

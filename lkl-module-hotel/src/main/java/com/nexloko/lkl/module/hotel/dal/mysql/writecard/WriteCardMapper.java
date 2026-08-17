@@ -39,6 +39,19 @@ public interface WriteCardMapper extends BaseMapperX<WriteCardDO> {
     }
 
     /**
+     * 根据当前门店 ID 查询写卡器列表
+     *
+     * 说明：
+     * 这里只查当前门店，不查全局。
+     */
+    default List<WriteCardDO> selectListByStoreId(Long storeId) {
+        return selectList(new LambdaQueryWrapper<WriteCardDO>()
+                .eq(WriteCardDO::getStoreId, storeId)
+                .eq(WriteCardDO::getDeleted, false)
+                .orderByDesc(WriteCardDO::getId));
+    }
+
+    /**
      * 根据 ID + 门店 ID 更新写卡器
      *
      * 说明：

@@ -41,6 +41,7 @@ public class OpenApiLogController {
     @Operation(summary = "获得日志分页列表")
     @PreAuthorize("@ss.hasPermission('open-api:log:query')")
     public CommonResult<PageResult<OpenApiLogDO>> getLogPage(
+            @RequestParam(required = false) Long storeId,
             @RequestParam(required = false) String appId,
             @RequestParam(required = false) String interfacePath,
             @RequestParam(required = false) Integer resultCode,
@@ -48,7 +49,7 @@ public class OpenApiLogController {
             @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime,
             @RequestParam(defaultValue = "1") Integer pageNo,
             @RequestParam(defaultValue = "10") Integer pageSize) {
-        return success(logService.getLogPage(appId, interfacePath, resultCode, startTime, endTime, pageNo, pageSize));
+        return success(logService.getLogPage(storeId, appId, interfacePath, resultCode, startTime, endTime, pageNo, pageSize));
     }
 
 }

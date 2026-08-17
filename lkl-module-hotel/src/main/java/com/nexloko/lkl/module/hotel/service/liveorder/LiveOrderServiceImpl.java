@@ -186,7 +186,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         validateRoomBelongsToStore(createReqVO.getRoomId(), createReqVO.getStoreId());
 
         LiveOrderDO liveOrder = BeanUtils.toBean(createReqVO, LiveOrderDO.class);
-        liveOrder.setCreator(SecurityFrameworkUtils.getLoginUsername());
+        // 如果没有设置 creator，则尝试从当前登录用户获取
+        if (StrUtil.isBlank(liveOrder.getCreator())) {
+            liveOrder.setCreator(SecurityFrameworkUtils.getLoginUsername());
+        }
         liveOrderMapper.insert(liveOrder);
 
         if (liveOrder.getId() == null) {

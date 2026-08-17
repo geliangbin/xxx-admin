@@ -28,8 +28,8 @@ public class RoomInfoRespVO {
         @Schema(description = "设备MAC地址")
         private String deviceMac;
 
-        @Schema(description = "设备类型")
-        private Integer deviceType;
+//        @Schema(description = "设备类型")
+//        private Integer deviceType;
 
     }
 

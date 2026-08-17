@@ -27,9 +27,9 @@ public class OpenApiAppStoreValidatorAspect {
     private OpenApiAppService openApiAppService;
 
     /**
-     * 拦截所有 open-api 下的 open 包接口方法
+     * 拦截所有 open-api 下的 open 包及其子包接口方法
      */
-    @Before("execution(* com.nexloko.lkl.module.openapi.controller.open.*.*(..))")
+    @Before("execution(* com.nexloko.lkl.module.openapi.controller.open..*.*(..))")
     public void autoInjectStoreId(JoinPoint joinPoint) {
         // 获取请求
         ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();

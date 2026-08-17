@@ -18,6 +18,8 @@ public interface OpenApiRoomService {
 
     CommonResult<Object> bindDevice(BindDeviceReqVO reqVO);
 
+    CommonResult<Object> unbindDevice(UnbindDeviceReqVO reqVO);
+
     CommonResult<Object> getHotel(String appId);
 
     PageResult<RoomListRespVO> getRoomPage(RoomListReqVO reqVO);

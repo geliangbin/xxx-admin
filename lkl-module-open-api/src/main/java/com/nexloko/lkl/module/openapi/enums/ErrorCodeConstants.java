@@ -39,6 +39,9 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_ROOM_ORDER_NOT_EXISTS = new ErrorCode(1_001_004_006, "入住单不存在");
     ErrorCode OPEN_API_ROOM_GUEST_CHECKED_OUT = new ErrorCode(1_001_004_007, "客人已退房");
     ErrorCode OPEN_API_ROOM_NOT_EXISTS = new ErrorCode(1_001_004_009, "房间不存在");
+    ErrorCode OPEN_API_ROOM_DUPLICATE_CHECKIN = new ErrorCode(1_001_004_010, "该手机号在同一房间已有入住中的订单，请勿重复办理入住");
+    ErrorCode OPEN_API_ROOM_DEVICE_ALREADY_BOUND = new ErrorCode(1_001_004_011, "门锁已添加过，请勿重复绑定");
+    ErrorCode OPEN_API_ROOM_HAS_ACTIVE_ORDER = new ErrorCode(1_001_004_012, "该房间存在入住中的订单，无法解绑门锁");
 
     // ========== 制卡功能 1-001-005-000 ==========
     ErrorCode OPEN_API_CARD_NUMBER_EMPTY = new ErrorCode(1_001_005_000, "卡号为空");

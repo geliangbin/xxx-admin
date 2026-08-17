@@ -7,6 +7,8 @@ import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.writecard.WriteCardDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.writecard.WriteCardMapper;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
 import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
 import com.nexloko.lkl.module.openapi.controller.open.card.vo.*;
@@ -31,6 +33,9 @@ public class OpenApiCardServiceImpl implements OpenApiCardService {
 
     @Resource
     private StoreService storeService;
+
+    @Resource
+    private WriteCardMapper writeCardMapper;
 
     @Override
     public CommonResult<MakeCardRespVO> makeRoomCard(MakeRoomCardReqVO reqVO) {
@@ -194,5 +199,4 @@ public class OpenApiCardServiceImpl implements OpenApiCardService {
 
         return respVO;
     }
-
 }

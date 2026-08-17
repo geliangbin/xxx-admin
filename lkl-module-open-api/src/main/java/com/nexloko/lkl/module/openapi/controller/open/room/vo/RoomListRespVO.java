@@ -19,16 +19,16 @@ public class RoomListRespVO {
     @Schema(description = "房型名称")
     private String roomTypeName;
 
-//    @Schema(description = "楼栋ID")
-//    private Long buildingId;
+    @Schema(description = "楼栋ID")
+    private Long buildingId;
 
-//    @Schema(description = "楼栋名称")
-//    private String buildingName;
+    @Schema(description = "楼栋名称")
+    private String buildingName;
 
-//    @Schema(description = "楼层ID")
-//    private Long floorId;
-//
-//    @Schema(description = "楼层名称")
-//    private String floorName;
+    @Schema(description = "楼层ID")
+    private Long floorId;
+
+    @Schema(description = "楼层名称")
+    private String floorName;
 
 }

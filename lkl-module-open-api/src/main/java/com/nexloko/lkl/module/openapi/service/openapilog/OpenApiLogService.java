@@ -9,7 +9,7 @@ public interface OpenApiLogService {
 
     OpenApiLogDO getLog(String id);
 
-    PageResult<OpenApiLogDO> getLogPage(String appId, String interfacePath, Integer resultCode, LocalDateTime startTime, LocalDateTime endTime, Integer pageNo, Integer pageSize);
+    PageResult<OpenApiLogDO> getLogPage(Long storeId, String appId, String interfacePath, Integer resultCode, LocalDateTime startTime, LocalDateTime endTime, Integer pageNo, Integer pageSize);
 
     void saveLog(OpenApiLogDO log);
 

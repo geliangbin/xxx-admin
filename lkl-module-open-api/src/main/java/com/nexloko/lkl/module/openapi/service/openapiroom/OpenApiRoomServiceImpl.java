@@ -10,6 +10,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderChang
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderContinueStayReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderGuestAddReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
@@ -17,6 +18,8 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
@@ -31,6 +34,7 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +42,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class OpenApiRoomServiceImpl implements OpenApiRoomService {
+
+    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private LiveOrderService liveOrderService;
@@ -69,28 +75,73 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
     @Resource
     private StoreMapper storeMapper;
 
+    @Resource
+    private GuestsMapper guestsMapper;
+
+    @Resource
+    private LiveOrderMapper liveOrderMapper;
+
     @Override
     public CommonResult<Object> checkIn(CheckInReqVO reqVO) {
         if (StrUtil.isBlank(reqVO.getName())) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_GUEST_NAME_EMPTY);
         }
 
+        LocalDateTime liveInAt = reqVO.getLiveInAt() != null ? reqVO.getLiveInAt() : LocalDateTime.now();
+        LocalDateTime liveOutAt = reqVO.getLiveOutAt();
+
+        // 校验：同一房间同一时间段内只能有一个有效入住单
+        boolean hasConflict = liveOrderMapper.existsConflictLiveOrder(
+                reqVO.getStoreId(),
+                reqVO.getRoomId(),
+                liveInAt,
+                liveOutAt
+        );
+        if (hasConflict) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_OCCUPIED);
+        }
+
+        // 生成订单编号
+        String orderCode = "ORD" + System.currentTimeMillis();
+        LocalDateTime now = LocalDateTime.now();
+
         LiveOrderSaveReqVO saveReqVO = new LiveOrderSaveReqVO();
+        saveReqVO.setCode(orderCode);
         saveReqVO.setStoreId(reqVO.getStoreId());
         saveReqVO.setRoomId(reqVO.getRoomId());
-        saveReqVO.setLiveInAt(reqVO.getLiveInAt() != null ? reqVO.getLiveInAt() : LocalDateTime.now());
-        saveReqVO.setLiveOutAt(reqVO.getLiveOutAt());
+        saveReqVO.setLiveInAt(liveInAt);
+        saveReqVO.setLiveOutAt(liveOutAt);
         saveReqVO.setStatus(1);
+        saveReqVO.setCreator("OpenAPI");
+        saveReqVO.setUpdater("OpenAPI");
 
         Long orderId = liveOrderService.createLiveOrder(saveReqVO);
 
+        // 创建入住人记录（与 /app-api/hotel/live/order/checkin 保持一致）
+        GuestsDO guest = new GuestsDO();
+        guest.setStoreId(reqVO.getStoreId());
+        guest.setOrderId(orderId);
+        guest.setName(StrUtil.trim(reqVO.getName()));
+        guest.setPhone(StrUtil.trim(reqVO.getPhone()));
+        guest.setLiveInAt(liveInAt);
+        guest.setLiveOutAt(liveOutAt);
+        guest.setIsMain(1);
+        guest.setStatus(1);
+        guest.setCreator("OpenAPI");
+        guest.setUpdater("OpenAPI");
+        guest.setCreateTime(now);
+        guest.setUpdateTime(now);
+        guest.setDeleted(false);
+
+        guestsMapper.insert(guest);
+
         Map<String, Object> result = new HashMap<>();
         result.put("orderId", orderId);
-        result.put("storeId", reqVO.getStoreId());
+//        result.put("orderCode", orderCode);
         result.put("roomId", reqVO.getRoomId());
         result.put("guestName", reqVO.getName());
-        result.put("liveInAt", reqVO.getLiveInAt());
-        result.put("liveOutAt", reqVO.getLiveOutAt());
+//        result.put("liveInAt", liveInAt.format(DATE_TIME_FORMATTER));
+//        result.put("liveOutAt", liveOutAt != null ? liveOutAt.format(DATE_TIME_FORMATTER) : null);
 
         return CommonResult.success(result);
     }
@@ -135,8 +186,8 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
         liveOrderService.continueStay(stayReqVO);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("orderId", reqVO.getOrderId());
-        result.put("newLiveOutAt", reqVO.getNewLiveOutAt());
+//        result.put("orderId", reqVO.getOrderId());
+//        result.put("newLiveOutAt", reqVO.getNewLiveOutAt());
 
         return CommonResult.success(result);
     }
@@ -160,10 +211,36 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
 
     @Override
     public CommonResult<Object> bindDevice(BindDeviceReqVO reqVO) {
+        RoomDeviceBindDO existingBind = roomDeviceBindMapper.selectActiveByDeviceMac(reqVO.getDeviceMac());
+        if (existingBind != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_DEVICE_ALREADY_BOUND);
+        }
+
         Map<String, Object> result = new HashMap<>();
-        result.put("storeId", reqVO.getStoreId());
+//        result.put("storeId", reqVO.getStoreId());
         result.put("roomId", reqVO.getRoomId());
         result.put("deviceMac", reqVO.getDeviceMac());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    public CommonResult<Object> unbindDevice(UnbindDeviceReqVO reqVO) {
+        boolean hasActiveOrder = liveOrderMapper.existsActiveOrderInRoom(reqVO.getStoreId(), reqVO.getRoomId(), LocalDateTime.now());
+        if (hasActiveOrder) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_HAS_ACTIVE_ORDER);
+        }
+
+        com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO unbindReqVO = 
+                new com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO();
+        unbindReqVO.setId(reqVO.getRoomId());
+        unbindReqVO.setStoreId(reqVO.getStoreId());
+
+        roomService.unbindDeviceNew(unbindReqVO);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomId", reqVO.getRoomId());
+        result.put("storeId", reqVO.getStoreId());
 
         return CommonResult.success(result);
     }
@@ -230,7 +307,7 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
                     RoomInfoRespVO.LockDevice device = new RoomInfoRespVO.LockDevice();
                     device.setDeviceId(bind.getDeviceId());
                     device.setDeviceMac(bind.getDeviceMac());
-                    device.setDeviceType(bind.getDeviceType());
+//                    device.setDeviceType(bind.getDeviceType());
                     return device;
                 }).collect(Collectors.toList());
 

@@ -1,6 +1,9 @@
 package com.nexloko.lkl.module.openapi.controller.open.room.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.nexloko.lkl.framework.common.util.date.LocalDateTimeUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -27,11 +30,15 @@ public class CheckInReqVO {
     private String phone;
 
     @Schema(description = "入住时间", example = "2026-08-13 14:00:00")
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @JsonDeserialize(using = LocalDateTimeUtils.JacksonDeserializer.class)
+    @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
     private LocalDateTime liveInAt;
 
     @Schema(description = "退房时间", example = "2026-08-14 12:00:00")
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    @JsonDeserialize(using = LocalDateTimeUtils.JacksonDeserializer.class)
+    @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
     private LocalDateTime liveOutAt;
 
 }

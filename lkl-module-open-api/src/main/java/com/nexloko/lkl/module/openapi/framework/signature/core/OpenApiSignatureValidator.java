@@ -1,15 +1,23 @@
 package com.nexloko.lkl.module.openapi.framework.signature.core;
 
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.SecureUtil;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
+import com.nexloko.lkl.framework.common.util.servlet.ServletUtils;
 import com.nexloko.lkl.module.openapi.dal.dataobject.openapiapp.OpenApiAppDO;
 import com.nexloko.lkl.module.openapi.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.openapi.service.openapiapp.OpenApiAppService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -19,6 +27,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 public class OpenApiSignatureValidator {
+
+    private static final Logger log = LoggerFactory.getLogger(OpenApiSignatureValidator.class);
 
     private static final String NONCE_REDIS_KEY_PREFIX = "open_api:signature:nonce:";
 
@@ -42,8 +52,14 @@ public class OpenApiSignatureValidator {
         // 2. 服务端计算签名（HMAC-SHA256）
         String serverSign = SecureUtil.hmacSha256(appSecret.getBytes()).digestHex(signString);
 
+        // 调试日志
+        log.info("[OpenAPI签名验证] appId={}, clientSign={}", request.getHeader("appId"), clientSign);
+        log.info("[OpenAPI签名验证] serverSign={}", serverSign);
+        log.info("[OpenAPI签名验证] signString={}", signString);
+
         // 3. 比对签名
         if (!serverSign.equals(clientSign)) {
+            log.error("[OpenAPI签名验证] 签名不匹配! clientSign={}, serverSign={}", clientSign, serverSign);
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_SIGNATURE_INVALID);
         }
     }
@@ -104,45 +120,98 @@ public class OpenApiSignatureValidator {
     /**
      * 构建签名字符串
      *
+     * 签名规则（对第三方友好）：
+     * 1. 收集所有业务参数（GET 查询参数 + POST body JSON 参数）
+     * 2. 按 key 字典序排序后拼接：key1=value1&key2=value2
+     * 3. 拼接请求头参数：appId=xxx&nonce=xxx&timestamp=xxx
+     * 4. 拼接 appSecret
+     *
+     * 第三方调用者只需要：
+     * - GET 请求：查询参数排序拼接
+     * - POST 请求：body JSON 的 key-value 排序拼接（无需关心 JSON 格式）
+     *
      * @param request   请求对象
      * @param appSecret 应用密钥
      * @return 签名字符串
      */
     private String buildSignString(HttpServletRequest request, String appSecret) {
-        StringBuilder sb = new StringBuilder();
+        // 使用 TreeMap 自动按 key 字典序排序
+        TreeMap<String, String> params = new TreeMap<>();
 
-        // 1. 请求参数（排序后拼接）
+        // 1. 解析查询参数（GET 请求的参数）
         String queryString = request.getQueryString();
-        if (queryString != null && !queryString.isEmpty()) {
-            sb.append(sortQueryString(queryString));
+        if (StrUtil.isNotBlank(queryString)) {
+            String[] pairs = queryString.split("&");
+            for (String pair : pairs) {
+                int idx = pair.indexOf('=');
+                if (idx > 0) {
+                    String key = pair.substring(0, idx);
+                    String value = pair.substring(idx + 1);
+                    params.put(key, value);
+                }
+            }
         }
 
-        // 2. 请求体
-        String requestBody = (String) request.getAttribute("requestBody");
-        if (requestBody != null && !requestBody.isEmpty()) {
-            sb.append(normalizeJson(requestBody));
+        // 2. 解析请求体参数（POST 请求的 JSON body）
+        // 使用框架已有的 ServletUtils.getBody()，它依赖 CacheRequestBodyFilter 缓存
+        String requestBody = ServletUtils.getBody(request);
+        if (StrUtil.isNotBlank(requestBody)) {
+            parseJsonToParams(requestBody, params);
         }
 
-        // 3. 请求头（appId、timestamp、nonce排序后拼接）
+        // 3. 拼接所有业务参数
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append("&");
+            }
+            sb.append(entry.getKey()).append("=").append(entry.getValue());
+        }
+
+        // 4. 拼接请求头参数（appId、nonce、timestamp）
         String appId = request.getHeader("appId");
         String timestamp = request.getHeader("timestamp");
         String nonce = request.getHeader("nonce");
-        sb.append("appId=").append(appId)
+        sb.append("&appId=").append(appId)
           .append("&nonce=").append(nonce)
           .append("&timestamp=").append(timestamp);
 
-        // 4. appSecret
+        // 5. 拼接 appSecret
         sb.append(appSecret);
 
         return sb.toString();
     }
 
-    private String normalizeJson(String json) {
+    /**
+     * 将 JSON 字符串解析为 key-value 参数
+     *
+     * 支持：
+     * - 普通字段：直接拼接 key=value
+     * - 嵌套对象：转为 JSON 字符串后拼接
+     * - 数组：转为 JSON 字符串后拼接
+     *
+     * @param json   JSON 字符串
+     * @param params 参数 Map（会自动排序）
+     */
+    private void parseJsonToParams(String json, TreeMap<String, String> params) {
         try {
-            // 只去除换行符，保留所有空格
-            return json.replaceAll("\\r?\\n", "").trim();
+            JSONObject jsonObject = JSONUtil.parseObj(json);
+            for (Map.Entry<String, Object> entry : jsonObject.entrySet()) {
+                String key = entry.getKey();
+                Object value = entry.getValue();
+                if (value == null) {
+                    continue;
+                }
+                // 如果是字符串，直接使用；否则转为 JSON 字符串
+                if (value instanceof String) {
+                    params.put(key, (String) value);
+                } else {
+                    params.put(key, JSONUtil.toJsonStr(value));
+                }
+            }
         } catch (Exception e) {
-            return json;
+            // JSON 解析失败时，使用原始字符串
+            params.put("body", json);
         }
     }
 
