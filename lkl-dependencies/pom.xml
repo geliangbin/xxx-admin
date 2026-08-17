@@ -623,13 +623,25 @@
 
             <!--
                 HiveMQ MQTT Client：同时支持 MQTT 3.1.1 与 MQTT 5.0。
-                当前项目只使用 TCP 1883，因此 dependencyManagement 只管理主包。
-                WebSocket / Proxy 属于可选传输模块，当前不启用，避免 Maven 解析不存在或镜像未同步的可选模块版本。
+                WebSocket / Proxy 是官方可选传输模块，本项目统一纳入 dependencyManagement，
+                由 MQTT3/MQTT5 Starter 按需引入，避免 Starter 内版本漂移。
             -->
             <dependency>
                 <groupId>com.hivemq</groupId>
                 <artifactId>hivemq-mqtt-client</artifactId>
                 <version>${hivemq.client.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.hivemq</groupId>
+                <artifactId>hivemq-mqtt-client-websocket</artifactId>
+                <version>${hivemq.client.version}</version>
+                <type>pom</type>
+            </dependency>
+            <dependency>
+                <groupId>com.hivemq</groupId>
+                <artifactId>hivemq-mqtt-client-proxy</artifactId>
+                <version>${hivemq.client.version}</version>
+                <type>pom</type>
             </dependency>
             <dependency>
                 <groupId>org.apache.kafka</groupId>

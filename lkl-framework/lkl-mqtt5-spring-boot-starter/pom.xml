@@ -28,17 +28,22 @@
             <artifactId>spring-boot-configuration-processor</artifactId>
             <optional>true</optional>
         </dependency>
-        <!--
-            HiveMQ MQTT Client 主包：同时支持 MQTT 3.1.1 / MQTT 5.0。
-            当前系统使用 EMQX TCP 1883 直连，不走 WebSocket / Proxy。
-
-            注意：hivemq-mqtt-client-websocket 当前中央仓库最新可用版本与 hivemq-mqtt-client 1.3.17
-            不是完全同步发布，继续强行引入 websocket/proxy 可选模块会导致 IDEA Maven 依赖变红。
-            所以当前 Starter 只保留主包，WebSocket / Proxy 后续确实需要时再单独打开并固定可用版本。
-        -->
+        <!-- HiveMQ MQTT Client 主包：同时支持 MQTT 3.1.1 / MQTT 5.0。 -->
         <dependency>
             <groupId>com.hivemq</groupId>
             <artifactId>hivemq-mqtt-client</artifactId>
+        </dependency>
+        <!-- WebSocket 传输：EMQX ws/wss 端口联调时启用 lkl.iot.mqtt5.web-socket-enabled=true。 -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client-websocket</artifactId>
+            <type>pom</type>
+        </dependency>
+        <!-- Proxy 传输：企业网络、内网跳板、代理联调时使用。 -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client-proxy</artifactId>
+            <type>pom</type>
         </dependency>
     </dependencies>
 </project>
