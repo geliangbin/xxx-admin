@@ -24,7 +24,6 @@ public class MakeCardReqVO {
     private String cardNumber;
 
     @Schema(description = "卡类型（0=房卡，1=楼栋卡，2=楼层卡，3=全通卡）", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")
-    @NotNull(message = "卡类型不能为空")
     private Integer cardType;
 
     @Schema(description = "权限（0=普通权限，1=应急权限）", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")

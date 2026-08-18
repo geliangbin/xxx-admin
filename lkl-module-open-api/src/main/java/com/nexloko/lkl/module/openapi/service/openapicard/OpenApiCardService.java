@@ -17,6 +17,5 @@ public interface OpenApiCardService {
 
     CommonResult<Object> notifyCardResult(CardNotifyReqVO reqVO);
 
-    CommonResult<Object> deleteCard(String cardNumber, Long storeId);
-
+    CommonResult<MakeCardRespVO> deleteCard(DeleteCardReqVO reqVO);
 }

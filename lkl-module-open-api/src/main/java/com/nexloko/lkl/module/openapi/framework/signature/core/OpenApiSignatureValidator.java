@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.openapi.framework.signature.core;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.SecureUtil;
+import cn.hutool.json.JSONNull;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
@@ -199,7 +200,7 @@ public class OpenApiSignatureValidator {
             for (Map.Entry<String, Object> entry : jsonObject.entrySet()) {
                 String key = entry.getKey();
                 Object value = entry.getValue();
-                if (value == null) {
+                if (value == null || value instanceof JSONNull) {
                     continue;
                 }
                 // 如果是字符串，直接使用；否则转为 JSON 字符串

@@ -10,6 +10,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderChang
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderContinueStayReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderGuestAddReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -35,6 +37,7 @@ import org.springframework.stereotype.Service;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +83,7 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
 
     @Resource
     private LiveOrderMapper liveOrderMapper;
+
 
     @Override
     public CommonResult<Object> checkIn(CheckInReqVO reqVO) {
@@ -231,7 +235,7 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_HAS_ACTIVE_ORDER);
         }
 
-        com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO unbindReqVO = 
+        com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO unbindReqVO =
                 new com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO();
         unbindReqVO.setId(reqVO.getRoomId());
         unbindReqVO.setStoreId(reqVO.getStoreId());
@@ -253,9 +257,50 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
         }
         StoreDO storeDO = storeMapper.selectById(app.getStoreId());
 
+        // 查询门店下所有楼栋
+        LambdaQueryWrapper<BuildDO> buildQuery = new LambdaQueryWrapper<>();
+        buildQuery.eq(BuildDO::getStoreId, app.getStoreId());
+        buildQuery.eq(BuildDO::getDeleted, false);
+        buildQuery.orderByAsc(BuildDO::getId);
+        List<BuildDO> builds = buildMapper.selectList(buildQuery);
+
+        // 查询所有楼层
+        List<Long> buildIds = builds.stream().map(BuildDO::getId).collect(Collectors.toList());
+        Map<Long, List<FloorDO>> floorMap;
+        if (!buildIds.isEmpty()) {
+            LambdaQueryWrapper<FloorDO> floorQuery = new LambdaQueryWrapper<>();
+            floorQuery.in(FloorDO::getBuildId, buildIds);
+            floorQuery.eq(FloorDO::getDeleted, false);
+            floorQuery.orderByAsc(FloorDO::getFloorNumber);
+            List<FloorDO> floors = floorMapper.selectList(floorQuery);
+            floorMap = floors.stream().collect(Collectors.groupingBy(FloorDO::getBuildId));
+        } else {
+            floorMap = new HashMap<>();
+        }
+
+        // 构建楼栋楼层结构
+        List<Map<String, Object>> buildingList = builds.stream().map(build -> {
+            Map<String, Object> building = new HashMap<>();
+            building.put("buildingId", build.getId());
+            building.put("buildingName", build.getName());
+
+            // 楼栋下的楼层列表
+            List<FloorDO> floors = floorMap.getOrDefault(build.getId(), Collections.emptyList());
+            List<Map<String, Object>> floorList = floors.stream().map(floor -> {
+                Map<String, Object> floorMap2 = new HashMap<>();
+                floorMap2.put("floorId", floor.getId());
+                floorMap2.put("floorName", floor.getName());
+                return floorMap2;
+            }).collect(Collectors.toList());
+            building.put("floors", floorList);
+
+            return building;
+        }).collect(Collectors.toList());
+
         Map<String, Object> result = new HashMap<>();
         result.put("storeId", app.getStoreId());
         result.put("storeName", storeDO != null ? storeDO.getName() : "");
+        result.put("buildings", buildingList);
 
         return CommonResult.success(result);
     }
@@ -318,5 +363,6 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
 
         return CommonResult.success(resp);
     }
+
 
 }

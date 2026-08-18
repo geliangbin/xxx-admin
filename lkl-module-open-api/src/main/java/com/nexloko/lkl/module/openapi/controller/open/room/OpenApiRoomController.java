@@ -105,5 +105,4 @@ public class OpenApiRoomController {
     public CommonResult<Object> getRoomInfo(@ModelAttribute @Valid RoomInfoReqVO reqVO) {
         return roomService.getRoomInfo(reqVO);
     }
-
 }
