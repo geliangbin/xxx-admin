@@ -1,0 +1,19 @@
+package com.nexloko.lkl.module.openapi.controller.open.room.vo;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import javax.validation.constraints.NotNull;
+
+@Data
+@Schema(description = "第三方API - 房间解绑门锁 Request VO")
+public class UnbindDeviceReqVO {
+
+    @Schema(description = "门店ID", example = "31")
+    private Long storeId;
+
+    @Schema(description = "房间ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "1001")
+    @NotNull(message = "房间ID不能为空")
+    private Long roomId;
+
+}

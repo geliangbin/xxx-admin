@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.openapi.controller.open.room;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.openapi.controller.open.room.vo.*;
 import com.nexloko.lkl.module.openapi.framework.permission.annotation.ApiLevel;
 import com.nexloko.lkl.module.openapi.framework.signature.annotation.OpenApiSignature;
@@ -11,18 +12,20 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 
 @Tag(name = "第三方API - 房态管理")
 @RestController
-@RequestMapping("/open-api/v1/room")
+@RequestMapping("/open-api/v1")
+@PermitAll
 @Validated
 public class OpenApiRoomController {
 
     @Resource
     private OpenApiRoomService roomService;
 
-    @PostMapping("/check-in")
+    @PostMapping("/room/checkin")
     @Operation(summary = "办理入住")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -30,7 +33,7 @@ public class OpenApiRoomController {
         return roomService.checkIn(reqVO);
     }
 
-    @PostMapping("/check-out")
+    @PostMapping("/room/checkout")
     @Operation(summary = "退房")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -38,7 +41,7 @@ public class OpenApiRoomController {
         return roomService.checkOut(reqVO);
     }
 
-    @PostMapping("/change-room")
+    @PostMapping("/room/change")
     @Operation(summary = "换房")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -46,7 +49,7 @@ public class OpenApiRoomController {
         return roomService.changeRoom(reqVO);
     }
 
-    @PostMapping("/extend-stay")
+    @PostMapping("/room/extend")
     @Operation(summary = "续房")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -54,7 +57,7 @@ public class OpenApiRoomController {
         return roomService.extendStay(reqVO);
     }
 
-    @PostMapping("/add-guest")
+    @PostMapping("/room/add-guest")
     @Operation(summary = "新增同住人")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -62,7 +65,7 @@ public class OpenApiRoomController {
         return roomService.addGuest(reqVO);
     }
 
-    @PostMapping("/bind-device")
+    @PostMapping("/room/bind")
     @Operation(summary = "房间绑定门锁")
     @OpenApiSignature
     @ApiLevel("premium")
@@ -70,4 +73,36 @@ public class OpenApiRoomController {
         return roomService.bindDevice(reqVO);
     }
 
+    @PostMapping("/room/unbind")
+    @Operation(summary = "房间解绑门锁")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> unbindDevice(@RequestBody @Valid UnbindDeviceReqVO reqVO) {
+        return roomService.unbindDevice(reqVO);
+    }
+
+
+    @GetMapping("/hotel")
+    @Operation(summary = "根据appId获取门店信息")
+    @OpenApiSignature
+    @ApiLevel("basic")
+    public CommonResult<Object> getHotel(@RequestHeader("appId") String appId) {
+        return roomService.getHotel(appId);
+    }
+
+    @GetMapping("/room/list")
+    @Operation(summary = "获取房间列表")
+    @OpenApiSignature
+    @ApiLevel("basic")
+    public CommonResult<PageResult<RoomListRespVO>> getRoomPage(@ModelAttribute @Valid RoomListReqVO reqVO) {
+        return CommonResult.success(roomService.getRoomPage(reqVO));
+    }
+
+    @GetMapping("/room/info")
+    @Operation(summary = "获取房间信息")
+    @OpenApiSignature
+    @ApiLevel("basic")
+    public CommonResult<Object> getRoomInfo(@ModelAttribute @Valid RoomInfoReqVO reqVO) {
+        return roomService.getRoomInfo(reqVO);
+    }
 }

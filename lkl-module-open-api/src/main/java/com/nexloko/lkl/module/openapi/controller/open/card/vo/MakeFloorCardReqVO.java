@@ -10,8 +10,7 @@ import javax.validation.constraints.NotNull;
 @Schema(description = "第三方API - 制作楼层卡 Request VO")
 public class MakeFloorCardReqVO {
 
-    @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "31")
-    @NotNull(message = "门店ID不能为空")
+    @Schema(description = "门店ID",  example = "31")
     private Long storeId;
 
     @Schema(description = "卡号（物理卡号，后端自动补位至10位）", requiredMode = Schema.RequiredMode.REQUIRED, example = "04AABBCCDD")

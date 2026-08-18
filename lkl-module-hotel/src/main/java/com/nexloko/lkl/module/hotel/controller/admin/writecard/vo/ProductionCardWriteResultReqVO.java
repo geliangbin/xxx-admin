@@ -42,4 +42,7 @@ public class ProductionCardWriteResultReqVO {
 
     @Schema(description = "本地发卡器原始返回内容")
     private String localRaw;
+
+    @Schema(description = "操作人名称（OpenAPI调用时传入，如：第三方API）")
+    private String operatorName;
 }

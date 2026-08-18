@@ -19,13 +19,21 @@ import java.io.InputStreamReader;
 public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
 
     private byte[] cachedBody;
+    private String requestBodyString;
 
     public CachedBodyHttpServletRequest(HttpServletRequest request) throws IOException {
         super(request);
         // 读取并缓存请求体
         this.cachedBody = IoUtil.readBytes(request.getInputStream());
-        // 将请求体存入request attribute，供签名验证使用
-        request.setAttribute("requestBody", new String(this.cachedBody));
+        this.requestBodyString = new String(this.cachedBody);
+    }
+
+    @Override
+    public Object getAttribute(String name) {
+        if ("requestBody".equals(name)) {
+            return requestBodyString;
+        }
+        return super.getAttribute(name);
     }
 
     @Override

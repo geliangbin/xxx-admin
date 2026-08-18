@@ -56,4 +56,10 @@ public class LiveOrderSaveReqVO {
     @Schema(description = "备注", example = "随便")
     private String remark;
 
+    @Schema(description = "创建者", example = "创建者")
+    private String creator;
+
+    @Schema(description = "更新者", example = "更新者")
+    private String updater;
+
 }

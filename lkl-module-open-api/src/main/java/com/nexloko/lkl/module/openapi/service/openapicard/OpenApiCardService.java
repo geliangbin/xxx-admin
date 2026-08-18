@@ -3,6 +3,8 @@ package com.nexloko.lkl.module.openapi.service.openapicard;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.openapi.controller.open.card.vo.*;
 
+import java.util.List;
+
 public interface OpenApiCardService {
 
     CommonResult<MakeCardRespVO> makeRoomCard(MakeRoomCardReqVO reqVO);
@@ -15,6 +17,5 @@ public interface OpenApiCardService {
 
     CommonResult<Object> notifyCardResult(CardNotifyReqVO reqVO);
 
-    CommonResult<Object> deleteCard(String cardNumber, Long storeId);
-
+    CommonResult<MakeCardRespVO> deleteCard(DeleteCardReqVO reqVO);
 }

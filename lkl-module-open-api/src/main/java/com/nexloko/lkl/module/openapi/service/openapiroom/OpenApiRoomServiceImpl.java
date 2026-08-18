@@ -1,22 +1,52 @@
 package com.nexloko.lkl.module.openapi.service.openapiroom;
 
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
-import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.*;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderChangeRoomReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderContinueStayReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderGuestAddReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.liveorder.vo.LiveOrderSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import com.nexloko.lkl.module.openapi.controller.open.room.vo.*;
+import com.nexloko.lkl.module.openapi.dal.dataobject.openapiapp.OpenApiAppDO;
 import com.nexloko.lkl.module.openapi.enums.ErrorCodeConstants;
+import com.nexloko.lkl.module.openapi.service.openapiapp.OpenApiAppService;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class OpenApiRoomServiceImpl implements OpenApiRoomService {
+
+    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private LiveOrderService liveOrderService;
@@ -24,28 +54,98 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
     @Resource
     private RoomService roomService;
 
+    @Resource
+    private OpenApiAppService openApiAppService;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private DeviceMapper deviceMapper;
+
+    @Resource
+    private RoomTypeMapper roomTypeMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private FloorMapper floorMapper;
+
+    @Resource
+    private StoreMapper storeMapper;
+
+    @Resource
+    private GuestsMapper guestsMapper;
+
+    @Resource
+    private LiveOrderMapper liveOrderMapper;
+
+
     @Override
     public CommonResult<Object> checkIn(CheckInReqVO reqVO) {
         if (StrUtil.isBlank(reqVO.getName())) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_GUEST_NAME_EMPTY);
         }
 
+        LocalDateTime liveInAt = reqVO.getLiveInAt() != null ? reqVO.getLiveInAt() : LocalDateTime.now();
+        LocalDateTime liveOutAt = reqVO.getLiveOutAt();
+
+        // 校验：同一房间同一时间段内只能有一个有效入住单
+        boolean hasConflict = liveOrderMapper.existsConflictLiveOrder(
+                reqVO.getStoreId(),
+                reqVO.getRoomId(),
+                liveInAt,
+                liveOutAt
+        );
+        if (hasConflict) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_OCCUPIED);
+        }
+
+        // 生成订单编号
+        String orderCode = "ORD" + System.currentTimeMillis();
+        LocalDateTime now = LocalDateTime.now();
+
         LiveOrderSaveReqVO saveReqVO = new LiveOrderSaveReqVO();
+        saveReqVO.setCode(orderCode);
         saveReqVO.setStoreId(reqVO.getStoreId());
         saveReqVO.setRoomId(reqVO.getRoomId());
-        saveReqVO.setLiveInAt(reqVO.getLiveInAt() != null ? reqVO.getLiveInAt() : LocalDateTime.now());
-        saveReqVO.setLiveOutAt(reqVO.getLiveOutAt());
+        saveReqVO.setLiveInAt(liveInAt);
+        saveReqVO.setLiveOutAt(liveOutAt);
         saveReqVO.setStatus(1);
+        saveReqVO.setCreator("OpenAPI");
+        saveReqVO.setUpdater("OpenAPI");
 
         Long orderId = liveOrderService.createLiveOrder(saveReqVO);
 
+        // 创建入住人记录（与 /app-api/hotel/live/order/checkin 保持一致）
+        GuestsDO guest = new GuestsDO();
+        guest.setStoreId(reqVO.getStoreId());
+        guest.setOrderId(orderId);
+        guest.setName(StrUtil.trim(reqVO.getName()));
+        guest.setPhone(StrUtil.trim(reqVO.getPhone()));
+        guest.setLiveInAt(liveInAt);
+        guest.setLiveOutAt(liveOutAt);
+        guest.setIsMain(1);
+        guest.setStatus(1);
+        guest.setCreator("OpenAPI");
+        guest.setUpdater("OpenAPI");
+        guest.setCreateTime(now);
+        guest.setUpdateTime(now);
+        guest.setDeleted(false);
+
+        guestsMapper.insert(guest);
+
         Map<String, Object> result = new HashMap<>();
         result.put("orderId", orderId);
-        result.put("storeId", reqVO.getStoreId());
+//        result.put("orderCode", orderCode);
         result.put("roomId", reqVO.getRoomId());
         result.put("guestName", reqVO.getName());
-        result.put("liveInAt", reqVO.getLiveInAt());
-        result.put("liveOutAt", reqVO.getLiveOutAt());
+//        result.put("liveInAt", liveInAt.format(DATE_TIME_FORMATTER));
+//        result.put("liveOutAt", liveOutAt != null ? liveOutAt.format(DATE_TIME_FORMATTER) : null);
 
         return CommonResult.success(result);
     }
@@ -90,8 +190,8 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
         liveOrderService.continueStay(stayReqVO);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("orderId", reqVO.getOrderId());
-        result.put("newLiveOutAt", reqVO.getNewLiveOutAt());
+//        result.put("orderId", reqVO.getOrderId());
+//        result.put("newLiveOutAt", reqVO.getNewLiveOutAt());
 
         return CommonResult.success(result);
     }
@@ -115,14 +215,154 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
 
     @Override
     public CommonResult<Object> bindDevice(BindDeviceReqVO reqVO) {
-        // 房间绑定设备逻辑，这里返回基础信息
-        // 实际绑定逻辑需要根据业务需求实现
+        RoomDeviceBindDO existingBind = roomDeviceBindMapper.selectActiveByDeviceMac(reqVO.getDeviceMac());
+        if (existingBind != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_DEVICE_ALREADY_BOUND);
+        }
+
         Map<String, Object> result = new HashMap<>();
-        result.put("storeId", reqVO.getStoreId());
+//        result.put("storeId", reqVO.getStoreId());
         result.put("roomId", reqVO.getRoomId());
         result.put("deviceMac", reqVO.getDeviceMac());
 
         return CommonResult.success(result);
     }
+
+    @Override
+    public CommonResult<Object> unbindDevice(UnbindDeviceReqVO reqVO) {
+        boolean hasActiveOrder = liveOrderMapper.existsActiveOrderInRoom(reqVO.getStoreId(), reqVO.getRoomId(), LocalDateTime.now());
+        if (hasActiveOrder) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_HAS_ACTIVE_ORDER);
+        }
+
+        com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO unbindReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO();
+        unbindReqVO.setId(reqVO.getRoomId());
+        unbindReqVO.setStoreId(reqVO.getStoreId());
+
+        roomService.unbindDeviceNew(unbindReqVO);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomId", reqVO.getRoomId());
+        result.put("storeId", reqVO.getStoreId());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    public CommonResult<Object> getHotel(String appId) {
+        OpenApiAppDO app = openApiAppService.getAppByAppId(appId);
+        if (app == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_APP_NOT_EXISTS);
+        }
+        StoreDO storeDO = storeMapper.selectById(app.getStoreId());
+
+        // 查询门店下所有楼栋
+        LambdaQueryWrapper<BuildDO> buildQuery = new LambdaQueryWrapper<>();
+        buildQuery.eq(BuildDO::getStoreId, app.getStoreId());
+        buildQuery.eq(BuildDO::getDeleted, false);
+        buildQuery.orderByAsc(BuildDO::getId);
+        List<BuildDO> builds = buildMapper.selectList(buildQuery);
+
+        // 查询所有楼层
+        List<Long> buildIds = builds.stream().map(BuildDO::getId).collect(Collectors.toList());
+        Map<Long, List<FloorDO>> floorMap;
+        if (!buildIds.isEmpty()) {
+            LambdaQueryWrapper<FloorDO> floorQuery = new LambdaQueryWrapper<>();
+            floorQuery.in(FloorDO::getBuildId, buildIds);
+            floorQuery.eq(FloorDO::getDeleted, false);
+            floorQuery.orderByAsc(FloorDO::getFloorNumber);
+            List<FloorDO> floors = floorMapper.selectList(floorQuery);
+            floorMap = floors.stream().collect(Collectors.groupingBy(FloorDO::getBuildId));
+        } else {
+            floorMap = new HashMap<>();
+        }
+
+        // 构建楼栋楼层结构
+        List<Map<String, Object>> buildingList = builds.stream().map(build -> {
+            Map<String, Object> building = new HashMap<>();
+            building.put("buildingId", build.getId());
+            building.put("buildingName", build.getName());
+
+            // 楼栋下的楼层列表
+            List<FloorDO> floors = floorMap.getOrDefault(build.getId(), Collections.emptyList());
+            List<Map<String, Object>> floorList = floors.stream().map(floor -> {
+                Map<String, Object> floorMap2 = new HashMap<>();
+                floorMap2.put("floorId", floor.getId());
+                floorMap2.put("floorName", floor.getName());
+                return floorMap2;
+            }).collect(Collectors.toList());
+            building.put("floors", floorList);
+
+            return building;
+        }).collect(Collectors.toList());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("storeId", app.getStoreId());
+        result.put("storeName", storeDO != null ? storeDO.getName() : "");
+        result.put("buildings", buildingList);
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    public PageResult<RoomListRespVO> getRoomPage(RoomListReqVO reqVO) {
+        // 使用 MyBatis-Plus 分页查询
+        Page<RoomDO> page = new Page<>(reqVO.getPageNo(), reqVO.getPageSize());
+        LambdaQueryWrapper<RoomDO> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(RoomDO::getStoreId, reqVO.getStoreId());
+
+        Page<RoomDO> pageResult = roomMapper.selectPage(page, queryWrapper);
+
+        List<RoomListRespVO> respList = pageResult.getRecords().stream().map(room -> {
+            RoomListRespVO resp = new RoomListRespVO();
+            resp.setRoomId(room.getId());
+            resp.setRoomNo(StrUtil.isNotBlank(room.getNickNum()) ? room.getNickNum() : room.getNum());
+            resp.setRoomTypeId(room.getTypeId());
+
+            if (room.getTypeId() != null) {
+                RoomTypeDO roomType = roomTypeMapper.selectById(room.getTypeId());
+                if (roomType != null) {
+                    resp.setRoomTypeName(roomType.getName());
+                }
+            }
+
+            return resp;
+        }).collect(Collectors.toList());
+
+        PageResult<RoomListRespVO> result = new PageResult<>();
+        result.setList(respList);
+        result.setTotal(pageResult.getTotal());
+        return result;
+    }
+
+    @Override
+    public CommonResult<Object> getRoomInfo(RoomInfoReqVO reqVO) {
+        RoomDO room = roomMapper.selectByIdAndStoreId(reqVO.getRoomId(), reqVO.getStoreId());
+        if (room == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_NOT_EXISTS);
+        }
+
+        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveListByRoomId(
+                reqVO.getStoreId(), reqVO.getRoomId());
+
+        List<RoomInfoRespVO.LockDevice> lockDevices = binds.stream()
+                .filter(bind -> bind.getDeviceType() != null && bind.getDeviceType() == 1)
+                .map(bind -> {
+                    RoomInfoRespVO.LockDevice device = new RoomInfoRespVO.LockDevice();
+                    device.setDeviceId(bind.getDeviceId());
+                    device.setDeviceMac(bind.getDeviceMac());
+//                    device.setDeviceType(bind.getDeviceType());
+                    return device;
+                }).collect(Collectors.toList());
+
+        RoomInfoRespVO resp = new RoomInfoRespVO();
+        resp.setRoomId(room.getId());
+        resp.setRoomName(StrUtil.isNotBlank(room.getNickNum()) ? room.getNickNum() : room.getName());
+        resp.setLockDevices(lockDevices);
+
+        return CommonResult.success(resp);
+    }
+
 
 }

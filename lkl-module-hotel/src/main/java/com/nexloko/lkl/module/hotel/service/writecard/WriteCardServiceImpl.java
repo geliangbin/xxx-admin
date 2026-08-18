@@ -33,6 +33,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.writecard.WriteCardMapper;
 import com.nexloko.lkl.module.hotel.enums.CardRecordStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
+import com.nexloko.lkl.module.hotel.enums.OpenApiConstants;
 import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.BuildFloorIndexDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
@@ -1540,7 +1541,11 @@ public class WriteCardServiceImpl implements WriteCardService {
      */
     private String getOperatorName() {
         String username = SecurityFrameworkUtils.getLoginUsername();
-        return StrUtil.blankToDefault(username, "system");
+        if (StrUtil.isNotBlank(username)) {
+            return username;
+        }
+        // OpenAPI 调用时没有登录用户，返回 OpenApi
+        return OpenApiConstants.OPERATOR_OPEN_API;
     }
 
 

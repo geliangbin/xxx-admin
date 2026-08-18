@@ -24,9 +24,12 @@ public class OpenApiLogServiceImpl implements OpenApiLogService {
     }
 
     @Override
-    public PageResult<OpenApiLogDO> getLogPage(String appId, String interfacePath, Integer resultCode, LocalDateTime startTime, LocalDateTime endTime, Integer pageNo, Integer pageSize) {
+    public PageResult<OpenApiLogDO> getLogPage(Long storeId, String appId, String interfacePath, Integer resultCode, LocalDateTime startTime, LocalDateTime endTime, Integer pageNo, Integer pageSize) {
         Query query = new Query();
         
+        if (storeId != null) {
+            query.addCriteria(Criteria.where("storeId").is(storeId));
+        }
         if (appId != null && !appId.isEmpty()) {
             query.addCriteria(Criteria.where("appId").is(appId));
         }

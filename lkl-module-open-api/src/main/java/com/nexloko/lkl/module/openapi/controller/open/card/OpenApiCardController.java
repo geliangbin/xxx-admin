@@ -12,18 +12,21 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
+import java.util.List;
 
 @Tag(name = "第三方API - 制卡功能")
 @RestController
 @RequestMapping("/open-api/v1/card")
 @Validated
+@PermitAll
 public class OpenApiCardController {
 
     @Resource
     private OpenApiCardService cardService;
 
-    @PostMapping("/make-room-card")
+    @PostMapping("/make-room")
     @Operation(summary = "制作房卡")
     @OpenApiSignature
     @ApiLevel("basic")
@@ -31,7 +34,7 @@ public class OpenApiCardController {
         return cardService.makeRoomCard(reqVO);
     }
 
-    @PostMapping("/make-floor-card")
+    @PostMapping("/make-floor")
     @Operation(summary = "制作楼层卡")
     @OpenApiSignature
     @ApiLevel("premium")
@@ -39,7 +42,7 @@ public class OpenApiCardController {
         return cardService.makeFloorCard(reqVO);
     }
 
-    @PostMapping("/make-building-card")
+    @PostMapping("/make-building")
     @Operation(summary = "制作楼栋卡")
     @OpenApiSignature
     @ApiLevel("premium")
@@ -47,8 +50,8 @@ public class OpenApiCardController {
         return cardService.makeBuildingCard(reqVO);
     }
 
-    @PostMapping("/make-card")
-    @Operation(summary = "通用制卡")
+    @PostMapping("/make-all")
+    @Operation(summary = "全通用制卡")
     @OpenApiSignature
     @ApiLevel("basic")
     public CommonResult<MakeCardRespVO> makeCard(@RequestBody @Valid MakeCardReqVO reqVO) {
@@ -67,10 +70,7 @@ public class OpenApiCardController {
     @Operation(summary = "删卡")
     @OpenApiSignature
     @ApiLevel("basic")
-    public CommonResult<Object> deleteCard(
-            @Parameter(description = "卡号") @RequestParam String cardNumber,
-            @Parameter(description = "门店ID") @RequestParam Long storeId) {
-        return cardService.deleteCard(cardNumber, storeId);
+    public CommonResult<MakeCardRespVO> deleteCard(@RequestBody @Valid DeleteCardReqVO reqVO) {
+        return cardService.deleteCard(reqVO);
     }
-
 }
