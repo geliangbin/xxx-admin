@@ -13,6 +13,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 import java.util.Collections;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * MQTT 5.0 自动配置。
  */
+@Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(LklMqtt5Properties.class)
 @ConditionalOnClass(Mqtt5AsyncClient.class)
 @ConditionalOnProperty(prefix = "lkl.iot.mqtt5", name = "enabled", havingValue = "true")

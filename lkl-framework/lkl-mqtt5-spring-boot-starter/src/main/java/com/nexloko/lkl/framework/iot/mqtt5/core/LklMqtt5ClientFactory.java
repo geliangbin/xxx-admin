@@ -5,6 +5,8 @@ import com.hivemq.client.mqtt.MqttProxyProtocol;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAck;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAckReasonCode;
 import com.nexloko.lkl.framework.iot.core.LklMqttConnectionListener;
 import com.nexloko.lkl.framework.iot.core.LklMqttRetainHandling;
 import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
@@ -15,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -135,11 +138,42 @@ public class LklMqtt5ClientFactory {
                                     subscription.getRetainHandling(), ex);
                             return;
                         }
-                        log.info("【MQTT5默认订阅成功】clientId={}, topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}",
+                        if (hasSubAckError(ack)) {
+                            log.error("【MQTT5默认订阅被Broker拒绝】clientId={}, topicFilter={}, qos={}, reasonCodes={}, reasonString={}. "
+                                            + "如果这里出现 NOT_AUTHORIZED / TOPIC_FILTER_INVALID / UNSPECIFIED_ERROR，"
+                                            + "说明 EMQX 认证/ACL/系统Topic权限不允许订阅该Topic，Java不会收到任何消息。",
+                                    properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
+                                    subAckReasonCodes(ack), subAckReasonString(ack));
+                            return;
+                        }
+                        log.info("【MQTT5默认订阅成功】clientId={}, topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}, reasonCodes={}",
                                 properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
-                                subscription.isNoLocal(), subscription.isRetainAsPublished(), subscription.getRetainHandling());
+                                subscription.isNoLocal(), subscription.isRetainAsPublished(), subscription.getRetainHandling(),
+                                subAckReasonCodes(ack));
                     });
         }
+    }
+
+    private boolean hasSubAckError(Mqtt5SubAck ack) {
+        return ack != null
+                && ack.getReasonCodes() != null
+                && ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError);
+    }
+
+    private String subAckReasonCodes(Mqtt5SubAck ack) {
+        if (ack == null || ack.getReasonCodes() == null) {
+            return "[]";
+        }
+        return ack.getReasonCodes().stream()
+                .map(code -> code.name() + "(" + code.getCode() + ")")
+                .collect(Collectors.joining(",", "[", "]"));
+    }
+
+    private String subAckReasonString(Mqtt5SubAck ack) {
+        if (ack == null || ack.getReasonString().isEmpty()) {
+            return "";
+        }
+        return ack.getReasonString().get().toString();
     }
 
     private String resolveWebSocketServerPath(String value) {

@@ -4,6 +4,8 @@ import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAck;
+import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAckReasonCode;
 import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
 import com.nexloko.lkl.framework.iot.core.LklMqttRetainHandling;
 import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
@@ -15,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -131,9 +134,18 @@ public class LklMqtt5Template implements LklMqttTemplate {
                 .retainAsPublished(subscription.isRetainAsPublished())
                 .retainHandling(toRetainHandling(subscription.getRetainHandling()))
                 .send()
-                .thenAccept(ack -> log.info("【MQTT5订阅成功】topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}",
-                        subscription.getTopicFilter(), subscription.getQos(), subscription.isNoLocal(),
-                        subscription.isRetainAsPublished(), subscription.getRetainHandling()));
+                .thenAccept(ack -> {
+                    if (hasSubAckError(ack)) {
+                        String message = "MQTT5订阅被Broker拒绝: topicFilter=" + subscription.getTopicFilter()
+                                + ", reasonCodes=" + subAckReasonCodes(ack)
+                                + ", reasonString=" + subAckReasonString(ack);
+                        log.error("【MQTT5订阅被Broker拒绝】{}", message);
+                        throw new IllegalStateException(message);
+                    }
+                    log.info("【MQTT5订阅成功】topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}, reasonCodes={}",
+                            subscription.getTopicFilter(), subscription.getQos(), subscription.isNoLocal(),
+                            subscription.isRetainAsPublished(), subscription.getRetainHandling(), subAckReasonCodes(ack));
+                });
     }
 
     @Override
@@ -175,6 +187,28 @@ public class LklMqtt5Template implements LklMqttTemplate {
             default:
                 return Mqtt5RetainHandling.SEND;
         }
+    }
+
+    private boolean hasSubAckError(Mqtt5SubAck ack) {
+        return ack != null
+                && ack.getReasonCodes() != null
+                && ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError);
+    }
+
+    private String subAckReasonCodes(Mqtt5SubAck ack) {
+        if (ack == null || ack.getReasonCodes() == null) {
+            return "[]";
+        }
+        return ack.getReasonCodes().stream()
+                .map(code -> code.name() + "(" + code.getCode() + ")")
+                .collect(Collectors.joining(",", "[", "]"));
+    }
+
+    private String subAckReasonString(Mqtt5SubAck ack) {
+        if (ack == null || ack.getReasonString().isEmpty()) {
+            return "";
+        }
+        return ack.getReasonString().get().toString();
     }
 
     private boolean hasText(String value) {

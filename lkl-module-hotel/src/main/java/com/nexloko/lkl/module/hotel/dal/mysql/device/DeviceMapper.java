@@ -129,6 +129,21 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .eq(DeviceDO::getDeleted, false));
     }
 
+
+    /**
+     * MQTT 在线状态同步：只更新 h_device.online_status，EMQX 运行时详情写入 iot_device_session。
+     */
+    default int updateOnlineStatusById(Long deviceId, Integer onlineStatus, String updater) {
+        if (deviceId == null || onlineStatus == null) {
+            return 0;
+        }
+        return update(null, new LambdaUpdateWrapper<DeviceDO>()
+                .set(DeviceDO::getOnlineStatus, onlineStatus)
+                .set(DeviceDO::getUpdater, updater)
+                .eq(DeviceDO::getId, deviceId)
+                .eq(DeviceDO::getDeleted, false));
+    }
+
     static String normalizeMac(String mac) {
         if (mac == null) {
             return null;

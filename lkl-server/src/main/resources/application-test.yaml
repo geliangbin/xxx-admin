@@ -313,13 +313,13 @@ lkl:
           no-local: false
           retain-as-published: true
           retain-handling: SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST
-        # EMQX 系统 Topic：客户端上线，用于后续同步网关在线状态。
-        - topic-filter: $SYS/brokers/+/clients/+/connected
-          qos: 0
-          retain-handling: DO_NOT_SEND
-        # EMQX 系统 Topic：客户端离线，用于后续同步网关离线状态。
-        - topic-filter: $SYS/brokers/+/clients/+/disconnected
-          qos: 0
+        # EMQX Rule Engine Republish 后的普通平台管理 Topic：客户端上线/离线。
+        # 注意：不要在 lkl-server 主链路直接订阅 $SYS/brokers/+/clients/+/connected 或 disconnected；
+        # 当前 EMQX ACL/系统 Topic 权限可能直接返回 SUBACK Error Codes。
+        - topic-filter: sys/lkl-platform/emqx/client/+
+          qos: 1
+          no-local: false
+          retain-as-published: false
           retain-handling: DO_NOT_SEND
 
       # 后台服务端客户端默认不配置遗嘱，避免污染设备业务 Topic。
@@ -331,6 +331,16 @@ lkl:
         # qos: 1
         # retained: false
         # delay-seconds: 0
+
+    # EMQX 上下线事件处理保护：平台自身 MQTT Client 不能被当成真实设备。
+    # 正式建议 lkl-server 使用 lkl-server-test-01 / lkl-server-prod-01 这类独立 clientId，不能复用设备三元组 clientId。
+    mqtt:
+      status:
+        ignore-client-id-prefixes: lkl-server,lkl-admin,lkl-platform
+        # 临时兼容：当前测试环境 lkl-server 还复用了设备三元组 clientId。
+        # 该 clientId 只能用于后台服务订阅，不能写入 h_device 在线状态。
+        # 正式环境应给后台服务单独创建 lkl-server-* clientId，并同步写入 EMQX 认证表。
+        ignore-client-ids: e6cf1296.DC0D3080D2EA
 
     # Kafka 当前关闭：设备量还不大，先不引入运行链路；后续量大后再启用。
     kafka:
