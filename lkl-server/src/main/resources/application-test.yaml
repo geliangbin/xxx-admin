@@ -252,6 +252,16 @@ hotel:
       door-lock-open-payload: ""
       door-lock-close-payload: ""
 
+  self-iot:
+    gateway-dispatch:
+      # MQTT联调阶段：后台命令直接发布到 sys/{productKey}/{gatewayMac}/thing/service。
+      enabled: true
+      channel: mqtt
+      # 当前测试环境三元组 productKey 是 e6cf1296；如果后续产品改成 GATEWAY_BASIC，这里同步改。
+      product-key: e6cf1296
+      mqtt-qos: 1
+      mqtt-publish-timeout-millis: 10000
+
 --- #################### IoT MQTT / Kafka 组件配置 ####################
 
 lkl:
@@ -260,6 +270,11 @@ lkl:
     # 后续如果要兼容老设备，必须与 mqtt5 二选一，避免两个 starter 同时创建 LklMqttTemplate。
     mqtt3:
       enabled: false
+
+    gateway:
+      debug:
+        # 仅测试环境打开：提供 /admin-api/iot/mqtt-gateway/debug/** 联调接口。
+        enabled: true
 
     # MQTT5 是当前主用客户端：后台作为云端 MQTT 客户端连接 EMQX，订阅网关上行 event，发布云端下行 service。
     mqtt5:

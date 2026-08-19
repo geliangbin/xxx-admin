@@ -33,6 +33,29 @@ public class SelfIotGatewayDispatchProperties {
     private Boolean enabled = false;
 
     /**
+     * 下发通道：http / mqtt。
+     *
+     * <p>http：调用内部蓝牙网关控制服务。</p>
+     * <p>mqtt：直接发布到 sys/{productKey}/{gatewayMac}/thing/service。</p>
+     */
+    private String channel = "http";
+
+    /**
+     * MQTT 下发时使用的产品 Key。
+     */
+    private String productKey = "GATEWAY_BASIC";
+
+    /**
+     * MQTT 下发 QoS。
+     */
+    private Integer mqttQos = 1;
+
+    /**
+     * MQTT 下发等待发布完成超时时间。
+     */
+    private Integer mqttPublishTimeoutMillis = 10000;
+
+    /**
      * 内部蓝牙网关控制服务地址。
      *
      * <p>示例：http://127.0.0.1:19090/openapi</p>
