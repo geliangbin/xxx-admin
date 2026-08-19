@@ -243,6 +243,10 @@ public final class LockLogViewConverter {
             if (log.getType() != null && log.getType() == 1) return "C_CLIENT_SEND";
             if (containsAny(text, "蓝牙上传") || isOneOf(cmd, "B0", "B1", "B2", "B3")) return "C_CLIENT_UPLOAD";
         }
+         if (StrUtil.equals(platformSource, LockLogPlatformConstants.PLATFORM_OPEN_API)) {
+            if (log.getType() != null && log.getType() == 1) return "OPEN_API_SEND";
+            if (containsAny(text, "蓝牙上传") || isOneOf(cmd, "B0", "B1", "B2", "B3")) return "OPEN_API_UPLOAD";
+        }
         if (containsAny(text, "蓝牙上传") || isOneOf(cmd, "B1", "B2", "B3")) return "BLUETOOTH_UPLOAD";
         if (StrUtil.equals(cmd, "B0") || (log.getType() != null && log.getType() == 2)) return "DEVICE_CALLBACK";
         if (isOneOf(cmd, "A0", "A4") || (log.getType() != null && log.getType() == 1)) return "BACKEND_SEND";
@@ -311,6 +315,7 @@ public final class LockLogViewConverter {
         if (StrUtil.equals(dataChannel, "C_CLIENT_UPLOAD")) return "C端蓝牙上传";
         if (StrUtil.equals(dataChannel, "B_CLIENT_SEND")) return "B端下发";
         if (StrUtil.equals(dataChannel, "B_CLIENT_UPLOAD")) return "B端蓝牙上传";
+        if (StrUtil.equals(dataChannel, "OPEN_API_SEND")) return "OpenAPI下发";
         return "未知";
     }
 

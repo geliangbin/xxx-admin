@@ -61,10 +61,8 @@ public class OpenApiLockController {
     @Operation(summary = "获取密码")
     @OpenApiSignature
     @ApiLevel("premium")
-    public CommonResult<Object> getPassword(
-            @Parameter(description = "设备MAC地址") @RequestParam String macValue,
-            @Parameter(description = "门店ID") @RequestParam Long storeId) {
-        return lockService.getPassword(macValue, storeId);
+    public CommonResult<Object> getPassword(@RequestBody @Valid ActivateReqVO reqVO) {
+        return lockService.getPassword(reqVO);
     }
 
     @PostMapping("/notify")

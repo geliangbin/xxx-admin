@@ -1,19 +1,21 @@
 package com.nexloko.lkl.module.hotel.service.app.lock;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.hutool.core.codec.Base64;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.extra.qrcode.QrCodeUtil;
 import cn.hutool.extra.qrcode.QrConfig;
 import cn.hutool.json.JSONObject;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
@@ -21,15 +23,12 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.LockB0SourceEnum;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
-import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
-import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
-import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -107,7 +106,7 @@ public class AppLockServiceImpl implements AppLockService {
         try {
             switch (cmd) {
                 case "B0":
-                    return processB0Reply(hex, deviceMac,room, finalStoreId, phone, storeCode);
+                    return processB0Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
                 case "B1":
                     return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
                 case "B2":
@@ -1028,6 +1027,20 @@ public class AppLockServiceImpl implements AppLockService {
     private void saveBClientDownCommandLog(String cmd, String commandHex, String messageId,
                                            Long storeId, String storeCode, String macValue, String phone,
                                            String functionMode, String description) {
+        saveDownCommandLog(cmd, commandHex, messageId, storeId, storeCode, macValue, phone,
+                functionMode, description, LockLogPlatformConstants.PLATFORM_B_CLIENT, "B端小程序");
+    }
+
+    private void saveOpenApiDownCommandLog(String cmd, String commandHex, String messageId,
+                                           Long storeId, String storeCode, String macValue, String phone,
+                                           String functionMode, String description) {
+        saveDownCommandLog(cmd, commandHex, messageId, storeId, storeCode, macValue, phone,
+                functionMode, description, LockLogPlatformConstants.PLATFORM_OPEN_API, "OpenAPI");
+    }
+
+    private void saveDownCommandLog(String cmd, String commandHex, String messageId,
+                                    Long storeId, String storeCode, String macValue, String phone,
+                                    String functionMode, String description, String platformSource, String sourceName) {
         try {
             RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(macValue);
             Long roomId = null;
@@ -1046,14 +1059,14 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setDeviceId(roomId);
             logVO.setRoom(roomNum);
             logVO.setType(1);
-            logVO.setLogScene("B_CLIENT");
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setLogScene(platformSource);
+            logVO.setPlatformSource(platformSource);
             logVO.setCmd(cmd);
             logVO.setSendCmd(commandHex);
             logVO.setMessageId(messageId);
-            logVO.setSource("B端小程序");
+            logVO.setSource(sourceName);
             logVO.setPhone(phone);
-            logVO.setExecuteResult("B端小程序下发");
+            logVO.setExecuteResult(sourceName + "下发");
             logVO.setSendTime(LocalDateTime.now());
             logVO.setLockEventTime(LocalDateTime.now());
             logVO.setDeviceMac(macValue);
@@ -1066,19 +1079,26 @@ public class AppLockServiceImpl implements AppLockService {
             }
 
             logService.createLog(logVO);
-            log.info("【AppLockService】【saveBClientDownCommandLog】B端小程序下发指令日志保存成功: cmd={}, messageId={}, mac={}, roomId={}, functionMode={}",
-                    cmd, messageId, macValue, roomId, functionMode);
+            log.info("【AppLockService】【saveDownCommandLog】下发指令日志保存成功: cmd={}, messageId={}, mac={}, roomId={}, functionMode={}, platformSource={}",
+                    cmd, messageId, macValue, roomId, functionMode, platformSource);
         } catch (Exception ex) {
-            log.error("【AppLockService】【saveBClientDownCommandLog】【写入Mongo门锁日志失败】cmd={}, mac={}, error={}",
+            log.error("【AppLockService】【saveDownCommandLog】【写入Mongo门锁日志失败】cmd={}, mac={}, error={}",
                     cmd, macValue, ex.getMessage(), ex);
         }
     }
 
     @Override
     public LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
-                                       String building, String floor, String baseId, Integer validSeconds) throws Exception {
-        log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}",
-                code, macValue, storeId, storeCode);
+                                        String building, String floor, String baseId, Integer validSeconds) throws Exception {
+        return getLockCommand(code, macValue, storeId, storeCode, phone, content, functionMode,
+                building, floor, baseId, validSeconds, LockLogPlatformConstants.PLATFORM_B_CLIENT);
+    }
+
+    @Override
+    public LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
+                                        String building, String floor, String baseId, Integer validSeconds, String platformSource) throws Exception {
+        log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
+                code, macValue, storeId, storeCode, platformSource);
 
         String codeUpper = code.toUpperCase();
         String command;
@@ -1088,14 +1108,16 @@ public class AppLockServiceImpl implements AppLockService {
         String cmd1 = null;
         String cmd2 = null;
 
+        boolean isOpenApi = LockLogPlatformConstants.PLATFORM_OPEN_API.equalsIgnoreCase(platformSource);
+
         if (CODE_A4.equals(codeUpper)) {
             String messageIdForA4 = generateMessageId();
             String storeIdHex = normalizeStoreIdToHex(storeCode);
             String buildingHex = StrUtil.blankToDefault(building, "00");
             String floorHex = StrUtil.blankToDefault(floor, "0000");
             String baseIdHex = StrUtil.blankToDefault(baseId, "00000000");
-            int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 10;
-            String bleFunctionMode = normalizeBClientA4FunctionMode(functionMode);
+            int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 20;
+            String bleFunctionMode = isOpenApi ? normalizeOpenApiA4FunctionMode(functionMode) : normalizeBClientA4FunctionMode(functionMode);
             command = LockUtil2.buildA4OpenLockCommand(
                     storeIdHex,
                     macValue,
@@ -1110,9 +1132,15 @@ public class AppLockServiceImpl implements AppLockService {
                 cmd1 = command.substring(0, 32);
                 cmd2 = command.substring(32);
             }
-            saveBClientDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
-                    bleFunctionMode,
-                    "B端小程序下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode + "，下发指令=" + command);
+            if (isOpenApi) {
+                saveOpenApiDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
+                        bleFunctionMode,
+                        "OpenAPI下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode + "，下发指令=" + command);
+            } else {
+                saveBClientDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
+                        bleFunctionMode,
+                        "B端小程序下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode + "，下发指令=" + command);
+            }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
                     .data(command)
@@ -1132,9 +1160,15 @@ public class AppLockServiceImpl implements AppLockService {
         } else if (CODE_A0.equals(codeUpper)) {
             String messageId = generateMessageId();
             command = buildA0Command(storeCode, macValue, messageId);
-            saveBClientDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
-                    null,
-                    "B端小程序下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
+            if (isOpenApi) {
+                saveOpenApiDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
+                        null,
+                        "OpenAPI下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
+            } else {
+                saveBClientDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
+                        null,
+                        "B端小程序下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
+            }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
                     .data(command)
@@ -1142,20 +1176,36 @@ public class AppLockServiceImpl implements AppLockService {
         } else if (CODE_A1.equals(codeUpper)) {
             String storeIdHex = normalizeStoreIdToHex(storeCode);
             String messageId = generateMessageId();
-            command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode);
-            saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
-                    functionMode,
-                    "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            if (isOpenApi) {
+                int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 20;
+                command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode, validSec);
+                saveOpenApiDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
+                        functionMode,
+                        "OpenAPI下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            } else {
+                command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode);
+                saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
+                        functionMode,
+                        "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
                     .data(command)
                     .build();
         } else if (CODE_A2.equals(codeUpper)) {
             String messageId = generateMessageId();
-            command = buildA2Command(storeCode, macValue, content, functionMode, messageId);
-            saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
-                    functionMode,
-                    "B端小程序下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            if (isOpenApi) {
+                Integer validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 20;
+                command = buildA2Command(storeCode, macValue, content, functionMode, messageId, validSec);
+                saveOpenApiDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
+                        functionMode,
+                        "OpenAPI下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            } else {
+                command = buildA2Command(storeCode, macValue, content, functionMode, messageId, null);
+                saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
+                        functionMode,
+                        "B端小程序下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+            }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
                     .data(command)
@@ -1174,6 +1224,17 @@ public class AppLockServiceImpl implements AppLockService {
                 .cmd1(cmd1)
                 .cmd2(cmd2)
                 .build();
+    }
+
+    /**
+     * OpenAPI 链路 A4 开锁功能模式规范化。
+     */
+    private String normalizeOpenApiA4FunctionMode(String functionMode) {
+        String mode = StrUtil.blankToDefault(functionMode, "02").replaceAll("[^0-9A-Fa-f]", "").toUpperCase();
+        if (mode.length() != 2) {
+            return "02";
+        }
+        return mode;
     }
 
     /**
@@ -1250,7 +1311,7 @@ public class AppLockServiceImpl implements AppLockService {
         return LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, mode);
     }
 
-    private String buildA2Command(String storeCode, String macValue, String content, String functionMode, String messageId) throws Exception {
+    private String buildA2Command(String storeCode, String macValue, String content, String functionMode, String messageId, Integer validSec) throws Exception {
         String storeIdHex = normalizeStoreIdToHex(storeCode);
         String mode = StrUtil.blankToDefault(functionMode, A2_FUNCTION_MODE);
 
@@ -1262,7 +1323,11 @@ public class AppLockServiceImpl implements AppLockService {
         } else if ("0A".equalsIgnoreCase(mode) || "0B".equalsIgnoreCase(mode) || "0E".equalsIgnoreCase(mode)) {
             // 基准ID设置（0A/0B/0E）：前端不传时间时，后端根据当前时间自动生成
             if (StrUtil.isBlank(content)) {
-                cmdContent = LockUtil2.getUTCTime();
+                if (validSec != null) {
+                    cmdContent = LockUtil2.getFutureUTCTime(validSec);
+                } else {
+                    cmdContent = LockUtil2.getUTCTime();
+                }
                 log.info("【AppLockService】A2-{}基准ID: 后端自动生成当前时间 content={}", mode, cmdContent);
             } else {
                 cmdContent = content;
@@ -1271,7 +1336,9 @@ public class AppLockServiceImpl implements AppLockService {
         } else {
             cmdContent = StrUtil.blankToDefault(content, macValue);
         }
-
+        if (validSec != null) {
+            return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent, validSec);
+        }
         return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent);
     }
 
@@ -1310,22 +1377,69 @@ public class AppLockServiceImpl implements AppLockService {
         private String resultName;
         private LocalDateTime eventTime;
 
-        public String getPhysicalCode() { return physicalCode; }
-        public void setPhysicalCode(String physicalCode) { this.physicalCode = physicalCode; }
-        public String getPhysicalName() { return physicalName; }
-        public void setPhysicalName(String physicalName) { this.physicalName = physicalName; }
-        public String getOperationCode() { return operationCode; }
-        public void setOperationCode(String operationCode) { this.operationCode = operationCode; }
-        public String getOperationName() { return operationName; }
-        public void setOperationName(String operationName) { this.operationName = operationName; }
-        public String getCredentialContent() { return credentialContent; }
-        public void setCredentialContent(String credentialContent) { this.credentialContent = credentialContent; }
-        public String getResultCode() { return resultCode; }
-        public void setResultCode(String resultCode) { this.resultCode = resultCode; }
-        public String getResultName() { return resultName; }
-        public void setResultName(String resultName) { this.resultName = resultName; }
-        public LocalDateTime getEventTime() { return eventTime; }
-        public void setEventTime(LocalDateTime eventTime) { this.eventTime = eventTime; }
+        public String getPhysicalCode() {
+            return physicalCode;
+        }
+
+        public void setPhysicalCode(String physicalCode) {
+            this.physicalCode = physicalCode;
+        }
+
+        public String getPhysicalName() {
+            return physicalName;
+        }
+
+        public void setPhysicalName(String physicalName) {
+            this.physicalName = physicalName;
+        }
+
+        public String getOperationCode() {
+            return operationCode;
+        }
+
+        public void setOperationCode(String operationCode) {
+            this.operationCode = operationCode;
+        }
+
+        public String getOperationName() {
+            return operationName;
+        }
+
+        public void setOperationName(String operationName) {
+            this.operationName = operationName;
+        }
+
+        public String getCredentialContent() {
+            return credentialContent;
+        }
+
+        public void setCredentialContent(String credentialContent) {
+            this.credentialContent = credentialContent;
+        }
+
+        public String getResultCode() {
+            return resultCode;
+        }
+
+        public void setResultCode(String resultCode) {
+            this.resultCode = resultCode;
+        }
+
+        public String getResultName() {
+            return resultName;
+        }
+
+        public void setResultName(String resultName) {
+            this.resultName = resultName;
+        }
+
+        public LocalDateTime getEventTime() {
+            return eventTime;
+        }
+
+        public void setEventTime(LocalDateTime eventTime) {
+            this.eventTime = eventTime;
+        }
     }
 
 }

@@ -4,8 +4,18 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
-import com.nexloko.lkl.module.openapi.controller.open.lock.vo.*;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.ActivateReqVO;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.FactoryResetReqVO;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.OpenLockReqVO;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.SyncTimeReqVO;
 import com.nexloko.lkl.module.openapi.enums.ErrorCodeConstants;
 import org.springframework.stereotype.Service;
 
@@ -19,31 +29,79 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
     @Resource
     private AppLockService appLockService;
 
+    @Resource
+    private StoreMapper storeMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    /**
+     * 根据roomId获取门锁mac地址
+     * @param roomId
+     * @return
+     */
+    private String getMacByRoomId(Long roomId) {
+        if (roomId == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_MAC_EMPTY);
+        }
+        RoomDO room = roomMapper.selectById(roomId);
+        if (room == null || room.getDeleted()) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_ROOM_NOT_EXISTS);
+        }
+        RoomDeviceBindDO roomDeviceBindDO = roomDeviceBindMapper.selectDevcieByRoomId(room.getStoreId(), room.getId(), "MASTER_LOCK");
+        if (roomDeviceBindDO == null || StrUtil.isBlank(roomDeviceBindDO.getDeviceMac())) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_ROOM_NOT_EXISTS);
+        }
+        String mac = roomDeviceBindDO.getDeviceMac();
+        if (StrUtil.isBlank(mac)) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_MAC_EMPTY);
+        }
+        return mac;
+    }
+
+
+    /**
+     * 根据storeId获取storeCode
+     * @param storeId
+     * @return
+     */
+    private String getStoreCodeByStoreId(Long storeId) {
+        if (storeId == null) {
+            return null;
+        }
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        if (store == null) {
+            return null;
+        }
+        return store.getCode();  
+    }
+
     @Override
     public CommonResult<Object> syncTime(SyncTimeReqVO reqVO) {
-        validateMacAddress(reqVO.getMacValue());
+        String macValue=getMacByRoomId(reqVO.getRoomId());
+        validateMacAddress(macValue);
 
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
-                "A0",
-                reqVO.getMacValue(),
-                reqVO.getStoreId(),
-                null,
-                null,
-                "00",
-                null,
-                null,
-                null,
-                null,
-                null
+                    "A0",
+                    macValue,
+                    reqVO.getStoreId(),
+                    null,
+                    null,
+                    "00",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API
             );
 
             Map<String, Object> data = new HashMap<>();
-            data.put("command", result.getCommand());
-            data.put("data", result.getData());
-            data.put("cmd1", result.getCmd1());
-            data.put("cmd2", result.getCmd2());
-
+            data.put("command", result.getData());
             return CommonResult.success(data);
         } catch (Exception e) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_CMD_BUILD_ERROR, e.getMessage());
@@ -52,29 +110,28 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
 
     @Override
     public CommonResult<Object> activate(ActivateReqVO reqVO) {
-        validateMacAddress(reqVO.getMacValue());
+        String macValue=getMacByRoomId(reqVO.getRoomId());
+        validateMacAddress(macValue);
+
 
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
-                "A2",
-                reqVO.getMacValue(),
-                reqVO.getStoreId(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
+                    "A2",
+                    macValue,
+                    reqVO.getStoreId(),
+                    "FFFFFFFFFFFF",
+                    null,
+                    "FFFFFFFFFFFF",
+                    "09",
+                    null,
+                    null,
+                    null,
+                    null,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API
             );
 
             Map<String, Object> data = new HashMap<>();
-            data.put("command", result.getCommand());
-            data.put("data", result.getData());
-            data.put("cmd1", result.getCmd1());
-            data.put("cmd2", result.getCmd2());
-
+            data.put("command", result.getData());
             return CommonResult.success(data);
         } catch (Exception e) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_CMD_BUILD_ERROR, e.getMessage());
@@ -83,34 +140,34 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
 
     @Override
     public CommonResult<Object> openLock(OpenLockReqVO reqVO) {
-        validateMacAddress(reqVO.getMacValue());
+        String macValue=getMacByRoomId(reqVO.getRoomId());
+        validateMacAddress(macValue);
+        // 开锁需要 baseIdCustomer
+        String storeCode = getStoreCodeByStoreId(reqVO.getStoreId());
 
         String functionMode = StrUtil.isNotBlank(reqVO.getFunctionMode()) ? reqVO.getFunctionMode() : "02";
-        if (!"02".equals(functionMode) && !"04".equals(functionMode)) {
+        if (!"01".equals(functionMode) && !"02".equals(functionMode)) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_FUNCTION_MODE_ERROR);
         }
 
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
-                "A4",
-                reqVO.getMacValue(),
-                reqVO.getStoreId(),
-                null,
-                null,
-                null,
-                functionMode,
-                null,
-                null,
-                null,
-                null
+                    "A4",
+                    macValue,
+                    reqVO.getStoreId(),
+                    storeCode,
+                    null,
+                    null,
+                    functionMode,
+                    null,
+                    null,
+                    null,
+                    null,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API
             );
 
             Map<String, Object> data = new HashMap<>();
-            data.put("command", result.getCommand());
-            data.put("data", result.getData());
-            data.put("cmd1", result.getCmd1());
-            data.put("cmd2", result.getCmd2());
-
+            data.put("command", result.getData());
             return CommonResult.success(data);
         } catch (Exception e) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_CMD_BUILD_ERROR, e.getMessage());
@@ -119,21 +176,23 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
 
     @Override
     public CommonResult<Object> factoryReset(FactoryResetReqVO reqVO) {
-        validateMacAddress(reqVO.getMacValue());
+        String macValue=getMacByRoomId(reqVO.getRoomId());
+        validateMacAddress(macValue);
 
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
-                "A1",
-                reqVO.getMacValue(),
-                reqVO.getStoreId(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
+                    "A1",
+                    macValue,
+                    reqVO.getStoreId(),
+                    null,
+                    null,
+                    "OA",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API
             );
 
             Map<String, Object> data = new HashMap<>();
@@ -149,29 +208,28 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
     }
 
     @Override
-    public CommonResult<Object> getPassword(String macValue, Long storeId) {
+    public CommonResult<Object> getPassword(ActivateReqVO reqVO) {
+        String macValue=getMacByRoomId(reqVO.getRoomId());
         validateMacAddress(macValue);
 
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
-                "A3",
-                macValue,
-                storeId,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
+                    "PWD",
+                    macValue,
+                    reqVO.getStoreId(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API
             );
 
-            Map<String, Object> data = new HashMap<>();
-            data.put("command", result.getCommand());
-            data.put("data", result.getData());
-            data.put("cmd1", result.getCmd1());
-            data.put("cmd2", result.getCmd2());
+            Map<String, String> data = new HashMap<>();
+            data.put("password", result.getPassword());
 
             return CommonResult.success(data);
         } catch (Exception e) {

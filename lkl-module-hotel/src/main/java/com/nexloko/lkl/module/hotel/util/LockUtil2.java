@@ -448,6 +448,48 @@ public class LockUtil2 {
         return cmd;
     }
 
+    public static String cmdA1(String header, String storeId, String deviceMac, String messageId, String fun,Integer validSeconds) throws Exception {
+        String timeUTC = getFutureUTCTime(validSeconds);
+        String body = messageId + timeUTC + fun;
+
+        // 0x0E强制恢复出厂设置时，需要使用出厂校验密码规则（店标识用0xFFFFFFFFFFFF）
+        String actualStoreId = "0E".equalsIgnoreCase(fun) ? ACTIVATION_STORE_ID : storeId;
+        String pwd = LockUtil2.secret(header + body + deviceMac + "" + actualStoreId);
+        log.info("密码是：{}", pwd);
+
+        byte crc = LockUtil2.calcCrc1(header, body + pwd);
+        log.info("CRC = {}", String.format("%02X", crc));
+        String crcStr = String.format("%02X", crc);
+
+        String cmd = header + body + pwd + crcStr;
+        log.info("指令：{}", cmd);
+        return cmd;
+    }
+
+    public static String cmdA2(String header, String storeId, String deviceMac, String messageId, String mode, String content,Integer validSeconds) throws Exception {
+        String timeUTC = getFutureUTCTime(validSeconds);
+        String body = messageId + timeUTC;
+        body = messageId + timeUTC + mode + content;
+
+        //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
+        //a400002669463c9100000000000000020b08826d 正确的开锁
+
+        // 09 激活模式时，校验密码需要用 FFFFFFFF 计算（设备出厂状态）
+        String pwdStoreId = mode.contains("09") ? "FFFFFFFFFFFF" : storeId;
+
+        String pwd = LockUtil2.secret(header + body + deviceMac + pwdStoreId);
+//        log.info("密码是：{}", pwd);
+
+        byte crc = LockUtil2.calcCrc1(header, body + pwd);
+//        log.info("CRC = {}", String.format("%02X", crc));
+        String crcStr = String.format("%02X", crc);
+
+        String cmd = header + body + pwd + crcStr;
+        log.info("指令：{}", cmd);
+        return cmd;
+    }
+
+
     public static String cmdA3(String cardUuid) throws Exception {
         // A3升级卡指令规则：
         // 1. 内容格式：DFU (3B) + 卡的UUID (4B) = 7字节

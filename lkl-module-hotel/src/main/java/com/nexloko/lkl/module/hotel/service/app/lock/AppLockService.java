@@ -12,4 +12,7 @@ public interface AppLockService {
 
     LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
                                  String building, String floor, String baseId, Integer validSeconds) throws Exception;
+
+    LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
+                                 String building, String floor, String baseId, Integer validSeconds, String platformSource) throws Exception;
 }
