@@ -251,3 +251,129 @@ hotel:
       # 请替换为设备厂商确认后的真实开门、关门透传指令；未配置时，接口可通过请求 data 临时传入。
       door-lock-open-payload: ""
       door-lock-close-payload: ""
+
+  self-iot:
+    gateway-dispatch:
+      # MQTT联调阶段：后台命令直接发布到 sys/{productKey}/{gatewayMac}/thing/service。
+      enabled: true
+      channel: mqtt
+      # 当前测试环境三元组 productKey 是 e6cf1296；如果后续产品改成 GATEWAY_BASIC，这里同步改。
+      product-key: e6cf1296
+      mqtt-qos: 1
+      mqtt-publish-timeout-millis: 10000
+
+--- #################### IoT MQTT / Kafka 组件配置 ####################
+
+lkl:
+  iot:
+    # MQTT3 组件保留在 lkl-framework 中，当前运行期不启用。
+    # 后续如果要兼容老设备，必须与 mqtt5 二选一，避免两个 starter 同时创建 LklMqttTemplate。
+    mqtt3:
+      enabled: false
+
+    gateway:
+      debug:
+        # 仅测试环境打开：提供 /admin-api/iot/mqtt-gateway/debug/** 联调接口。
+        enabled: true
+
+    # MQTT5 是当前主用客户端：后台作为云端 MQTT 客户端连接 EMQX，订阅网关上行 event，发布云端下行 service。
+    mqtt5:
+      enabled: true
+      host: 47.107.62.167
+      port: 1883
+
+      # 由三元组接口返回推导：clientId=productKey.deviceMac，username=deviceMac&productKey，password=device_secret。
+      # 建议正式环境给后台服务单独创建 server/client 身份；当前值仅用于联调测试。
+      client-id: e6cf1296.DC0D3080D2EA
+      username: DC0D3080D2EA&e6cf1296
+      password: 5d372619129201fe1cccedd44ae0d868
+
+      # 连接与会话：clean-start=false + 会话过期时间，用于重连后尽量恢复会话。
+      keep-alive-seconds: 60
+      clean-start: false
+      session-expiry-interval-seconds: 86400
+
+      # MQTT5 限制能力：先给保守值，避免异常大包拖垮客户端。
+      receive-maximum: 128
+      maximum-packet-size: 1048576
+      topic-alias-maximum: 32
+
+      # 当前 EMQX 1883 为 TCP 明文连接，不启用 SSL/WebSocket。
+      ssl-enabled: false
+      web-socket-enabled: false
+      web-socket-server-path: /mqtt
+      web-socket-subprotocol: mqtt
+
+      # 代理连接：默认关闭。需要走企业代理/跳板时再开启。protocol 支持 HTTP、SOCKS_4、SOCKS_5。
+      proxy:
+        enabled: false
+        protocol: HTTP
+        host: 127.0.0.1
+        port: 8080
+        # username:
+        # password:
+        handshake-timeout-millis: 10000
+
+      # 自动重连：HiveMQ Client 负责指数退避重连；组件在重连成功后会重新订阅默认 Topic。
+      auto-reconnect: true
+      reconnect-initial-delay-seconds: 1
+      reconnect-max-delay-seconds: 30
+      resubscribe-on-reconnect: true
+
+      subscriptions:
+        # 业务上行：网关 -> 云端，后台统一用共享订阅消费。
+        - topic-filter: $share/group/sys/+/+/thing/event
+          qos: 1
+          # 共享订阅不能开启 no-local，否则 MQTT5 协议会认为订阅选项非法。
+          no-local: false
+          retain-as-published: true
+          retain-handling: SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST
+        # EMQX Rule Engine Republish 后的普通平台管理 Topic：客户端上线/离线。
+        # 注意：不要在 lkl-server 主链路直接订阅 $SYS/brokers/+/clients/+/connected 或 disconnected；
+        # 当前 EMQX ACL/系统 Topic 权限可能直接返回 SUBACK Error Codes。
+        - topic-filter: sys/lkl-platform/emqx/client/+
+          qos: 1
+          no-local: false
+          retain-as-published: false
+          retain-handling: DO_NOT_SEND
+
+      # 后台服务端客户端默认不配置遗嘱，避免污染设备业务 Topic。
+      # 真正建议开启遗嘱的是网关设备端：网关异常掉线时由 EMQX 自动发布离线事件。
+      will:
+        enabled: false
+        # topic: sys/{productKey}/{gatewayMac}/thing/event
+        # payload-hex: ""
+        # qos: 1
+        # retained: false
+        # delay-seconds: 0
+
+    # EMQX 上下线事件处理保护：平台自身 MQTT Client 不能被当成真实设备。
+    # 正式建议 lkl-server 使用 lkl-server-test-01 / lkl-server-prod-01 这类独立 clientId，不能复用设备三元组 clientId。
+    mqtt:
+      status:
+        ignore-client-id-prefixes: lkl-server,lkl-admin,lkl-platform
+        # 临时兼容：当前测试环境 lkl-server 还复用了设备三元组 clientId。
+        # 该 clientId 只能用于后台服务订阅，不能写入 h_device 在线状态。
+        # 正式环境应给后台服务单独创建 lkl-server-* clientId，并同步写入 EMQX 认证表。
+        ignore-client-ids: e6cf1296.DC0D3080D2EA
+
+    # Kafka 当前关闭：设备量还不大，先不引入运行链路；后续量大后再启用。
+    kafka:
+      enabled: false
+      bootstrap-servers: 127.0.0.1:9092
+      client-id: lkl-admin-iot
+      topics:
+        up: iot.mqtt.up
+        command-down: iot.mqtt.command.down
+        status: iot.mqtt.status
+        dead-letter: iot.mqtt.dlt
+      consumer:
+        enabled: false
+        group-id: lkl-admin-iot-command
+        subscribe-topics:
+          - iot.mqtt.command.down
+
+    # Bridge 当前关闭：避免 MQTT -> Kafka、Kafka -> MQTT 链路被提前创建。
+    bridge:
+      mqtt-to-kafka-enabled: false
+      kafka-to-mqtt-enabled: false

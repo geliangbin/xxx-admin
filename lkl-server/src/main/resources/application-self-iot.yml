@@ -2,6 +2,10 @@ hotel:
   self-iot:
     gateway-dispatch:
       enabled: true
+      channel: mqtt
+      product-key: e6cf1296
+      mqtt-qos: 1
+      mqtt-publish-timeout-millis: 10000
       base-url: http://127.0.0.1:19090/openapi
       command-path: /gateway/command/send
       read-timeout-millis: 10000

@@ -33,6 +33,12 @@
                 <artifactId>javax.json</artifactId>
             </dependency>
 
+        <!-- IoT Topic Core：EMQX 上下线状态消息处理器依赖 LklMqttMessage / LklMqttMessageHandler / TopicMatcher。 -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-iot-topic-core</artifactId>
+        </dependency>
+
         <!-- 业务组件 -->
         <dependency>
             <groupId>com.nexloko</groupId>
