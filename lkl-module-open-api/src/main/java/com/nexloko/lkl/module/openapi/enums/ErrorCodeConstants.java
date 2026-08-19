@@ -61,5 +61,5 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_LOCK_FUNCTION_MODE_ERROR = new ErrorCode(1_001_006_005, "功能模式参数错误");
 
     ErrorCode OPEN_API_APP_STORE_NOT_MATCH = new ErrorCode(1_001_000_007, "appId与storeId不匹配");
-
+    ErrorCode OPEN_API_LOCK_ROOM_NOT_EXISTS = new ErrorCode(1_001_006_006, "房间不存在或未绑定门锁");
 }

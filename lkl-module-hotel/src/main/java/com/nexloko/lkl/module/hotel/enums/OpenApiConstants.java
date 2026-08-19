@@ -8,5 +8,5 @@ public interface OpenApiConstants {
     /**
      * OpenAPI 操作人标识
      */
-    String OPERATOR_OPEN_API = "OpenApI";
+    String OPERATOR_OPEN_API = "OpenAPI";
 }

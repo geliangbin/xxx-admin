@@ -13,7 +13,7 @@ public interface OpenApiLockService {
 
     CommonResult<Object> factoryReset(FactoryResetReqVO reqVO);
 
-    CommonResult<Object> getPassword(String macValue, Long storeId);
+    CommonResult<Object> getPassword(ActivateReqVO reqVO);
 
     CommonResult<Object> notifyResult(Object reqVO);
 

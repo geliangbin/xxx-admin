@@ -35,6 +35,9 @@ public final class LockLogPlatformConstants {
     /** 管理后台通过 RCU 主动下发。 */
     public static final String PLATFORM_ADMIN_RCU = "ADMIN_RCU";
 
+    /** 第三方 OpenAPI 链路。 */
+    public static final String PLATFORM_OPEN_API = "OPEN_API";
+
     /** 老数据或无法判断来源。 */
     public static final String PLATFORM_UNKNOWN = "UNKNOWN";
 
@@ -108,6 +111,9 @@ public final class LockLogPlatformConstants {
         }
         if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_FACTORY_TEST)) {
             return "工厂测试";
+        }
+        if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_OPEN_API)) {
+            return "OpenAPI";
         }
         return "未知来源";
     }

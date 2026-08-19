@@ -10,9 +10,9 @@ import javax.validation.constraints.NotNull;
 @Schema(description = "第三方API - 门锁对时 Request VO")
 public class SyncTimeReqVO {
 
-    @Schema(description = "设备MAC地址（全部转大写）", requiredMode = Schema.RequiredMode.REQUIRED, example = "C51EFC2C8902")
-    @NotBlank(message = "设备MAC地址不能为空")
-    private String macValue;
+    @Schema(description = "房间Id", requiredMode = Schema.RequiredMode.REQUIRED, example = "1200")
+    @NotNull(message = "房间Id")
+    private Long roomId;
 
     @Schema(description = "门店ID", example = "31")
     private Long storeId;
