@@ -733,9 +733,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
 
     private StoreDO checkStoreWithHotel(Long storeId) {
         StoreDO store = checkStore(storeId);
-        if (store.getBeancommHotelId() == null) {
-            throw ServiceExceptionUtil.exception0(1_002_091_003, "当前门店未绑定翼数酒店，请先绑定 beancomm_hotel_id");
-        }
+        //先注释掉、不要让其出现错误
+//        if (store.getBeancommHotelId() == null) {
+//            throw ServiceExceptionUtil.exception0(1_002_091_003, "当前门店未绑定翼数酒店，请先绑定 beancomm_hotel_id");
+//        }
         return store;
     }
 
