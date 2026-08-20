@@ -42,6 +42,7 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_ROOM_DUPLICATE_CHECKIN = new ErrorCode(1_001_004_010, "该手机号在同一房间已有入住中的订单，请勿重复办理入住");
     ErrorCode OPEN_API_ROOM_DEVICE_ALREADY_BOUND = new ErrorCode(1_001_004_011, "门锁已添加过，请勿重复绑定");
     ErrorCode OPEN_API_ROOM_HAS_ACTIVE_ORDER = new ErrorCode(1_001_004_012, "该房间存在入住中的订单，无法解绑门锁");
+    ErrorCode OPEN_API_DEVICE_NOT_EXISTS = new ErrorCode(1_001_004_013, "设备不存在");
 
     // ========== 制卡功能 1-001-005-000 ==========
     ErrorCode OPEN_API_CARD_NUMBER_EMPTY = new ErrorCode(1_001_005_000, "卡号为空");

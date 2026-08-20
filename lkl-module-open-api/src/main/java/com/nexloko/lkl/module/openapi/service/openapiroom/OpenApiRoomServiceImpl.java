@@ -214,37 +214,102 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public CommonResult<Object> bindDevice(BindDeviceReqVO reqVO) {
+        // 1. 校验设备是否已绑定
         RoomDeviceBindDO existingBind = roomDeviceBindMapper.selectActiveByDeviceMac(reqVO.getDeviceMac());
         if (existingBind != null) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_DEVICE_ALREADY_BOUND);
         }
 
+        // 2. 校验房间是否存在
+        RoomDO room = roomMapper.selectById(reqVO.getRoomId());
+        if (room == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_NOT_EXISTS);
+        }
+
+        // 3. 校验设备是否存在
+        com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO device = 
+                deviceMapper.selectByDeviceMac(reqVO.getDeviceMac());
+        if (device == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_DEVICE_NOT_EXISTS);
+        }
+
+        // 4. 校验房间同角色同位置是否已有设备
+        RoomDeviceBindDO existsRoleBind = roomDeviceBindMapper.selectActiveByRoomRolePosition(
+                reqVO.getStoreId(), reqVO.getRoomId(), "MASTER_LOCK", 1);
+        if (existsRoleBind != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_DEVICE_ALREADY_BOUND);
+        }
+
+        // 5. 创建绑定记录
+        LocalDateTime now = LocalDateTime.now();
+        RoomDeviceBindDO bind = new RoomDeviceBindDO();
+        bind.setStoreId(reqVO.getStoreId());
+        bind.setRoomId(reqVO.getRoomId());
+        bind.setBuildId(room.getBuildId());
+        bind.setFloorId(room.getFloorId());
+        bind.setDeviceId(device.getId());
+        bind.setDeviceMac(device.getDeviceMac());
+        bind.setDeviceSn(device.getDeviceSn());
+        bind.setDeviceType(device.getDeviceType());
+        bind.setProductName(device.getProductName());
+        bind.setBindRole("MASTER_LOCK");
+        bind.setPositionNo(1);
+        bind.setPrimaryFlag(1);
+        bind.setBindTime(now);
+        bind.setCreator("OpenAPI");
+        bind.setUpdater("OpenAPI");
+        bind.setCreateTime(now);
+        bind.setUpdateTime(now);
+        bind.setDeleted(false);
+        roomDeviceBindMapper.insert(bind);
+
+        // 6. 更新设备绑定状态
+        deviceMapper.updateBindStatus(device.getId(), 1, "OpenAPI");
+
         Map<String, Object> result = new HashMap<>();
-//        result.put("storeId", reqVO.getStoreId());
         result.put("roomId", reqVO.getRoomId());
         result.put("deviceMac", reqVO.getDeviceMac());
+//        result.put("bindId", bind.getId());
 
         return CommonResult.success(result);
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public CommonResult<Object> unbindDevice(UnbindDeviceReqVO reqVO) {
+        // 1. 校验房间是否存在活跃订单
         boolean hasActiveOrder = liveOrderMapper.existsActiveOrderInRoom(reqVO.getStoreId(), reqVO.getRoomId(), LocalDateTime.now());
         if (hasActiveOrder) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_HAS_ACTIVE_ORDER);
         }
 
-        com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO unbindReqVO =
-                new com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO();
-        unbindReqVO.setId(reqVO.getRoomId());
-        unbindReqVO.setStoreId(reqVO.getStoreId());
+        // 2. 查询房间绑定的主门锁设备
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByRoomRolePosition(
+                reqVO.getStoreId(), reqVO.getRoomId(), "MASTER_LOCK", 1);
+        if (bind == null) {
+            // 没有绑定记录，直接返回成功
+            Map<String, Object> result = new HashMap<>();
+            result.put("roomId", reqVO.getRoomId());
+//            result.put("storeId", reqVO.getStoreId());
+            result.put("message", "未找到绑定记录");
+            return CommonResult.success(result);
+        }
 
-        roomService.unbindDeviceNew(unbindReqVO);
+        // 3. 逻辑删除绑定记录
+        int rows = roomDeviceBindMapper.logicDeleteById(bind.getId(), "OpenAPI");
+        if (rows <= 0) {
+            throw ServiceExceptionUtil.exception(com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.ROOM_UPDATE_FAILED);
+        }
+
+        // 4. 更新设备绑定状态为未绑定
+        deviceMapper.updateBindStatus(bind.getDeviceId(), 0, "OpenAPI");
 
         Map<String, Object> result = new HashMap<>();
         result.put("roomId", reqVO.getRoomId());
-        result.put("storeId", reqVO.getStoreId());
+//        result.put("storeId", reqVO.getStoreId());
+        result.put("deviceMac", bind.getDeviceMac());
 
         return CommonResult.success(result);
     }
@@ -324,6 +389,24 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
                 RoomTypeDO roomType = roomTypeMapper.selectById(room.getTypeId());
                 if (roomType != null) {
                     resp.setRoomTypeName(roomType.getName());
+                }
+            }
+
+            // 补充楼栋信息
+            if (room.getBuildId() != null) {
+                BuildDO build = buildMapper.selectById(room.getBuildId());
+                if (build != null) {
+                    resp.setBuildingId(build.getId());
+                    resp.setBuildingName(build.getName());
+                }
+            }
+
+            // 补充楼层信息
+            if (room.getFloorId() != null) {
+                FloorDO floor = floorMapper.selectById(room.getFloorId());
+                if (floor != null) {
+                    resp.setFloorId(floor.getId());
+                    resp.setFloorName(floor.getName());
                 }
             }
 
