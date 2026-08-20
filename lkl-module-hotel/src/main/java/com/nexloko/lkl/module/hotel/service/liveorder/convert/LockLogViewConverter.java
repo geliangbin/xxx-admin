@@ -316,6 +316,7 @@ public final class LockLogViewConverter {
         if (StrUtil.equals(dataChannel, "B_CLIENT_SEND")) return "B端下发";
         if (StrUtil.equals(dataChannel, "B_CLIENT_UPLOAD")) return "B端蓝牙上传";
         if (StrUtil.equals(dataChannel, "OPEN_API_SEND")) return "OpenAPI下发";
+        if (StrUtil.equals(dataChannel, "OPEN_API_UPLOAD")) return "OpenAPI蓝牙上传";
         return "未知";
     }
 

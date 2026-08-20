@@ -6,6 +6,8 @@ import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
 
 public interface AppLockService {
 
+    LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone, String content, String platformSource);
+
     LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone, String content);
 
     LockReplyRespVO reportLockBroadcast(LockBroadcastReqVO reqVO, String phone);
