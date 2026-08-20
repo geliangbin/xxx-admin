@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.openapi.service.openapilock;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.openapi.controller.open.lock.vo.*;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.LockNotifyReqVO;
 
 public interface OpenApiLockService {
 
@@ -15,6 +16,6 @@ public interface OpenApiLockService {
 
     CommonResult<Object> getPassword(ActivateReqVO reqVO);
 
-    CommonResult<Object> notifyResult(Object reqVO);
+    CommonResult<Object> notifyResult(LockNotifyReqVO reqVO);
 
 }

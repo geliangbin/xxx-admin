@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.openapi.controller.open.lock;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.openapi.controller.open.lock.vo.*;
+import com.nexloko.lkl.module.openapi.controller.open.lock.vo.LockNotifyReqVO;
 import com.nexloko.lkl.module.openapi.framework.permission.annotation.ApiLevel;
 import com.nexloko.lkl.module.openapi.framework.signature.annotation.OpenApiSignature;
 import com.nexloko.lkl.module.openapi.service.openapilock.OpenApiLockService;
@@ -69,7 +70,7 @@ public class OpenApiLockController {
     @Operation(summary = "门锁指令结果上报")
     @OpenApiSignature
     @ApiLevel("basic")
-    public CommonResult<Object> notifyResult(@RequestBody Object reqVO) {
+    public CommonResult<Object> notifyResult(@RequestBody @Valid LockNotifyReqVO reqVO) {
         return lockService.notifyResult(reqVO);
     }
 

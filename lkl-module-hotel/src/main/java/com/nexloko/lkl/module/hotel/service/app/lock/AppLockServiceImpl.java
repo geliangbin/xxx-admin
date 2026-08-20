@@ -68,8 +68,8 @@ public class AppLockServiceImpl implements AppLockService {
     private static final String A2_FUNCTION_MODE = "09";  //激活
 
     @Override
-    public LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone, String content) {
-        log.info("【AppLockService】上报门锁回包: roomId={}, storeId={}, deviceMac={}, content={}, phone={}", roomId, storeId, deviceMac, content, phone);
+    public LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone, String content, String platformSource) {
+        log.info("【AppLockService】上报门锁回包: roomId={}, storeId={}, deviceMac={}, content={}, phone={}, platformSource={}", roomId, storeId, deviceMac, content, phone, platformSource);
 
         Long finalStoreId = storeId;
         RoomDO room = null;
@@ -106,13 +106,13 @@ public class AppLockServiceImpl implements AppLockService {
         try {
             switch (cmd) {
                 case "B0":
-                    return processB0Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                    return processB0Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
                 case "B1":
-                    return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                    return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
                 case "B2":
-                    return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                    return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
                 case "B3":
-                    return processB3Reply(hex, deviceMac, room, finalStoreId, phone, storeCode);
+                    return processB3Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
                 default:
                     return LockReplyRespVO.builder()
                             .resMsg("未知回包类型")
@@ -128,6 +128,11 @@ public class AppLockServiceImpl implements AppLockService {
         }
     }
 
+
+    @Override
+    public LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone, String content) {
+        return reportLockReply(roomId, storeId, storeCode, deviceMac, phone, content, LockLogPlatformConstants.PLATFORM_B_CLIENT);
+    }
 
     @Override
     public LockReplyRespVO reportLockBroadcast(LockBroadcastReqVO reqVO, String phone) {
@@ -181,7 +186,7 @@ public class AppLockServiceImpl implements AppLockService {
      *     <li>A0 对时 B0 不展示为业务日志，但仍然要更新电量。</li>
      * </ul>
      */
-    private LockReplyRespVO processB0Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+    private LockReplyRespVO processB0Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode, String platformSource) {
         if (hex.length() < 38) {
             return LockReplyRespVO.builder()
                     .resMsg("B0回包长度不足")
@@ -243,8 +248,8 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setDeviceId(room.getId());
             logVO.setRoom(room.getNum());
             logVO.setType(2);
-            logVO.setLogScene(LockLogPlatformConstants.LOG_SCENE_B_CLIENT);
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setLogScene(platformSource);
+            logVO.setPlatformSource(platformSource);
             logVO.setCmd("B0");
             logVO.setSendCmd(cmd);
             logVO.setMessageId(message);
@@ -293,7 +298,7 @@ public class AppLockServiceImpl implements AppLockService {
      *
      * <p>B1 是飞房/非入住外开/入住期非客人开锁的核心依据，必须保存完整原始报文到 contentStr。</p>
      */
-    private LockReplyRespVO processB1Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+    private LockReplyRespVO processB1Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode, String platformSource) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         B1Fields fields = parseB1Fields(hex);
@@ -337,12 +342,12 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setDeviceId(room.getId());
             logVO.setRoom(room.getNum());
             logVO.setType(2);
-            logVO.setLogScene(LockLogPlatformConstants.LOG_SCENE_B_CLIENT);
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setLogScene(platformSource);
+            logVO.setPlatformSource(platformSource);
             logVO.setCmd("B1");
             logVO.setSendCmd(null);
             logVO.setMessageId(messageId);
-            logVO.setSource("B端小程序蓝牙上传");
+            logVO.setSource("OpenAPI蓝牙上传");
             logVO.setFunctionMode(fields.getPhysicalCode());
             logVO.setExecuteResult(executeResultText);
             logVO.setDeviceMac(reportDeviceMac);
@@ -440,7 +445,7 @@ public class AppLockServiceImpl implements AppLockService {
     /**
      * 处理B2回包（上传配置信息回包）
      */
-    private LockReplyRespVO processB2Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+    private LockReplyRespVO processB2Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode, String platformSource) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         String executeResultText = "B2配置信息上传回包";
@@ -480,8 +485,8 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setDeviceId(room.getId());
             logVO.setRoom(room.getNum());
             logVO.setType(2);
-            logVO.setLogScene("B_CLIENT");
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setLogScene(platformSource);
+            logVO.setPlatformSource(platformSource);
             logVO.setCmd("B2");
             logVO.setSendCmd(hex);
             logVO.setMessageId(messageId);
@@ -509,7 +514,7 @@ public class AppLockServiceImpl implements AppLockService {
     /**
      * 处理B3回包（上传凭证值回包）
      */
-    private LockReplyRespVO processB3Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode) {
+    private LockReplyRespVO processB3Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone, String storeCode, String platformSource) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         String executeResultText = "B3凭证值上传回包";
@@ -549,8 +554,8 @@ public class AppLockServiceImpl implements AppLockService {
             logVO.setDeviceId(room.getId());
             logVO.setRoom(room.getNum());
             logVO.setType(2);
-            logVO.setLogScene("B_CLIENT");
-            logVO.setPlatformSource(LockLogPlatformConstants.PLATFORM_B_CLIENT);
+            logVO.setLogScene(platformSource);
+            logVO.setPlatformSource(platformSource);
             logVO.setCmd("B3");
             logVO.setSendCmd(hex);
             logVO.setMessageId(messageId);
@@ -1097,7 +1102,7 @@ public class AppLockServiceImpl implements AppLockService {
     @Override
     public LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
                                         String building, String floor, String baseId, Integer validSeconds, String platformSource) throws Exception {
-        log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
+                log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
                 code, macValue, storeId, storeCode, platformSource);
 
         String codeUpper = code.toUpperCase();
