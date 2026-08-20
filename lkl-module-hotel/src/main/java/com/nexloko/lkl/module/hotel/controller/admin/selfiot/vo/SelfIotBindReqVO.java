@@ -42,5 +42,8 @@ public class SelfIotBindReqVO {
 
     /** false 默认不允许抢绑；true 才允许从原房间换绑过来。 */
     private Boolean forceRebind = false;
+
+    /** 绑定成功后是否立即向网关下发 F004 直连子设备配置；默认只落库，避免网关离线导致绑定失败。 */
+    private Boolean sendConfigCommand = false;
     private String remark;
 }

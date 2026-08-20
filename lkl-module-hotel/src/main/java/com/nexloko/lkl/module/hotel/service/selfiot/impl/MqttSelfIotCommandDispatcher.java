@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
@@ -102,24 +103,11 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             return LklGatewayMqttFrameCodec.buildDownlinkHex(gatewayMac, cmdTypeHex, cmdSubTypeHex, LklHexUtils.toHex(content));
         }
 
-        return buildByAction(command, gatewayMac);
+        return buildByAction(command, gatewayMac, payloadMap);
     }
 
-    private byte[] buildByAction(SelfIotCommandDO command, String gatewayMac) {
-        String action = command.getAction();
-        if ("turn_on".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF1, 0x01, new byte[]{0x01});
-        }
-        if ("turn_off".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF1, 0x01, new byte[]{0x00});
-        }
-        if ("query_status".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF2, 0x03, new byte[]{(byte) 0xFF});
-        }
-        if ("reboot".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF2, 0x10, new byte[]{0x01});
-        }
-        throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
+    private byte[] buildByAction(SelfIotCommandDO command, String gatewayMac, Map<String, Object> payloadMap) {
+        return LklGatewayBleProtocol.buildDefaultDownlink(gatewayMac, command.getDeviceMac(), command.getAction(), payloadMap);
     }
 
     @SuppressWarnings("unchecked")

@@ -33,6 +33,13 @@ public class SelfIotRoomDeviceRespVO {
     private Integer bindSource;
     private String bindSourceName;
     private String controlChannel;
+    /** 网关拓扑表ID，子设备才有。 */
+    private Long topologyId;
+    /** F004直连槽位：0表示bit0/第1把门锁。 */
+    private Integer directIndex;
+    private Integer configuredFlag;
+    private Integer directConnectStatus;
+    private String lastBroadcastHex;
     private Boolean gateway;
     private Boolean subDevice;
     private Boolean canControl;
