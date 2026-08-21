@@ -13,7 +13,7 @@ public class StoreCardConfigRespVO {
     @Schema(description = "写卡扇区", example = "5")
     private Integer cardSector;
 
-    @Schema(description = "写卡扇区密码", example = "FFFFFFFFFFFFFFFF")
+    @Schema(description = "写卡扇区密码", example = "FFFFFFFFFFFF")
     private String cardSectorPwd;
 
     @Schema(description = "通卡基准id", example = "78ABCDEF")

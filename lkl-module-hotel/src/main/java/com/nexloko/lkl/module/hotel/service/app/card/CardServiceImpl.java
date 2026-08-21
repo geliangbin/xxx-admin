@@ -973,7 +973,7 @@ public class CardServiceImpl implements CardService {
             cmdDataArray.add(cmd.substring(Math.min(64, cmdLen), Math.min(96, cmdLen)));
 
             sectorObject.put("data", cmdDataArray);
-            sectorObject.put("sector_pwd", "FFFFFFFFFFFFFFFF");
+            sectorObject.put("sector_pwd", "FFFFFFFFFFFF");
 
             dataArray.add(sectorObject);
             jsonObject.put("data", dataArray);

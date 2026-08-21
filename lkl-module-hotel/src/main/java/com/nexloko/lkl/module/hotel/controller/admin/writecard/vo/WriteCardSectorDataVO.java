@@ -25,7 +25,7 @@ public class WriteCardSectorDataVO {
      * 所以这里使用 @JsonProperty 保持返回字段不变。
      */
     @JsonProperty("sector_pwd")
-    @Schema(description = "扇区密码", example = "FFFFFFFFFFFFFFFF")
+    @Schema(description = "扇区密码", example = "FFFFFFFFFFFF")
     private String sectorPwd;
 
 }
