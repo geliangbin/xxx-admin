@@ -1013,10 +1013,19 @@ public class StoreServiceImpl implements StoreService {
             reqVO.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(reqVO.getCardSectorPwd()));
         }
 
-        reqVO.setBaseIdGeneral(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdGeneral()));
+        String baseIdGeneral =
+                CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdGeneral());
+
+        reqVO.setBaseIdGeneral(baseIdGeneral);
         reqVO.setBaseIdCustomer(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdCustomer()));
         reqVO.setBaseIdFloor(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdFloor()));
-        reqVO.setBaseIdBuild(CardWriteConfigUtil.normalizeBaseId(reqVO.getBaseIdBuild()));
+
+        /*
+         * 酒店规则：
+         * 通卡基准ID与楼栋基准ID必须一致。
+         * 防止前端、接口调用、历史版本造成两个ID不一致。
+         */
+        reqVO.setBaseIdBuild(baseIdGeneral);
     }
 
     /**
