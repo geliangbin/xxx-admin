@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.extra.qrcode.QrCodeUtil;
 import cn.hutool.extra.qrcode.QrConfig;
 import cn.hutool.json.JSONObject;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
@@ -61,7 +62,6 @@ public class AppLockServiceImpl implements AppLockService {
     private static final String CODE_A0 = "A0";
     private static final String CODE_A1 = "A1";
     private static final String CODE_A2 = "A2";
-    private static final String CODE_A3 = "A3";
     private static final String CODE_A4 = "A4";
     private static final String CODE_PWD = "PWD";
     private static final String CODE_QRCODE = "QRCODE";
@@ -273,15 +273,15 @@ public class AppLockServiceImpl implements AppLockService {
             log.info("【AppLockService】B0日志保存完成: roomId={}, roomNo={}, deviceMac={}, originalCmd={}, messageId={}, executeResult={}",
                     logVO.getDeviceId(), logVO.getRoom(), logVO.getDeviceMac(), cmd, logVO.getMessageId(), logVO.getExecuteResult());
 
-            // A2指令执行成功时，如果是基准ID设置（0A/0B/0E），更新门店对应基准字段
-            if (CODE_A2.equalsIgnoreCase(cmd) && isB0SuccessCode(executeResult)) {
-                try {
-                    updateStoreBaseIdByB0Reply(storeId, message, cmd);
-                } catch (Exception ex) {
-                    log.error("【AppLockService】【processB0Reply】【更新门店基准ID失败】storeId={}, messageId={}, error={}",
-                            storeId, message, ex.getMessage(), ex);
-                }
-            }
+            // A2指令执行成功时，如果是基准ID设置（0A/0B/0E），更新门店对应基准字段 20260821不更新数据
+//            if (CODE_A2.equalsIgnoreCase(cmd) && isB0SuccessCode(executeResult)) {
+//                try {
+//                    updateStoreBaseIdByB0Reply(storeId, message, cmd);
+//                } catch (Exception ex) {
+//                    log.error("【AppLockService】【processB0Reply】【更新门店基准ID失败】storeId={}, messageId={}, error={}",
+//                            storeId, message, ex.getMessage(), ex);
+//                }
+//            }
         } catch (Exception ex) {
             log.error("【AppLockService】【processB0Reply】【写入Mongo门锁日志失败】roomId={}, roomNo={}, deviceMac={}, originalCmd={}, messageId={}, error={}",
                     room.getId(), room.getNum(), reportDeviceMac, cmd, message, ex.getMessage(), ex);
@@ -1102,7 +1102,7 @@ public class AppLockServiceImpl implements AppLockService {
     @Override
     public LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
                                         String building, String floor, String baseId, Integer validSeconds, String platformSource) throws Exception {
-                log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
+        log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
                 code, macValue, storeId, storeCode, platformSource);
 
         String codeUpper = code.toUpperCase();
@@ -1204,12 +1204,12 @@ public class AppLockServiceImpl implements AppLockService {
                 command = buildA2Command(storeCode, macValue, content, functionMode, messageId, validSec);
                 saveOpenApiDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
                         functionMode,
-                        "OpenAPI下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+                        "OpenAPI下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             } else {
                 command = buildA2Command(storeCode, macValue, content, functionMode, messageId, null);
                 saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
                         functionMode,
-                        "B端小程序下发A2激活指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
+                        "B端小程序下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1325,21 +1325,74 @@ public class AppLockServiceImpl implements AppLockService {
         if (A2_FUNCTION_MODE.equals(mode)) {
             cmdContent = storeCode;  // 激活时 content 为 shopId
             log.info("【AppLockService】A2-09激活: storeCode={}, content={}", storeCode, cmdContent);
-        } else if ("0A".equalsIgnoreCase(mode) || "0B".equalsIgnoreCase(mode) || "0E".equalsIgnoreCase(mode)) {
-            // 基准ID设置（0A/0B/0E）：前端不传时间时，后端根据当前时间自动生成
-            if (StrUtil.isBlank(content)) {
-                if (validSec != null) {
-                    cmdContent = LockUtil2.getFutureUTCTime(validSec);
-                } else {
-                    cmdContent = LockUtil2.getUTCTime();
-                }
-                log.info("【AppLockService】A2-{}基准ID: 后端自动生成当前时间 content={}", mode, cmdContent);
-            } else {
-                cmdContent = content;
-                log.info("【AppLockService】A2-{}基准ID: 使用前端传入 content={}", mode, cmdContent);
+        } else if ("01".equalsIgnoreCase(mode)) {
+            // 设置卡扇区：从数据库获取
+            StoreDO store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
+                    .eq(StoreDO::getCode, storeCode)
+                    .eq(StoreDO::getDeleted, false)
+                    .last("LIMIT 1"));
+            if (store == null) {
+                throw new IllegalArgumentException("门店不存在: " + storeCode);
             }
-        } else {
-            cmdContent = StrUtil.blankToDefault(content, macValue);
+            Integer sector = store.getCardSector();
+            if (sector == null || sector < 0 || sector > 15) {
+                throw new IllegalArgumentException("卡扇区未设置或配置错误，请在门店配置中设置（0-15）");
+            }
+            cmdContent = String.format("%012x", sector);
+            log.info("【AppLockService】A2-01设置卡扇区: 后端数据库读取 sector={}, content={}", sector, cmdContent);
+        } else if ("02".equalsIgnoreCase(mode)) {
+            // 设置卡扇区密码：从数据库获取
+            StoreDO store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
+                    .eq(StoreDO::getCode, storeCode)
+                    .eq(StoreDO::getDeleted, false)
+                    .last("LIMIT 1"));
+            if (store == null) {
+                throw new IllegalArgumentException("门店不存在: " + storeCode);
+            }
+            String sectorPwd = store.getCardSectorPwd();
+            if (StrUtil.isBlank(sectorPwd)) {
+                throw new IllegalArgumentException("卡扇区密码未设置，请在门店配置中设置");
+            }
+            cmdContent = sectorPwd;
+            log.info("【AppLockService】A2-02设置卡扇区密码: 后端数据库读取 sectorPwd={}", sectorPwd);
+        } else if ("0A".equalsIgnoreCase(mode) || "0B".equalsIgnoreCase(mode) || "0E".equalsIgnoreCase(mode)) {
+            // 基准ID设置（0A/0B/0E）：从数据库获取
+            StoreDO store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
+                    .eq(StoreDO::getCode, storeCode)
+                    .eq(StoreDO::getDeleted, false)
+                    .last("LIMIT 1"));
+            if (store == null) {
+                throw new IllegalArgumentException("门店不存在: " + storeCode);
+            }
+            if ("0A".equalsIgnoreCase(mode)) {
+                // 客户基准Id
+                cmdContent = store.getBaseIdCustomer();
+                if (StrUtil.isBlank(cmdContent)) {
+                    throw new IllegalArgumentException("客户基准ID未设置，请先在门店配置中设置");
+                }
+            } else if ("0B".equalsIgnoreCase(mode)) {
+                // 楼栋/通卡基准ID
+                cmdContent = store.getBaseIdGeneral();
+                if (StrUtil.isBlank(cmdContent)) {
+                    throw new IllegalArgumentException("通卡基准ID未设置，请先在门店配置中设置");
+                }
+            } else {
+                // 0E 楼层卡基准ID/通卡公用ID
+                cmdContent = store.getBaseIdFloor();
+                if (StrUtil.isBlank(cmdContent)) {
+                    throw new IllegalArgumentException("楼层卡基准ID未设置，请先在门店配置中设置");
+                }
+            }
+            log.info("【AppLockService】A2-{}基准ID: 后端数据库读取 content={}", mode, cmdContent);
+        }else {
+            // 其他情况（包括 0C 读取功能）：使用前端传入的 content，不够 12 位前面补 0
+            if (StrUtil.isNotBlank(content)) {
+                cmdContent = String.format("%12s", content).replace(' ', '0');
+                log.info("【AppLockService】A2-{}读取: 前端传入 content={}, 补0后={}", mode, content, cmdContent);
+            } else {
+                cmdContent = macValue;
+                log.info("【AppLockService】A2-{}: 无 content，使用 macValue={}", mode, macValue);
+            }
         }
         if (validSec != null) {
             return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent, validSec);
