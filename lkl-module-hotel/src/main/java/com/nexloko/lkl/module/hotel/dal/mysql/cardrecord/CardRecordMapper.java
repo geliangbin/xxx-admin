@@ -90,6 +90,19 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .last("LIMIT 1"));
     }
 
+    default CardRecordDO selectLastByStoreIdAndCardNumber(Long storeId, String cardNumber) {
+        if (storeId == null || StrUtil.isBlank(cardNumber)) {
+            return null;
+        }
+
+        return selectOne(new LambdaQueryWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
     default Integer countByOrderRoomAndCardNumbers(Long orderId, Long roomId, List<String> cardNumbers) {
         if (orderId == null || roomId == null || cardNumbers == null || cardNumbers.isEmpty()) {
             return 0;
