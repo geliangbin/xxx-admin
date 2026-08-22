@@ -8,16 +8,18 @@ import cn.hutool.json.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
@@ -56,6 +58,12 @@ public class AppLockServiceImpl implements AppLockService {
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private FloorMapper floorMapper;
 
     private static final AtomicLong MESSAGE_ID_COUNTER = new AtomicLong(System.currentTimeMillis() % 1000000);
 
@@ -1353,7 +1361,7 @@ public class AppLockServiceImpl implements AppLockService {
             if (StrUtil.isBlank(sectorPwd)) {
                 throw new IllegalArgumentException("卡扇区密码未设置，请在门店配置中设置");
             }
-            cmdContent = sectorPwd;
+            cmdContent = padTo12Chars(sectorPwd);
             log.info("【AppLockService】A2-02设置卡扇区密码: 后端数据库读取 sectorPwd={}", sectorPwd);
         } else if ("0A".equalsIgnoreCase(mode) || "0B".equalsIgnoreCase(mode) || "0E".equalsIgnoreCase(mode)) {
             // 基准ID设置（0A/0B/0E）：从数据库获取
@@ -1376,21 +1384,23 @@ public class AppLockServiceImpl implements AppLockService {
                 if (StrUtil.isBlank(cmdContent)) {
                     throw new IllegalArgumentException("通卡基准ID未设置，请先在门店配置中设置");
                 }
+
             } else {
                 // 0E 楼层卡基准ID/通卡公用ID
                 cmdContent = store.getBaseIdFloor();
                 if (StrUtil.isBlank(cmdContent)) {
                     throw new IllegalArgumentException("楼层卡基准ID未设置，请先在门店配置中设置");
                 }
+                cmdContent = padTo12Chars(cmdContent);
             }
             log.info("【AppLockService】A2-{}基准ID: 后端数据库读取 content={}", mode, cmdContent);
-        }else {
+        } else {
             // 其他情况（包括 0C 读取功能）：使用前端传入的 content，不够 12 位前面补 0
             if (StrUtil.isNotBlank(content)) {
-                cmdContent = String.format("%12s", content).replace(' ', '0');
+                cmdContent = padTo12Chars(content);
                 log.info("【AppLockService】A2-{}读取: 前端传入 content={}, 补0后={}", mode, content, cmdContent);
             } else {
-                cmdContent = macValue;
+                cmdContent = padTo12Chars(macValue);
                 log.info("【AppLockService】A2-{}: 无 content，使用 macValue={}", mode, macValue);
             }
         }
@@ -1398,6 +1408,18 @@ public class AppLockServiceImpl implements AppLockService {
             return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent, validSec);
         }
         return LockUtil2.cmdA2("A2", storeIdHex, macValue, messageId, mode, cmdContent);
+    }
+
+    /**
+     * 将字符串补齐到12位，不足时前面补0
+     * @param content 原始内容
+     * @return 补齐后的12位字符串
+     */
+    private String padTo12Chars(String content) {
+        if (StrUtil.isBlank(content)) {
+            return "000000000000";
+        }
+        return String.format("%12s", content).replace(' ', '0');
     }
 
     private String buildA3Command(String cardUuid) throws Exception {
@@ -1498,6 +1520,70 @@ public class AppLockServiceImpl implements AppLockService {
         public void setEventTime(LocalDateTime eventTime) {
             this.eventTime = eventTime;
         }
+    }
+
+    @Override
+    public LockBleRespVO getBleData(LockBleReqVO reqVO) {
+        log.info("【AppLockService】获取门锁蓝牙数据: roomId={}, storeId={}", reqVO.getRoomId(), reqVO.getStoreId());
+
+        if (reqVO.getRoomId() == null || reqVO.getStoreId() == null) {
+            throw new IllegalArgumentException("房间ID和门店ID不能为空");
+        }
+
+        // 查询房间信息
+        RoomDO room = roomMapper.selectById(reqVO.getRoomId());
+        if (room == null) {
+            throw new IllegalArgumentException("房间不存在");
+        }
+
+        // 查询门店信息
+        StoreDO store = storeMapper.selectById(reqVO.getStoreId());
+        if (store == null) {
+            throw new IllegalArgumentException("门店不存在");
+        }
+
+        LockBleRespVO respVO = new LockBleRespVO();
+        respVO.setRoomId(room.getId());
+        respVO.setRoomNickName(room.getNickNum());
+        respVO.setStoreId(store.getId());
+        respVO.setNickNum(room.getNickNum());
+
+        // 设置扇区和扇区密码
+        respVO.setCardSector(store.getCardSector() != null ? String.valueOf(store.getCardSector()) : null);
+        respVO.setCardSectorPwd(store.getCardSectorPwd());
+
+        // 设置基准ID
+        respVO.setBaseIdGeneral(store.getBaseIdGeneral());
+        respVO.setBaseIdFloor(store.getBaseIdFloor());
+        respVO.setBaseIdCustomer(store.getBaseIdCustomer());
+        respVO.setBaseIdBuild(store.getBaseIdBuild());
+
+        // 查询楼栋信息
+        if (room.getBuildId() != null) {
+            BuildDO build = buildMapper.selectById(room.getBuildId());
+            if (build != null) {
+                respVO.setBuildName(build.getName());
+                respVO.setBuildBitNumber(build.getBitNumber());
+            }
+        }
+
+        // 查询楼层信息
+        if (room.getFloorId() != null) {
+            FloorDO floor = floorMapper.selectById(room.getFloorId());
+            if (floor != null) {
+                respVO.setFloorNumber(floor.getFloorNumber() != null ? String.valueOf(floor.getFloorNumber()) : null);
+                respVO.setFloorBitNumber(floor.getBitNumber());
+            }
+        }
+
+        // 设置套房标识
+//        respVO.setSuite(room.getSuite());
+
+        // 设置同步更新时间
+        respVO.setSyncTime(new java.util.Date());
+
+        log.info("【AppLockService】获取门锁蓝牙数据成功: roomId={}, storeId={}", reqVO.getRoomId(), reqVO.getStoreId());
+        return respVO;
     }
 
 }

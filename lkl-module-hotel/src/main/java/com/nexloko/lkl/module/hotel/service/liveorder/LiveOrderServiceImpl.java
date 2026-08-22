@@ -1052,6 +1052,96 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     @Override
     @Transactional(readOnly = true)
+    public PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(RoomLockLogPageReqVO reqVO) {
+        if (reqVO == null || reqVO.getStoreId() == null) {
+            throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
+        }
+
+        String deviceMac = StrUtil.trimToNull(reqVO.getDeviceMac());
+        if (deviceMac == null) {
+            throw exception(ErrorCodeConstants.LIVE_ORDER_DEVICE_MAC_REQUIRED);
+        }
+
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByStoreIdAndDeviceMac(reqVO.getStoreId(), deviceMac);
+        if (bind == null || bind.getRoomId() == null) {
+            return PageResult.empty();
+        }
+
+        RoomDetailRespVO detail = new RoomDetailRespVO();
+        detail.setRoomId(bind.getRoomId());
+        detail.setStoreId(reqVO.getStoreId());
+        detail.setDeviceId(deviceMac);
+
+        LocalDateTime[] responseTime = reqVO.getResponseTime();
+        LocalDateTime beginTime = responseTime != null && responseTime.length > 0 && responseTime[0] != null
+                ? responseTime[0]
+                : LocalDateTime.now().minusDays(7);
+        LocalDateTime endTime = responseTime != null && responseTime.length > 1 && responseTime[1] != null
+                ? responseTime[1]
+                : LocalDateTime.now();
+
+        String roomDeviceId = StrUtil.trimToNull(detail.getDeviceId());
+        String roomNum = StrUtil.trimToNull(detail.getNum());
+        String roomNickNum = StrUtil.trimToNull(detail.getNickNum());
+
+        Long numericDeviceId = null;
+        if (StrUtil.isNotBlank(roomDeviceId) && NumberUtil.isLong(roomDeviceId)) {
+            numericDeviceId = Long.valueOf(roomDeviceId);
+        }
+
+        List<LogDO> rawList = logMongoRepository.selectRoomLockLogsForQuery(
+                reqVO.getStoreId(),
+                roomDeviceId,
+                numericDeviceId,
+                roomNum,
+                roomNickNum,
+                beginTime,
+                endTime,
+                reqVO
+        );
+
+        if (CollUtil.isEmpty(rawList)) {
+            return PageResult.empty();
+        }
+
+        rawList.forEach(log -> {
+            decorateLog(log);
+            repairBClientPhysicalLogDeviceMacForDisplay(log, roomDeviceId);
+        });
+
+        List<RoomLockLogPageRespVO> filteredList = rawList.stream()
+                .map(log -> LockLogViewConverter.convert(log, roomNum, roomNickNum))
+                .filter(row -> LockLogViewConverter.match(
+                        row,
+                        reqVO.getCategory(),
+                        reqVO.getCmd(),
+                        reqVO.getActionMode(),
+                        reqVO.getOperationMode(),
+                        reqVO.getDataChannel(),
+                        reqVO.getPlatformSource(),
+                        reqVO.getResultStatus(),
+                        reqVO.getDeviceMac(),
+                        reqVO.getPhone(),
+                        reqVO.getMessageId(),
+                        reqVO.getKeyword()
+                ))
+                .collect(Collectors.toList());
+
+        long total = filteredList.size();
+        if (total <= 0) {
+            return PageResult.empty();
+        }
+
+        int pageNo = reqVO.getPageNo() == null || reqVO.getPageNo() < 1 ? 1 : reqVO.getPageNo();
+        int pageSize = reqVO.getPageSize() == null || reqVO.getPageSize() < 1 ? 10 : reqVO.getPageSize();
+        int fromIndex = Math.min((pageNo - 1) * pageSize, filteredList.size());
+        int toIndex = Math.min(fromIndex + pageSize, filteredList.size());
+
+        return new PageResult<>(filteredList.subList(fromIndex, toIndex), total);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(Long liveOrderId, RoomLockLogPageReqVO reqVO) {
         if (liveOrderId == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);

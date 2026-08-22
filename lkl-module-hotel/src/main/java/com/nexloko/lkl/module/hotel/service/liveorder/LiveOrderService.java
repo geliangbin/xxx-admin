@@ -105,6 +105,15 @@ public interface LiveOrderService {
 
 
     /**
+     * 根据门锁mac查询房间门锁日志。
+     *
+     * @param reqVO 查询条件
+     * @return 门锁日志分页
+     */
+    PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(RoomLockLogPageReqVO reqVO);
+
+
+    /**
      * 退房
      *
      * @param orderId 入住单ID

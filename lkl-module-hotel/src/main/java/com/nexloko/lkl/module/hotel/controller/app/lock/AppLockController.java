@@ -3,11 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.app.lock;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
@@ -147,6 +143,16 @@ public class AppLockController {
         }
         return success(appLockService.reportLockBroadcast(reqVO, phone));
     }
+
+
+    @PostMapping("/bleData")
+    @Operation(summary = "获取门锁指令参数", description = "B端小程序获取门锁指令参数，用于全量下发")
+    public CommonResult<LockBleRespVO> getBleData(@Validated @RequestBody LockBleReqVO reqVO) {
+        log.info("【获取门锁指令参数】请求参数: reqVO={}", reqVO);
+        return success(appLockService.getBleData(reqVO));
+    }
+
+
 
 
 }

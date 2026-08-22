@@ -223,6 +223,21 @@ public class AppLiveOrderController {
         return success(liveOrderService.getRoomLockLogPage(id, reqVO));
     }
 
+    /**
+     * 根据mac查询房间门锁日志
+     *
+     * @param reqVO 查询条件
+     * @return 门锁日志分页
+     */
+    @GetMapping("/locklog/page")
+    @Operation(summary = "根据入mac分页查询房间门锁日志")
+    @Parameters({
+            @Parameter(name = "storeId", description = "当前门店ID", required = true)
+    })
+    public CommonResult<PageResult<RoomLockLogPageRespVO>> getRoomLockLogPage(@Valid RoomLockLogPageReqVO reqVO) {
+        return success(liveOrderService.getRoomLockLogPage(reqVO));
+    }
+
     @PostMapping("/addGuestQrcode")
     @Operation(summary = "生成入住单二维码用于添加同住人")
     public CommonResult<LiveOrderQrcodeRespVO> addGuestQrcode(@Valid @RequestBody LiveOrderQrcodeReqVO reqVO) {
