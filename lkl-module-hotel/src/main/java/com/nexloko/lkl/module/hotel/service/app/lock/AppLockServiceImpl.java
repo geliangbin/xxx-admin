@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -1563,7 +1564,7 @@ public class AppLockServiceImpl implements AppLockService {
             BuildDO build = buildMapper.selectById(room.getBuildId());
             if (build != null) {
                 respVO.setBuildName(build.getName());
-                respVO.setBuildBitNumber(build.getBitNumber());
+                respVO.setBuildBitNumber(padLeftZeros(build.getBitNumber(), 6));
             }
         }
 
@@ -1572,7 +1573,7 @@ public class AppLockServiceImpl implements AppLockService {
             FloorDO floor = floorMapper.selectById(room.getFloorId());
             if (floor != null) {
                 respVO.setFloorNumber(floor.getFloorNumber() != null ? String.valueOf(floor.getFloorNumber()) : null);
-                respVO.setFloorBitNumber(floor.getBitNumber());
+                respVO.setFloorBitNumber(padLeftZeros(floor.getBitNumber(), 6));
             }
         }
 
@@ -1580,10 +1581,24 @@ public class AppLockServiceImpl implements AppLockService {
 //        respVO.setSuite(room.getSuite());
 
         // 设置同步更新时间
-        respVO.setSyncTime(new java.util.Date());
+        respVO.setSyncTime(LockUtil2.getFutureUTCTime(10));
 
         log.info("【AppLockService】获取门锁蓝牙数据成功: roomId={}, storeId={}", reqVO.getRoomId(), reqVO.getStoreId());
         return respVO;
+    }
+
+    /**
+     * 左侧补0到指定长度
+     *
+     * @param value 原始值
+     * @param length 目标长度
+     * @return 补0后的字符串
+     */
+    private String padLeftZeros(String value, int length) {
+        if (StrUtil.isBlank(value)) {
+            return value;
+        }
+        return String.format("%" + length + "s", value).replace(' ', '0');
     }
 
 }
