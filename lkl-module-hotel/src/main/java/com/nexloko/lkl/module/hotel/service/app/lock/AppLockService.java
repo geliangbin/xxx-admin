@@ -1,8 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.app.lock;
 
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockReplyRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockBroadcastReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
 
 public interface AppLockService {
 
@@ -17,4 +15,6 @@ public interface AppLockService {
 
     LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone, String content, String functionMode,
                                  String building, String floor, String baseId, Integer validSeconds, String platformSource) throws Exception;
+
+    LockBleRespVO getBleData(LockBleReqVO reqVO);
 }

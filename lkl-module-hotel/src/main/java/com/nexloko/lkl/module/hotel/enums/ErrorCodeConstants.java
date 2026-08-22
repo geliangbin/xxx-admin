@@ -1173,6 +1173,8 @@ public interface ErrorCodeConstants {
 
     ErrorCode CARD_API_ERROR = new ErrorCode(1_023_006_211, "开卡接口异常");
 
+    ErrorCode LIVE_ORDER_DEVICE_MAC_REQUIRED = new ErrorCode(1_023_006_212, "设备MAC不能为空");
+
 
     // ========== 自有设备管理 / 房间设备绑定 1-002-091-xxx ==========
     ErrorCode SELF_IOT_BIND_REQ_EMPTY = new ErrorCode(1_002_091_001, "绑定参数不能为空");
