@@ -4,6 +4,9 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -79,6 +82,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
     @Resource private SelfIotCommandDispatcher commandDispatcher;
     @Resource private SelfIotGatewayTopologyService topologyService;
+    @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
 
     /**
      * 查询房间设备列表。
@@ -321,6 +325,67 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         config.setLastCommandNo(resp.getCommandNo());
         config.setLastApplyTime(LocalDateTime.now());
         selfIotDeviceConfigMapper.updateById(config);
+        return resp;
+    }
+
+    /**
+     * 动态 MQTT 指令下发。
+     *
+     * <p>前端只提交 cmdType/cmdSubType/content，后台统一计算len、组装50帧并校验网关MAC。
+     * 指令仍写入 h_self_iot_command，便于后续增加回执匹配；当前上行结果先输出结构化日志。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SelfIotMqttCommandRespVO sendMqttCommand(SelfIotMqttCommandReqVO reqVO) {
+        RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
+        requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "动态下发MQTT指令");
+
+        RoomDeviceBindDO gateway = resolveCommandGateway(bind);
+        String gatewayMac = normalizeMac(gateway.getDeviceMac());
+        int cmdType = LklGatewayMqttFrameCodec.oneByteFromHex(reqVO.getCmdType(), "cmdType");
+        int cmdSubType = LklGatewayMqttFrameCodec.oneByteFromHex(reqVO.getCmdSubType(), "cmdSubType");
+        if (StrUtil.isNotBlank(reqVO.getContentHex()) && reqVO.getContentText() != null) {
+            throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+        }
+        byte[] content = StrUtil.isNotBlank(reqVO.getContentHex())
+                ? LklHexUtils.fromHex(reqVO.getContentHex())
+                : reqVO.getContentText() == null
+                ? new byte[0]
+                : reqVO.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] frame = LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, cmdType, cmdSubType, content);
+
+        String cmdTypeHex = String.format("%02X", cmdType);
+        String cmdSubTypeHex = String.format("%02X", cmdSubType);
+        String contentHex = LklHexUtils.toHex(content);
+        String payloadHex = LklHexUtils.toHex(frame);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("cmdType", cmdTypeHex);
+        payload.put("cmdSubType", cmdSubTypeHex);
+        payload.put("contentHex", contentHex);
+        payload.put("contentLength", content.length);
+        payload.put("frameHex", payloadHex);
+
+        SelfIotCommandRespVO command = createAndDispatchCommand(bind, "mqtt_dynamic",
+                "动态MQTT指令 " + cmdTypeHex + "/" + cmdSubTypeHex,
+                "mqtt_dynamic", payload, reqVO.getExpireSeconds());
+
+        String productKey = StrUtil.blankToDefault(gatewayDispatchProperties.getProductKey(), "GATEWAY_BASIC");
+        SelfIotMqttCommandRespVO resp = new SelfIotMqttCommandRespVO();
+        resp.setCommandId(command.getCommandId());
+        resp.setCommandNo(command.getCommandNo());
+        resp.setStatus(command.getStatus());
+        resp.setMessage(command.getMessage());
+        resp.setProductKey(productKey);
+        resp.setGatewayMac(gatewayMac);
+        resp.setTargetMac(normalizeMac(bind.getDeviceMac()));
+        resp.setTopic(LklMqttTopicBuilder.service(productKey, gatewayMac));
+        resp.setCmdType(cmdTypeHex);
+        resp.setCmdSubType(cmdSubTypeHex);
+        resp.setContentHex(contentHex);
+        resp.setContentLength(content.length);
+        resp.setPayloadHex(payloadHex);
+        resp.setPayloadBytes(frame.length);
         return resp;
     }
 

@@ -8,27 +8,27 @@ public class UplinkEventCategoryResolver {
     public String resolve(Integer logType, Integer logSubType) {
 
         if (logType == null) {
-            return "UNKNOWN";
+            return "NETWORK";
         }
 
-        // C2 系统控制响应
-        if (logType == 0xC2) {
+        int type = logType & 0xFF;
+        int subType = logSubType == null ? -1 : logSubType & 0xFF;
+
+        if (type == 0xC2 && subType >= 0x04 && subType <= 0x07) {
+            return "OTA";
+        }
+        if (type == 0xC2 && subType == 0x08) {
+            return "POWER";
+        }
+        if (type == 0xC2) {
             return "SYSTEM";
         }
 
-        // BLE / 门锁相关
-        if (logType == 0xF0
-                || logType == 0xF1
-                || logType == 0xF4) {
+        if ((type == 0xC3 && subType >= 0x03 && subType <= 0x06)
+                || type == 0xC4 || type == 0xC5) {
             return "BLE_LOCK";
         }
 
-        // OTA
-        if (logType == 0xE0) {
-            return "OTA";
-        }
-
-        // 其他网络类事件
         return "NETWORK";
     }
 }

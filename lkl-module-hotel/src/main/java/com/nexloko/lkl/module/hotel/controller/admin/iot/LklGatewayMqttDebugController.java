@@ -97,8 +97,9 @@ public class LklGatewayMqttDebugController {
         resp.setMqttFxGatewayPublishTopic(resp.getEventTopic());
         resp.setExampleDownlinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForDownlink(
                 mac, 0xF0, 0x01, "nexloko".getBytes(StandardCharsets.UTF_8)));
-        // 51 + MAC + UTC(1) + LOG_ID(000001) + LOG_TYPE(C1) + LOG_SUB_TYPE(01) + LEN(00)
-        resp.setExampleUplinkPayloadHex("51" + mac + "00000001000001C10100");
+        // C1/01 网关5分钟事件包：18字节content，mqtt.fx必须用HEX/Binary模式发送真实byte[]。
+        String gatewaySnapshot = mac + "05" + "AABBCCDDEEFF" + "03" + "10" + "01" + "01" + "01";
+        resp.setExampleUplinkPayloadHex("51" + mac + "65D46A20" + "000001" + "C10112" + gatewaySnapshot);
         return success(resp);
     }
 

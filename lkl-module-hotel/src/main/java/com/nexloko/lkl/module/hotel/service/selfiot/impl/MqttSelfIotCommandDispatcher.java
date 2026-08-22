@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
@@ -87,7 +88,11 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String frameHex = firstText(payloadMap.get("frameHex"), payloadMap.get("payloadHex"));
         if (StrUtil.isNotBlank(frameHex)) {
             byte[] payload = LklHexUtils.fromHex(frameHex);
-            LklGatewayMqttFrameCodec.parseDownlink(payload);
+            LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
+            if (!gatewayMac.equals(frame.getGatewayMac())) {
+                throw new IllegalArgumentException("命令gatewayMac与frameHex内gatewayMac不一致: command="
+                        + gatewayMac + ", frame=" + frame.getGatewayMac());
+            }
             return payload;
         }
 
@@ -97,6 +102,9 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String contentText = firstText(payloadMap.get("contentText"));
 
         if (StrUtil.isNotBlank(cmdTypeHex) && StrUtil.isNotBlank(cmdSubTypeHex)) {
+            if (StrUtil.isNotBlank(contentHex) && contentText != null) {
+                throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+            }
             byte[] content = StrUtil.isNotBlank(contentHex)
                     ? LklHexUtils.fromHex(contentHex)
                     : (contentText == null ? new byte[0] : contentText.getBytes(StandardCharsets.UTF_8));

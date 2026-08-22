@@ -30,19 +30,9 @@ public class LklGatewayMqttUpstreamMessageHandler
     @Override
     public void handle(LklMqttMessage message) {
 
-        LklGatewayMqttFrame frame =
-                LklGatewayMqttFrameCodec.parseUplink(
-                        message.getPayload()
-                );
-
-
-        UplinkEventContext context =
-                UplinkEventContext.from(
-                        frame,
-                        categoryResolver
-                );
-
-
+        // mqtt.fx 必须选择 HEX/Binary 模式发送真实 byte[]，不是十六进制文本字符串。
+        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplink(message.getPayload());
+        UplinkEventContext context = UplinkEventContext.from(message, frame, categoryResolver);
         dispatcher.dispatch(context);
     }
 }
