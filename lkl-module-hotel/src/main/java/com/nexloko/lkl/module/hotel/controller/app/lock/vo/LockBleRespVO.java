@@ -63,6 +63,6 @@ public class LockBleRespVO {
     private String baseIdBuild;
 
     @Parameter(name = "syncTime", description = "同步更新时间", example = "1")
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
-    private Date syncTime;
+    private String syncTime;
+
 }
