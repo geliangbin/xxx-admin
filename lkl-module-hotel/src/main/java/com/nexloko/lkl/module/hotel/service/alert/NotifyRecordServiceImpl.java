@@ -72,6 +72,12 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         if (eventDO == null || eventDO.getStoreId() == null) {
             return NotifyStatusEnum.SKIPPED;
         }
+        // 正常检测入口已在事件落库前丢弃该类型；这里处理历史事件或其他直接调用。
+        // 不创建“跳过”的通知记录，避免后台继续保留新的该类型通知数据。
+        if (WechatAlertNotificationPolicy.isHardBlocked(eventDO, null)) {
+            logHardBlocked(eventDO, null, "首次发送入口");
+            return NotifyStatusEnum.SKIPPED;
+        }
         if (!AlertEventTypeEnum.isPdfEnabled(eventDO.getEventType())) {
             createSkippedRecord(eventDO, "非PDF配置的飞房/告警条件，不推送");
             return NotifyStatusEnum.SKIPPED;
@@ -183,6 +189,12 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         if (!AlertEventTypeEnum.isPdfEnabled(eventType)) {
             eventType = AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode();
         }
+        // 模拟发送同样不能绕过真实检测链路的事件持久化策略。
+        if (AlertEventPersistencePolicy.shouldDiscard(eventType)) {
+            log.warn("[mockAlertSend][已屏蔽模拟告警，不生成后台事件 eventType={}, storeId={}, room={}]",
+                    eventType, reqVO.getStoreId(), reqVO.getRoomNo());
+            return null;
+        }
         String eventTitle = StrUtil.blankToDefault(reqVO.getEventTitle(), AlertEventTypeEnum.getName(eventType));
         LocalDateTime eventTime = parseTime(reqVO.getEventTime());
         AlertEventDO event = AlertEventDO.builder()
@@ -221,6 +233,11 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             event.setEventContent(record.getTemplateData());
             event.setEventTime(LocalDateTime.now());
             event.setStatus(AlertStatusEnum.UNHANDLED);
+        }
+        // 历史失败/待重试记录也必须在重试入口转为“跳过”，防止部署后补发旧通知。
+        if (WechatAlertNotificationPolicy.isHardBlocked(event, record)) {
+            markHardBlocked(record, event, "历史重试入口");
+            return;
         }
         if (!AlertEventTypeEnum.isPdfEnabled(event.getEventType())) {
             notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(), "非PDF配置的飞房/告警条件，不重试推送", record.getRetryCount(), null);
@@ -317,6 +334,11 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         if (record == null) {
             return NotifyStatusEnum.SKIPPED;
         }
+        // 微信 SDK 调用前的最后一道保险。即使未来新增调用入口，也无法绕过本策略。
+        if (WechatAlertNotificationPolicy.isHardBlocked(eventDO, record)) {
+            markHardBlocked(record, eventDO, "微信发送边界");
+            return NotifyStatusEnum.SKIPPED;
+        }
         int retry = record.getRetryCount() == null ? 0 : record.getRetryCount();
         if (StrUtil.isBlank(record.getOpenid())) {
             notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(), "openid 为空，无法推送", retry, null);
@@ -343,6 +365,23 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             log.warn("[sendWechat][服务号模板消息推送失败 recordId={}, reason={}]", record.getId(), reason);
             return NotifyStatusEnum.FAILED;
         }
+    }
+
+    private void markHardBlocked(NotifyRecordDO record, AlertEventDO eventDO, String entry) {
+        int retry = record.getRetryCount() == null ? 0 : record.getRetryCount();
+        notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(),
+                WechatAlertNotificationPolicy.HARD_BLOCK_REASON, retry, null);
+        if (eventDO != null && eventDO.getId() != null) {
+            alertEventMapper.updateNotifyStatus(eventDO.getId(), NotifyStatusEnum.SKIPPED);
+        }
+        logHardBlocked(eventDO, record, entry);
+    }
+
+    private void logHardBlocked(AlertEventDO eventDO, NotifyRecordDO record, String entry) {
+        log.warn("[wechatHardBlock][已屏蔽入住时段非客人开锁通知 entry={}, eventId={}, recordId={}]",
+                entry,
+                eventDO == null ? null : eventDO.getId(),
+                record == null ? null : record.getId());
     }
 
     /**

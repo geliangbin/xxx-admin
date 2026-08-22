@@ -352,10 +352,18 @@ public class AlertEventServiceImpl implements AlertEventService {
          */
         if (!factoryTest && hasActiveOrder && isExternalOpenSuccess(context)) {
             GuestUnlockJudgement judgement = judgeCurrentGuestUnlock(context);
-            if (!judgement.isVerifiedGuest()) {
-                list.add(new AlertCandidate(AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode(), 1,
-                        "入住时段非客人开锁",
-                        buildStayNonGuestAlertContent(resolveExternalOpenActionName(logDO, text), judgement)));
+            if (judgement.isConfirmedNonGuest()) {
+                // 业务最终决策：该事件类型不再生成后台告警，也不进入通知链路。
+                // 身份判断仍保留，便于日志排查，但这里只记录普通运行日志。
+                log.info("[buildCandidates][已屏蔽入住时段非客人开锁事件，不生成后台记录 "
+                                + "storeId={}, room={}, logId={}, messageId={}, reason={}]",
+                        logDO.getStoreId(), context.getRoomNo(), logDO.getId(), logDO.getMessageId(), judgement.getReason());
+            } else if (judgement.isUnknown()) {
+                // 高敏感告警必须有“确认非住客”的正向证据。缺手机号、A4未及时入库、数据库暂时异常等
+                // 都只能判定为 UNKNOWN，禁止把“没有核验成功”反向解释成“确定是非当前入住人”。
+                log.warn("[buildCandidates][住客开锁身份暂无法确认，跳过入住时段非客人开锁通知 "
+                                + "storeId={}, room={}, logId={}, messageId={}, reason={}]",
+                        logDO.getStoreId(), context.getRoomNo(), logDO.getId(), logDO.getMessageId(), judgement.getReason());
             }
         }
 
@@ -365,6 +373,15 @@ public class AlertEventServiceImpl implements AlertEventService {
     
 
     private void createEventIfNeeded(AlertContext context, AlertCandidate candidate, AlertRuleDO rule) {
+        // 落库前的最终保险：即使未来其他检测逻辑再次产生该候选，也不能写入后台事件表。
+        if (candidate != null && AlertEventPersistencePolicy.shouldDiscard(candidate.getEventType())) {
+            log.warn("[createEventIfNeeded][已硬屏蔽告警事件，不落库、不通知 eventType={}, storeId={}, room={}, logId={}]",
+                    candidate.getEventType(),
+                    context == null || context.getLogDO() == null ? null : context.getLogDO().getStoreId(),
+                    context == null ? null : context.getRoomNo(),
+                    context == null || context.getLogDO() == null ? null : context.getLogDO().getId());
+            return;
+        }
         if (context == null || context.getEventTime() == null
                 || (StrUtil.isBlank(context.getRoomNo()) && StrUtil.isBlank(context.getLogDO().getDeviceMac()))) {
             log.warn("[createEventIfNeeded][缺少事件时间或房间/设备身份，跳过告警 eventType={}, logId={}]",
@@ -466,7 +483,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         }
         if (AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode().equals(eventType)) {
             return hasActiveOrder && isExternalOpenSuccess(historyContext)
-                    && !judgeCurrentGuestUnlock(historyContext).isVerifiedGuest();
+                    && judgeCurrentGuestUnlock(historyContext).isConfirmedNonGuest();
         }
         if (AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode().equals(eventType)) {
             return isPdfLockPhysicalLog(historyLog) && isLockOperationFailedCode(physicalActionCode);
@@ -579,7 +596,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         if (context == null || context.getLogDO() == null || context.getActiveOrder() == null
                 || context.getRoom() == null || context.getPhysicalRecord() == null
                 || !context.getPhysicalRecord().isValid()) {
-            return GuestUnlockJudgement.nonGuest("无法取得当前入住单、房间或有效B1/B5协议字段");
+            return GuestUnlockJudgement.unknown("无法取得当前入住单、房间或有效B1/B5协议字段");
         }
         String operationModeCode = upper(context.getPhysicalRecord().getOperationModeCode());
 
@@ -596,10 +613,14 @@ public class AlertEventServiceImpl implements AlertEventService {
         // 0x18 是远程/RCU/网关外开。若来源明确是 C端住客网络开锁，且手机号是当前入住人，应视为客人开锁。
         if ("18".equals(operationModeCode)) {
             GuestUnlockJudgement trustedPhone = verifyTrustedGuestPhoneOnTrustedPlatform(context, "C端住客网络开锁");
-            if (trustedPhone.isVerifiedGuest()) {
+            if (trustedPhone.isVerifiedGuest() || trustedPhone.isConfirmedNonGuest()) {
                 return trustedPhone;
             }
-            return GuestUnlockJudgement.nonGuest("远程/RCU开锁未核验为当前入住人发起");
+            String platformSource = normalizePlatformSource(context.getLogDO());
+            if (isExplicitNonGuestUnlockPlatform(platformSource)) {
+                return GuestUnlockJudgement.nonGuest("远程/RCU开锁来源明确不是C端当前住客入口");
+            }
+            return GuestUnlockJudgement.unknown("远程/RCU开锁缺少可确认开锁人的证据");
         }
 
         return GuestUnlockJudgement.nonGuest("操作模式0x" + operationModeCode + "不是本房房卡、入住通小程序或C端网络开锁");
@@ -607,22 +628,44 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private GuestUnlockJudgement verifyCurrentGuestMiniProgramUnlock(AlertContext context) {
         /*
-         * 0x15 是小程序/蓝牙外开，但 B1 日志里的 phone 可能只是“本次上传日志的人”，
-         * 不一定等于真实开锁人。这里不能仅凭 B1.phone = 当前入住人就直接放行。
+         * 0x15 是小程序/蓝牙外开。
          *
-         * 正确核验方式：
-         * 1. 优先用 B1/B5.content 末尾指令号精确关联当前入住人的 A4；
-         * 2. 若现场 B1.content 不是 A4 messageId，则在 5 分钟窗口内找“同房间/同门锁/当前入住人/C端来源”的 A4；
-         * 3. 只有唯一 A4 时才放行，多条或没有都继续保守预警。
+         * C 端小程序/蓝牙上报的 B1/B5 日志已经携带平台来源和登录手机号。
+         * 可信 C 端来源 + 手机号命中当前入住单时，本次开锁就是当前入住人开锁，
+         * 不应再强依赖 5 分钟内 A4 下发日志，否则 A4 延迟入库、桥接失败或 messageId 不一致
+         * 都会把真实住客开锁误报成“入住时段非客人开锁”。
          */
-        String content = context.getPhysicalRecord().getCredentialContent();
-        String relatedMessageId = normalizeRelatedMessageId(content);
-        List<LogDO> history = findHistoryLogs(context, GUEST_UNLOCK_COMMAND_CORRELATION_MINUTES);
-        if (CollUtil.isEmpty(history)) {
-            return GuestUnlockJudgement.nonGuest("未找到当前入住人近期A4开锁下发记录");
+        GuestUnlockJudgement trustedPhone = verifyTrustedGuestPhoneOnTrustedPlatform(context, "C端住客小程序/蓝牙开锁");
+        if (trustedPhone.isVerifiedGuest()) {
+            return trustedPhone;
         }
 
-        return verifyRecentCurrentGuestA4Command(context, history, relatedMessageId);
+        Set<String> relatedMessageIds = GuestUnlockEvidence.resolveRelatedA4MessageIds(
+                context.getLogDO(), context.getPhysicalRecord());
+        List<LogDO> history = findHistoryLogs(context, GUEST_UNLOCK_COMMAND_CORRELATION_MINUTES);
+        if (CollUtil.isEmpty(history)) {
+            if (trustedPhone.isConfirmedNonGuest()) {
+                return trustedPhone;
+            }
+            String platformSource = normalizePlatformSource(context.getLogDO());
+            if (isExplicitNonGuestUnlockPlatform(platformSource)) {
+                return GuestUnlockJudgement.nonGuest("小程序/蓝牙开锁来源明确不是C端住客入口");
+            }
+            return GuestUnlockJudgement.unknown("未找到近期A4开锁下发记录，暂不能确认开锁人");
+        }
+
+        GuestUnlockJudgement commandJudgement = verifyRecentCurrentGuestA4Command(context, history, relatedMessageIds);
+        if (commandJudgement.isVerifiedGuest()) {
+            return commandJudgement;
+        }
+        if (trustedPhone.isConfirmedNonGuest()) {
+            return trustedPhone;
+        }
+        String platformSource = normalizePlatformSource(context.getLogDO());
+        if (isExplicitNonGuestUnlockPlatform(platformSource)) {
+            return GuestUnlockJudgement.nonGuest("小程序/蓝牙开锁来源明确不是C端住客入口");
+        }
+        return commandJudgement;
     }
 
     /**
@@ -633,18 +676,22 @@ public class AlertEventServiceImpl implements AlertEventService {
      */
     private GuestUnlockJudgement verifyTrustedGuestPhoneOnTrustedPlatform(AlertContext context, String actionName) {
         if (context == null || context.getLogDO() == null) {
-            return GuestUnlockJudgement.nonGuest("日志为空");
+            return GuestUnlockJudgement.unknown("日志为空");
         }
         String platformSource = normalizePlatformSource(context.getLogDO());
         if (!isTrustedGuestUnlockPlatform(platformSource)) {
-            return GuestUnlockJudgement.nonGuest("来源不是C端住客入口");
+            return GuestUnlockJudgement.unknown("来源不是C端住客入口");
         }
         String phone = extractPhone(context.getLogDO());
         if (StrUtil.isBlank(phone)) {
-            return GuestUnlockJudgement.nonGuest("C端日志缺少手机号");
+            return GuestUnlockJudgement.unknown("C端日志缺少手机号");
         }
-        if (isCurrentOrderGuestPhone(context, phone)) {
+        GuestPhoneMatch phoneMatch = matchCurrentOrderGuestPhone(context, phone);
+        if (GuestPhoneMatch.MATCH.equals(phoneMatch)) {
             return GuestUnlockJudgement.guest(actionName + "手机号匹配当前入住人");
+        }
+        if (GuestPhoneMatch.UNKNOWN.equals(phoneMatch)) {
+            return GuestUnlockJudgement.unknown("查询当前入住人手机号失败");
         }
         return GuestUnlockJudgement.nonGuest("C端日志手机号不是当前入住人");
     }
@@ -654,10 +701,18 @@ public class AlertEventServiceImpl implements AlertEventService {
                 || LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU.equals(platformSource);
     }
 
+    private boolean isExplicitNonGuestUnlockPlatform(String platformSource) {
+        return LockLogPlatformConstants.PLATFORM_B_CLIENT.equals(platformSource)
+                || LockLogPlatformConstants.PLATFORM_BEANCOMM.equals(platformSource)
+                || LockLogPlatformConstants.PLATFORM_ADMIN_RCU.equals(platformSource)
+                || LockLogPlatformConstants.PLATFORM_OPEN_API.equals(platformSource);
+    }
+
     private GuestUnlockJudgement verifyRecentCurrentGuestA4Command(AlertContext context,
                                                                   List<LogDO> history,
-                                                                  String relatedMessageId) {
+                                                                  Set<String> relatedMessageIds) {
         List<LogDO> currentGuestA4Logs = new ArrayList<LogDO>();
+        boolean guestPhoneLookupFailed = false;
         for (LogDO commandLog : history) {
             if (commandLog == null || !"A4".equalsIgnoreCase(commandLog.getCmd())) {
                 continue;
@@ -665,55 +720,40 @@ public class AlertEventServiceImpl implements AlertEventService {
             if (!isTrustedGuestUnlockPlatform(normalizePlatformSource(commandLog))) {
                 continue;
             }
+
+            /*
+             * 最强证据：同门店、同房间/同门锁、5分钟内、可信 C端来源的 A4，且指令序号与 B1 精确一致。
+             * profileapi 只有在当前住客、当前有效订单、当前房间主锁权限校验通过后才会生成 C_CLIENT A4，
+             * 因而即使 B1 的 phone 字段暂时缺失，也不能把这条正常开锁反向误报成非住客。
+             */
+            if (GuestUnlockEvidence.containsMessageId(relatedMessageIds, commandLog.getMessageId())) {
+                return GuestUnlockJudgement.guest("B1/B5已精确关联C端住客A4开锁指令");
+            }
+
             String phone = extractPhone(commandLog);
-            if (StrUtil.isBlank(phone) || !isCurrentOrderGuestPhone(context, phone)) {
+            if (StrUtil.isBlank(phone)) {
                 continue;
             }
-            currentGuestA4Logs.add(commandLog);
-
-            // 精确命中 A4 指令序号时直接通过。
-            if (StrUtil.isNotBlank(relatedMessageId)
-                    && relatedMessageId.equalsIgnoreCase(normalizeMessageId(commandLog.getMessageId()))) {
-                return GuestUnlockJudgement.guest("B1/B5已精确关联当前入住人A4开锁指令");
+            GuestPhoneMatch phoneMatch = matchCurrentOrderGuestPhone(context, phone);
+            if (GuestPhoneMatch.MATCH.equals(phoneMatch)) {
+                currentGuestA4Logs.add(commandLog);
+            } else if (GuestPhoneMatch.UNKNOWN.equals(phoneMatch)) {
+                guestPhoneLookupFailed = true;
             }
         }
 
         if (CollUtil.isEmpty(currentGuestA4Logs)) {
-            return GuestUnlockJudgement.nonGuest("未匹配当前入住人的A4开锁记录");
+            return GuestUnlockJudgement.unknown(guestPhoneLookupFailed
+                    ? "当前入住人查询异常，暂不能确认A4开锁人"
+                    : "未匹配到可确认开锁人的近期A4记录");
         }
 
         /*
-         * B1.content 现场可能不是 A4 messageId。若 5 分钟窗口内只有一条当前入住人 A4，
-         * 且房间/门锁上下文已经由 findHistoryLogs 限定，则可以作为可信关联，避免误报。
+         * B1.content 在部分现场固件中为 00000000。只要同一房间/门锁的短窗口内查到的
+         * C端 A4 都属于当前入住人，多次点击产生多条 A4 也仍然是正常住客操作，不能因为
+         * “不是唯一一条”而制造误报。
          */
-        if (currentGuestA4Logs.size() == 1) {
-            return GuestUnlockJudgement.guest("已匹配当前入住人近期唯一A4开锁指令");
-        }
-
-        return GuestUnlockJudgement.nonGuest("存在多条当前入住人A4开锁记录，无法唯一关联");
-    }
-
-    private String normalizeRelatedMessageId(String content) {
-        String hex = normalizeHex(content);
-        if (StrUtil.isBlank(hex) || hex.length() < 6) {
-            return null;
-        }
-        return hex.substring(hex.length() - 6);
-    }
-
-    private String normalizeMessageId(String messageId) {
-        if (StrUtil.isBlank(messageId)) {
-            return null;
-        }
-        String hex = messageId.replace("0x", "").replace("0X", "")
-                .replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
-        if (hex.length() > 6) {
-            hex = hex.substring(hex.length() - 6);
-        }
-        while (hex.length() < 6) {
-            hex = "0" + hex;
-        }
-        return hex;
+        return GuestUnlockJudgement.guest("已匹配当前入住人近期C端A4开锁指令，数量=" + currentGuestA4Logs.size());
     }
 
     private GuestUnlockJudgement verifyCurrentRoomCard(AlertContext context) {
@@ -1131,40 +1171,6 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private String safeCode(String code) {
         return StrUtil.isBlank(code) ? "-" : "0x" + upper(code);
-    }
-
-    private String buildStayNonGuestAlertContent(String actionName, GuestUnlockJudgement judgement) {
-        String shortReason = simplifyGuestUnlockRejectReason(judgement == null ? null : judgement.getReason());
-        return "非当前入住人开锁：" + StrUtil.blankToDefault(actionName, "外开成功")
-                + "；原因：" + shortReason;
-    }
-
-    private String simplifyGuestUnlockRejectReason(String reason) {
-        if (StrUtil.isBlank(reason)) {
-            return "未通过住客身份核验";
-        }
-        if (containsAny(reason, "手机号不是当前入住人")) {
-            return "手机号非当前入住人";
-        }
-        if (containsAny(reason, "缺少手机号")) {
-            return "日志缺少住客手机号";
-        }
-        if (containsAny(reason, "未匹配当前入住人的A4", "未找到当前入住人近期A4")) {
-            return "未匹配当前住客A4";
-        }
-        if (containsAny(reason, "多条当前入住人A4")) {
-            return "多条A4无法唯一确认";
-        }
-        if (containsAny(reason, "远程/RCU")) {
-            return "RCU来源非当前住客";
-        }
-        if (containsAny(reason, "房卡记录不匹配", "缺少4B凭证", "没有可核验的有效房卡")) {
-            return "房卡非当前订单有效卡";
-        }
-        if (reason.length() > 18) {
-            return reason.substring(0, 18);
-        }
-        return reason;
     }
 
     private String buildEventContent(AlertContext context, AlertCandidate candidate) {
@@ -1605,22 +1611,65 @@ public class AlertEventServiceImpl implements AlertEventService {
         if (logDO == null || StrUtil.isBlank(logDO.getPhone())) {
             return null;
         }
-        return logDO.getPhone().replaceAll("[^0-9]", "");
+        return GuestUnlockEvidence.normalizePhone(logDO.getPhone());
     }
 
     private boolean isCurrentOrderGuestPhone(AlertContext context, String phone) {
+        return GuestPhoneMatch.MATCH.equals(matchCurrentOrderGuestPhone(context, phone));
+    }
+
+    private GuestPhoneMatch matchCurrentOrderGuestPhone(AlertContext context, String phone) {
         if (context == null || context.getLogDO() == null || context.getActiveOrder() == null || StrUtil.isBlank(phone)) {
-            return false;
+            return GuestPhoneMatch.NOT_MATCH;
+        }
+        String normalizedPhone = GuestUnlockEvidence.normalizePhone(phone);
+        if (StrUtil.isBlank(normalizedPhone)) {
+            return GuestPhoneMatch.NOT_MATCH;
         }
         try {
+            // 快速路径：兼容目前绝大多数 11 位手机号数据。
             GuestsDO guest = guestsMapper.selectByOrderIdAndStoreIdAndPhone(
-                    context.getActiveOrder().getId(), context.getLogDO().getStoreId(), phone);
-            return guest != null;
+                    context.getActiveOrder().getId(), context.getLogDO().getStoreId(), normalizedPhone);
+            if (guest != null) {
+                return GuestPhoneMatch.MATCH;
+            }
+
+            /*
+             * 兼容历史手机号格式：+86、0086、空格和短横线。
+             * SQL 精确等值匹配失败时，只查询当前订单、当前门店的少量入住人并在 Java 中归一化比较，
+             * 避免为了兼容格式在数据库列上套函数而破坏索引。
+             */
+            List<GuestsDO> orderGuests = guestsMapper.selectByOrderIdAndStoreId(
+                    context.getActiveOrder().getId(), context.getLogDO().getStoreId());
+            if (CollUtil.isNotEmpty(orderGuests)) {
+                for (GuestsDO orderGuest : orderGuests) {
+                    if (orderGuest == null || !isGuestEffectiveAtEventTime(orderGuest, context.getEventTime())) {
+                        continue;
+                    }
+                    if (GuestUnlockEvidence.samePhone(normalizedPhone, orderGuest.getPhone())) {
+                        return GuestPhoneMatch.MATCH;
+                    }
+                }
+            }
+            return GuestPhoneMatch.NOT_MATCH;
         } catch (Exception ex) {
-            log.warn("[isCurrentOrderGuestPhone][查询入住人手机号失败 storeId={}, orderId={}, phone={}, reason={}]",
-                    context.getLogDO().getStoreId(), context.getActiveOrder().getId(), maskPhone(phone), ex.getMessage());
+            log.warn("[matchCurrentOrderGuestPhone][查询入住人手机号失败 storeId={}, orderId={}, phone={}, reason={}]",
+                    context.getLogDO().getStoreId(), context.getActiveOrder().getId(), maskPhone(normalizedPhone), ex.getMessage());
+            return GuestPhoneMatch.UNKNOWN;
+        }
+    }
+
+    private boolean isGuestEffectiveAtEventTime(GuestsDO guest, LocalDateTime eventTime) {
+        if (guest == null || Integer.valueOf(2).equals(guest.getStatus())) {
             return false;
         }
+        if (eventTime == null) {
+            return true;
+        }
+        if (guest.getLiveInAt() != null && guest.getLiveInAt().isAfter(eventTime)) {
+            return false;
+        }
+        return guest.getLiveOutAt() == null || guest.getLiveOutAt().isAfter(eventTime);
     }
 
     private boolean isStoreStaffPhone(Long storeId, String phone) {
@@ -1742,6 +1791,18 @@ public class AlertEventServiceImpl implements AlertEventService {
         UNKNOWN
     }
 
+    private enum GuestPhoneMatch {
+        MATCH,
+        NOT_MATCH,
+        UNKNOWN
+    }
+
+    private enum GuestUnlockDecision {
+        VERIFIED_GUEST,
+        CONFIRMED_NON_GUEST,
+        UNKNOWN
+    }
+
     @Data
     @AllArgsConstructor
     private static class OccupancyResolution {
@@ -1765,15 +1826,31 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Data
     @AllArgsConstructor
     private static class GuestUnlockJudgement {
-        private boolean verifiedGuest;
+        private GuestUnlockDecision decision;
         private String reason;
 
         static GuestUnlockJudgement guest(String reason) {
-            return new GuestUnlockJudgement(true, reason);
+            return new GuestUnlockJudgement(GuestUnlockDecision.VERIFIED_GUEST, reason);
         }
 
         static GuestUnlockJudgement nonGuest(String reason) {
-            return new GuestUnlockJudgement(false, reason);
+            return new GuestUnlockJudgement(GuestUnlockDecision.CONFIRMED_NON_GUEST, reason);
+        }
+
+        static GuestUnlockJudgement unknown(String reason) {
+            return new GuestUnlockJudgement(GuestUnlockDecision.UNKNOWN, reason);
+        }
+
+        boolean isVerifiedGuest() {
+            return GuestUnlockDecision.VERIFIED_GUEST.equals(decision);
+        }
+
+        boolean isConfirmedNonGuest() {
+            return GuestUnlockDecision.CONFIRMED_NON_GUEST.equals(decision);
+        }
+
+        boolean isUnknown() {
+            return GuestUnlockDecision.UNKNOWN.equals(decision);
         }
     }
 

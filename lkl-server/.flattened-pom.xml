@@ -30,6 +30,12 @@
       <scope>compile</scope>
     </dependency>
     <dependency>
+      <groupId>com.nexloko</groupId>
+      <artifactId>lkl-module-open-api</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-configuration-processor</artifactId>
       <version>2.7.18</version>
@@ -45,6 +51,18 @@
     <dependency>
       <groupId>com.nexloko</groupId>
       <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.nexloko</groupId>
+      <artifactId>lkl-iot-topic-core</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.nexloko</groupId>
+      <artifactId>lkl-mqtt5-spring-boot-starter</artifactId>
       <version>2026.01-jdk8-SNAPSHOT</version>
       <scope>compile</scope>
     </dependency>
