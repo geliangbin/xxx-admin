@@ -54,13 +54,13 @@ public interface ErrorCodeConstants {
     ErrorCode OPEN_API_CARD_RECORD_NOT_EXISTS = new ErrorCode(1_001_005_006, "制卡记录不存在");
 
     // ========== 门锁功能 1-001-006-000 ==========
-    ErrorCode OPEN_API_LOCK_MAC_EMPTY = new ErrorCode(1_001_006_000, "设备MAC地址为空");
+    ErrorCode OPEN_API_LOCK_MAC_EMPTY = new ErrorCode(1_001_006_000, "房间ID为空");
     ErrorCode OPEN_API_LOCK_MAC_FORMAT_ERROR = new ErrorCode(1_001_006_001, "设备MAC地址格式错误");
     ErrorCode OPEN_API_LOCK_CMD_BUILD_ERROR = new ErrorCode(1_001_006_002, "门锁指令生成失败");
     ErrorCode OPEN_API_LOCK_NOT_ACTIVATED = new ErrorCode(1_001_006_003, "门锁未激活");
     ErrorCode OPEN_API_LOCK_NOT_BOUND = new ErrorCode(1_001_006_004, "门锁未绑定房间");
     ErrorCode OPEN_API_LOCK_FUNCTION_MODE_ERROR = new ErrorCode(1_001_006_005, "功能模式参数错误");
+    ErrorCode OPEN_API_LOCK_ROOM_NOT_EXISTS = new ErrorCode(1_001_006_006, "房间不存在或未绑定门锁");
 
     ErrorCode OPEN_API_APP_STORE_NOT_MATCH = new ErrorCode(1_001_000_007, "appId与storeId不匹配");
-    ErrorCode OPEN_API_LOCK_ROOM_NOT_EXISTS = new ErrorCode(1_001_006_006, "房间不存在或未绑定门锁");
 }

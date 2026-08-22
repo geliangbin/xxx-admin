@@ -29,7 +29,7 @@ public class OpenApiLockController {
     @PostMapping("/sync-time")
     @Operation(summary = "门锁对时")
     @OpenApiSignature
-    @ApiLevel("premium")
+    @ApiLevel("basic")
     public CommonResult<Object> syncTime(@RequestBody @Valid SyncTimeReqVO reqVO) {
         return lockService.syncTime(reqVO);
     }
@@ -37,7 +37,7 @@ public class OpenApiLockController {
     @PostMapping("/activate")
     @Operation(summary = "激活门锁")
     @OpenApiSignature
-    @ApiLevel("premium")
+    @ApiLevel("basic")
     public CommonResult<Object> activate(@RequestBody @Valid ActivateReqVO reqVO) {
         return lockService.activate(reqVO);
     }
@@ -58,7 +58,7 @@ public class OpenApiLockController {
         return lockService.factoryReset(reqVO);
     }
 
-    @PostMapping("/get-password")
+    @PostMapping("/password")
     @Operation(summary = "获取密码")
     @OpenApiSignature
     @ApiLevel("premium")
