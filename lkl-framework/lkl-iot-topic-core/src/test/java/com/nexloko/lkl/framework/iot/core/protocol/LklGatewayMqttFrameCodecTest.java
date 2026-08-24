@@ -1,7 +1,7 @@
 package com.nexloko.lkl.framework.iot.core.protocol;
 
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
-import org.testng.annotations.Test;
+import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 
