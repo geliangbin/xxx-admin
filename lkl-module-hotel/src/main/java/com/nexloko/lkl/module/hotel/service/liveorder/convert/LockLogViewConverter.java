@@ -55,8 +55,11 @@ public final class LockLogViewConverter {
         resp.setId(log.getId() != null ? log.getId() : log.getMongoId());
         resp.setMongoId(log.getMongoId());
         resp.setStoreId(log.getStoreId());
-        resp.setRoomNo(StrUtil.blankToDefault(roomNo, log.getRoom()));
-        resp.setRoomAlias(roomAlias);
+
+        // 两个门锁日志页面统一展示房间别名；历史房间未维护别名时再回退真实房号/日志房号。
+        resp.setRoomNo(StrUtil.blankToDefault(roomAlias, StrUtil.blankToDefault(roomNo, log.getRoom())));
+        resp.setRoomAlias(StrUtil.blankToDefault(roomAlias, roomNo));
+
         resp.setLogRoom(log.getRoom());
         resp.setDeviceId(log.getDeviceId());
         resp.setDeviceMac(log.getDeviceMac());

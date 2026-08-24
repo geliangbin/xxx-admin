@@ -25,10 +25,10 @@ public class RoomLockLogPageRespVO {
     @Schema(description = "门店 ID")
     private Long storeId;
 
-    @Schema(description = "真实房号，固定来自 h_room.num，前端表格只展示这个字段")
+    @Schema(description = "房间展示号，优先 h_room.nick_num 房间别名，未维护时回退 h_room.num")
     private String roomNo;
 
-    @Schema(description = "房间别名，来自 h_room.nick_num，仅详情展示，不作为主房号")
+    @Schema(description = "房间别名，优先来自 h_room.nick_num")
     private String roomAlias;
 
     @Schema(description = "日志原始 room 字段，用于排查老数据")

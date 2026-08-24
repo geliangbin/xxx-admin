@@ -380,6 +380,21 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .last("LIMIT 1"));
     }
 
+    /** 精确定位本次入住、房间生成的最新制卡记录，避免同一卡号并发制卡时误更新其它记录。 */
+    default CardRecordDO selectLatestProductionRecord(Long storeId, Long orderId, Long roomId, String cardNumber) {
+        if (storeId == null || orderId == null || roomId == null || StrUtil.isBlank(cardNumber)) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapperX<CardRecordDO>()
+                .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getOrderId, orderId)
+                .eq(CardRecordDO::getRoomId, roomId)
+                .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
+                .eq(CardRecordDO::getDeleted, false)
+                .orderByDesc(CardRecordDO::getId)
+                .last("LIMIT 1"));
+    }
+
 //    /**
 //     * 根据记录ID + 门店ID 更新卡状态
 //     *

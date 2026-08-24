@@ -46,6 +46,9 @@ public class LogPageReqVO extends PageParam {
     @Schema(description = "平台来源：C_CLIENT=C端小程序，BEANCOMM=RCU网关，FACTORY_TEST=工厂测试")
     private String platformSource;
 
+    @Schema(description = "数据通道：BACKEND_SEND、BLUETOOTH_UPLOAD、DEVICE_CALLBACK、BEANCOMM_SEND、BEANCOMM_CALLBACK、C_CLIENT_SEND、C_CLIENT_UPLOAD、B_CLIENT_SEND、B_CLIENT_UPLOAD、OPEN_API_SEND、OPEN_API_UPLOAD、UNKNOWN")
+    private String dataChannel;
+
     @Schema(description = "数据来源")
     private String source;
 

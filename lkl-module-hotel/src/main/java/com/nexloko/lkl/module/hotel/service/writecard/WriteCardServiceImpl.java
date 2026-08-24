@@ -1734,7 +1734,10 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
 
         Long storeId = reqVO.getStoreId();
-        CardRecordDO latest = cardRecordMapper.selectLatestByStoreIdAndCardNumber(storeId, cardNumber);
+        CardRecordDO latest = reqVO.getOrderId() != null && reqVO.getRoomId() != null
+                ? cardRecordMapper.selectLatestProductionRecord(
+                        storeId, reqVO.getOrderId(), reqVO.getRoomId(), cardNumber)
+                : cardRecordMapper.selectLatestByStoreIdAndCardNumber(storeId, cardNumber);
         if (latest == null) {
             log.warn("[制卡结果回传][未找到制卡记录][storeId={}, cardNumber={}, success={}]",
                     storeId, cardNumber, reqVO.getSuccess());
