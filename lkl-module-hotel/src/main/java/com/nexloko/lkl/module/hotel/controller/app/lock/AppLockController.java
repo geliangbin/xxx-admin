@@ -151,8 +151,4 @@ public class AppLockController {
         log.info("【获取门锁指令参数】请求参数: reqVO={}", reqVO);
         return success(appLockService.getBleData(reqVO));
     }
-
-
-
-
 }

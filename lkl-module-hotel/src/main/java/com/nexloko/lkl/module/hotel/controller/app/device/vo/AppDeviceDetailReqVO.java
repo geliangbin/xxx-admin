@@ -20,4 +20,7 @@ public class AppDeviceDetailReqVO {
     @Schema(description = "设备类型",  example = "1")
     @NotNull(message = "设备类型不能为空")
     private Long deviceType;
+
+    @Schema(description = "设备子类型", example = "BLE")
+    private String subType;
 }

@@ -28,13 +28,13 @@ import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
+import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -1379,13 +1379,14 @@ public class AppLockServiceImpl implements AppLockService {
                 if (StrUtil.isBlank(cmdContent)) {
                     throw new IllegalArgumentException("客户基准ID未设置，请先在门店配置中设置");
                 }
+                cmdContent = padTo12Chars(cmdContent);
             } else if ("0B".equalsIgnoreCase(mode)) {
                 // 楼栋/通卡基准ID
                 cmdContent = store.getBaseIdGeneral();
                 if (StrUtil.isBlank(cmdContent)) {
                     throw new IllegalArgumentException("通卡基准ID未设置，请先在门店配置中设置");
                 }
-
+                cmdContent = padTo12Chars(cmdContent);
             } else {
                 // 0E 楼层卡基准ID/通卡公用ID
                 cmdContent = store.getBaseIdFloor();
@@ -1395,6 +1396,30 @@ public class AppLockServiceImpl implements AppLockService {
                 cmdContent = padTo12Chars(cmdContent);
             }
             log.info("【AppLockService】A2-{}基准ID: 后端数据库读取 content={}", mode, cmdContent);
+        } else if ("06".equalsIgnoreCase(mode)) {
+            // A2-06 楼栋楼层标识：解析 buildId-floorId 格式
+            if (StrUtil.isBlank(content) || !content.contains("-")) {
+                throw new IllegalArgumentException("楼栋楼层标识需要 buildId-floorId 格式的参数");
+            }
+            String[] parts = content.split("-");
+            Long buildId = Long.parseLong(parts[0]);
+            Long floorId = Long.parseLong(parts[1]);
+
+            // 查询楼栋和楼层信息
+            BuildDO build = buildMapper.selectById(buildId);
+            if (build == null || StrUtil.isBlank(build.getBitNumber())) {
+                throw new IllegalArgumentException("楼栋不存在或未配置协议角标: buildId=" + buildId);
+            }
+
+            FloorDO floor = floorMapper.selectById(floorId);
+            if (floor == null || StrUtil.isBlank(floor.getBitNumber())) {
+                throw new IllegalArgumentException("楼层不存在或未配置协议角标: floorId=" + floorId);
+            }
+
+            // 使用ProtocolBitNumberUtils生成指令内容
+            cmdContent = ProtocolBitNumberUtils.buildA206Content(build.getBitNumber(), floor.getBitNumber());
+            log.info("【AppLockService】A2-06楼栋楼层标识: buildId={}, floorId={}, buildBitNumber={}, floorBitNumber={}, content={}",
+                    buildId, floorId, build.getBitNumber(), floor.getBitNumber(), cmdContent);
         } else {
             // 其他情况（包括 0C 读取功能）：使用前端传入的 content，不够 12 位前面补 0
             if (StrUtil.isNotBlank(content)) {
@@ -1565,6 +1590,7 @@ public class AppLockServiceImpl implements AppLockService {
             if (build != null) {
                 respVO.setBuildName(build.getName());
                 respVO.setBuildBitNumber(padLeftZeros(build.getBitNumber(), 6));
+                respVO.setBuildId(build.getId());
             }
         }
 
@@ -1574,6 +1600,7 @@ public class AppLockServiceImpl implements AppLockService {
             if (floor != null) {
                 respVO.setFloorNumber(floor.getFloorNumber() != null ? String.valueOf(floor.getFloorNumber()) : null);
                 respVO.setFloorBitNumber(padLeftZeros(floor.getBitNumber(), 6));
+                respVO.setFloorId(floor.getId());
             }
         }
 

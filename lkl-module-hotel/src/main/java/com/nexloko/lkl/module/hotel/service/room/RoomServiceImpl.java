@@ -34,6 +34,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
@@ -2791,15 +2792,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
         newReqVO.setStoreId(reqVO.getStoreId());
         newReqVO.setRoomId(reqVO.getId());
+        newReqVO.setPositionNo(1);
+        // 默认解绑门锁
         newReqVO.setBindRole("MASTER_LOCK");
         newReqVO.setRemark("房间管理解绑主门锁");
-        if (newReqVO != null && newReqVO.getDeviceType() != null) {
-            if (newReqVO.getDeviceType() == 7) {
-                newReqVO.setBindRole("GETWAY");
-                newReqVO.setRemark("房间管理解绑蓝牙网关");
-            }
-        }
-        newReqVO.setPositionNo(1);
+        
         roomDeviceBindService.unbindDevice(newReqVO);
     }
 

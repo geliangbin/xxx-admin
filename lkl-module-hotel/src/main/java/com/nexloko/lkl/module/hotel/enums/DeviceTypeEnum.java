@@ -3,6 +3,9 @@ package com.nexloko.lkl.module.hotel.enums;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+import java.util.Arrays;
+import java.util.List;
+
 @Getter
 @AllArgsConstructor
 public enum DeviceTypeEnum {
@@ -45,5 +48,47 @@ public enum DeviceTypeEnum {
 
     public static boolean isDoorLock(Integer type) {
         return DOOR_LOCK.type.equals(type);
+    }
+
+    /**
+     * 获取设备类型字符串（用于数据库查询）
+     * @return MASTER_LOCK / POWER_SWITCH / GETWAY
+     */
+    public String getTypeStr() {
+        switch (this) {
+            case DOOR_LOCK:
+                return "MASTER_LOCK";
+            case POWER_SWITCH:
+                return "POWER_SWITCH";
+            case GATEWAY:
+                return "GETWAY";
+            default:
+                return "MASTER_LOCK";
+        }
+    }
+
+    /**
+     * 根据设备类型和子类型获取 hardware_version 列表
+     * @param subType 子类型：BLE 或 WIFI
+     * @return hardware_version 列表，如果不需要转换则返回 null
+     * 
+     */
+    public List<String> getHardwareVersions(String subType) {
+        String subTypeUpper = subType != null ? subType.toUpperCase() : null;
+        
+        if (this == GATEWAY && "BLE".equals(subTypeUpper)) {
+            // 蓝牙网关
+            return Arrays.asList("51");
+        } else if (this == POWER_SWITCH && "BLE".equals(subTypeUpper)) {
+            // 蓝牙取电开关
+            return Arrays.asList("11", "12");
+        } else if (this == POWER_SWITCH && "WIFI".equals(subTypeUpper)) {
+            // 联网取电开关
+            return Arrays.asList("10");
+        } else if (this == GATEWAY && "WIFI".equals(subTypeUpper)) {
+            // wifi网关
+            return Arrays.asList("50");
+        }
+        return null;
     }
 }

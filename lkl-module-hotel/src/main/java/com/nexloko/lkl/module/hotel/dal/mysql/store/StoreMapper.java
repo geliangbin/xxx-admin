@@ -296,6 +296,16 @@ public interface StoreMapper extends BaseMapperX<StoreDO> {
     }
 
     /**
+     * 同时更新楼栋基准ID和通卡基准ID
+     */
+    default int updateBaseIdBuildAndGeneral(Long storeId, String baseId) {
+        return update(null, new LambdaUpdateWrapper<StoreDO>()
+                .set(StoreDO::getBaseIdBuild, baseId)
+                .set(StoreDO::getBaseIdGeneral, baseId)
+                .eq(StoreDO::getId, storeId));
+    }
+
+    /**
      * 更新客户卡 baseId
      */
     default int updateBaseIdCustomer(Long storeId, String baseIdCustomer) {
