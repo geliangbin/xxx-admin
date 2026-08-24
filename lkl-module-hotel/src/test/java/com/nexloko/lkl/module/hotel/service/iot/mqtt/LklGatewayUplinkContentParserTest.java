@@ -1,0 +1,70 @@
+package com.nexloko.lkl.module.hotel.service.iot.mqtt;
+
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import org.testng.annotations.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class LklGatewayUplinkContentParserTest {
+
+    @Test
+    void shouldParseGatewaySnapshot() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC1, 0x01, "9B443D6E009605AABBCCDDEEFF0310010101");
+
+        assertEquals("5分钟事件包-网关", decoded.getEventName());
+        assertEquals("9B443D6E0096", decoded.getFields().get("wifiMac"));
+        assertEquals(1, decoded.getFields().get("configuredDirectDeviceCount"));
+        assertTrue(decoded.getWarnings().isEmpty());
+    }
+
+    @Test
+    void shouldParseUploadedF0WifiConfiguration() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC3, 0x02, "F001076E65786C6F6B6F");
+
+        Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
+        assertEquals("F0", configuration.get("configType"));
+        assertEquals("01", configuration.get("configSubType"));
+        assertEquals("nexloko", configuration.get("wifiName"));
+    }
+
+    @Test
+    void shouldParseBroadcastBleAndBatchLogs() {
+        LklGatewayUplinkContentParser.DecodedContent broadcast = parse(
+                0xC3, 0x03, "EE13BCE17727C8000120");
+        assertEquals(-56, broadcast.getFields().get("signalStrength"));
+        assertEquals("000120", broadcast.getFields().get("broadcastHex"));
+
+        LklGatewayUplinkContentParser.DecodedContent ble = parse(
+                0xC5, 0x01, "F00401EE13BCE1772701");
+        assertEquals(Boolean.TRUE, ble.getFields().get("connected"));
+        assertEquals("EE13BCE17727", ble.getFields().get("childMac"));
+
+        LklGatewayUplinkContentParser.DecodedContent batch = parse(
+                0xCF, 0x01, "02C20104F2100101C5010AF00401EE13BCE1772701");
+        assertEquals(2, batch.getFields().get("declaredLogCount"));
+        assertEquals(2, batch.getFields().get("actualLogCount"));
+        assertEquals(2, ((List<?>) batch.getFields().get("logs")).size());
+        assertTrue(batch.getWarnings().isEmpty());
+    }
+
+    @Test
+    void shouldPreserveUnknownLogContent() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(0xAA, 0x55, "010203");
+
+        assertEquals("未知上行日志", decoded.getEventName());
+        assertEquals(Boolean.FALSE, decoded.getFields().get("recognized"));
+        assertFalse(decoded.getFields().isEmpty());
+        assertEquals("010203", decoded.getFields().get("contentHex"));
+    }
+
+    private static LklGatewayUplinkContentParser.DecodedContent parse(int type, int subType, String contentHex) {
+        return LklGatewayUplinkContentParser.parse(type, subType, LklHexUtils.fromHex(contentHex));
+    }
+}

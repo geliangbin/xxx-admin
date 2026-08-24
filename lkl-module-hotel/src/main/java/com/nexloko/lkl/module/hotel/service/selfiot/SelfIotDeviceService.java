@@ -11,5 +11,6 @@ public interface SelfIotDeviceService {
     SelfIotCommandRespVO control(SelfIotControlReqVO reqVO);
     SelfIotRoomDeviceRespVO getStatus(Long bindId);
     SelfIotCommandRespVO applyConfig(SelfIotConfigApplyReqVO reqVO);
+    SelfIotMqttCommandRespVO sendMqttCommand(SelfIotMqttCommandReqVO reqVO);
     SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO);
 }

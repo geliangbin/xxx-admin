@@ -69,6 +69,15 @@ public class SelfIotDeviceController {
         return success(selfIotDeviceService.applyConfig(reqVO));
     }
 
+    @PostMapping("/mqtt-command")
+    @Operation(summary = "动态下发MQTT二进制指令",
+            description = "根据cmdType+cmdSubType+content自动组装50帧并发布到网关service Topic")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<SelfIotMqttCommandRespVO> sendMqttCommand(
+            @Valid @RequestBody SelfIotMqttCommandReqVO reqVO) {
+        return success(selfIotDeviceService.sendMqttCommand(reqVO));
+    }
+
     @PostMapping("/upgrade")
     @Operation(summary = "创建设备升级任务")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
