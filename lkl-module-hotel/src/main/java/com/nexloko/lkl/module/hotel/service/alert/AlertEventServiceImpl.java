@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertEventMapper;
@@ -24,6 +25,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomclean.RoomCleanMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
@@ -96,6 +98,8 @@ public class AlertEventServiceImpl implements AlertEventService {
     private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource
     private RoomMapper roomMapper;
+    @Resource
+    private RoomTypeMapper roomTypeMapper;
     @Resource
     private RoomCleanMapper roomCleanMapper;
     @Resource
@@ -373,6 +377,20 @@ public class AlertEventServiceImpl implements AlertEventService {
     
 
     private void createEventIfNeeded(AlertContext context, AlertCandidate candidate, AlertRuleDO rule) {
+        // 公共房型允许不同人员、不同终端频繁开门，不能套用普通客房的飞房告警规则。
+        // 在统一落库/通知入口拦截，覆盖 B1/B5 上报、C 端开锁及后续新增的其他开锁来源。
+        if (context != null && isPublicRoomType(context)
+                && isPublicRoomFlyRoomAlert(candidate == null ? null : candidate.getEventType())) {
+            log.info("[createEventIfNeeded][公共房型已屏蔽飞房/开锁告警，不落库、不通知 "
+                            + "eventType={}, storeId={}, roomId={}, roomTypeId={}, room={}, logId={}]",
+                    candidate == null ? null : candidate.getEventType(),
+                    context.getLogDO() == null ? null : context.getLogDO().getStoreId(),
+                    context.getRoom() == null ? null : context.getRoom().getId(),
+                    context.getRoom() == null ? null : context.getRoom().getTypeId(),
+                    context.getRoomNo(),
+                    context.getLogDO() == null ? null : context.getLogDO().getId());
+            return;
+        }
         // 落库前的最终保险：即使未来其他检测逻辑再次产生该候选，也不能写入后台事件表。
         if (candidate != null && AlertEventPersistencePolicy.shouldDiscard(candidate.getEventType())) {
             log.warn("[createEventIfNeeded][已硬屏蔽告警事件，不落库、不通知 eventType={}, storeId={}, room={}, logId={}]",
@@ -1365,6 +1383,35 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private boolean isStoppedRoom(RoomDO room) {
         return room != null && "0".equals(StrUtil.trimToEmpty(room.getStatus()));
+    }
+
+    /** 公共房型屏蔽的飞房/开锁事件；低电量、假锁等设备运维告警不受影响。 */
+    private boolean isPublicRoomFlyRoomAlert(String eventType) {
+        return StrUtil.equals(eventType, AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode())
+                || StrUtil.equals(eventType, AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode())
+                || StrUtil.equals(eventType, AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode());
+    }
+
+    /**
+     * 根据房型管理中的名称和编码判断公共房间。
+     * 不读取 h_room.type；查询同时携带 typeId 和 storeId，防止跨门店串房型。
+     */
+    private boolean isPublicRoomType(AlertContext context) {
+        if (context == null || context.getRoom() == null || context.getRoom().getTypeId() == null
+                || context.getLogDO() == null || context.getLogDO().getStoreId() == null) {
+            return false;
+        }
+        RoomTypeDO roomType = roomTypeMapper.selectByIdAndStoreId(
+                context.getRoom().getTypeId(), context.getLogDO().getStoreId());
+        if (roomType == null) {
+            return false;
+        }
+        String name = StrUtil.trimToEmpty(roomType.getName()).toLowerCase(Locale.ROOT);
+        String code = StrUtil.trimToEmpty(roomType.getCode()).toLowerCase(Locale.ROOT);
+        return containsAny(name, "公共", "公区", "公共区域", "公共房", "健身", "键身",
+                "洗衣", "门禁", "电梯", "大厅", "前台", "走廊")
+                || containsAny(code, "sport", "wash", "public", "common", "gym", "fitness",
+                "laundry", "access", "elevator", "lobby");
     }
 
     /**
