@@ -22,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -304,6 +305,21 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             return;
         }
 
+        // 如果传了 subType，需要校验设备的 hardware_version 是否匹配
+        if (StrUtil.isNotBlank(reqVO.getSubType()) && bind.getDeviceId() != null) {
+            DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
+            if (device != null) {
+                DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(bind.getDeviceType());
+                List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(reqVO.getSubType());
+                if (hardwareVersions != null && !hardwareVersions.isEmpty()) {
+                    // 设备的 hardware_version 不在预期范围内，不解绑
+                    if (!hardwareVersions.contains(device.getHardwareVersion())) {
+                        return;
+                    }
+                }
+            }
+        }
+
         int rows = roomDeviceBindMapper.logicDeleteById(bind.getId(), operator);
         if (rows <= 0) {
             throw exception(ROOM_UPDATE_FAILED);
@@ -510,14 +526,12 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
 
     @Override
-    public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType) {
+    public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType, String subType) {
         if (deviceType == null) {
             return null;
         }
-        String deviceTypeStr = "MASTER_LOCK";
-        if (deviceType == 7) {
-            deviceTypeStr = "GETWAY";
-        }
+        DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(deviceType.intValue());
+        String deviceTypeStr = deviceTypeEnum.getTypeStr();
 
         RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectDevcieByRoomId(storeId, roomId, deviceTypeStr);
         if (deviceBindDo == null) {
@@ -527,6 +541,18 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (device == null) {
             return null;
         }
+        
+        // 如果传了 subType，需要校验设备的 hardware_version 是否匹配
+        if (StrUtil.isNotBlank(subType)) {
+            List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(subType);
+            if (hardwareVersions != null && !hardwareVersions.isEmpty()) {
+                // 设备的 hardware_version 不在预期范围内，返回 null
+                if (!hardwareVersions.contains(device.getHardwareVersion())) {
+                    return null;
+                }
+            }
+        }
+        
         RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
         AppLockDetailRespVO respVO = new AppLockDetailRespVO();
         respVO.setDeviceId(device.getId());

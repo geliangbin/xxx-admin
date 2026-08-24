@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPag
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.DeleteProductionCardRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.RoomExtension;
+import com.nexloko.lkl.module.hotel.controller.app.card.vo.UpdateBaseIdReqVo;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.service.app.card.CardService;
 import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
@@ -15,7 +16,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -46,8 +46,8 @@ public class AppCardController {
 
     @GetMapping("/record/detail")
     @Operation(summary = "获得酒店制卡记录详情")
-    public CommonResult<CardRecordRespVO> getCardRecordByCardNumber(@Parameter String storeId,@Parameter String cardNumber) {
-        CardRecordDO cardRecordDO = cardRecordService.getCardRecordByCardNumber(storeId,StrUtil.padPre(cardNumber,12,"0"));
+    public CommonResult<CardRecordRespVO> getCardRecordByCardNumber(@Parameter String storeId, @Parameter String cardNumber) {
+        CardRecordDO cardRecordDO = cardRecordService.getCardRecordByCardNumber(storeId, StrUtil.padPre(cardNumber, 12, "0"));
         return success(BeanUtils.toBean(cardRecordDO, CardRecordRespVO.class));
     }
 
@@ -69,6 +69,12 @@ public class AppCardController {
     public CommonResult<Boolean> deleteCardRecord(@RequestParam("id") Long id) {
         cardRecordService.deleteCardRecordNew(id);
         return success(true);
+    }
+
+    @Operation(summary = "更新基准ID", description = "根据通卡类型更新对应的基准ID（挂失卡）")
+    @PostMapping("/updateBaseId")
+    public CommonResult<String> updateBaseId(@RequestBody UpdateBaseIdReqVo reqVO) {
+        return success(cardService.updateBaseId(reqVO.getStoreId(), reqVO.getCardType()));
     }
 
 }

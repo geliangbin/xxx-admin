@@ -31,6 +31,7 @@ import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
+import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
@@ -1298,5 +1299,36 @@ public class CardServiceImpl implements CardService {
             log.warn("[开卡] 计算楼栋卡楼栋标识异常 storeId={}, build={}", storeId, buildParam, e);
             return "FF";
         }
+    }
+
+    @Override
+    public String updateBaseId(Long storeId, String cardType) {
+        if (storeId == null) {
+            throw new IllegalArgumentException("门店ID不能为空");
+        }
+        if (cardType == null) {
+            throw new IllegalArgumentException("通卡类型不能为空");
+        }
+
+        StoreDO store = storeMapper.selectById(storeId);
+        if (store == null) {
+            throw new IllegalArgumentException("门店不存在");
+        }
+
+        String baseId = CardWriteConfigUtil.generateBaseId();
+
+        if ("floor".equals(cardType)) {
+            // 楼层卡 - 更新楼层基准ID
+            storeMapper.updateBaseIdFloor(storeId, baseId);
+            log.info("[更新基准ID] 门店={}, 类型=楼层卡, 新基准ID={}", storeId, baseId);
+        } else if ("building".equals(cardType) || "all".equals(cardType)) {
+            // 楼栋卡/全通卡 - 同时更新楼栋基准ID和通卡基准ID（两者必须一样）
+            storeMapper.updateBaseIdBuildAndGeneral(storeId, baseId);
+            log.info("[更新基准ID] 门店={}, 类型={}, 新基准ID={}", storeId, "building".equals(cardType) ? "楼栋卡" : "全通卡", baseId);
+        } else {
+            throw new IllegalArgumentException("不支持的通卡类型: " + cardType);
+        }
+
+        return baseId;
     }
 }

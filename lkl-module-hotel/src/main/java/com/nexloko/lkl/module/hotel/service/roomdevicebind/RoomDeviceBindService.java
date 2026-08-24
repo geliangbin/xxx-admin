@@ -91,13 +91,14 @@ public interface RoomDeviceBindService {
     AppLockDetailRespVO getLockDetail(Long storeId, Long roomId);
 
     /**
-     * 根据门店ID和房间ID获取主门锁详情
+     * 根据门店ID和房间ID获取设备详情
      *
      * @param storeId 门店ID
      * @param roomId 房间ID
-     * @param  deviceType 设备类型
-     * @return 门锁详情，包含设备信息
+     * @param deviceType 设备类型
+     * @param subType 设备子类型
+     * @return 设备详情，包含设备信息
      */
-    AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType);
+    AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType, String subType);
 
 }

@@ -53,7 +53,7 @@ public class AppRoomDeviceController {
     @GetMapping("/detail")
     @Operation(summary = "获取设备详情")
     public CommonResult<AppLockDetailRespVO> getDeviceDetail(@Valid AppDeviceDetailReqVO reqVO) {
-        return success(roomDeviceBindService.getDeviceDetail(reqVO.getStoreId(), reqVO.getRoomId(),reqVO.getDeviceType()));
+        return success(roomDeviceBindService.getDeviceDetail(reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getDeviceType(), reqVO.getSubType()));
     }
 
 
@@ -64,7 +64,7 @@ public class AppRoomDeviceController {
         return success(true);
     }
 
-    @PostMapping("/ubbind")
+    @PostMapping("/unbind")
     @Operation(summary = "房间解绑设备")
     public CommonResult<Boolean> unbindDevice(@Valid @RequestBody RoomUnbindDeviceReqVO reqVO) {
         roomService.unbindDeviceNew(reqVO);
@@ -96,9 +96,6 @@ public class AppRoomDeviceController {
 
     @GetMapping("/option-list")
     @Operation(summary = "查询设备下拉列表")
-    // 房号管理页需要读取门锁 MAC 下拉；只给房间管理权限的普通用户不一定拥有设备管理菜单权限。
-    // 因此设备管理查询、房间查询/新增/修改任意一个权限满足即可读取下拉数据。
-//    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
     public CommonResult<List<DeviceRespVO>> getDeviceOptionList(@Valid DevicePageReqVO pageReqVO) {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getDevicePage(pageReqVO).getList();

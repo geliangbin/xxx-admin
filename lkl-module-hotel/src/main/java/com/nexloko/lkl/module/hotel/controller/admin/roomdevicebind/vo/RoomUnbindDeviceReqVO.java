@@ -30,4 +30,7 @@ public class RoomUnbindDeviceReqVO {
 
     @Schema(description = "类型")
     private Long deviceType;
+
+    @Schema(description = "设备子类型", example = "BLE")
+    private String subType;
 }

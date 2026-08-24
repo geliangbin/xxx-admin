@@ -35,11 +35,17 @@ public class LockBleRespVO {
     @Parameter(name = "floorBitNumber", description = "楼层标识", example = "1")
     private String floorBitNumber;
 
+    @Parameter(name = "floorId", description = "楼层Id", example = "1")
+    private Long floorId;
+
     @Parameter(name = "floorNumber", description = "楼层号", example = "1")
     private String floorNumber;
 
     @Parameter(name = "buildBitNumber", description = "楼栋标识", example = "1")
     private String buildBitNumber;
+
+    @Parameter(name = "buildId", description = "楼栋Id", example = "1")
+    private Long buildId;
 
     @Parameter(name = "buildName", description = "楼栋名称", example = "1")
     private String buildName;

@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DevicePageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.util.List;
@@ -73,7 +74,7 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .eqIfPresent(DeviceDO::getModelId, query.getModelId())
                 .eqIfPresent(DeviceDO::getDeviceSource, query.getDeviceSource())
                 .eqIfPresent(DeviceDO::getProtocolVersion, normalizeVersion(query.getProtocolVersion()))
-                .eqIfPresent(DeviceDO::getHardwareVersion, normalizeVersion(query.getHardwareVersion()))
+                .eqIfPresent(DeviceDO::getHardwareVersion, query.getHardwareVersion())
                 .eqIfPresent(DeviceDO::getFirmwareVersion, query.getFirmwareVersion())
                 .eqIfPresent(DeviceDO::getActivationStatus, query.getActivationStatus())
                 .eqIfPresent(DeviceDO::getLockStatus, query.getLockStatus())
@@ -86,6 +87,24 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .betweenIfPresent(DeviceDO::getCreateTime, query.getCreateTime())
                 .eq(DeviceDO::getDeleted, false)
                 .orderByDesc(DeviceDO::getId);
+
+        // 根据 subType 转换为 hardware_version 查询
+        // deviceType=7, subType='BLE' → hardware_version='51' (蓝牙网关)
+        // deviceType=4, subType='BLE' → hardware_version IN ('11', '12') (蓝牙取电开关)
+        // deviceType=4, subType='WIFI' → hardware_version='10' (联网取电开关)
+        // deviceType=7, subType='WIFI' → hardware_version='50' (wifi网关)
+        if (StrUtil.isNotBlank(query.getSubType()) && query.getDeviceType() != null) {
+            DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(query.getDeviceType());
+            List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(query.getSubType());
+            
+            if (hardwareVersions != null && !hardwareVersions.isEmpty()) {
+                if (hardwareVersions.size() == 1) {
+                    wrapper.eq(DeviceDO::getHardwareVersion, hardwareVersions.get(0));
+                } else {
+                    wrapper.in(DeviceDO::getHardwareVersion, hardwareVersions);
+                }
+            }
+        }
 
         // 绑定弹窗使用 keyword 做模糊搜索：输入一段 MAC、SN、设备名称或产品名称，都可以从 h_device 中查到候选设备。
         // 注意：MAC 先统一去掉冒号/横杠/空格并转大写，避免用户输入格式不同导致查不到。
