@@ -18,6 +18,8 @@ public class SelfIotCommandDO extends BaseDO {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private String commandNo;
+    /** MQTT二进制协议中的4字节无符号指令ID。 */
+    private Long protocolCommandId;
     private Long storeId;
     private Long roomId;
     private Long bindId;

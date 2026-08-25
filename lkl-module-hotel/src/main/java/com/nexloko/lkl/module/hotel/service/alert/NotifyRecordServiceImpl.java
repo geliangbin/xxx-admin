@@ -72,8 +72,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         if (eventDO == null || eventDO.getStoreId() == null) {
             return NotifyStatusEnum.SKIPPED;
         }
-        if (!AlertEventTypeEnum.isPdfEnabled(eventDO.getEventType())) {
-            createSkippedRecord(eventDO, "非PDF配置的飞房/告警条件，不推送");
+        if (!AlertEventTypeEnum.isEnabled(eventDO.getEventType())) {
+            createSkippedRecord(eventDO, "非配置的飞房/告警条件，不推送");
             return NotifyStatusEnum.SKIPPED;
         }
         if (ruleDO != null && Integer.valueOf(0).equals(ruleDO.getNotifyWechat())) {
@@ -180,7 +180,7 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     @Transactional(rollbackFor = Exception.class)
     public Long mockAlertSend(NotifyMockAlertSendReqVO reqVO) {
         String eventType = StrUtil.blankToDefault(reqVO.getEventType(), AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode());
-        if (!AlertEventTypeEnum.isPdfEnabled(eventType)) {
+        if (!AlertEventTypeEnum.isEnabled(eventType)) {
             eventType = AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode();
         }
         String eventTitle = StrUtil.blankToDefault(reqVO.getEventTitle(), AlertEventTypeEnum.getName(eventType));
@@ -222,8 +222,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             event.setEventTime(LocalDateTime.now());
             event.setStatus(AlertStatusEnum.UNHANDLED);
         }
-        if (!AlertEventTypeEnum.isPdfEnabled(event.getEventType())) {
-            notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(), "非PDF配置的飞房/告警条件，不重试推送", record.getRetryCount(), null);
+        if (!AlertEventTypeEnum.isEnabled(event.getEventType())) {
+            notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(), "非配置的飞房/告警条件，不重试推送", record.getRetryCount(), null);
             return;
         }
         AlertRuleDO rule = new AlertRuleDO();

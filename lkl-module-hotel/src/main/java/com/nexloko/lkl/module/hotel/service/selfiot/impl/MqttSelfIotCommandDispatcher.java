@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import lombok.extern.slf4j.Slf4j;
@@ -58,8 +59,10 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String productKey = StrUtil.blankToDefault(properties.getProductKey(), "GATEWAY_BASIC");
         String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
         byte[] payload;
+        LklGatewayMqttFrame frame;
         try {
             payload = resolvePayload(command, gatewayMac);
+            frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
         } catch (Exception ex) {
             log.error("[SelfIotMqttDispatcher][dispatch][组帧失败][commandNo={}, action={}, payloadJson={}]",
                     command.getCommandNo(), command.getAction(), command.getPayloadJson(), ex);
@@ -69,14 +72,22 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         int qos = properties.getMqttQos() == null ? 1 : properties.getMqttQos();
         long timeout = properties.getMqttPublishTimeoutMillis() == null || properties.getMqttPublishTimeoutMillis() <= 0
                 ? 10000L : properties.getMqttPublishTimeoutMillis();
+        DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
+        logContext.setCommandNo(command.getCommandNo());
+        logContext.setAction(command.getAction());
+        logContext.setQos(qos);
+        logContext.setRetained(false);
+        logContext.setMqttProtocol(mqttTemplate.protocolVersion() == null
+                ? null : mqttTemplate.protocolVersion().name());
+        logContext.setMqttConnected(mqttTemplate.isConnected());
+        String logDetail = JsonUtils.toJsonString(logContext.toLogMap());
         try {
             mqttTemplate.publish(topic, payload, qos, false).get(timeout, TimeUnit.MILLISECONDS);
-            log.info("[SelfIotMqttDispatcher][dispatch][成功][commandNo={}, topic={}, qos={}, payloadBytes={}, payloadHex={}]",
-                    command.getCommandNo(), topic, qos, payload.length, LklHexUtils.abbreviateHex(payload, 160));
+            log.info("[SelfIotMqttDispatcher][dispatch][成功][下行结构化明细] {}", logDetail);
             return true;
         } catch (Exception ex) {
-            log.error("[SelfIotMqttDispatcher][dispatch][发布失败][commandNo={}, topic={}, qos={}, payloadHex={}]",
-                    command.getCommandNo(), topic, qos, LklHexUtils.abbreviateHex(payload, 160), ex);
+            log.error("[SelfIotMqttDispatcher][dispatch][发布失败][下行结构化明细] detail={}, payloadJson={}",
+                    logDetail, command.getPayloadJson(), ex);
             return false;
         }
     }
@@ -84,6 +95,8 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
     @SuppressWarnings("unchecked")
     private byte[] resolvePayload(SelfIotCommandDO command, String gatewayMac) {
         Map<String, Object> payloadMap = parsePayload(command.getPayloadJson());
+        long protocolCommandId = command.getProtocolCommandId() == null
+                ? LklGatewayMqttFrameCodec.currentCommandId() : command.getProtocolCommandId();
 
         String frameHex = firstText(payloadMap.get("frameHex"), payloadMap.get("payloadHex"));
         if (StrUtil.isNotBlank(frameHex)) {
@@ -93,6 +106,10 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                 throw new IllegalArgumentException("命令gatewayMac与frameHex内gatewayMac不一致: command="
                         + gatewayMac + ", frame=" + frame.getGatewayMac());
             }
+            if (frame.getCommandId() != protocolCommandId) {
+                throw new IllegalArgumentException("命令protocolCommandId与frameHex内commandId不一致: command="
+                        + protocolCommandId + ", frame=" + frame.getCommandId());
+            }
             return payload;
         }
 
@@ -100,6 +117,8 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String cmdSubTypeHex = firstText(payloadMap.get("cmdSubTypeHex"), payloadMap.get("cmdSubType"));
         String contentHex = firstText(payloadMap.get("contentHex"), payloadMap.get("content"));
         String contentText = firstText(payloadMap.get("contentText"));
+        String checkPasswordHex = firstText(payloadMap.get("checkPasswordHex"));
+        String checksumHex = firstText(payloadMap.get("checksumHex"));
 
         if (StrUtil.isNotBlank(cmdTypeHex) && StrUtil.isNotBlank(cmdSubTypeHex)) {
             if (StrUtil.isNotBlank(contentHex) && contentText != null) {
@@ -108,14 +127,46 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             byte[] content = StrUtil.isNotBlank(contentHex)
                     ? LklHexUtils.fromHex(contentHex)
                     : (contentText == null ? new byte[0] : contentText.getBytes(StandardCharsets.UTF_8));
-            return LklGatewayMqttFrameCodec.buildDownlinkHex(gatewayMac, cmdTypeHex, cmdSubTypeHex, LklHexUtils.toHex(content));
+            boolean hasCheckPassword = StrUtil.isNotBlank(checkPasswordHex);
+            boolean hasChecksum = StrUtil.isNotBlank(checksumHex);
+            if (hasCheckPassword != hasChecksum) {
+                throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
+            }
+            if (hasCheckPassword) {
+                return LklGatewayMqttFrameCodec.buildDownlinkHex(
+                        gatewayMac, protocolCommandId, cmdTypeHex, cmdSubTypeHex,
+                        LklHexUtils.toHex(content), checkPasswordHex, checksumHex);
+            }
+            return LklGatewayMqttFrameCodec.buildDownlinkHex(
+                    gatewayMac, protocolCommandId, cmdTypeHex, cmdSubTypeHex,
+                    LklHexUtils.toHex(content));
         }
 
-        return buildByAction(command, gatewayMac, payloadMap);
+        return buildByAction(command, gatewayMac, protocolCommandId, payloadMap);
     }
 
-    private byte[] buildByAction(SelfIotCommandDO command, String gatewayMac, Map<String, Object> payloadMap) {
-        return LklGatewayBleProtocol.buildDefaultDownlink(gatewayMac, command.getDeviceMac(), command.getAction(), payloadMap);
+    private byte[] buildByAction(SelfIotCommandDO command,
+                                 String gatewayMac,
+                                 long protocolCommandId,
+                                 Map<String, Object> payloadMap) {
+        byte[] coreFrame = LklGatewayBleProtocol.buildDefaultDownlink(
+                gatewayMac, protocolCommandId, command.getDeviceMac(), command.getAction(), payloadMap);
+        String checkPasswordHex = firstText(payloadMap.get("checkPasswordHex"));
+        String checksumHex = firstText(payloadMap.get("checksumHex"));
+        boolean hasCheckPassword = StrUtil.isNotBlank(checkPasswordHex);
+        boolean hasChecksum = StrUtil.isNotBlank(checksumHex);
+        if (hasCheckPassword != hasChecksum) {
+            throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
+        }
+        if (!hasCheckPassword) {
+            return coreFrame;
+        }
+        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(coreFrame);
+        return LklGatewayMqttFrameCodec.buildDownlink(
+                gatewayMac, protocolCommandId,
+                frame.getCommandType(), frame.getCommandSubType(), frame.getContent(),
+                LklHexUtils.fromHex(checkPasswordHex),
+                LklGatewayMqttFrameCodec.oneByteFromHex(checksumHex, "checksum"));
     }
 
     @SuppressWarnings("unchecked")

@@ -60,7 +60,7 @@ public class FileTypeUtils {
      * 注意：如果获取不到，或者发生异常，都返回 null
      *
      * @param mineType 类型
-     * @return 后缀，例如说 .pdf
+     * @return 后缀，例如说 .
      */
     public static String getExtension(String mineType) {
         try {

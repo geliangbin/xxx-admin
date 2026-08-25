@@ -19,7 +19,7 @@ public class LklGatewayMqttDebugPublishEventRespVO extends LklGatewayMqttDebugPu
     private Integer protocolPayloadBytes;
     private Long utcSeconds;
     private String utcTime;
-    private Integer logId;
+    private Long logId;
     private String logIdHex;
     private String logTypeHex;
     private String logSubTypeHex;

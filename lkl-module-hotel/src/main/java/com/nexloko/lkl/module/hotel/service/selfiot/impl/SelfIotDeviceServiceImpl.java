@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -331,8 +332,9 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     /**
      * 动态 MQTT 指令下发。
      *
-     * <p>前端只提交 cmdType/cmdSubType/content，后台统一计算len、组装50帧并校验网关MAC。
-     * 指令仍写入 h_self_iot_command，便于后续增加回执匹配；当前上行结果先输出结构化日志。</p>
+     * <p>前端提交commandId（可空）+ cmdType/cmdSubType/content，后台统一计算len、
+     * 组装50帧并校验网关MAC。指令写入h_self_iot_command，0x51回执通过
+     * gatewayMac + 4B logId自动关联。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -353,7 +355,21 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 : reqVO.getContentText() == null
                 ? new byte[0]
                 : reqVO.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] frame = LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, cmdType, cmdSubType, content);
+        long protocolCommandId = reqVO.getCommandId() == null
+                ? LklGatewayMqttFrameCodec.currentCommandId() : reqVO.getCommandId();
+        boolean hasCheckPassword = StrUtil.isNotBlank(reqVO.getCheckPasswordHex());
+        boolean hasChecksum = StrUtil.isNotBlank(reqVO.getChecksumHex());
+        if (hasCheckPassword != hasChecksum) {
+            throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
+        }
+        byte[] frame = hasCheckPassword
+                ? LklGatewayMqttFrameCodec.buildDownlink(
+                        gatewayMac, protocolCommandId, cmdType, cmdSubType, content,
+                        LklHexUtils.fromHex(reqVO.getCheckPasswordHex()),
+                        LklGatewayMqttFrameCodec.oneByteFromHex(reqVO.getChecksumHex(), "checksum"))
+                : LklGatewayMqttFrameCodec.buildDownlink(
+                        gatewayMac, protocolCommandId, cmdType, cmdSubType, content);
+        LklGatewayMqttFrame parsedFrame = LklGatewayMqttFrameCodec.parseDownlink(frame);
 
         String cmdTypeHex = String.format("%02X", cmdType);
         String cmdSubTypeHex = String.format("%02X", cmdSubType);
@@ -364,16 +380,25 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         payload.put("cmdSubType", cmdSubTypeHex);
         payload.put("contentHex", contentHex);
         payload.put("contentLength", content.length);
+        payload.put("commandId", protocolCommandId);
+        payload.put("commandIdHex", parsedFrame.getCommandIdHex());
+        payload.put("downlinkTrailerPresent", parsedFrame.hasDownlinkTrailer());
+        if (parsedFrame.hasDownlinkTrailer()) {
+            payload.put("checkPasswordHex", parsedFrame.getCheckPasswordHex());
+            payload.put("checksumHex", parsedFrame.getChecksumHex());
+        }
         payload.put("frameHex", payloadHex);
 
         SelfIotCommandRespVO command = createAndDispatchCommand(bind, "mqtt_dynamic",
                 "动态MQTT指令 " + cmdTypeHex + "/" + cmdSubTypeHex,
-                "mqtt_dynamic", payload, reqVO.getExpireSeconds());
+                "mqtt_dynamic", payload, reqVO.getExpireSeconds(), protocolCommandId);
 
         String productKey = StrUtil.blankToDefault(gatewayDispatchProperties.getProductKey(), "GATEWAY_BASIC");
         SelfIotMqttCommandRespVO resp = new SelfIotMqttCommandRespVO();
         resp.setCommandId(command.getCommandId());
         resp.setCommandNo(command.getCommandNo());
+        resp.setProtocolCommandId(command.getProtocolCommandId());
+        resp.setProtocolCommandIdHex(command.getProtocolCommandIdHex());
         resp.setStatus(command.getStatus());
         resp.setMessage(command.getMessage());
         resp.setProductKey(productKey);
@@ -384,6 +409,9 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         resp.setCmdSubType(cmdSubTypeHex);
         resp.setContentHex(contentHex);
         resp.setContentLength(content.length);
+        resp.setDownlinkTrailerPresent(parsedFrame.hasDownlinkTrailer());
+        resp.setCheckPasswordHex(parsedFrame.getCheckPasswordHex());
+        resp.setChecksumHex(parsedFrame.getChecksumHex());
         resp.setPayloadHex(payloadHex);
         resp.setPayloadBytes(frame.length);
         return resp;
@@ -554,13 +582,22 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
      * 创建命令并投递到网关控制服务。
      *
      * command.deviceMac 记录本次操作目标；command.gatewayMac 记录实际承接下发的网关，
-     * 后续网关回执可以通过 commandNo 精确回写命令状态。
+     * 后续HTTP回执可通过commandNo回写；MQTT 0x51回执通过
+     * gatewayMac + protocolCommandId(logId)精确关联。
      */
     private SelfIotCommandRespVO createAndDispatchCommand(RoomDeviceBindDO bind, String commandType, String commandName,
                                                           String action, Object payload, Integer expireSeconds) {
+        return createAndDispatchCommand(bind, commandType, commandName, action, payload, expireSeconds, null);
+    }
+
+    private SelfIotCommandRespVO createAndDispatchCommand(RoomDeviceBindDO bind, String commandType, String commandName,
+                                                          String action, Object payload, Integer expireSeconds,
+                                                          Long requestedProtocolCommandId) {
         RoomDeviceBindDO gateway = resolveCommandGateway(bind);
+        Long protocolCommandId = resolveProtocolCommandId(payload, requestedProtocolCommandId);
         SelfIotCommandDO command = new SelfIotCommandDO();
         command.setCommandNo("CMD" + IdUtil.getSnowflakeNextIdStr());
+        command.setProtocolCommandId(protocolCommandId);
         command.setStoreId(bind.getStoreId());
         command.setRoomId(bind.getRoomId());
         command.setBindId(bind.getId());
@@ -588,9 +625,43 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         SelfIotCommandRespVO resp = new SelfIotCommandRespVO();
         resp.setCommandId(command.getId());
         resp.setCommandNo(command.getCommandNo());
+        resp.setProtocolCommandId(command.getProtocolCommandId());
+        resp.setProtocolCommandIdHex(String.format("%08X", command.getProtocolCommandId() & 0xFFFFFFFFL));
         resp.setStatus(command.getStatus());
         resp.setMessage(command.getResultMsg());
         return resp;
+    }
+
+    private Long resolveProtocolCommandId(Object payload, Long requestedProtocolCommandId) {
+        Long frameCommandId = extractFrameCommandId(payload);
+        if (requestedProtocolCommandId != null && frameCommandId != null
+                && !Objects.equals(requestedProtocolCommandId, frameCommandId)) {
+            throw new IllegalArgumentException("请求commandId与frameHex内commandId不一致: request="
+                    + requestedProtocolCommandId + ", frame=" + frameCommandId);
+        }
+        if (requestedProtocolCommandId != null) {
+            return requestedProtocolCommandId;
+        }
+        if (frameCommandId != null) {
+            return frameCommandId;
+        }
+        return LklGatewayMqttFrameCodec.currentCommandId();
+    }
+
+    private Long extractFrameCommandId(Object payload) {
+        if (!(payload instanceof Map)) {
+            return null;
+        }
+        Map<?, ?> map = (Map<?, ?>) payload;
+        Object frameValue = map.get("frameHex");
+        if (frameValue == null) {
+            frameValue = map.get("payloadHex");
+        }
+        if (frameValue == null || StrUtil.isBlank(String.valueOf(frameValue))) {
+            return null;
+        }
+        byte[] frameBytes = LklHexUtils.fromHex(String.valueOf(frameValue));
+        return LklGatewayMqttFrameCodec.parseDownlink(frameBytes).getCommandId();
     }
 
     /**

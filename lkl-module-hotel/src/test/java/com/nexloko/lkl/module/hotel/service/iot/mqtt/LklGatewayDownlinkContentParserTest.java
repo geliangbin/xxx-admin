@@ -1,0 +1,96 @@
+package com.nexloko.lkl.module.hotel.service.iot.mqtt;
+
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class LklGatewayDownlinkContentParserTest {
+
+    private static final String GATEWAY_MAC = "9B443D6E0096";
+    private static final long COMMAND_ID = 0x6A8D178AL;
+
+    @Test
+    void shouldDecodeF004LockSlotAndMac() {
+        LklGatewayDownlinkContentParser.DecodedContent decoded =
+                LklGatewayDownlinkContentParser.parse(
+                        0xF0, 0x04, LklHexUtils.fromHex("01EE13BCE17727"));
+
+        assertEquals("配置第1个BLE直连门锁", decoded.getCommandName());
+        assertEquals("配置类型指令", decoded.getCategory());
+        assertEquals(1, decoded.getFields().get("slotIndex"));
+        assertEquals("01", decoded.getFields().get("slotHex"));
+        assertEquals("EE13BCE17727", decoded.getFields().get("childMac"));
+        assertTrue(decoded.getWarnings().isEmpty());
+    }
+
+    @Test
+    void shouldBuildCompleteStructuredLogForProvidedFrame() {
+        byte[] payload = LklGatewayMqttFrameCodec.buildDownlink(
+                GATEWAY_MAC, COMMAND_ID, 0xF0, 0x04,
+                LklHexUtils.fromHex("01EE13BCE17727"));
+        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
+
+        DownlinkCommandContext context = DownlinkCommandContext.from(
+                "sys/e6cf1296/9B443D6E0096/thing/service", frame);
+        context.setQos(1);
+        context.setRetained(false);
+        context.setMqttProtocol("MQTT_5_0");
+        Map<String, Object> log = context.toLogMap();
+
+        assertEquals("0x50", log.get("frameHead"));
+        assertEquals(1787631498L, log.get("commandId"));
+        assertEquals("0x6A8D178A", log.get("commandIdHex"));
+        assertEquals("2026-08-25T04:18:18Z", log.get("commandUtcTime"));
+        assertEquals("0xF0", log.get("cmdType"));
+        assertEquals("0x04", log.get("cmdSubType"));
+        assertEquals("配置第1个BLE直连门锁", log.get("commandName"));
+        assertEquals(7, log.get("declaredContentLength"));
+        assertEquals(7, log.get("actualContentLength"));
+        assertEquals(21, log.get("payloadBytes"));
+        assertEquals(Boolean.TRUE, log.get("payloadLengthMatched"));
+        assertEquals(Boolean.FALSE, log.get("downlinkTrailerPresent"));
+        assertTrue(String.valueOf(log.get("frameLayout")).contains("content=01EE13BCE17727(7B)"));
+    }
+
+    @Test
+    void shouldExposeOptionalTrailerAndLengthAccounting() {
+        byte[] payload = LklGatewayMqttFrameCodec.buildDownlink(
+                GATEWAY_MAC, COMMAND_ID, 0xF0, 0x01,
+                "nexloko".getBytes(StandardCharsets.UTF_8),
+                LklHexUtils.fromHex("A1B2C3"), 0x5E);
+        DownlinkCommandContext context = DownlinkCommandContext.from(
+                "sys/e6cf1296/9B443D6E0096/thing/service",
+                LklGatewayMqttFrameCodec.parseDownlink(payload));
+
+        assertTrue(context.getDownlinkTrailerPresent());
+        assertEquals("A1B2C3", context.getCheckPasswordHex());
+        assertEquals("5E", context.getChecksumHex());
+        assertEquals(4, context.getTrailerBytes());
+        assertEquals(25, context.getPayloadBytes());
+        assertTrue(context.getPayloadLengthMatched());
+    }
+
+    @Test
+    void shouldMarkSecretCommandAndPreserveUnknownCommand() {
+        LklGatewayDownlinkContentParser.DecodedContent password =
+                LklGatewayDownlinkContentParser.parse(
+                        0xF0, 0x02, "12345678".getBytes(StandardCharsets.UTF_8));
+        assertEquals(Boolean.TRUE, password.getFields().get("sensitive"));
+        assertEquals("<WIFI密码已脱敏>", password.getFields().get("decodedValue"));
+
+        LklGatewayDownlinkContentParser.DecodedContent unknown =
+                LklGatewayDownlinkContentParser.parse(0xAA, 0x55, LklHexUtils.fromHex("010203"));
+        assertEquals("未知下行指令", unknown.getCommandName());
+        assertEquals(Boolean.FALSE, unknown.getFields().get("recognized"));
+        assertFalse(unknown.getFields().isEmpty());
+        assertEquals("010203", unknown.getFields().get("contentHex"));
+    }
+}

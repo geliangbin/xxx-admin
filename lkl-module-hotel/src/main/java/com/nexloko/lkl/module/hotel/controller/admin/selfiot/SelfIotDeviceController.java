@@ -71,7 +71,7 @@ public class SelfIotDeviceController {
 
     @PostMapping("/mqtt-command")
     @Operation(summary = "动态下发MQTT二进制指令",
-            description = "根据cmdType+cmdSubType+content自动组装50帧并发布到网关service Topic")
+            description = "根据4B commandId+cmdType+cmdSubType+content自动组装50帧并发布到网关service Topic")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<SelfIotMqttCommandRespVO> sendMqttCommand(
             @Valid @RequestBody SelfIotMqttCommandReqVO reqVO) {

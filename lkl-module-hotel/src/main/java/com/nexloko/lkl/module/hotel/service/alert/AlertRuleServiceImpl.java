@@ -94,8 +94,8 @@ public class AlertRuleServiceImpl implements AlertRuleService {
         if (rule == null) {
             throw exception0(1_002_120_002, "预警规则不能为空");
         }
-        if (!AlertEventTypeEnum.isPdfEnabled(rule.getEventType())) {
-            throw exception0(1_002_120_001, "当前只允许配置 PDF 中明确要求的飞房/设备告警规则，事件类型 {} 不允许新增或启用", rule.getEventType());
+        if (!AlertEventTypeEnum.isEnabled(rule.getEventType())) {
+            throw exception0(1_002_120_001, "当前只允许配置  中明确要求的飞房/设备告警规则，事件类型 {} 不允许新增或启用", rule.getEventType());
         }
 
         if (StrUtil.isBlank(rule.getRuleName())) {

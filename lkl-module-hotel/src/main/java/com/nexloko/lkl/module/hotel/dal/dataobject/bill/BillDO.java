@@ -47,7 +47,7 @@ public class BillDO extends BaseDO {
 
     private String mail;
 
-    /** PDF、OFD、XML 等。 */
+    /** 、OFD、XML 等。 */
     private String format;
 
     @TableField("companyId")

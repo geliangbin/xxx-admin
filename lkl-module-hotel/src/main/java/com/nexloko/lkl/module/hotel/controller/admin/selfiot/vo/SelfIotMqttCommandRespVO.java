@@ -15,6 +15,9 @@ public class SelfIotMqttCommandRespVO extends SelfIotCommandRespVO {
     private String cmdSubType;
     private String contentHex;
     private Integer contentLength;
+    private Boolean downlinkTrailerPresent;
+    private String checkPasswordHex;
+    private String checksumHex;
     private String payloadHex;
     private Integer payloadBytes;
 }

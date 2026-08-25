@@ -585,7 +585,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
             throw exception(BILL_NOT_EXISTS);
         }
         // 通用工单弹窗没有上传发票文件的能力，禁止把空文件发票直接完结。
-        // 管理员应进入“酒店管理 -> 发票管理”，上传 PDF/OFD/XML 后再完成开票。
+        // 管理员应进入“酒店管理 -> 发票管理”，上传 /OFD/XML 后再完成开票。
         if (StrUtil.isBlank(bill.getBillFile())) {
             throw exception(BILL_FILE_REQUIRED);
         }

@@ -33,14 +33,27 @@ public final class LklGatewayBleProtocol {
     private LklGatewayBleProtocol() {
     }
 
-    public static byte[] buildDefaultDownlink(String gatewayMac, String targetMac, String action, Map<String, Object> payloadMap) {
+    public static byte[] buildDefaultDownlink(String gatewayMac,
+                                              String targetMac,
+                                              String action,
+                                              Map<String, Object> payloadMap) {
+        return buildDefaultDownlink(gatewayMac, LklGatewayMqttFrameCodec.currentCommandId(),
+                targetMac, action, payloadMap);
+    }
+
+    public static byte[] buildDefaultDownlink(String gatewayMac,
+                                              long commandId,
+                                              String targetMac,
+                                              String action,
+                                              Map<String, Object> payloadMap) {
         if ("bind_child".equals(action) || "apply_config".equals(action)) {
             String childMac = firstText(payloadMap == null ? null : payloadMap.get("childMac"),
                     payloadMap == null ? null : payloadMap.get("targetMac"), targetMac);
             String protocol = firstText(payloadMap == null ? null : payloadMap.get("configProtocol"), payloadMap == null ? null : payloadMap.get("protocol"));
             if ("bind_child".equals(action) || "F00401+MAC".equalsIgnoreCase(protocol)
                     || (StrUtil.isNotBlank(childMac) && !normalizeMac(gatewayMac).equals(normalizeMac(childMac)))) {
-                return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF0, 0x04, concat(new byte[]{0x01}, macBytes(childMac)));
+                return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                        0xF0, 0x04, concat(new byte[]{0x01}, macBytes(childMac)));
             }
             throw new IllegalArgumentException("apply_config 未指定 F004 子设备配置，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex");
         }
@@ -48,26 +61,35 @@ public final class LklGatewayBleProtocol {
             String childMac = firstText(payloadMap == null ? null : payloadMap.get("childMac"),
                     payloadMap == null ? null : payloadMap.get("targetMac"), targetMac);
             // 协议文档明确 F00401+MAC 配置直连；未给出删除指令时，约定 F00400+MAC 作为解绑请求，便于固件侧兼容处理。
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF0, 0x04, concat(new byte[]{0x00}, macBytes(childMac)));
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                    0xF0, 0x04, concat(new byte[]{0x00}, macBytes(childMac)));
         }
         if ("open".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF3, 0x01, macBytes(targetMac));
+            return LklGatewayMqttFrameCodec.buildDownlink(
+                    gatewayMac, commandId, 0xF3, 0x01, macBytes(targetMac));
         }
         if ("close".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF3, 0x02, macBytes(targetMac));
+            return LklGatewayMqttFrameCodec.buildDownlink(
+                    gatewayMac, commandId, 0xF3, 0x02, macBytes(targetMac));
         }
         if ("turn_on".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF1, 0x01, powerContent(gatewayMac, targetMac, (byte) 0x01));
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                    0xF1, 0x01, powerContent(gatewayMac, targetMac, (byte) 0x01));
         }
         if ("turn_off".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF1, 0x01, powerContent(gatewayMac, targetMac, (byte) 0x00));
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                    0xF1, 0x01, powerContent(gatewayMac, targetMac, (byte) 0x00));
         }
         if ("query_status".equals(action)) {
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF2, 0x03, StrUtil.isBlank(targetMac) || gatewayMac.equals(normalizeMac(targetMac)) ? new byte[]{(byte) 0xFF} : macBytes(targetMac));
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                    0xF2, 0x03,
+                    StrUtil.isBlank(targetMac) || gatewayMac.equals(normalizeMac(targetMac))
+                            ? new byte[]{(byte) 0xFF} : macBytes(targetMac));
         }
         if ("reboot".equals(action)) {
             // 指令表：F2100101 重启。帧结构已包含 type/subType/len，因此这里拆成 F2/10 + 01。
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, 0xF2, 0x10, new byte[]{0x01});
+            return LklGatewayMqttFrameCodec.buildDownlink(
+                    gatewayMac, commandId, 0xF2, 0x10, new byte[]{0x01});
         }
         throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
     }
