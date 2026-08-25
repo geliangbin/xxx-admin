@@ -4,7 +4,9 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
+import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
+import com.nexloko.lkl.module.hotel.service.bluetoothtestlog.BluetoothTestLogService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import java.time.format.DateTimeFormatter;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
@@ -33,6 +36,12 @@ public class AppLockController {
     private AppLockService appLockService;
     @Resource
     private AdminUserApi adminUserApi;
+    @Resource
+    private LogMongoRepository logMongoRepository;
+    @Resource
+    private BluetoothTestLogService bluetoothTestLogService;
+
+    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @PostMapping("/cmd")
     @Operation(summary = "门锁指令", description = "指令码生成对应的门锁指令，支持A0对时、A2激活、A4开锁，可选返回密码和二维码")
@@ -150,5 +159,34 @@ public class AppLockController {
     public CommonResult<LockBleRespVO> getBleData(@Validated @RequestBody LockBleReqVO reqVO) {
         log.info("【获取门锁指令参数】请求参数: reqVO={}", reqVO);
         return success(appLockService.getBleData(reqVO));
+    }
+
+
+    @PostMapping("/bluetoothTest")
+    @Operation(summary = "上报蓝牙测试结果", description = "小程序蓝牙测试完成后，批量上报测试结果到MongoDB")
+    public CommonResult<Boolean> reportBluetoothTest(@Validated @RequestBody BluetoothTestLogReqVO reqVO) {
+        log.info("【上报蓝牙测试结果】请求参数: reqVO={}", reqVO);
+
+        if (StrUtil.isBlank(reqVO.getStoreCode())) {
+            throw exception(LOCK_STORE_CODE_EMPTY);
+        }
+        if (reqVO.getStoreId() == null || reqVO.getStoreId() <= 0) {
+            throw exception(LOCK_STORE_ID_EMPTY);
+        }
+        if (StrUtil.isBlank(reqVO.getDeviceMac())) {
+            throw exception(LOCK_MAC_EMPTY);
+        }
+        if (reqVO.getTestItems() == null || reqVO.getTestItems().isEmpty()) {
+            log.warn("【上报蓝牙测试结果】测试项列表为空");
+            throw exception(LOCK_PARAM_ERROR, "测试项列表不能为空");
+        }
+
+        try {
+            bluetoothTestLogService.reportBluetoothTest(reqVO);
+            return success(true);
+        } catch (Exception e) {
+            log.error("【上报蓝牙测试结果】写入日志异常: reqVO={}", reqVO, e);
+            throw exception(LOCK_PARAM_ERROR, "写入测试日志失败: " + e.getMessage());
+        }
     }
 }

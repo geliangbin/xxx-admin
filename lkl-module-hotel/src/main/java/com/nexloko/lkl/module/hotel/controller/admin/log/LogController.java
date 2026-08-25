@@ -249,4 +249,12 @@ public class LogController {
         return null;
     }
 
+    @GetMapping("/bluetooth-test/page")
+    @Operation(summary = "获得蓝牙测试日志分页")
+    @PreAuthorize("@ss.hasPermission('lock:bluetooth-test-log:query')")
+    public CommonResult<PageResult<LogRespVO>> getBluetoothTestLogPage(@Valid LogPageReqVO pageReqVO) {
+        pageReqVO.setLogScene("BLUETOOTH_TEST"); // 固定查询蓝牙测试日志
+        return success(queryLogPage(pageReqVO));
+    }
+
 }
