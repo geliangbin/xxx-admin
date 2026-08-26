@@ -36,21 +36,18 @@ class LklGatewayMqttFrameCodecTest {
     }
 
     @Test
-    void shouldBuildAndParseFullDownlinkLayout() {
-        byte[] payload = LklGatewayMqttFrameCodec.buildDownlink(
-                MAC, COMMAND_ID, 0xF0, 0x01,
-                "nexloko".getBytes(StandardCharsets.UTF_8),
-                LklHexUtils.fromHex("A1B2C3"), 0x5E);
+    void shouldRejectLegacyDownlinkTrailerLayout() {
+        // 新版下行协议只允许核心帧：50 + MAC(6B) + commandId(4B) + type + subType + len + content。
+        // 旧版末尾的 checkPassword(3B) + checksum(1B) 必须拒绝，避免测试继续约束已经废弃的协议格式。
+        byte[] legacyPayload = LklHexUtils.fromHex(
+                "509B443D6E00966A89674AF001076E65786C6F6B6FA1B2C35E");
 
-        assertEquals("509B443D6E00966A89674AF001076E65786C6F6B6FA1B2C35E",
-                LklHexUtils.toHex(payload));
-        assertEquals(25, payload.length);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> LklGatewayMqttFrameCodec.parseDownlink(legacyPayload));
 
-        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
-        assertTrue(frame.hasDownlinkTrailer());
-        assertEquals("A1B2C3", frame.getCheckPasswordHex());
-        assertEquals("5E", frame.getChecksumHex());
-        assertEquals("6E65786C6F6B6F", frame.getContentHex());
+        assertTrue(ex.getMessage().contains("新版协议不携带checkPassword/checksum"));
+        assertTrue(ex.getMessage().contains("期望总长=21"));
+        assertTrue(ex.getMessage().contains("实际=25"));
     }
 
     @Test

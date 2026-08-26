@@ -9,7 +9,7 @@ import java.util.Arrays;
  * LKL 网关 MQTT 二进制帧。
  *
  * <p>下行核心帧：50 + gatewayMac(6B) + commandId(4B) + cmdType(1B)
- * + cmdSubType(1B) + len(1B) + content(NB)。协议  还定义了可选解析的
+ * + cmdSubType(1B) + len(1B) + content(NB)。新版协议已确认不携带
  * checkPassword(3B) + checksum(1B) 尾部。</p>
  * <p>上行帧：51 + gatewayMac(6B) + utc(4B) + logId(4B) + logType(1B)
  * + logSubType(1B) + len(1B) + content(NB)。</p>
@@ -39,9 +39,9 @@ public class LklGatewayMqttFrame {
     private final Long utcSeconds;
     /** 上行专用：4 字节日志流水号；响应下行时等于 commandId。 */
     private final Long logId;
-    /** 下行  完整帧尾部：3 字节校验密码。 */
+    /** 兼容旧字段：新版协议固定为空。 */
     private final byte[] checkPassword;
-    /** 下行  完整帧尾部：1 字节校验位。 */
+    /** 兼容旧字段：新版协议固定为空。 */
     private final Integer checksum;
 
     LklGatewayMqttFrame(Direction direction,
@@ -165,7 +165,7 @@ public class LklGatewayMqttFrame {
     }
 
     public boolean hasDownlinkTrailer() {
-        return checkPassword.length == 3 && checksum != null;
+        return false;
     }
 
     public boolean isDownlink() {

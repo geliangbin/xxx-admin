@@ -22,10 +22,10 @@ public final class LklGatewayMqttFrameCodec {
     public static final int MAX_PAYLOAD_BYTES = 2048;
 
     public static final int MAC_BYTES = 6;
-    /** 50 + MAC(6B) + commandId(4B) + type + subType + len。 */
+    /** 50 + MAC(6B) + commandId/logId(4B) + type + subType + len。 */
     public static final int DOWNLINK_CORE_FIXED_BYTES = 1 + MAC_BYTES + 4 + 1 + 1 + 1;
-    /** 协议  的完整下行尾部：checkPassword(3B) + checksum(1B)。 */
-    public static final int DOWNLINK_TRAILER_BYTES = 3 + 1;
+    /** 新版协议已确认下行不再携带 checkPassword(3B) + checksum(1B)。 */
+    public static final int DOWNLINK_TRAILER_BYTES = 0;
     /** 51 + MAC(6B) + UTC(4B) + logId(4B) + type + subType + len。 */
     public static final int UPLINK_FIXED_BYTES = 1 + MAC_BYTES + 4 + 4 + 1 + 1 + 1;
 
@@ -62,11 +62,9 @@ public final class LklGatewayMqttFrameCodec {
     }
 
     /**
-     * 构建协议  完整下行帧，在 content 后追加 3B 校验密码与 1B 校验位。
-     *
-     * <p>附件没有给出校验密码和校验位算法，因此本方法只接收设备厂商计算好的原始字节，
-     * 不在公共编解码器中猜测算法。</p>
+     * 兼容旧调用签名。新版协议已确认不需要校验密码和校验位，调用方不得继续传入尾部。
      */
+    @Deprecated
     public static byte[] buildDownlink(String gatewayMac,
                                        long commandId,
                                        int cmdType,
@@ -74,8 +72,7 @@ public final class LklGatewayMqttFrameCodec {
                                        byte[] content,
                                        byte[] checkPassword,
                                        int checksum) {
-        return buildDownlinkInternal(gatewayMac, commandId, cmdType, cmdSubType,
-                content, requireCheckPassword(checkPassword), requireOneByte(checksum, "checksum"));
+        throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
     }
 
     private static byte[] buildDownlinkInternal(String gatewayMac,
@@ -90,9 +87,10 @@ public final class LklGatewayMqttFrameCodec {
         requireUnsignedInt32(commandId, "commandId");
         requireContentLength(body);
 
-        boolean withTrailer = checkPassword != null && checksum != null;
-        int totalLength = DOWNLINK_CORE_FIXED_BYTES + body.length
-                + (withTrailer ? DOWNLINK_TRAILER_BYTES : 0);
+        if (checkPassword != null || checksum != null) {
+            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
+        }
+        int totalLength = DOWNLINK_CORE_FIXED_BYTES + body.length;
         requireTotalLength(totalLength);
 
         byte[] payload = new byte[totalLength];
@@ -107,11 +105,6 @@ public final class LklGatewayMqttFrameCodec {
         payload[index++] = requireOneByte(body.length, "contentLength");
         System.arraycopy(body, 0, payload, index, body.length);
         index += body.length;
-        if (withTrailer) {
-            System.arraycopy(checkPassword, 0, payload, index, 3);
-            index += 3;
-            payload[index] = checksum;
-        }
         return payload;
     }
 
@@ -136,6 +129,7 @@ public final class LklGatewayMqttFrameCodec {
                 LklHexUtils.fromHex(contentHex));
     }
 
+    @Deprecated
     public static byte[] buildDownlinkHex(String gatewayMac,
                                           long commandId,
                                           String cmdTypeHex,
@@ -143,12 +137,7 @@ public final class LklGatewayMqttFrameCodec {
                                           String contentHex,
                                           String checkPasswordHex,
                                           String checksumHex) {
-        return buildDownlink(gatewayMac, commandId,
-                oneByteFromHex(cmdTypeHex, "cmdType"),
-                oneByteFromHex(cmdSubTypeHex, "cmdSubType"),
-                LklHexUtils.fromHex(contentHex),
-                LklHexUtils.fromHex(checkPasswordHex),
-                oneByteFromHex(checksumHex, "checksum"));
+        throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
     }
 
     /**
@@ -222,24 +211,15 @@ public final class LklGatewayMqttFrameCodec {
 
         int contentLength = unsigned(payload[DOWNLINK_LENGTH_OFFSET]);
         int contentEnd = DOWNLINK_CORE_FIXED_BYTES + contentLength;
-        boolean withTrailer;
-        if (payload.length == contentEnd) {
-            withTrailer = false;
-        } else if (payload.length == contentEnd + DOWNLINK_TRAILER_BYTES) {
-            withTrailer = true;
-        } else {
-            throw new IllegalArgumentException("下行payload长度不匹配，固定头="
+        if (payload.length != contentEnd) {
+            throw new IllegalArgumentException("下行payload长度不匹配，新版协议不携带checkPassword/checksum，固定头="
                     + DOWNLINK_CORE_FIXED_BYTES + ", len=" + contentLength
-                    + ", 核心帧总长=" + contentEnd
-                    + ", 完整帧总长=" + (contentEnd + DOWNLINK_TRAILER_BYTES)
+                    + ", 期望总长=" + contentEnd
                     + ", 实际=" + payload.length
                     + ", payloadHex=" + LklHexUtils.abbreviateHex(payload, 160));
         }
 
         byte[] content = Arrays.copyOfRange(payload, DOWNLINK_CORE_FIXED_BYTES, contentEnd);
-        byte[] checkPassword = withTrailer
-                ? Arrays.copyOfRange(payload, contentEnd, contentEnd + 3) : null;
-        Integer checksum = withTrailer ? unsigned(payload[contentEnd + 3]) : null;
         return new LklGatewayMqttFrame(
                 LklGatewayMqttFrame.Direction.DOWNLINK,
                 unsigned(payload[0]),
@@ -252,8 +232,8 @@ public final class LklGatewayMqttFrameCodec {
                 readUnsignedInt32(payload, DOWNLINK_COMMAND_ID_OFFSET),
                 null,
                 null,
-                checkPassword,
-                checksum);
+                null,
+                null);
     }
 
     public static LklGatewayMqttFrame parseUplink(byte[] payload) {
@@ -503,8 +483,7 @@ public final class LklGatewayMqttFrameCodec {
             return false;
         }
         int coreLength = DOWNLINK_CORE_FIXED_BYTES + unsigned(payload[DOWNLINK_LENGTH_OFFSET]);
-        return payload.length == coreLength
-                || payload.length == coreLength + DOWNLINK_TRAILER_BYTES;
+        return payload.length == coreLength;
     }
 
     private static boolean isLegacyThreeByteLogIdLayout(byte[] payload) {

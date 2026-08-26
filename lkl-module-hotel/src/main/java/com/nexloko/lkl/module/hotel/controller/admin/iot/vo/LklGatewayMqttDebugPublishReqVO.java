@@ -40,10 +40,10 @@ public class LklGatewayMqttDebugPublishReqVO {
     /** 指令内容文本，后台按 UTF-8 转 byte[]；仅调试配置 WIFI 名称/密码等文本内容时使用。 */
     private String contentText;
 
-    /**  完整帧尾部的3字节校验密码；与 checksumHex 必须同时填写。 */
+    /** 已废弃：新版MQTT下行协议已确认不需要校验密码。传入会被后台拒绝。 */
     private String checkPasswordHex;
 
-    /**  完整帧尾部的1字节校验位；与 checkPasswordHex 必须同时填写。 */
+    /** 已废弃：新版MQTT下行协议已确认不需要校验位。传入会被后台拒绝。 */
     private String checksumHex;
 
     private Integer qos = 1;

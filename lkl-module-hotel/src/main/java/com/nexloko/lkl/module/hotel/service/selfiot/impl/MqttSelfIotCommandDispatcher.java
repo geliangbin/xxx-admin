@@ -117,8 +117,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String cmdSubTypeHex = firstText(payloadMap.get("cmdSubTypeHex"), payloadMap.get("cmdSubType"));
         String contentHex = firstText(payloadMap.get("contentHex"), payloadMap.get("content"));
         String contentText = firstText(payloadMap.get("contentText"));
-        String checkPasswordHex = firstText(payloadMap.get("checkPasswordHex"));
-        String checksumHex = firstText(payloadMap.get("checksumHex"));
+        rejectObsoleteTrailer(payloadMap);
 
         if (StrUtil.isNotBlank(cmdTypeHex) && StrUtil.isNotBlank(cmdSubTypeHex)) {
             if (StrUtil.isNotBlank(contentHex) && contentText != null) {
@@ -127,16 +126,6 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             byte[] content = StrUtil.isNotBlank(contentHex)
                     ? LklHexUtils.fromHex(contentHex)
                     : (contentText == null ? new byte[0] : contentText.getBytes(StandardCharsets.UTF_8));
-            boolean hasCheckPassword = StrUtil.isNotBlank(checkPasswordHex);
-            boolean hasChecksum = StrUtil.isNotBlank(checksumHex);
-            if (hasCheckPassword != hasChecksum) {
-                throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
-            }
-            if (hasCheckPassword) {
-                return LklGatewayMqttFrameCodec.buildDownlinkHex(
-                        gatewayMac, protocolCommandId, cmdTypeHex, cmdSubTypeHex,
-                        LklHexUtils.toHex(content), checkPasswordHex, checksumHex);
-            }
             return LklGatewayMqttFrameCodec.buildDownlinkHex(
                     gatewayMac, protocolCommandId, cmdTypeHex, cmdSubTypeHex,
                     LklHexUtils.toHex(content));
@@ -149,24 +138,20 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                                  String gatewayMac,
                                  long protocolCommandId,
                                  Map<String, Object> payloadMap) {
-        byte[] coreFrame = LklGatewayBleProtocol.buildDefaultDownlink(
+        rejectObsoleteTrailer(payloadMap);
+        return LklGatewayBleProtocol.buildDefaultDownlink(
                 gatewayMac, protocolCommandId, command.getDeviceMac(), command.getAction(), payloadMap);
+    }
+
+    private void rejectObsoleteTrailer(Map<String, Object> payloadMap) {
+        if (payloadMap == null) {
+            return;
+        }
         String checkPasswordHex = firstText(payloadMap.get("checkPasswordHex"));
         String checksumHex = firstText(payloadMap.get("checksumHex"));
-        boolean hasCheckPassword = StrUtil.isNotBlank(checkPasswordHex);
-        boolean hasChecksum = StrUtil.isNotBlank(checksumHex);
-        if (hasCheckPassword != hasChecksum) {
-            throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
+        if (StrUtil.isNotBlank(checkPasswordHex) || StrUtil.isNotBlank(checksumHex)) {
+            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
         }
-        if (!hasCheckPassword) {
-            return coreFrame;
-        }
-        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(coreFrame);
-        return LklGatewayMqttFrameCodec.buildDownlink(
-                gatewayMac, protocolCommandId,
-                frame.getCommandType(), frame.getCommandSubType(), frame.getContent(),
-                LklHexUtils.fromHex(checkPasswordHex),
-                LklGatewayMqttFrameCodec.oneByteFromHex(checksumHex, "checksum"));
     }
 
     @SuppressWarnings("unchecked")

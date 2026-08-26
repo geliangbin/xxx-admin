@@ -6,6 +6,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** 将严格解析后的 0x50 下行帧转换成单行结构化日志字段。 */
@@ -37,7 +38,7 @@ public class DownlinkCommandContext {
     private Boolean contentLengthMatched;
     private String contentHex;
     private Map<String, Object> decoded;
-    private java.util.List<String> warnings;
+    private List<String> warnings;
     private Boolean downlinkTrailerPresent;
     private String checkPasswordHex;
     private String checksumHex;
@@ -196,7 +197,7 @@ public class DownlinkCommandContext {
             layout.append("|checkPassword=").append(frame.getCheckPasswordHex()).append("(3B)")
                     .append("|checksum=").append(frame.getChecksumHex()).append("(1B)");
         } else {
-            layout.append("|checkPassword=<未携带>|checksum=<未携带>");
+            layout.append("|checkPassword=<协议不需要>|checksum=<协议不需要>");
         }
         return layout.toString();
     }

@@ -30,6 +30,12 @@
     </dependency>
     <dependency>
       <groupId>com.nexloko</groupId>
+      <artifactId>lkl-iot-topic-core</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.nexloko</groupId>
       <artifactId>lkl-spring-boot-starter-biz-data-permission</artifactId>
       <version>2026.01-jdk8-SNAPSHOT</version>
       <scope>compile</scope>

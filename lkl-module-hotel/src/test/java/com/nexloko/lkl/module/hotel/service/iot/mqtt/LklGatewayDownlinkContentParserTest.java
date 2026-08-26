@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LklGatewayDownlinkContentParserTest {
@@ -61,20 +62,19 @@ class LklGatewayDownlinkContentParserTest {
     }
 
     @Test
-    void shouldExposeOptionalTrailerAndLengthAccounting() {
+    void shouldUseCoreFrameOnlyWithoutLegacyTrailer() {
         byte[] payload = LklGatewayMqttFrameCodec.buildDownlink(
                 GATEWAY_MAC, COMMAND_ID, 0xF0, 0x01,
-                "nexloko".getBytes(StandardCharsets.UTF_8),
-                LklHexUtils.fromHex("A1B2C3"), 0x5E);
+                "nexloko".getBytes(StandardCharsets.UTF_8));
         DownlinkCommandContext context = DownlinkCommandContext.from(
                 "sys/e6cf1296/9B443D6E0096/thing/service",
                 LklGatewayMqttFrameCodec.parseDownlink(payload));
 
-        assertTrue(context.getDownlinkTrailerPresent());
-        assertEquals("A1B2C3", context.getCheckPasswordHex());
-        assertEquals("5E", context.getChecksumHex());
-        assertEquals(4, context.getTrailerBytes());
-        assertEquals(25, context.getPayloadBytes());
+        assertFalse(context.getDownlinkTrailerPresent());
+        assertNull(context.getCheckPasswordHex());
+        assertNull(context.getChecksumHex());
+        assertEquals(0, context.getTrailerBytes());
+        assertEquals(21, context.getPayloadBytes());
         assertTrue(context.getPayloadLengthMatched());
     }
 

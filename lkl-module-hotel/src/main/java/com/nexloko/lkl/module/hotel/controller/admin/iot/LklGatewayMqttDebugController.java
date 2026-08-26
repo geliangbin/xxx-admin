@@ -86,9 +86,9 @@ public class LklGatewayMqttDebugController {
         resp.setServerSubscribe(LklMqttTopicBuilder.sharedEvent());
         resp.setCommandId(frame.getCommandId());
         resp.setCommandIdHex(frame.getCommandIdHex());
-        resp.setDownlinkTrailerPresent(frame.hasDownlinkTrailer());
-        resp.setCheckPasswordHex(frame.getCheckPasswordHex());
-        resp.setChecksumHex(frame.getChecksumHex());
+        resp.setDownlinkTrailerPresent(false);
+        resp.setCheckPasswordHex(null);
+        resp.setChecksumHex(null);
 
         DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
         logContext.setQos(qos);
@@ -207,16 +207,8 @@ public class LklGatewayMqttDebugController {
         }
         long commandId = reqVO.getCommandId() == null
                 ? LklGatewayMqttFrameCodec.currentCommandId() : reqVO.getCommandId();
-        boolean hasCheckPassword = StrUtil.isNotBlank(reqVO.getCheckPasswordHex());
-        boolean hasChecksum = StrUtil.isNotBlank(reqVO.getChecksumHex());
-        if (hasCheckPassword != hasChecksum) {
-            throw new IllegalArgumentException("checkPasswordHex与checksumHex必须同时填写或同时留空");
-        }
-        if (hasCheckPassword) {
-            return LklGatewayMqttFrameCodec.buildDownlinkHex(
-                    reqVO.getGatewayMac(), commandId,
-                    reqVO.getCmdTypeHex(), reqVO.getCmdSubTypeHex(), LklHexUtils.toHex(content),
-                    reqVO.getCheckPasswordHex(), reqVO.getChecksumHex());
+        if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
+            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
         }
         return LklGatewayMqttFrameCodec.buildDownlinkHex(
                 reqVO.getGatewayMac(), commandId,
