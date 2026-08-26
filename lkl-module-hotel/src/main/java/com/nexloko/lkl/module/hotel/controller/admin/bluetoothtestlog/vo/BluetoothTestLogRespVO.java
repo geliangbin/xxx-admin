@@ -31,6 +31,9 @@ public class BluetoothTestLogRespVO {
     @Schema(description = "操作人", example = "张三")
     private String phone;
 
+    @Schema(description = "操作人手机号", example = "13800138000")
+    private String operatorPhone;
+
     @Schema(description = "测试时间", example = "2024-01-01 10:00:00")
     private String sendTime;
 

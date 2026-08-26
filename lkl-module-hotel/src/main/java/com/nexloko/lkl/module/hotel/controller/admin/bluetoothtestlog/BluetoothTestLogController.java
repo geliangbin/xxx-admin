@@ -65,6 +65,7 @@ public class BluetoothTestLogController {
             respVO.setContentStr(logDO.getTestItem());
             respVO.setExecuteResult(logDO.getTestResult());
             respVO.setPhone(logDO.getOperatorNickname());
+            respVO.setOperatorPhone(logDO.getOperatorPhone());
             respVO.setSendTime(logDO.getTestTime() != null ? 
                     logDO.getTestTime().format(DATE_TIME_FORMATTER) : null);
             respVO.setCreateTime(logDO.getCreateTime() != null ? 

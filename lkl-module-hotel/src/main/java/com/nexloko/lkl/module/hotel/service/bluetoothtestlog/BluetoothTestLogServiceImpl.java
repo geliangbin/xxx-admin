@@ -37,7 +37,7 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
         String operatorNickname = null;
         String operatorPhone = null;
         Long userId = SecurityFrameworkUtils.getLoginUserId();
-        
+
         if (userId != null) {
             AdminUserRespDTO user = adminUserApi.getUser(userId);
             if (user != null) {
@@ -45,7 +45,7 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
                 operatorPhone = user.getMobile();
             }
         }
-        
+
         log.info("【上报蓝牙测试结果】操作人: {} ({})", operatorNickname, operatorPhone);
 
         // 获取门店名称

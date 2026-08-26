@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.app.lock.AppLockService;
 import com.nexloko.lkl.module.hotel.service.bluetoothtestlog.BluetoothTestLogService;
+import com.nexloko.lkl.module.hotel.service.lockinstalllog.LockInstallLogService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,6 +41,8 @@ public class AppLockController {
     private LogMongoRepository logMongoRepository;
     @Resource
     private BluetoothTestLogService bluetoothTestLogService;
+    @Resource
+    private LockInstallLogService lockInstallLogService;
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -187,6 +190,37 @@ public class AppLockController {
         } catch (Exception e) {
             log.error("【上报蓝牙测试结果】写入日志异常: reqVO={}", reqVO, e);
             throw exception(LOCK_PARAM_ERROR, "写入测试日志失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/lockInstallLog")
+    @Operation(summary = "上报门锁安装日志", description = "小程序门锁安装调试完成后，批量上报测试结果到MongoDB")
+    public CommonResult<Boolean> reportLockInstallLog(@Validated @RequestBody LockInstallLogReqVO reqVO) {
+        log.info("【上报门锁安装日志】请求参数: reqVO={}", reqVO);
+
+        if (StrUtil.isBlank(reqVO.getStoreCode())) {
+            throw exception(LOCK_STORE_CODE_EMPTY);
+        }
+        if (reqVO.getStoreId() == null || reqVO.getStoreId() <= 0) {
+            throw exception(LOCK_STORE_ID_EMPTY);
+        }
+        if (StrUtil.isBlank(reqVO.getDeviceMac())) {
+            throw exception(LOCK_MAC_EMPTY);
+        }
+        if (StrUtil.isBlank(reqVO.getTabType())) {
+            throw exception(LOCK_PARAM_ERROR, "类型不能为空");
+        }
+        if (reqVO.getTestItems() == null || reqVO.getTestItems().isEmpty()) {
+            log.warn("【上报门锁安装日志】测试项列表为空");
+            throw exception(LOCK_PARAM_ERROR, "测试项列表不能为空");
+        }
+
+        try {
+            lockInstallLogService.reportLockInstallLog(reqVO);
+            return success(true);
+        } catch (Exception e) {
+            log.error("【上报门锁安装日志】写入日志异常: reqVO={}", reqVO, e);
+            throw exception(LOCK_PARAM_ERROR, "写入安装日志失败: " + e.getMessage());
         }
     }
 }
