@@ -4,7 +4,9 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.BluetoothTestLogReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.bluetoothtestlog.BluetoothTestLogDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.bluetoothtestlog.BluetoothTestLogMongoRepository;
+import com.nexloko.lkl.module.hotel.service.store.StoreService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +28,9 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
     @Resource
     private AdminUserApi adminUserApi;
 
+    @Resource
+    private StoreService storeService;
+
     @Override
     public void reportBluetoothTest(BluetoothTestLogReqVO reqVO) {
         // 获取当前登录用户信息
@@ -36,12 +41,21 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
         if (userId != null) {
             AdminUserRespDTO user = adminUserApi.getUser(userId);
             if (user != null) {
-                operatorNickname = user.getNickname();
+                operatorNickname = user.getUsername();
                 operatorPhone = user.getMobile();
             }
         }
         
         log.info("【上报蓝牙测试结果】操作人: {} ({})", operatorNickname, operatorPhone);
+
+        // 获取门店名称
+        String storeName = null;
+        if (reqVO.getStoreId() != null) {
+            StoreDO store = storeService.getStore(reqVO.getStoreId());
+            if (store != null) {
+                storeName = store.getName();
+            }
+        }
 
         for (BluetoothTestLogReqVO.TestItem item : reqVO.getTestItems()) {
             if (StrUtil.isBlank(item.getTestItem()) || StrUtil.isBlank(item.getTestResult())) {
@@ -52,6 +66,7 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
             BluetoothTestLogDO testLogDO = BluetoothTestLogDO.builder()
                     .storeId(reqVO.getStoreId())
                     .storeCode(reqVO.getStoreCode())
+                    .storeName(storeName)
                     .deviceMac(reqVO.getDeviceMac())
                     .testItem(item.getTestItem())
                     .testResult(item.getTestResult())

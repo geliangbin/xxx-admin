@@ -53,7 +53,7 @@ public class BluetoothTestLogMongoRepository {
 
         long total = mongoTemplate.count(query, BluetoothTestLogDO.class);
         
-        query.with(Sort.by(Sort.Order.desc("testTime")));
+        query.with(Sort.by(Sort.Order.desc("_id")));
         query.skip(0).limit(1000);
 
         List<BluetoothTestLogDO> list = mongoTemplate.find(query, BluetoothTestLogDO.class);
