@@ -836,6 +836,8 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_IMPORT_NUM_EXISTS = new ErrorCode(1_020_004_069, "第{}行导入失败：房间号【{}】已存在");
 
     ErrorCode ROOM_DELETE_ID_OR_STORE_ID_REQUIRED = new ErrorCode(1_020_004_070, "房间ID或门店ID不能为空");
+    ErrorCode ROOM_HAS_BOUND_DEVICE = new ErrorCode(1_020_004_071, "当前房间已绑定设备或存在网关子设备拓扑，请先解绑全部设备后再删除");
+    ErrorCode ROOM_BATCH_HAS_BOUND_DEVICE = new ErrorCode(1_020_004_072, "批量删除失败：房间【{}】仍绑定设备或存在网关子设备拓扑，请先解绑全部设备");
 
 
     ErrorCode WRITE_CARD_STORE_ID_REQUIRED = new ErrorCode(1_020_009_001, "请选择门店");

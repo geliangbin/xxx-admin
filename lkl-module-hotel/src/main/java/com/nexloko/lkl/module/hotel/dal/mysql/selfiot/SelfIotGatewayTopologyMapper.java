@@ -16,6 +16,27 @@ import java.util.List;
 @Mapper
 public interface SelfIotGatewayTopologyMapper extends BaseMapperX<SelfIotGatewayTopologyDO> {
 
+    /**
+     * 统计房间当前有效自有 IoT 网关拓扑数量。
+     *
+     * <p>正常情况下拓扑应由有效的 h_room_device_bind 派生；这里作为删除房间时的
+     * 防御性兜底，避免历史异常数据留下有效拓扑后把房间直接删除。</p>
+     */
+    default Long countActiveByRoomId(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return 0L;
+        }
+        return selectCount(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                .eq(SelfIotGatewayTopologyDO::getStoreId, storeId)
+                .eq(SelfIotGatewayTopologyDO::getRoomId, roomId)
+                .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+    }
+
+    default boolean existsActiveByRoomId(Long storeId, Long roomId) {
+        Long count = countActiveByRoomId(storeId, roomId);
+        return count != null && count > 0;
+    }
+
     default SelfIotGatewayTopologyDO selectActiveByChildBindId(Long childBindId) {
         if (childBindId == null) {
             return null;

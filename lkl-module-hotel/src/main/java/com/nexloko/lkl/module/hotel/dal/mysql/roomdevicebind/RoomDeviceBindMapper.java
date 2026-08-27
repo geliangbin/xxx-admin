@@ -119,6 +119,27 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
         return selectMasterLockByRoomId(storeId, roomId) != null;
     }
 
+    /**
+     * 统计房间当前有效设备绑定数量。
+     *
+     * <p>房间删除保护专用：必须同时限定 storeId、roomId、deleted=false，
+     * 防止跨门店数据或历史解绑记录误判。</p>
+     */
+    default Long countActiveByRoomId(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null) {
+            return 0L;
+        }
+        return selectCount(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getRoomId, roomId)
+                .eq(RoomDeviceBindDO::getDeleted, false));
+    }
+
+    default boolean existsActiveByRoomId(Long storeId, Long roomId) {
+        Long count = countActiveByRoomId(storeId, roomId);
+        return count != null && count > 0;
+    }
+
     default List<RoomDeviceBindDO> selectActiveListByRoomId(Long storeId, Long roomId) {
         if (storeId == null || roomId == null) {
             return Collections.emptyList();

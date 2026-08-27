@@ -32,6 +32,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
@@ -140,6 +141,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private SelfIotGatewayTopologyMapper selfIotGatewayTopologyMapper;
 
     @Resource
     private RoomDeviceBindService roomDeviceBindService;
@@ -821,37 +825,27 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     public void deleteRoom(Long id, Long storeId) {
         log.info("[deleteRoom] 开始删除房间，roomId={}, storeId={}", id, storeId);
 
-        // 1. 校验房间 ID
         if (id == null) {
             log.warn("[deleteRoom] 删除失败，房间 ID 为空，storeId={}", storeId);
             throw exception(ROOM_ID_REQUIRED);
         }
-
-        // 2. 校验门店 ID
         if (storeId == null) {
             log.warn("[deleteRoom] 删除失败，storeId 为空，roomId={}", id);
             throw exception(STORE_ID_REQUIRED);
         }
 
-        // 3. 只查一次：必须用 id + storeId + deleted=false
-        RoomDO room = roomMapper.selectByIdAndStoreId(id, storeId);
+        // 与 bindDevice 使用同一把房间行锁，串行化“绑定设备”和“删除房间”。
+        // 否则可能出现：删除校验刚通过，另一个事务立即完成设备绑定，随后房间又被删除。
+        RoomDO room = roomMapper.selectByIdAndStoreIdForUpdate(id, storeId);
         if (room == null) {
-            log.warn("[deleteRoom] 删除失败，房间不存在或不属于当前门店，roomId={}, storeId={}", id, storeId);
+            log.warn("[deleteRoom] 删除失败，房间不存在、已删除或不属于当前门店，roomId={}, storeId={}", id, storeId);
             throw exception(ROOM_NOT_EXISTS);
         }
 
-        // 4. 入住中不允许删除
-        if (Objects.equals(room.getLiveStatus(), 1)) {
-            log.warn("[deleteRoom] 删除失败，房间正在入住中，roomId={}, storeId={}, liveStatus={}",
-                    id, storeId, room.getLiveStatus());
-            throw exception(ROOM_IS_LIVING);
-        }
+        validateRoomCanDelete(room, storeId, false);
 
-        // 5. 获取操作人
         Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
         String updater = loginUserId == null ? null : String.valueOf(loginUserId);
-
-        // 6. 逻辑删除
         int rows = roomMapper.logicDeleteByIdAndStoreId(id, storeId, updater);
         if (rows <= 0) {
             log.warn("[deleteRoom] 删除失败，影响行数为 0，roomId={}, storeId={}", id, storeId);
@@ -862,14 +856,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     /**
-     * 批量删除房间
+     * 批量删除房间。
      *
-     * 逻辑校验保持与单个删除一致：
-     * 1. 房间 ID 不能为空；
-     * 2. storeId 不能为空；
-     * 3. 房间必须属于当前门店；
-     * 4. 入住中的房间不允许删除；
-     * 5. 整个批量操作放在一个事务中，只要有一个房间校验失败，全部回滚。
+     * <p>采用“先全部锁定并校验，再一次性删除”的方式：
+     * 1. 避免前几个房间先打印删除成功、后面的房间校验失败导致事务回滚，日志产生误导；
+     * 2. 所有房间按 ID 排序后加行锁，降低并发绑定/批量删除时的死锁概率；
+     * 3. 任意房间存在入住单、设备绑定或 IoT 拓扑时，整批不删除。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -879,25 +871,98 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
         }
-
         if (CollUtil.isEmpty(ids)) {
             throw exception(ROOM_ID_REQUIRED);
         }
 
-        List<Long> roomIds = ids.stream()
-                .filter(Objects::nonNull)
-                .distinct()
-                .collect(Collectors.toList());
+        if (ids.stream().anyMatch(Objects::isNull)) {
+            log.warn("[deleteRoomListByIds] 批量删除失败，ids 中包含 null，ids={}, storeId={}", ids, storeId);
+            throw exception(ROOM_BATCH_DELETE_INVALID_IDS);
+        }
 
+        List<Long> roomIds = ids.stream()
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
         if (CollUtil.isEmpty(roomIds)) {
             throw exception(ROOM_ID_REQUIRED);
         }
 
+        // 先锁定并校验全部房间，任何一个失败都不会执行删除。
+        List<RoomDO> rooms = new ArrayList<>(roomIds.size());
         for (Long roomId : roomIds) {
-            deleteRoom(roomId, storeId);
+            RoomDO room = roomMapper.selectByIdAndStoreIdForUpdate(roomId, storeId);
+            if (room == null) {
+                log.warn("[deleteRoomListByIds] 批量删除失败，存在无效房间，roomId={}, storeId={}", roomId, storeId);
+                throw exception(ROOM_BATCH_DELETE_INVALID_IDS);
+            }
+            rooms.add(room);
         }
 
-        log.info("[deleteRoomListByIds] 批量删除房间成功，ids={}, storeId={}", roomIds, storeId);
+        for (RoomDO room : rooms) {
+            validateRoomCanDelete(room, storeId, true);
+        }
+
+        int rows = roomMapper.deleteByIdsAndStoreId(roomIds, storeId);
+        if (rows <= 0) {
+            log.warn("[deleteRoomListByIds] 批量删除失败，没有房间被删除，ids={}, storeId={}", roomIds, storeId);
+            throw exception(ROOM_BATCH_DELETE_EMPTY_RESULT);
+        }
+        if (rows != roomIds.size()) {
+            log.warn("[deleteRoomListByIds] 批量删除失败，影响行数不一致，expected={}, actual={}, ids={}, storeId={}",
+                    roomIds.size(), rows, roomIds, storeId);
+            throw exception(ROOM_BATCH_DELETE_FAILED);
+        }
+
+        log.info("[deleteRoomListByIds] 批量删除房间成功，ids={}, storeId={}, rows={}", roomIds, storeId, rows);
+    }
+
+    /**
+     * 房间删除前的统一完整性校验。
+     */
+    private void validateRoomCanDelete(RoomDO room, Long storeId, boolean batchDelete) {
+        Long roomId = room.getId();
+        LocalDateTime now = LocalDateTime.now();
+
+        // live_status 是房态快照；有效入住单才是业务事实。两者任一显示“在住”都禁止删除。
+        boolean livingByRoomStatus = Objects.equals(room.getLiveStatus(), ROOM_LIVE_STATUS_LIVING);
+        boolean hasActiveOrder = liveOrderMapper.existsActiveOrderInRoom(storeId, roomId, now);
+        if (livingByRoomStatus) {
+            log.warn("[validateRoomCanDelete] 房间房态仍为入住中，禁止删除，roomId={}, storeId={}, liveStatus={}, hasActiveOrder={}, batch={}",
+                    roomId, storeId, room.getLiveStatus(), hasActiveOrder, batchDelete);
+            if (batchDelete) {
+                throw exception(ROOM_BATCH_HAS_ACTIVE_ORDER);
+            }
+            throw exception(ROOM_IS_LIVING);
+        }
+        if (hasActiveOrder) {
+            log.warn("[validateRoomCanDelete] 房间存在有效入住单，禁止删除，roomId={}, storeId={}, liveStatus={}, batch={}",
+                    roomId, storeId, room.getLiveStatus(), batchDelete);
+            if (batchDelete) {
+                throw exception(ROOM_BATCH_HAS_ACTIVE_ORDER);
+            }
+            throw exception(ROOM_HAS_ACTIVE_ORDER);
+        }
+
+        // h_room_device_bind 是当前设备绑定的权威关系。只要有一条 deleted=false，就必须先解绑。
+        Long activeBindCount = roomDeviceBindMapper.countActiveByRoomId(storeId, roomId);
+
+        // 自有 IoT 拓扑做防御性兜底：历史异常/非标准解绑可能留下有效拓扑，不能带着拓扑删房间。
+        Long activeTopologyCount = selfIotGatewayTopologyMapper.countActiveByRoomId(storeId, roomId);
+        boolean hasDeviceRelation = (activeBindCount != null && activeBindCount > 0)
+                || (activeTopologyCount != null && activeTopologyCount > 0);
+        if (hasDeviceRelation) {
+            String roomDisplayName = StrUtil.isNotBlank(room.getNickNum()) ? room.getNickNum() : room.getNum();
+            if (StrUtil.isBlank(roomDisplayName)) {
+                roomDisplayName = String.valueOf(roomId);
+            }
+            log.warn("[validateRoomCanDelete] 房间仍存在设备关系，禁止删除，roomId={}, roomName={}, storeId={}, activeBindCount={}, activeTopologyCount={}, batch={}",
+                    roomId, roomDisplayName, storeId, activeBindCount, activeTopologyCount, batchDelete);
+            if (batchDelete) {
+                throw exception(ROOM_BATCH_HAS_BOUND_DEVICE, roomDisplayName);
+            }
+            throw exception(ROOM_HAS_BOUND_DEVICE);
+        }
     }
 
     // ==================== 查询 ====================
