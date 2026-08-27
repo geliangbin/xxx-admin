@@ -9,6 +9,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttMessageDispatcher;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.framework.iot.core.util.LklMqttPayloadLogSanitizer;
 import com.nexloko.lkl.framework.iot.mqtt5.config.LklMqtt5Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,8 +20,13 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * MQTT5 生命周期管理：启动连接、注册接收回调、停机断开。
@@ -37,18 +43,25 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     @SuppressWarnings("unused")
     private final LklMqttTemplate template;
     private final LklMqttMessageDispatcher dispatcher;
+    private final LklMqtt5ConnectionState connectionState;
     private final List<LklMqttConnectionListener> listeners;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
+            2, 8, 60L, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(2048), new MqttBusinessThreadFactory(),
+            new ThreadPoolExecutor.CallerRunsPolicy());
 
     public LklMqtt5LifecycleManager(Mqtt5AsyncClient client,
                                     LklMqtt5Properties properties,
                                     LklMqttTemplate template,
                                     LklMqttMessageDispatcher dispatcher,
+                                    LklMqtt5ConnectionState connectionState,
                                     List<LklMqttConnectionListener> listeners) {
         this.client = client;
         this.properties = properties;
         this.template = template;
         this.dispatcher = dispatcher;
+        this.connectionState = connectionState;
         this.listeners = listeners == null ? Collections.emptyList() : listeners;
     }
 
@@ -63,6 +76,7 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
         }
 
         registerPublishCallback();
+        connectionState.markConnecting();
 
         log.info("【MQTT5开始连接】clientId={}, broker={}:{}, cleanStart={}, keepAlive={}s, sessionExpiry={}s",
                 properties.getClientId(), properties.getHost(), properties.getPort(),
@@ -71,10 +85,16 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
 
         connect().thenRun(() -> log.info("【MQTT5连接请求完成】clientId={}", properties.getClientId()))
                 .exceptionally(ex -> {
-                    running.set(false);
+                    // 开启 automaticReconnect 时，首次 CONNECT 失败后 HiveMQ Client 仍会继续重试。
+                    // 此时 SmartLifecycle 仍应保持 running=true，否则应用停机时 stop() 不会主动断开客户端。
+                    if (!properties.isAutoReconnect()) {
+                        running.set(false);
+                    }
+                    connectionState.markConnectFailed(ex);
                     listeners.forEach(listener -> listener.onConnectFailed(properties.getClientId(), ex));
-                    log.error("【MQTT5连接失败】clientId={}, broker={}:{}",
-                            properties.getClientId(), properties.getHost(), properties.getPort(), ex);
+                    log.error("【MQTT5连接失败】clientId={}, broker={}:{}, autoReconnect={}，diagnostics={}",
+                            properties.getClientId(), properties.getHost(), properties.getPort(),
+                            properties.isAutoReconnect(), connectionState.diagnostics(), ex);
                     return null;
                 });
     }
@@ -95,8 +115,10 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
 
             log.debug("【MQTT5收到消息】topic={}, qos={}, retained={}, payloadBytes={}, payloadHex={}",
                     message.getTopic(), message.getQos(), message.isRetained(),
-                    message.getPayloadLength(), LklHexUtils.abbreviateHex(message.getPayload(), 120));
-            dispatcher.dispatch(message);
+                    message.getPayloadLength(), LklMqttPayloadLogSanitizer.safeHex(message.getPayload(), 120));
+            // HiveMQ 网络回调线程只做轻量封装；数据库/业务处理进入有界线程池。
+            // 队列满时 CallerRunsPolicy 形成背压，而不是静默丢消息。
+            businessExecutor.execute(() -> dispatcher.dispatch(message));
         });
     }
 
@@ -139,6 +161,16 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     @Override
     public void stop() {
         if (running.compareAndSet(true, false)) {
+            businessExecutor.shutdown();
+            try {
+                if (!businessExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+                    log.warn("【MQTT5业务线程池停止超时】剩余任务={}", businessExecutor.getQueue().size());
+                    businessExecutor.shutdownNow();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                businessExecutor.shutdownNow();
+            }
             log.info("【MQTT5开始断开】clientId={}", properties.getClientId());
             client.disconnect().whenComplete((ack, ex) -> {
                 if (ex != null) {
@@ -176,6 +208,21 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     }
 
     private MqttQos toQos(int qos) {
-        return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+        switch (qos) {
+            case 0: return MqttQos.AT_MOST_ONCE;
+            case 1: return MqttQos.AT_LEAST_ONCE;
+            case 2: return MqttQos.EXACTLY_ONCE;
+            default: throw new IllegalArgumentException("MQTT QoS只允许0/1/2，实际=" + qos);
+        }
+    }
+
+    private static final class MqttBusinessThreadFactory implements ThreadFactory {
+        private final AtomicInteger sequence = new AtomicInteger();
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "lkl-mqtt5-business-" + sequence.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
     }
 }

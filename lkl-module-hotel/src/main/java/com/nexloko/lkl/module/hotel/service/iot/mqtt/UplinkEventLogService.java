@@ -1,13 +1,16 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
@@ -35,6 +38,7 @@ import java.util.Objects;
 public class UplinkEventLogService {
 
     @Resource private CommandAckMatcher commandAckMatcher;
+    @Resource private IotDeviceAuthMapper deviceAuthMapper;
     @Resource private SelfIotDeviceEventMapper eventMapper;
     @Resource private SelfIotDeviceStatusMapper statusMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
@@ -52,25 +56,44 @@ public class UplinkEventLogService {
         if (!Boolean.TRUE.equals(context.getTopicGatewayMacMatched())) {
             context.getWarnings().add("Topic中的gatewayMac与51帧内gatewayMac不一致，已隔离，不进入ACK和状态更新流程");
             persistEvent(context, resolution, "invalid", "TOPIC_MAC_NOT_MATCH_FRAME_MAC");
-            log.warn("[LKL网关MQTT上行][MAC不一致已隔离][topic={}, topicGatewayMac={}, frameGatewayMac={}, payload={}]",
-                    context.getTopic(), context.getTopicGatewayMac(), context.getGatewayMac(), beforeAckJson);
+            log.warn("[LKL网关MQTT上行][MAC不一致已隔离][topic={}, topicGatewayMac={}, frameGatewayMac={}]",
+                    context.getTopic(), context.getTopicGatewayMac(), context.getGatewayMac());
+            return;
+        }
+        if (!isAuthorizedGateway(context, resolution)) {
+            context.getWarnings().add("productKey + gatewayMac 未通过设备认证关系校验，已隔离");
+            persistEvent(context, resolution, "invalid", "DEVICE_AUTH_NOT_MATCH");
+            log.warn("[LKL网关MQTT上行][认证关系不匹配已隔离][productKey={}, gatewayMac={}]",
+                    context.getProductKey(), context.getGatewayMac());
+            return;
+        }
+
+        // 先抢占事件幂等键。QoS1重复投递在这里直接结束，后面的ACK/状态副作用不会重复执行。
+        SelfIotDeviceEventDO event = persistEvent(context, resolution, resolveEventType(context),
+                context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
+        if (event == null) {
             return;
         }
 
         String matchedCommandNo = commandAckMatcher.match(context, beforeAckJson);
         context.setCommandAckMatched(matchedCommandNo != null);
         context.setMatchedCommandNo(matchedCommandNo);
+        if (matchedCommandNo != null) {
+            event.setCommandAckMatched(true);
+            event.setMatchedCommandNo(matchedCommandNo);
+            event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
+            eventMapper.updateById(event);
+        }
 
-        persistEvent(context, resolution, resolveEventType(context), context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
         updateRuntimeState(context, resolution);
-
         log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toLogMap()));
     }
 
-    private void persistEvent(UplinkEventContext context,
-                              DeviceResolution resolution,
-                              String eventType,
-                              String eventCode) {
+    /** @return 首次事件返回已插入记录；重复事件返回null。 */
+    private SelfIotDeviceEventDO persistEvent(UplinkEventContext context,
+                                               DeviceResolution resolution,
+                                               String eventType,
+                                               String eventCode) {
         SelfIotDeviceEventDO event = new SelfIotDeviceEventDO();
         event.setDeviceId(resolution.device == null ? null : resolution.device.getId());
         event.setDeviceMac(firstNonBlank(resolution.deviceMac, context.getGatewayMac()));
@@ -92,18 +115,31 @@ public class UplinkEventLogService {
         event.setLogSubType(context.getLogSubTypeHex());
         event.setContentHex(context.getContentHex());
         event.setRawPayloadHex(context.getRawPayloadHex());
-        event.setCommandAckMatched(context.getCommandAckMatched());
-        event.setMatchedCommandNo(context.getMatchedCommandNo());
+        event.setCommandAckMatched(false);
+        event.setMatchedCommandNo(null);
         event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now());
         event.setDeleted(false);
         try {
             eventMapper.insert(event);
+            return event;
         } catch (DuplicateKeyException ex) {
-            log.warn("[LKL网关MQTT上行][重复事件跳过][gatewayMac={}, logId={}, type={}, subType={}]",
+            log.warn("[LKL网关MQTT上行][重复事件跳过全部副作用][gatewayMac={}, logId={}, type={}, subType={}]",
                     context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex());
+            return null;
         }
+    }
+
+    private boolean isAuthorizedGateway(UplinkEventContext context, DeviceResolution resolution) {
+        if (context.getProductKey() == null || context.getGatewayMac() == null) return false;
+        IotDeviceAuthDO auth = deviceAuthMapper.selectByProductKeyAndDeviceMac(context.getProductKey(), context.getGatewayMac());
+        if (auth == null || auth.getAuthStatus() == null
+                || (auth.getAuthStatus() != 1 && auth.getAuthStatus() != 3)) {
+            return false;
+        }
+        return resolution.gatewayDevice == null || auth.getDeviceDbId() == null
+                || Objects.equals(auth.getDeviceDbId(), resolution.gatewayDevice.getId());
     }
 
     private void updateRuntimeState(UplinkEventContext context, DeviceResolution resolution) {
@@ -113,8 +149,9 @@ public class UplinkEventLogService {
         int logSubType = context.getLogSubType() == null ? -1 : context.getLogSubType();
 
         if (logType == 0xC1 && logSubType == 0x01) {
+            // 网关MQTT在线只由EMQX connected/disconnected链路负责；C1仅更新业务活跃/心跳。
             updateDeviceAndStatus(resolution.gatewayDevice, resolution.gatewayBind, null,
-                    1, "heartbeat", null, json, true, reportTime);
+                    null, "heartbeat", null, json, true, reportTime);
             updateGatewayChildrenByStateMask(context, json, reportTime);
             return;
         }
@@ -135,8 +172,9 @@ public class UplinkEventLogService {
         }
 
         Integer power = numberFromPayload(context.getPayload(), "powerState");
+        // 除C4/C5等明确BLE在线语义外，普通事件只更新lastSeen/workStatus，不把设备强行改ONLINE。
         updateDeviceAndStatus(resolution.device, resolution.bind, resolution.topology,
-                1, resolveEventType(context), power, json, false, reportTime);
+                null, resolveEventType(context), power, json, false, reportTime);
     }
 
     private void updateGatewayChildrenByStateMask(UplinkEventContext context, String json, LocalDateTime reportTime) {
@@ -188,26 +226,102 @@ public class UplinkEventLogService {
                                        String json,
                                        boolean property,
                                        LocalDateTime reportTime) {
-        if (device == null) {
+        if (device == null) return;
+        LocalDateTime effectiveReportTime = reportTime == null ? LocalDateTime.now() : reportTime;
+        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(device.getId());
+        boolean applied;
+        if (status == null) {
+            status = buildNewStatus(device, bind, topology, onlineStatus, workStatus, power, json, property, effectiveReportTime);
+            try {
+                statusMapper.insert(status);
+                applied = true;
+            } catch (DuplicateKeyException ex) {
+                status = statusMapper.selectByDeviceId(device.getId());
+                applied = status != null && updateExistingStatus(status, device, bind, topology, onlineStatus,
+                        workStatus, power, json, property, effectiveReportTime) > 0;
+            }
+        } else {
+            applied = updateExistingStatus(status, device, bind, topology, onlineStatus,
+                    workStatus, power, json, property, effectiveReportTime) > 0;
+        }
+        if (!applied) {
+            log.debug("[LKL网关MQTT上行][旧事件不覆盖新状态][deviceId={}, reportTime={}]", device.getId(), effectiveReportTime);
             return;
         }
-        if (onlineStatus != null) {
-            device.setOnlineStatus(onlineStatus);
-        }
-        if (power != null) {
-            device.setPower(power);
-        }
+
+        // h_device 没有事件版本字段，因此只有 status CAS 成功后才同步展示字段。
+        if (onlineStatus != null) device.setOnlineStatus(onlineStatus);
+        if (power != null) device.setPower(power);
         device.setUpdater("mqtt");
         device.setUpdateTime(LocalDateTime.now());
         deviceMapper.updateById(device);
 
-        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(device.getId());
-        if (status == null) {
-            status = new SelfIotDeviceStatusDO();
-            status.setDeviceId(device.getId());
-            status.setDeviceMac(device.getDeviceMac());
-            status.setDeleted(false);
+        if (power != null && bind != null && bind.getStoreId() != null) {
+            try {
+                roomMapper.updateRoomPowerByStoreIdAndDeviceId(bind.getStoreId(), String.valueOf(power), device.getDeviceMac());
+            } catch (Exception ex) {
+                log.warn("[LKL网关MQTT上行][同步房间电量失败][storeId={}, mac={}, power={}]",
+                        bind.getStoreId(), device.getDeviceMac(), power, ex);
+            }
         }
+    }
+
+    private SelfIotDeviceStatusDO buildNewStatus(DeviceDO device, RoomDeviceBindDO bind,
+                                                  SelfIotGatewayTopologyDO topology, Integer onlineStatus,
+                                                  String workStatus, Integer power, String json, boolean property,
+                                                  LocalDateTime reportTime) {
+        SelfIotDeviceStatusDO status = new SelfIotDeviceStatusDO();
+        status.setDeviceId(device.getId());
+        status.setDeviceMac(device.getDeviceMac());
+        status.setDeleted(false);
+        fillStatusRelation(status, bind, topology);
+        if (onlineStatus != null) status.setOnlineStatus(onlineStatus);
+        if (workStatus != null) status.setWorkStatus(workStatus);
+        if (power != null) status.setPower(power);
+        status.setFirmwareVersion(device.getFirmwareVersion());
+        status.setHardwareVersion(device.getHardwareVersion());
+        status.setProtocolVersion(device.getProtocolVersion());
+        if (property) status.setLastPropertyJson(json); else status.setLastEventJson(json);
+        status.setLastReportTime(reportTime);
+        status.setLastSeenTime(LocalDateTime.now());
+        return status;
+    }
+
+    private int updateExistingStatus(SelfIotDeviceStatusDO status, DeviceDO device, RoomDeviceBindDO bind,
+                                     SelfIotGatewayTopologyDO topology, Integer onlineStatus, String workStatus,
+                                     Integer power, String json, boolean property, LocalDateTime reportTime) {
+        LambdaUpdateWrapper<SelfIotDeviceStatusDO> wrapper = new LambdaUpdateWrapper<SelfIotDeviceStatusDO>()
+                .set(onlineStatus != null, SelfIotDeviceStatusDO::getOnlineStatus, onlineStatus)
+                .set(workStatus != null, SelfIotDeviceStatusDO::getWorkStatus, workStatus)
+                .set(power != null, SelfIotDeviceStatusDO::getPower, power)
+                .set(StrUtil.isNotBlank(device.getFirmwareVersion()), SelfIotDeviceStatusDO::getFirmwareVersion, device.getFirmwareVersion())
+                .set(StrUtil.isNotBlank(device.getHardwareVersion()), SelfIotDeviceStatusDO::getHardwareVersion, device.getHardwareVersion())
+                .set(StrUtil.isNotBlank(device.getProtocolVersion()), SelfIotDeviceStatusDO::getProtocolVersion, device.getProtocolVersion())
+                .set(property, SelfIotDeviceStatusDO::getLastPropertyJson, json)
+                .set(!property, SelfIotDeviceStatusDO::getLastEventJson, json)
+                .set(SelfIotDeviceStatusDO::getLastReportTime, reportTime)
+                .set(SelfIotDeviceStatusDO::getLastSeenTime, LocalDateTime.now())
+                .eq(SelfIotDeviceStatusDO::getId, status.getId())
+                .eq(SelfIotDeviceStatusDO::getDeleted, false)
+                .and(w -> w.isNull(SelfIotDeviceStatusDO::getLastReportTime)
+                        .or().le(SelfIotDeviceStatusDO::getLastReportTime, reportTime));
+        if (bind != null) {
+            wrapper.set(SelfIotDeviceStatusDO::getStoreId, bind.getStoreId())
+                    .set(SelfIotDeviceStatusDO::getRoomId, bind.getRoomId())
+                    .set(SelfIotDeviceStatusDO::getBindId, bind.getId())
+                    .set(SelfIotDeviceStatusDO::getGatewayDeviceId, bind.getGatewayDeviceId())
+                    .set(SelfIotDeviceStatusDO::getGatewayMac, bind.getGatewayMac());
+        } else if (topology != null) {
+            wrapper.set(SelfIotDeviceStatusDO::getStoreId, topology.getStoreId())
+                    .set(SelfIotDeviceStatusDO::getRoomId, topology.getRoomId())
+                    .set(SelfIotDeviceStatusDO::getBindId, topology.getChildBindId())
+                    .set(SelfIotDeviceStatusDO::getGatewayDeviceId, topology.getGatewayDeviceId())
+                    .set(SelfIotDeviceStatusDO::getGatewayMac, topology.getGatewayMac());
+        }
+        return statusMapper.update(null, wrapper);
+    }
+
+    private void fillStatusRelation(SelfIotDeviceStatusDO status, RoomDeviceBindDO bind, SelfIotGatewayTopologyDO topology) {
         if (bind != null) {
             status.setStoreId(bind.getStoreId());
             status.setRoomId(bind.getRoomId());
@@ -220,33 +334,6 @@ public class UplinkEventLogService {
             status.setBindId(topology.getChildBindId());
             status.setGatewayDeviceId(topology.getGatewayDeviceId());
             status.setGatewayMac(topology.getGatewayMac());
-        }
-        if (onlineStatus != null) status.setOnlineStatus(onlineStatus);
-        if (workStatus != null) status.setWorkStatus(workStatus);
-        if (power != null) status.setPower(power);
-        status.setFirmwareVersion(firstNonBlank(status.getFirmwareVersion(), device.getFirmwareVersion()));
-        status.setHardwareVersion(firstNonBlank(status.getHardwareVersion(), device.getHardwareVersion()));
-        status.setProtocolVersion(firstNonBlank(status.getProtocolVersion(), device.getProtocolVersion()));
-        if (property) {
-            status.setLastPropertyJson(json);
-        } else {
-            status.setLastEventJson(json);
-        }
-        status.setLastReportTime(reportTime == null ? LocalDateTime.now() : reportTime);
-        status.setLastSeenTime(LocalDateTime.now());
-        if (status.getId() == null) {
-            statusMapper.insert(status);
-        } else {
-            statusMapper.updateById(status);
-        }
-
-        if (power != null && bind != null && bind.getStoreId() != null) {
-            try {
-                roomMapper.updateRoomPowerByStoreIdAndDeviceId(bind.getStoreId(), String.valueOf(power), device.getDeviceMac());
-            } catch (Exception ex) {
-                log.warn("[LKL网关MQTT上行][同步房间电量失败][storeId={}, mac={}, power={}]",
-                        bind.getStoreId(), device.getDeviceMac(), power, ex);
-            }
         }
     }
 

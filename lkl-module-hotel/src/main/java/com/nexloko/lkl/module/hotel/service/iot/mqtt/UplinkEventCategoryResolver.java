@@ -17,9 +17,6 @@ public class UplinkEventCategoryResolver {
         if (type == 0xC2 && subType >= 0x04 && subType <= 0x07) {
             return "OTA";
         }
-        if (type == 0xC2 && subType == 0x08) {
-            return "POWER";
-        }
         if (type == 0xC2) {
             return "SYSTEM";
         }

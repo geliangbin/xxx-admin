@@ -39,7 +39,6 @@ public final class LklGatewayUplinkContentParser {
         if (type == 0xC2 && subType == 0x05) return "升级事件-准备升级";
         if (type == 0xC2 && subType == 0x06) return "升级事件-版本一致无需升级";
         if (type == 0xC2 && subType == 0x07) return "升级事件-升级失败";
-        if (type == 0xC2 && subType == 0x08) return "远程取电/断电回执（约定）";
         if (type == 0xC3 && subType == 0x01) return "上报F0所有配置";
         if (type == 0xC3 && subType == 0x02) return "上传指定F0配置";
         if (type == 0xC3 && subType == 0x03) return "指定设备广播上传-已搜索到";
@@ -57,7 +56,9 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         fields.put("contentLength", content.length);
-        fields.put("contentHex", LklHexUtils.toHex(content));
+        // C3/01、C3/02 可能携带 F0/02 WiFi 密码、F0/09 卡密钥；原始 content 不进入结构化日志。
+        boolean sensitiveConfigEnvelope = logType == 0xC3 && (logSubType == 0x01 || logSubType == 0x02);
+        fields.put("contentHex", sensitiveConfigEnvelope ? "<REDACTED>" : LklHexUtils.toHex(content));
 
         if (logType == 0xC1 && logSubType == 0x01) {
             parseGatewaySnapshot(content, fields, warnings);
@@ -108,7 +109,7 @@ public final class LklGatewayUplinkContentParser {
     }
 
     private static void parseSystemResult(int subType, byte[] content, Map<String, Object> fields, List<String> warnings) {
-        fields.put("recognized", subType >= 0x01 && subType <= 0x08);
+        fields.put("recognized", subType >= 0x01 && subType <= 0x07);
         if (subType == 0x03) {
             if (content.length < 4) {
                 warnings.add("C2/03需要4字节UTC秒");
@@ -118,10 +119,6 @@ public final class LklGatewayUplinkContentParser {
             fields.put("utcSeconds", seconds);
             fields.put("utcTime", Instant.ofEpochSecond(seconds).toString());
             if (content.length > 4) fields.put("trailingHex", hex(content, 4, content.length));
-            return;
-        }
-        if (subType == 0x08) {
-            parsePowerAck(content, fields, warnings);
             return;
         }
         if ((subType >= 0x01 && subType <= 0x02) || (subType >= 0x04 && subType <= 0x07)) {
@@ -143,35 +140,6 @@ public final class LklGatewayUplinkContentParser {
             warnings.add("回执内嵌len与实际内容长度不一致：declared=" + declaredLength
                     + ", actual=" + (content.length - 3));
         }
-    }
-
-    private static void parsePowerAck(byte[] content, Map<String, Object> fields, List<String> warnings) {
-        fields.put("agreementStatus", "协议整理版建议格式，需与固件最终确认");
-        if (content.length < 5) {
-            warnings.add("C2/08约定格式至少需要F1+01+原始len+原始content+result");
-            return;
-        }
-        fields.put("echoCmdType", hexByte(content[0]));
-        fields.put("echoCmdSubType", hexByte(content[1]));
-        int originalLength = unsigned(content[2]);
-        fields.put("echoContentLength", originalLength);
-        int resultIndex = 3 + originalLength;
-        if (resultIndex >= content.length) {
-            warnings.add("C2/08原始len超出content边界");
-            fields.put("unparsedHex", hex(content, 3, content.length));
-            return;
-        }
-        byte[] original = Arrays.copyOfRange(content, 3, resultIndex);
-        fields.put("echoContentHex", LklHexUtils.toHex(original));
-        if (original.length == 1) {
-            fields.put("powerState", unsigned(original[0]));
-        } else if (original.length >= 7) {
-            fields.put("targetMac", mac(original, 0));
-            fields.put("powerState", unsigned(original[6]));
-        }
-        fields.put("resultCode", unsigned(content[resultIndex]));
-        fields.put("resultCodeHex", hexByte(content[resultIndex]));
-        if (resultIndex + 1 < content.length) fields.put("trailingHex", hex(content, resultIndex + 1, content.length));
     }
 
     private static void parseConfigOrBroadcast(int subType, byte[] content, Map<String, Object> fields,
@@ -248,14 +216,20 @@ public final class LklGatewayUplinkContentParser {
         config.put("configType", "F0");
         config.put("configSubType", hexByte(subType));
         config.put("valueLength", value.length);
-        config.put("valueHex", LklHexUtils.toHex(value));
+        boolean sensitive = subType == 0x02 || subType == 0x09;
+        config.put("valueHex", sensitive ? "<REDACTED>" : LklHexUtils.toHex(value));
+        if (sensitive) {
+            config.put("sensitive", true);
+            config.put("decodedValue", subType == 0x02 ? "<WIFI密码已脱敏>" : "<读卡A密钥已脱敏>");
+        }
         if (subType == 0x01) {
             String ssid = printableUtf8(value);
             if (ssid != null) config.put("wifiName", ssid);
         } else if (subType == 0x04 && value.length >= 7) {
-            int operation = unsigned(value[0]);
-            config.put("operation", operation == 0x01 ? "BIND" : operation == 0x00 ? "UNBIND" : "UNKNOWN");
-            config.put("operationCode", operation);
+            int marker = unsigned(value[0]);
+            config.put("f004Marker", marker);
+            config.put("f004MarkerHex", hexByte(value[0]));
+            config.put("markerInterpretation", marker == 0x01 ? "协议明确F00401设备标识" : "含义待固件确认");
             config.put("childMac", mac(value, 1));
             if (value.length > 7) config.put("trailingHex", hex(value, 7, value.length));
         }

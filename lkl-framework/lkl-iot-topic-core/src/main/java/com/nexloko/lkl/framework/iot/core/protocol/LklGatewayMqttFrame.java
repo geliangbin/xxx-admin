@@ -33,7 +33,7 @@ public class LklGatewayMqttFrame {
     private final byte[] content;
     private final byte[] rawPayload;
 
-    /** 下行专用：4 字节指令 ID，协议定义为 UTC 秒。 */
+    /** 下行专用：4 字节指令关联 ID。业务层必须保证同一网关下唯一；不要再依赖秒级UTC生成。 */
     private final Long commandId;
     /** 上行专用：设备侧 4 字节 UTC 秒。 */
     private final Long utcSeconds;

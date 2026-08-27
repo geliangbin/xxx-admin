@@ -3,7 +3,6 @@ package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +25,7 @@ public class DownlinkCommandContext {
     private String gatewayMac;
     private Long commandId;
     private String commandIdHex;
-    private String commandUtcTime;
+    private String commandIdSemantics;
     private Integer cmdType;
     private String cmdTypeHex;
     private Integer cmdSubType;
@@ -110,8 +109,7 @@ public class DownlinkCommandContext {
         context.gatewayMac = frame.getGatewayMac();
         context.commandId = frame.getCommandId();
         context.commandIdHex = frame.getCommandIdHex();
-        context.commandUtcTime = frame.getCommandId() == null
-                ? null : Instant.ofEpochSecond(frame.getCommandId()).toString();
+        context.commandIdSemantics = "opaque-uint32-correlation-id";
         context.cmdType = frame.getCommandType();
         context.cmdTypeHex = frame.getCommandTypeHex();
         context.cmdSubType = frame.getCommandSubType();
@@ -128,6 +126,10 @@ public class DownlinkCommandContext {
         context.commandCategory = decodedContent.getCategory();
         context.decoded = decodedContent.getFields();
         context.warnings = decodedContent.getWarnings();
+        boolean sensitive = Boolean.TRUE.equals(context.decoded.get("sensitive"));
+        if (sensitive) {
+            context.contentHex = "<REDACTED>";
+        }
 
         context.downlinkTrailerPresent = frame.hasDownlinkTrailer();
         context.checkPasswordHex = frame.getCheckPasswordHex();
@@ -139,8 +141,8 @@ public class DownlinkCommandContext {
         context.expectedPayloadBytes = context.coreFrameBytes + context.trailerBytes;
         context.payloadBytes = frame.getRawPayload().length;
         context.payloadLengthMatched = context.expectedPayloadBytes.equals(context.payloadBytes);
-        context.frameLayout = buildFrameLayout(frame);
-        context.rawPayloadHex = frame.getRawPayloadHex();
+        context.frameLayout = buildFrameLayout(frame, sensitive);
+        context.rawPayloadHex = sensitive ? "<REDACTED>" : frame.getRawPayloadHex();
         return context;
     }
 
@@ -159,7 +161,7 @@ public class DownlinkCommandContext {
         result.put("gatewayMac", gatewayMac);
         result.put("commandId", commandId);
         result.put("commandIdHex", commandIdHex == null ? null : "0x" + commandIdHex);
-        result.put("commandUtcTime", commandUtcTime);
+        result.put("commandIdSemantics", commandIdSemantics);
         result.put("cmdType", cmdTypeHex == null ? null : "0x" + cmdTypeHex);
         result.put("cmdSubType", cmdSubTypeHex == null ? null : "0x" + cmdSubTypeHex);
         result.put("commandCategory", commandCategory);
@@ -183,7 +185,7 @@ public class DownlinkCommandContext {
         return result;
     }
 
-    private static String buildFrameLayout(LklGatewayMqttFrame frame) {
+    private static String buildFrameLayout(LklGatewayMqttFrame frame, boolean sensitive) {
         StringBuilder layout = new StringBuilder(192);
         layout.append("head=").append(frame.getFrameHeadHex()).append("(1B)")
                 .append("|gatewayMac=").append(frame.getGatewayMac()).append("(6B)")
@@ -191,7 +193,7 @@ public class DownlinkCommandContext {
                 .append("|cmdType=").append(frame.getCommandTypeHex()).append("(1B)")
                 .append("|cmdSubType=").append(frame.getCommandSubTypeHex()).append("(1B)")
                 .append("|contentLength=").append(String.format("%02X", frame.getContentLength())).append("(1B)")
-                .append("|content=").append(frame.getContentHex()).append('(')
+                .append("|content=").append(sensitive ? "<REDACTED>" : frame.getContentHex()).append('(')
                 .append(frame.getContentLength()).append("B)");
         if (frame.hasDownlinkTrailer()) {
             layout.append("|checkPassword=").append(frame.getCheckPasswordHex()).append("(3B)")

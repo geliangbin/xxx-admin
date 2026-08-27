@@ -123,6 +123,10 @@ public interface SelfIotGatewayTopologyMapper extends BaseMapperX<SelfIotGateway
                 .set(SelfIotGatewayTopologyDO::getLastSeenTime, LocalDateTime.now())
                 .eq(SelfIotGatewayTopologyDO::getId, id)
                 .eq(SelfIotGatewayTopologyDO::getDeleted, false);
+        if (reportTime != null) {
+            wrapper.and(w -> w.isNull(SelfIotGatewayTopologyDO::getLastReportTime)
+                    .or().le(SelfIotGatewayTopologyDO::getLastReportTime, reportTime));
+        }
         return update(null, wrapper);
     }
 

@@ -22,13 +22,18 @@ import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.*;
-import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
+import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandDeliveryService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -81,7 +86,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Resource private SelfIotDeviceConfigMapper selfIotDeviceConfigMapper;
     @Resource private SelfIotFirmwareMapper firmwareMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
-    @Resource private SelfIotCommandDispatcher commandDispatcher;
+    @Resource private GatewayCommandIdGenerator commandIdGenerator;
+    @Resource private SelfIotCommandDeliveryService commandDeliveryService;
     @Resource private SelfIotGatewayTopologyService topologyService;
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
 
@@ -248,6 +254,14 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             }
         }
 
+        if (Boolean.TRUE.equals(reqVO.getSendCommand())) {
+            // 当前上传协议没有定义正式解绑指令。旧代码自创 F00400 会造成协议风险，
+            // 因此在任何数据库删除发生之前 fail-closed，避免“库已解绑、设备未解绑”的半状态。
+            throw new UnsupportedOperationException(Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                    ? "协议文档未定义网关解绑控制指令，请关闭sendCommand后仅解除平台绑定"
+                    : "协议文档未定义F004子设备解绑指令，已禁止自动发送F00400；请先通过已确认的固件指令解除设备侧关系，再关闭sendCommand解除平台绑定");
+        }
+
         if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             topologyService.deleteTopologyByChildBindId(bind.getId(), operatorName());
         }
@@ -256,10 +270,6 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         saveRecord(bind, null, 2, reqVO.getRemark());
         insertEvent(null, bind, bind.getGatewayMac(), "unbind", "后台解绑设备", JsonUtils.toJsonString(reqVO), LocalDateTime.now());
 
-        if (Boolean.TRUE.equals(reqVO.getSendCommand())) {
-            createAndDispatchCommand(bind, "unbind", "解除绑定", Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) ? "unbind" : "unbind_child",
-                    Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) ? Collections.emptyMap() : defaultChildConfigPayload(bind), 30);
-        }
         return true;
     }
 
@@ -334,7 +344,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
      *
      * <p>前端提交commandId（可空）+ cmdType/cmdSubType/content，后台统一计算len、
      * 组装50帧并校验网关MAC。指令写入h_self_iot_command，0x51回执通过
-     * gatewayMac + 4B logId自动关联。</p>
+     * gatewayMac + 4B logId + 期望回执签名严格关联。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -356,8 +366,13 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 ? new byte[0]
                 : reqVO.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         validateBlePassthroughTarget(gatewayMac, cmdType, cmdSubType, content);
-        long protocolCommandId = reqVO.getCommandId() == null
-                ? LklGatewayMqttFrameCodec.currentCommandId() : reqVO.getCommandId();
+        long protocolCommandId;
+        if (reqVO.getCommandId() == null) {
+            protocolCommandId = commandIdGenerator.next(gatewayMac);
+        } else {
+            commandIdGenerator.assertAvailable(gatewayMac, reqVO.getCommandId());
+            protocolCommandId = reqVO.getCommandId();
+        }
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
             throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
         }
@@ -584,7 +599,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                                                           String action, Object payload, Integer expireSeconds,
                                                           Long requestedProtocolCommandId) {
         RoomDeviceBindDO gateway = resolveCommandGateway(bind);
-        Long protocolCommandId = resolveProtocolCommandId(payload, requestedProtocolCommandId);
+        Long protocolCommandId = resolveProtocolCommandId(gateway.getDeviceMac(), payload, requestedProtocolCommandId);
         SelfIotCommandDO command = new SelfIotCommandDO();
         command.setCommandNo("CMD" + IdUtil.getSnowflakeNextIdStr());
         command.setProtocolCommandId(protocolCommandId);
@@ -599,19 +614,19 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         command.setCommandName(commandName);
         command.setAction(action);
         validateActionTopology(bind, gateway);
+        // MQTT 默认协议必须在落库前完成纯编码校验：不做网络 I/O，但要让未确认协议、非法槽位、
+        // 缺失 BLE 门锁透传 payload 等错误立即返回给调用方，避免留下“已创建但必然无法发送”的命令。
+        validateMqttCommandBeforePersist(bind, gateway, action, payload, protocolCommandId);
         command.setPayloadJson(JsonUtils.toJsonString(payload == null ? Collections.emptyMap() : payload));
         command.setStatus(0);
         command.setRetryCount(0);
         command.setMaxRetry(0);
         command.setExpireTime(LocalDateTime.now().plusSeconds(expireSeconds == null ? 30 : expireSeconds));
         command.setDeleted(false);
+        command.setResultCode("CREATED");
+        command.setResultMsg("命令已持久化，事务提交后投递到消息通道");
         commandMapper.insert(command);
-
-        boolean sent = commandDispatcher.dispatch(command);
-        command.setStatus(sent ? 1 : 3);
-        command.setSendTime(LocalDateTime.now());
-        command.setResultMsg(sent ? "命令已投递到网关，等待设备回执" : "命令投递失败");
-        commandMapper.updateById(command);
+        dispatchAfterCommit(command.getId());
 
         SelfIotCommandRespVO resp = new SelfIotCommandRespVO();
         resp.setCommandId(command.getId());
@@ -621,6 +636,39 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         resp.setStatus(command.getStatus());
         resp.setMessage(command.getResultMsg());
         return resp;
+    }
+
+    private void validateMqttCommandBeforePersist(RoomDeviceBindDO bind, RoomDeviceBindDO gateway,
+                                                  String action, Object payload, Long protocolCommandId) {
+        if (!"mqtt".equalsIgnoreCase(gatewayDispatchProperties.getChannel()) || gateway == null) {
+            return;
+        }
+        Map<String, Object> payloadMap = toStringObjectMap(payload);
+        // raw frame / 动态 cmdType 指令在 sendMqttCommand 中已经由 0x50 Codec 严格构帧；
+        // 这里只校验业务 action 的默认协议映射，避免重复改写用户明确提供的 raw 指令。
+        if (payloadMap.containsKey("frameHex") || payloadMap.containsKey("payloadHex")
+                || payloadMap.containsKey("cmdType") || payloadMap.containsKey("cmdSubType")) {
+            return;
+        }
+        LklGatewayBleProtocol.buildDefaultDownlink(
+                normalizeMac(gateway.getDeviceMac()),
+                protocolCommandId == null ? 0L : protocolCommandId,
+                normalizeMac(bind.getDeviceMac()),
+                action,
+                payloadMap);
+    }
+
+    private Map<String, Object> toStringObjectMap(Object payload) {
+        if (!(payload instanceof Map)) {
+            return new LinkedHashMap<>();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        ((Map<?, ?>) payload).forEach((key, value) -> {
+            if (key != null) {
+                result.put(String.valueOf(key), value);
+            }
+        });
+        return result;
     }
 
     private void validateActionTopology(RoomDeviceBindDO bind, RoomDeviceBindDO gateway) {
@@ -654,20 +702,41 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
     }
 
-    private Long resolveProtocolCommandId(Object payload, Long requestedProtocolCommandId) {
+    private Long resolveProtocolCommandId(String gatewayMac, Object payload, Long requestedProtocolCommandId) {
         Long frameCommandId = extractFrameCommandId(payload);
         if (requestedProtocolCommandId != null && frameCommandId != null
                 && !Objects.equals(requestedProtocolCommandId, frameCommandId)) {
             throw new IllegalArgumentException("请求commandId与frameHex内commandId不一致: request="
                     + requestedProtocolCommandId + ", frame=" + frameCommandId);
         }
-        if (requestedProtocolCommandId != null) {
-            return requestedProtocolCommandId;
+        Long fixed = requestedProtocolCommandId != null ? requestedProtocolCommandId : frameCommandId;
+        if (fixed != null) {
+            commandIdGenerator.assertAvailable(gatewayMac, fixed);
+            return fixed;
         }
-        if (frameCommandId != null) {
-            return frameCommandId;
+        return commandIdGenerator.next(gatewayMac);
+    }
+
+    private void dispatchAfterCommit(Long commandId) {
+        if (commandId == null) return;
+        Runnable task = () -> {
+            try {
+                commandDeliveryService.dispatchById(commandId);
+            } catch (Exception ex) {
+                log.error("[SelfIotDevice][命令事务后投递异常][commandId={}]，保留status=0由补偿Job处理", commandId, ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
         }
-        return LklGatewayMqttFrameCodec.currentCommandId();
     }
 
     private Long extractFrameCommandId(Object payload) {
@@ -692,18 +761,22 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
      * 网关控制自己时直接下发到网关；子设备控制时，必须通过同房间有效网关代控。
      */
     private RoomDeviceBindDO resolveCommandGateway(RoomDeviceBindDO bind) {
+        RoomDeviceBindDO gateway;
         if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            return bind;
+            gateway = bind;
+        } else {
+            if (bind.getGatewayBindId() == null) {
+                throw exception(SELF_IOT_COMMAND_GATEWAY_REQUIRED);
+            }
+            gateway = roomDeviceBindMapper.selectActiveGatewayByBindId(
+                    bind.getStoreId(), bind.getRoomId(), bind.getGatewayBindId());
+            if (gateway == null) {
+                throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
+            }
         }
-        if (bind.getGatewayBindId() == null) {
-            throw exception(SELF_IOT_COMMAND_GATEWAY_REQUIRED);
-        }
-        RoomDeviceBindDO gateway = roomDeviceBindMapper.selectActiveGatewayByBindId(bind.getStoreId(), bind.getRoomId(), bind.getGatewayBindId());
-        if (gateway == null) {
-            throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
-        }
+        // ONLINE/OFFLINE/UNKNOWN 三态：没有状态记录也不能把控制命令盲目排队到未知网关。
         SelfIotDeviceStatusDO gatewayStatus = statusMapper.selectByDeviceId(gateway.getDeviceId());
-        if (gatewayStatus != null && gatewayStatus.getOnlineStatus() != null && gatewayStatus.getOnlineStatus() == 0) {
+        if (gatewayStatus == null || !Integer.valueOf(1).equals(gatewayStatus.getOnlineStatus())) {
             throw exception(SELF_IOT_COMMAND_GATEWAY_OFFLINE);
         }
         return gateway;
@@ -739,7 +812,17 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         status.setLastReportTime(LocalDateTime.now());
         status.setLastSeenTime(LocalDateTime.now());
         if (status.getId() == null) {
-            statusMapper.insert(status);
+            try {
+                statusMapper.insert(status);
+            } catch (DuplicateKeyException ex) {
+                SelfIotDeviceStatusDO existing = statusMapper.selectByDeviceId(device.getId());
+                if (existing != null) {
+                    status.setId(existing.getId());
+                    statusMapper.updateById(status);
+                } else {
+                    throw ex;
+                }
+            }
         } else {
             statusMapper.updateById(status);
         }

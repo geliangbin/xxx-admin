@@ -34,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 /**
@@ -56,6 +57,13 @@ public class LklGatewayMqttDebugController {
     private LklMqttTemplate lklMqttTemplate;
 
     @PermitAll
+    @GetMapping("/connection-status")
+    @Operation(summary = "调试：查看lkl-server自身MQTT连接状态（不是网关设备在线状态）")
+    public CommonResult<java.util.Map<String, Object>> connectionStatus() {
+        return success(lklMqttTemplate.diagnostics());
+    }
+
+    @PermitAll
     @PostMapping("/publish-service")
     @Operation(summary = "调试：后台发布网关下行service二进制payload")
     public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(@Valid @RequestBody LklGatewayMqttDebugPublishReqVO reqVO) throws Exception {
@@ -71,7 +79,21 @@ public class LklGatewayMqttDebugController {
         int qos = reqVO.getQos() == null ? DEFAULT_QOS : reqVO.getQos();
         boolean retained = Boolean.TRUE.equals(reqVO.getRetained());
 
-        lklMqttTemplate.publish(topic, payload, qos, retained).get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!lklMqttTemplate.isConnected()) {
+            String message = "后台lkl-server的MQTT客户端未READY，网关设备在线不代表后台发布客户端在线。diagnostics="
+                    + lklMqttTemplate.diagnostics();
+            log.warn("[LKL网关MQTT联调][下行拒绝][{}]", message);
+            return error(500, message);
+        }
+        try {
+            lklMqttTemplate.publish(topic, payload, qos, retained).get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception ex) {
+            Throwable cause = rootCause(ex);
+            String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
+            log.error("[LKL网关MQTT联调][下行发布失败][topic={}, diagnostics={}]",
+                    topic, lklMqttTemplate.diagnostics(), cause);
+            return error(500, message);
+        }
 
         LklGatewayMqttDebugPublishRespVO resp = new LklGatewayMqttDebugPublishRespVO();
         resp.setTopic(topic);
@@ -123,8 +145,22 @@ public class LklGatewayMqttDebugController {
         String topic = LklMqttTopicBuilder.event(reqVO.getProductKey(), gatewayMac);
         int qos = reqVO.getQos() == null ? DEFAULT_QOS : reqVO.getQos();
         boolean retained = Boolean.TRUE.equals(reqVO.getRetained());
-        lklMqttTemplate.publish(topic, mqttPayload, qos, retained)
-                .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!lklMqttTemplate.isConnected()) {
+            String message = "后台lkl-server的MQTT客户端未READY，无法模拟上行。diagnostics="
+                    + lklMqttTemplate.diagnostics();
+            log.warn("[LKL网关MQTT联调][模拟上行拒绝][{}]", message);
+            return error(500, message);
+        }
+        try {
+            lklMqttTemplate.publish(topic, mqttPayload, qos, retained)
+                    .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception ex) {
+            Throwable cause = rootCause(ex);
+            String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
+            log.error("[LKL网关MQTT联调][模拟上行发布失败][topic={}, diagnostics={}]",
+                    topic, lklMqttTemplate.diagnostics(), cause);
+            return error(500, message);
+        }
 
         LklGatewayUplinkContentParser.DecodedContent decoded =
                 LklGatewayUplinkContentParser.parse(frame.getCommandType(), frame.getCommandSubType(), frame.getContent());
@@ -238,6 +274,15 @@ public class LklGatewayMqttDebugController {
         return LklGatewayMqttFrameCodec.buildUplinkHex(
                 reqVO.getGatewayMac(), utcSeconds, logId,
                 reqVO.getLogTypeHex(), reqVO.getLogSubTypeHex(), LklHexUtils.toHex(content));
+    }
+
+    private Throwable rootCause(Throwable throwable) {
+        Throwable current = throwable;
+        int guard = 0;
+        while (current != null && current.getCause() != null && current.getCause() != current && guard++ < 8) {
+            current = current.getCause();
+        }
+        return current == null ? throwable : current;
     }
 
     private String normalizeMac(String mac) {

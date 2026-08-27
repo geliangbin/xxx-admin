@@ -1,0 +1,98 @@
+package com.nexloko.lkl.module.hotel.service.selfiot.protocol;
+
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class LklGatewayBleProtocolTest {
+
+    private static final String GATEWAY = "9B443D6E0096";
+    private static final String LOCK = "EE13BCE17727";
+    private static final long ID = 0x12345678L;
+
+    @Test
+    void documentedF00401ShouldEncodeFirstDirectLock() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("positionNo", 1);
+        payload.put("childMac", LOCK);
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "bind_child", payload));
+        assertEquals("F0", frame.getCommandTypeHex());
+        assertEquals("04", frame.getCommandSubTypeHex());
+        assertEquals("01" + LOCK, frame.getContentHex());
+    }
+
+    @Test
+    void undocumentedF004SlotsShouldFailClosedUnlessFirmwareConfirmed() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("positionNo", 2);
+        payload.put("childMac", LOCK);
+        assertThrows(UnsupportedOperationException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, LOCK, "bind_child", payload));
+
+        payload.put("f004SlotEncodingConfirmed", true);
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "bind_child", payload));
+        assertEquals("02" + LOCK, frame.getContentHex());
+    }
+
+    @Test
+    void undocumentedF00400UnbindShouldNeverBeGenerated() {
+        assertThrows(UnsupportedOperationException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(
+                        GATEWAY, ID, LOCK, "unbind_child", new LinkedHashMap<>()));
+    }
+
+    @Test
+    void lockControlMustUseBlePassthroughWithRealPayload() {
+        assertThrows(IllegalArgumentException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(
+                        GATEWAY, ID, LOCK, "open", new LinkedHashMap<>()));
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("lockCommandHex", "A10203");
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "close", payload));
+        assertEquals("F3", frame.getCommandTypeHex());
+        assertEquals("01", frame.getCommandSubTypeHex());
+        assertEquals(LOCK + "A10203", frame.getContentHex());
+    }
+
+    @Test
+    void queryStatusShouldRequestC1SnapshotForGatewayOrChild() {
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "query_status", new LinkedHashMap<>()));
+        assertEquals("F2", frame.getCommandTypeHex());
+        assertEquals("03", frame.getCommandSubTypeHex());
+        assertEquals("FF", frame.getContentHex());
+    }
+
+    @Test
+    void childPowerAddressingShouldFailClosed() {
+        assertThrows(UnsupportedOperationException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(
+                        GATEWAY, ID, LOCK, "turn_on", new LinkedHashMap<>()));
+    }
+
+    @Test
+    void otaShouldFollowCurrentProtocolExampleF1080105() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("firmwareVersionByte", "05");
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, GATEWAY, "upgrade", payload));
+        assertEquals("F1", frame.getCommandTypeHex());
+        assertEquals("08", frame.getCommandSubTypeHex());
+        assertEquals("05", frame.getContentHex());
+    }
+
+    private LklGatewayMqttFrame parse(byte[] bytes) {
+        return LklGatewayMqttFrameCodec.parseDownlink(bytes);
+    }
+}

@@ -54,6 +54,13 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
     @Value("${lkl.iot.mqtt.status.ignore-client-id-prefixes:lkl-server,lkl-admin,lkl-platform}")
     private String ignoreClientIdPrefixes;
 
+    /**
+     * 读取当前 Java 后台实际使用的 MQTT ClientId，仅用于过滤 EMQX 上下线事件。
+     * 不改变用户名、密码、ClientId 或默认连接方式，避免平台自身连接被误记为设备上下线。
+     */
+    @Value("${lkl.iot.mqtt5.client-id:}")
+    private String platformMqttClientId;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleConnected(EmqxClientStatusEvent event) {
@@ -343,6 +350,9 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
             return true;
         }
         String value = clientId.trim();
+        if (value.equals(trim(platformMqttClientId))) {
+            return true;
+        }
         if (matchesCsvValue(ignoreClientIds, value)) {
             return true;
         }

@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
@@ -14,9 +15,12 @@ import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtoc
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 自有 IoT MQTT 命令下发实现。
@@ -46,8 +50,10 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             return false;
         }
         if (!mqttTemplate.isConnected()) {
-            log.error("[SelfIotMqttDispatcher][dispatch][MQTT未连接][commandNo={}, gatewayMac={}]",
-                    command.getCommandNo(), command.getGatewayMac());
+            command.setResultCode("MQTT_NOT_READY");
+            command.setResultMsg("后台lkl-server的MQTT客户端未READY（与网关设备在线状态无关），等待补偿投递");
+            log.warn("[SelfIotMqttDispatcher][dispatch][后台MQTT未READY][commandNo={}, gatewayMac={}, diagnostics={}]",
+                    command.getCommandNo(), command.getGatewayMac(), mqttTemplate.diagnostics());
             return false;
         }
         String gatewayMac = normalizeMac(command.getGatewayMac());
@@ -64,12 +70,19 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             payload = resolvePayload(command, gatewayMac);
             frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
         } catch (Exception ex) {
-            log.error("[SelfIotMqttDispatcher][dispatch][组帧失败][commandNo={}, action={}, payloadJson={}]",
-                    command.getCommandNo(), command.getAction(), command.getPayloadJson(), ex);
+            command.setResultCode("PROTOCOL_INVALID");
+            command.setResultMsg(ex.getMessage());
+            log.error("[SelfIotMqttDispatcher][dispatch][组帧失败][commandNo={}, action={}]",
+                    command.getCommandNo(), command.getAction(), ex);
             return false;
         }
 
         int qos = properties.getMqttQos() == null ? 1 : properties.getMqttQos();
+        if (qos < 0 || qos > 2) {
+            command.setResultCode("PROTOCOL_INVALID");
+            command.setResultMsg("MQTT QoS只允许0/1/2，实际=" + qos);
+            return false;
+        }
         long timeout = properties.getMqttPublishTimeoutMillis() == null || properties.getMqttPublishTimeoutMillis() <= 0
                 ? 10000L : properties.getMqttPublishTimeoutMillis();
         DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
@@ -82,12 +95,32 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         logContext.setMqttConnected(mqttTemplate.isConnected());
         String logDetail = JsonUtils.toJsonString(logContext.toLogMap());
         try {
-            mqttTemplate.publish(topic, payload, qos, false).get(timeout, TimeUnit.MILLISECONDS);
-            log.info("[SelfIotMqttDispatcher][dispatch][成功][下行结构化明细] {}", logDetail);
+            long remainingSeconds = resolveRemainingSeconds(command);
+            if (remainingSeconds <= 0) {
+                command.setResultCode("EXPIRED_BEFORE_PUBLISH");
+                command.setResultMsg("命令在MQTT发布前已过期");
+                return false;
+            }
+            LklMqttPublishRequest request = LklMqttPublishRequest.of(topic, payload)
+                    .qos(qos)
+                    .retained(false)
+                    .messageExpiry(Duration.ofSeconds(remainingSeconds));
+            mqttTemplate.publish(request).get(timeout, TimeUnit.MILLISECONDS);
+            command.setResultCode("BROKER_ACCEPTED");
+            command.setResultMsg("MQTT Broker已接受消息，等待设备业务回执");
+            log.info("[SelfIotMqttDispatcher][dispatch][Broker已接受][messageExpirySeconds={}][下行结构化明细] {}",
+                    remainingSeconds, logDetail);
             return true;
+        } catch (TimeoutException ex) {
+            // Future超时后无法证明 Broker 一定没收到。非幂等控制命令不能自动重发。
+            command.setResultCode("PUBLISH_RESULT_UNKNOWN");
+            command.setResultMsg("MQTT发布等待超时，Broker是否已接受未知；为避免重复控制不自动重发");
+            log.error("[SelfIotMqttDispatcher][dispatch][发布结果未知][下行结构化明细] detail={}", logDetail, ex);
+            return false;
         } catch (Exception ex) {
-            log.error("[SelfIotMqttDispatcher][dispatch][发布失败][下行结构化明细] detail={}, payloadJson={}",
-                    logDetail, command.getPayloadJson(), ex);
+            command.setResultCode("PUBLISH_FAILED");
+            command.setResultMsg("MQTT发布失败: " + ex.getMessage());
+            log.error("[SelfIotMqttDispatcher][dispatch][发布失败][下行结构化明细] detail={}", logDetail, ex);
             return false;
         }
     }
@@ -177,6 +210,15 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             }
         }
         return null;
+    }
+
+    private long resolveRemainingSeconds(SelfIotCommandDO command) {
+        if (command == null || command.getExpireTime() == null) {
+            return 30L;
+        }
+        long seconds = Duration.between(LocalDateTime.now(), command.getExpireTime()).getSeconds();
+        // MQTT5 Message Expiry 是秒；小于1秒按1秒，已过期返回0。
+        return seconds < 0 ? 0L : Math.max(1L, seconds);
     }
 
     private String normalizeMac(String mac) {

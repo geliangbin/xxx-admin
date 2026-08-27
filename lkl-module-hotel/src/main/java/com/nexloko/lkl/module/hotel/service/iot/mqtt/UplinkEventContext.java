@@ -66,6 +66,12 @@ public class UplinkEventContext {
         context.eventName = decoded.getEventName();
         context.payload = decoded.getFields();
         context.warnings = decoded.getWarnings();
+        // C3/01、C3/02 可能包含WIFI密码/F0密钥；解析后的敏感字段已脱敏，原始HEX也不再进入日志/数据库。
+        if (Integer.valueOf(0xC3).equals(context.logType)
+                && (Integer.valueOf(0x01).equals(context.logSubType) || Integer.valueOf(0x02).equals(context.logSubType))) {
+            context.contentHex = "<REDACTED>";
+            context.rawPayloadHex = "<REDACTED>";
+        }
         if (!Boolean.TRUE.equals(context.topicGatewayMacMatched)) {
             context.warnings.add("Topic中的gatewayMac与51帧内gatewayMac不一致");
         }

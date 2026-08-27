@@ -12,7 +12,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttSubscription;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicMatcher;
 import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
-import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.framework.iot.core.util.LklMqttPayloadLogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,10 +33,13 @@ public class LklMqtt5Template implements LklMqttTemplate {
 
     private final Mqtt5AsyncClient client;
     private final AtomicBoolean connected;
+    private final LklMqtt5ConnectionState connectionState;
 
-    public LklMqtt5Template(Mqtt5AsyncClient client, AtomicBoolean connected) {
+    public LklMqtt5Template(Mqtt5AsyncClient client, AtomicBoolean connected,
+                            LklMqtt5ConnectionState connectionState) {
         this.client = client;
         this.connected = connected;
+        this.connectionState = connectionState;
     }
 
     @Override
@@ -48,7 +51,7 @@ public class LklMqtt5Template implements LklMqttTemplate {
             return failed("MQTT topic不能为空");
         }
         if (!isConnected()) {
-            return failed("MQTT5客户端尚未连接，禁止发布: topic=" + request.getTopic());
+            return failed(connectionState.notReadyMessage("发布", "topic=" + request.getTopic()));
         }
 
         byte[] payload = request.getPayload();
@@ -87,7 +90,7 @@ public class LklMqtt5Template implements LklMqttTemplate {
                 }))
                 .thenRun(() -> log.info("【MQTT5发布成功】topic={}, qos={}, retained={}, payloadBytes={}, payloadHex={}",
                         request.getTopic(), request.getQos(), request.isRetained(),
-                        payload.length, LklHexUtils.abbreviateHex(payload, 120)));
+                        payload.length, LklMqttPayloadLogSanitizer.safeHex(payload, 120)));
     }
 
     @Override
@@ -125,7 +128,7 @@ public class LklMqtt5Template implements LklMqttTemplate {
             return failed("MQTT5共享订阅不允许开启noLocal: " + subscription.getTopicFilter());
         }
         if (!isConnected()) {
-            return failed("MQTT5客户端尚未连接，禁止订阅: topicFilter=" + subscription.getTopicFilter());
+            return failed(connectionState.notReadyMessage("订阅", "topicFilter=" + subscription.getTopicFilter()));
         }
         return client.subscribeWith()
                 .topicFilter(subscription.getTopicFilter().trim())
@@ -154,7 +157,7 @@ public class LklMqtt5Template implements LklMqttTemplate {
             return failed("MQTT topicFilter不能为空");
         }
         if (!isConnected()) {
-            return failed("MQTT5客户端尚未连接，禁止取消订阅: topicFilter=" + topicFilter);
+            return failed(connectionState.notReadyMessage("取消订阅", "topicFilter=" + topicFilter));
         }
         return client.unsubscribeWith()
                 .topicFilter(topicFilter.trim())
@@ -168,12 +171,24 @@ public class LklMqtt5Template implements LklMqttTemplate {
     }
 
     @Override
+    public Map<String, Object> diagnostics() {
+        Map<String, Object> values = connectionState.diagnostics();
+        values.put("protocolVersion", MqttProtocolVersion.MQTT_5_0.name());
+        return values;
+    }
+
+    @Override
     public MqttProtocolVersion protocolVersion() {
         return MqttProtocolVersion.MQTT_5_0;
     }
 
     private MqttQos toQos(int qos) {
-        return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+        switch (qos) {
+            case 0: return MqttQos.AT_MOST_ONCE;
+            case 1: return MqttQos.AT_LEAST_ONCE;
+            case 2: return MqttQos.EXACTLY_ONCE;
+            default: throw new IllegalArgumentException("MQTT QoS只允许0/1/2，实际=" + qos);
+        }
     }
 
     private Mqtt5RetainHandling toRetainHandling(LklMqttRetainHandling retainHandling) {
