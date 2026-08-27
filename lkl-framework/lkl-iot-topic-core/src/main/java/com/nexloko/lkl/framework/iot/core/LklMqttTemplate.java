@@ -1,5 +1,7 @@
 package com.nexloko.lkl.framework.iot.core;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -42,6 +44,17 @@ public interface LklMqttTemplate {
     CompletableFuture<Void> unsubscribe(String topicFilter);
 
     boolean isConnected();
+
+    /**
+     * 返回当前 MQTT 客户端诊断信息。默认实现只提供协议与连接布尔值；
+     * 具体 MQTT 实现可补充 clientId、Broker、连接阶段、最近错误等信息。
+     */
+    default Map<String, Object> diagnostics() {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("protocolVersion", protocolVersion() == null ? null : protocolVersion().name());
+        values.put("connected", isConnected());
+        return values;
+    }
 
     MqttProtocolVersion protocolVersion();
 }

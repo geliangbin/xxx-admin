@@ -37,13 +37,17 @@ public interface SelfIotDeviceStatusMapper extends BaseMapperX<SelfIotDeviceStat
 
     default int updateLastSeenByDeviceId(Long deviceId, String lastEventJson, LocalDateTime reportTime) {
         if (deviceId == null) return 0;
-        return update(null, new LambdaUpdateWrapper<SelfIotDeviceStatusDO>()
+        LocalDateTime effectiveReportTime = reportTime == null ? LocalDateTime.now() : reportTime;
+        LambdaUpdateWrapper<SelfIotDeviceStatusDO> wrapper = new LambdaUpdateWrapper<SelfIotDeviceStatusDO>()
                 .set(SelfIotDeviceStatusDO::getOnlineStatus, 1)
                 .set(lastEventJson != null, SelfIotDeviceStatusDO::getLastEventJson, lastEventJson)
-                .set(SelfIotDeviceStatusDO::getLastReportTime, reportTime == null ? LocalDateTime.now() : reportTime)
+                .set(SelfIotDeviceStatusDO::getLastReportTime, effectiveReportTime)
                 .set(SelfIotDeviceStatusDO::getLastSeenTime, LocalDateTime.now())
                 .eq(SelfIotDeviceStatusDO::getDeviceId, deviceId)
-                .eq(SelfIotDeviceStatusDO::getDeleted, false));
+                .eq(SelfIotDeviceStatusDO::getDeleted, false)
+                .and(w -> w.isNull(SelfIotDeviceStatusDO::getLastReportTime)
+                        .or().le(SelfIotDeviceStatusDO::getLastReportTime, effectiveReportTime));
+        return update(null, wrapper);
     }
 
     static String normalizeMac(String mac) {

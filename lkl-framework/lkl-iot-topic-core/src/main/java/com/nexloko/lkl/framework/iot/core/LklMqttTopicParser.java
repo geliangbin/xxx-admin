@@ -45,6 +45,9 @@ public final class LklMqttTopicParser {
         }
         String productKey = requireLevel(levels[offset + 1], "productKey", topic);
         String deviceMac = normalizeMac(requireLevel(levels[offset + 2], "gatewayMac", topic));
+        if (deviceMac == null) {
+            throw new IllegalArgumentException("Topic中的gatewayMac必须是12位HEX: " + topic);
+        }
         String domain = requireLevel(levels[offset + 3], "domain", topic);
         if (!LklMqttTopicBuilder.THING.equals(domain)) {
             throw new IllegalArgumentException("非法业务域，必须是thing: " + topic);
@@ -64,10 +67,11 @@ public final class LklMqttTopicParser {
         if (mac == null) {
             return null;
         }
-        return mac.replace(":", "")
+        String value = mac.replace(":", "")
                 .replace("-", "")
                 .replace(" ", "")
                 .toUpperCase();
+        return value.matches("^[0-9A-F]{12}$") ? value : null;
     }
 
     private static String requireLevel(String value, String name, String topic) {

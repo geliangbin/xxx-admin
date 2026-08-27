@@ -15,10 +15,12 @@ import com.nexloko.lkl.framework.iot.mqtt5.config.LklMqtt5Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -30,7 +32,9 @@ public class LklMqtt5ClientFactory {
     private static final Logger log = LoggerFactory.getLogger(LklMqtt5ClientFactory.class);
 
     public Mqtt5AsyncClient create(LklMqtt5Properties properties, AtomicBoolean connected,
+                                   LklMqtt5ConnectionState connectionState,
                                    List<LklMqttConnectionListener> listeners) {
+        validateProperties(properties);
         List<LklMqttConnectionListener> safeListeners = listeners == null ? Collections.emptyList() : listeners;
         AtomicReference<Mqtt5AsyncClient> clientRef = new AtomicReference<>();
 
@@ -39,16 +43,30 @@ public class LklMqtt5ClientFactory {
                 .serverHost(requireText(properties.getHost(), "lkl.iot.mqtt5.host"))
                 .serverPort(properties.getPort())
                 .addConnectedListener(context -> {
-                    connected.set(true);
-                    log.info("【MQTT5连接成功】clientId={}, broker={}:{}, autoReconnect={}, resubscribeOnReconnect={}",
+                    // TCP/MQTT CONNECTED 与业务 READY 分离：必需订阅全部 SUBACK 成功后才允许业务发布。
+                    connected.set(false);
+                    connectionState.markTransportConnected();
+                    log.info("【MQTT5连接成功，等待订阅READY】clientId={}, broker={}:{}, autoReconnect={}, resubscribeOnReconnect={}",
                             properties.getClientId(), properties.getHost(), properties.getPort(),
                             properties.isAutoReconnect(), properties.isResubscribeOnReconnect());
                     safeListeners.forEach(listener -> listener.onConnected(properties.getClientId()));
-                    subscribeConfiguredTopics(clientRef.get(), properties);
+                    subscribeConfiguredTopics(clientRef.get(), properties).whenComplete((unused, ex) -> {
+                        if (ex != null) {
+                            connected.set(false);
+                            connectionState.markSubscriptionFailed(ex);
+                            log.error("【MQTT5未进入READY】clientId={}，默认订阅存在失败，禁止业务下行",
+                                    properties.getClientId(), ex);
+                            return;
+                        }
+                        connected.set(true);
+                        connectionState.markReady();
+                        log.info("【MQTT5 READY】clientId={}，连接与必需订阅均已就绪", properties.getClientId());
+                    });
                 })
                 .addDisconnectedListener(context -> {
                     connected.set(false);
                     Throwable cause = context.getCause();
+                    connectionState.markDisconnected(cause);
                     log.warn("【MQTT5连接断开】clientId={}, cause={}", properties.getClientId(),
                             cause == null ? "normal" : cause.getMessage(), cause);
                     safeListeners.forEach(listener -> listener.onDisconnected(properties.getClientId(), cause));
@@ -95,63 +113,57 @@ public class LklMqtt5ClientFactory {
         return client;
     }
 
-    private void subscribeConfiguredTopics(Mqtt5AsyncClient client, LklMqtt5Properties properties) {
+    private CompletableFuture<Void> subscribeConfiguredTopics(Mqtt5AsyncClient client, LklMqtt5Properties properties) {
         if (client == null) {
-            log.warn("【MQTT5默认订阅跳过】client尚未初始化，clientId={}", properties.getClientId());
-            return;
+            return failedFuture(new IllegalStateException("MQTT5 client尚未初始化"));
         }
         if (!properties.isResubscribeOnReconnect()) {
             log.info("【MQTT5默认订阅跳过】resubscribeOnReconnect=false, clientId={}", properties.getClientId());
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         List<LklMqttSubscription> subscriptions = properties.getSubscriptions();
         if (subscriptions == null || subscriptions.isEmpty()) {
-            log.warn("【MQTT5未配置默认订阅】clientId={}", properties.getClientId());
-            return;
+            log.warn("【MQTT5未配置默认订阅】clientId={}，按无必需订阅处理为READY", properties.getClientId());
+            return CompletableFuture.completedFuture(null);
         }
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
         for (LklMqttSubscription subscription : subscriptions) {
             if (subscription == null || !hasText(subscription.getTopicFilter())) {
-                log.warn("【MQTT5默认订阅跳过】topicFilter为空，clientId={}", properties.getClientId());
-                continue;
+                return failedFuture(new IllegalArgumentException("MQTT5默认订阅topicFilter不能为空"));
             }
             if (!LklMqttTopicMatcher.isValidTopicFilter(subscription.getTopicFilter())) {
-                log.error("【MQTT5默认订阅跳过】非法topicFilter，clientId={}, topicFilter={}",
-                        properties.getClientId(), subscription.getTopicFilter());
-                continue;
+                return failedFuture(new IllegalArgumentException("非法MQTT5默认订阅topicFilter: " + subscription.getTopicFilter()));
             }
             if (subscription.isNoLocal() && LklMqttTopicMatcher.isSharedSubscription(subscription.getTopicFilter())) {
-                log.error("【MQTT5默认订阅跳过】共享订阅不能启用noLocal，clientId={}, topicFilter={}",
-                        properties.getClientId(), subscription.getTopicFilter());
-                continue;
+                return failedFuture(new IllegalArgumentException("MQTT5共享订阅不能启用noLocal: " + subscription.getTopicFilter()));
             }
-            client.subscribeWith()
+            CompletableFuture<Void> future = client.subscribeWith()
                     .topicFilter(subscription.getTopicFilter().trim())
                     .qos(toQos(subscription.getQos()))
                     .noLocal(subscription.isNoLocal())
                     .retainAsPublished(subscription.isRetainAsPublished())
                     .retainHandling(toRetainHandling(subscription.getRetainHandling()))
                     .send()
-                    .whenComplete((ack, ex) -> {
-                        if (ex != null) {
-                            log.error("【MQTT5默认订阅失败】clientId={}, topicFilter={}, qos={}, retainHandling={}",
-                                    properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
-                                    subscription.getRetainHandling(), ex);
-                            return;
-                        }
+                    .thenAccept(ack -> {
                         if (hasSubAckError(ack)) {
-                            log.error("【MQTT5默认订阅被Broker拒绝】clientId={}, topicFilter={}, qos={}, reasonCodes={}, reasonString={}. "
-                                            + "如果这里出现 NOT_AUTHORIZED / TOPIC_FILTER_INVALID / UNSPECIFIED_ERROR，"
-                                            + "说明 EMQX 认证/ACL/系统Topic权限不允许订阅该Topic，Java不会收到任何消息。",
-                                    properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
-                                    subAckReasonCodes(ack), subAckReasonString(ack));
-                            return;
+                            throw new IllegalStateException("MQTT5默认订阅被Broker拒绝: topicFilter="
+                                    + subscription.getTopicFilter() + ", reasonCodes=" + subAckReasonCodes(ack)
+                                    + ", reasonString=" + subAckReasonString(ack));
                         }
                         log.info("【MQTT5默认订阅成功】clientId={}, topicFilter={}, qos={}, noLocal={}, retainAsPublished={}, retainHandling={}, reasonCodes={}",
                                 properties.getClientId(), subscription.getTopicFilter(), subscription.getQos(),
                                 subscription.isNoLocal(), subscription.isRetainAsPublished(), subscription.getRetainHandling(),
                                 subAckReasonCodes(ack));
                     });
+            futures.add(future);
         }
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+    }
+
+    private CompletableFuture<Void> failedFuture(Throwable throwable) {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        future.completeExceptionally(throwable);
+        return future;
     }
 
     private boolean hasSubAckError(Mqtt5SubAck ack) {
@@ -188,8 +200,61 @@ public class LklMqtt5ClientFactory {
         return hasText(value) ? value.trim() : "mqtt";
     }
 
+    private void validateProperties(LklMqtt5Properties properties) {
+        if (properties == null) {
+            throw new IllegalArgumentException("lkl.iot.mqtt5配置不能为空");
+        }
+        requireText(properties.getClientId(), "lkl.iot.mqtt5.client-id");
+        requireText(properties.getHost(), "lkl.iot.mqtt5.host");
+        requireRange(properties.getPort(), 1, 65535, "lkl.iot.mqtt5.port");
+        requireRange(properties.getKeepAliveSeconds(), 0, 65535, "lkl.iot.mqtt5.keep-alive-seconds");
+        requireRange(properties.getReceiveMaximum(), 1, 65535, "lkl.iot.mqtt5.receive-maximum");
+        if (properties.getMaximumPacketSize() <= 0) {
+            throw new IllegalArgumentException("lkl.iot.mqtt5.maximum-packet-size必须>0");
+        }
+        requireRange(properties.getTopicAliasMaximum(), 0, 65535, "lkl.iot.mqtt5.topic-alias-maximum");
+        if (properties.getSessionExpiryIntervalSeconds() < 0) {
+            throw new IllegalArgumentException("lkl.iot.mqtt5.session-expiry-interval-seconds不能<0");
+        }
+        if (properties.getReconnectInitialDelaySeconds() < 0 || properties.getReconnectMaxDelaySeconds() < 0
+                || properties.getReconnectInitialDelaySeconds() > properties.getReconnectMaxDelaySeconds()) {
+            throw new IllegalArgumentException("MQTT自动重连延迟非法：initial必须>=0且<=max");
+        }
+        if (properties.getProxy() != null && properties.getProxy().isEnabled()) {
+            requireText(properties.getProxy().getHost(), "lkl.iot.mqtt5.proxy.host");
+            requireRange(properties.getProxy().getPort(), 1, 65535, "lkl.iot.mqtt5.proxy.port");
+            if (properties.getProxy().getHandshakeTimeoutMillis() <= 0) {
+                throw new IllegalArgumentException("lkl.iot.mqtt5.proxy.handshake-timeout-millis必须>0");
+            }
+        }
+        if (properties.getWill() != null && properties.getWill().isEnabled()) {
+            toQos(properties.getWill().getQos());
+            if (properties.getWill().getDelaySeconds() < 0) {
+                throw new IllegalArgumentException("lkl.iot.mqtt5.will.delay-seconds不能<0");
+            }
+        }
+        if (properties.getSubscriptions() != null) {
+            for (LklMqttSubscription subscription : properties.getSubscriptions()) {
+                if (subscription != null) {
+                    toQos(subscription.getQos());
+                }
+            }
+        }
+    }
+
+    private void requireRange(long value, long min, long max, String propertyName) {
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(propertyName + "必须在" + min + "~" + max + "之间，实际=" + value);
+        }
+    }
+
     private MqttQos toQos(int qos) {
-        return qos == 0 ? MqttQos.AT_MOST_ONCE : qos == 2 ? MqttQos.EXACTLY_ONCE : MqttQos.AT_LEAST_ONCE;
+        switch (qos) {
+            case 0: return MqttQos.AT_MOST_ONCE;
+            case 1: return MqttQos.AT_LEAST_ONCE;
+            case 2: return MqttQos.EXACTLY_ONCE;
+            default: throw new IllegalArgumentException("MQTT QoS只允许0/1/2，实际=" + qos);
+        }
     }
 
     private Mqtt5RetainHandling toRetainHandling(LklMqttRetainHandling retainHandling) {

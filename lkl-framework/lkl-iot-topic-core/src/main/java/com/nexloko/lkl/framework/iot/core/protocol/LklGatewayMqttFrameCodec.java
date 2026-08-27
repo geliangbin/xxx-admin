@@ -4,8 +4,9 @@ import com.nexloko.lkl.framework.iot.core.LklMqttTopicParser;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Arrays;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * LKL 网关 MQTT 二进制帧编解码器。
@@ -39,11 +40,20 @@ public final class LklGatewayMqttFrameCodec {
     private static final int UPLINK_SUB_TYPE_OFFSET = 16;
     private static final int UPLINK_LENGTH_OFFSET = 17;
 
+    /**
+     * 仅作为未接入持久化命令ID生成器时的本机兜底。随机起点 + 单调递增，
+     * 避免旧实现使用 UTC 秒导致同一秒多条命令必然碰撞。正式业务命令仍应由业务层
+     * 的 GatewayCommandIdGenerator + 数据库唯一键保证跨实例唯一。
+     */
+    private static final AtomicLong FALLBACK_COMMAND_SEQUENCE =
+            new AtomicLong(ThreadLocalRandom.current().nextLong(0x1_0000_0000L));
+
     private LklGatewayMqttFrameCodec() {
     }
 
     /**
-     * 使用当前 UTC 秒生成 4 字节 commandId，构建截图定义的下行核心帧。
+     * 使用本机 32 位单调序列生成 commandId，构建下行核心帧。
+     * 业务持久化命令请优先由业务层生成并显式传入 commandId。
      */
     public static byte[] buildDownlink(String gatewayMac, int cmdType, int cmdSubType, byte[] content) {
         return buildDownlink(gatewayMac, currentCommandId(), cmdType, cmdSubType, content);
@@ -367,9 +377,7 @@ public final class LklGatewayMqttFrameCodec {
     }
 
     public static long currentCommandId() {
-        long value = Instant.now().getEpochSecond();
-        requireUnsignedInt32(value, "当前UTC秒");
-        return value;
+        return FALLBACK_COMMAND_SEQUENCE.updateAndGet(value -> (value + 1L) & 0xFFFF_FFFFL);
     }
 
     private static void requirePayload(byte[] payload) {

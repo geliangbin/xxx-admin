@@ -37,6 +37,101 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .last("LIMIT 2"));
     }
 
+
+    default boolean existsProtocolCommandId(String gatewayMac, Long protocolCommandId) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
+            return false;
+        }
+        Long count = selectCount(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .eq(SelfIotCommandDO::getProtocolCommandId, protocolCommandId));
+        return count != null && count > 0;
+    }
+
+    /** 命令表本身作为轻量 outbox，status=0 表示已提交数据库、尚未确认发布到通道。 */
+    default List<SelfIotCommandDO> selectPendingDelivery(LocalDateTime now, int limit) {
+        int safeLimit = limit <= 0 ? 100 : Math.min(limit, 500);
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getResultCode)
+                        .or().ne(SelfIotCommandDO::getResultCode, "DISPATCHING"))
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().gt(SelfIotCommandDO::getExpireTime, now == null ? LocalDateTime.now() : now))
+                .orderByAsc(SelfIotCommandDO::getId)
+                .last("LIMIT " + safeLimit));
+    }
+
+    /**
+     * 原子领取待投递命令。多实例/afterCommit与补偿Job同时命中时，只有一个调用方允许执行网络发布。
+     * DISPATCHING 发生进程崩溃时不自动重发，最终由超时任务收敛，优先避免非幂等控制重复执行。
+     */
+    default int claimForDelivery(Long id) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getResultCode, "DISPATCHING")
+                .set(SelfIotCommandDO::getResultMsg, "命令已被投递器领取，正在发布")
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getResultCode)
+                        .or().in(SelfIotCommandDO::getResultCode, "CREATED", "MQTT_NOT_READY")));
+    }
+
+    default int markBrokerAccepted(Long id, LocalDateTime sendTime) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 1)
+                .set(SelfIotCommandDO::getSendTime, sendTime == null ? LocalDateTime.now() : sendTime)
+                .set(SelfIotCommandDO::getResultCode, "BROKER_ACCEPTED")
+                .set(SelfIotCommandDO::getResultMsg, "消息通道已接受，等待设备业务回执")
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    default int keepPendingForRetry(Long id, String resultCode, String message) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getResultCode, resultCode)
+                .set(SelfIotCommandDO::getResultMsg, message)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .setSql("retry_count = COALESCE(retry_count, 0) + 1")
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    default int markPublishFailed(Long id, String resultCode, String message) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 3)
+                .set(SelfIotCommandDO::getResultCode, resultCode == null ? "PUBLISH_FAILED" : resultCode)
+                .set(SelfIotCommandDO::getResultMsg, message == null ? "命令投递失败" : message)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    /** 设备 ACK 只能从 CREATED/BROKER_ACCEPTED 原子进入终态，迟到 ACK 不覆盖 TIMEOUT。 */
+    default int markAckResult(Long id, boolean success, LocalDateTime ackTime,
+                              String resultCode, String resultMsg, String resultJson) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, success ? 2 : 3)
+                .set(SelfIotCommandDO::getAckTime, ackTime == null ? LocalDateTime.now() : ackTime)
+                .set(SelfIotCommandDO::getResultCode, resultCode)
+                .set(SelfIotCommandDO::getResultMsg, resultMsg)
+                .set(SelfIotCommandDO::getResultJson, resultJson)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
     default List<SelfIotCommandDO> selectExpiredPending(LocalDateTime now, int limit) {
         int safeLimit = limit <= 0 ? 200 : Math.min(limit, 1000);
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()

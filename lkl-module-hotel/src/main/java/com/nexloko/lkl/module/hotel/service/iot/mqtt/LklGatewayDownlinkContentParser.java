@@ -51,6 +51,10 @@ public final class LklGatewayDownlinkContentParser {
             }
         }
 
+        if (Boolean.TRUE.equals(fields.get("sensitive"))) {
+            // 不仅脱敏 decodedValue，也必须覆盖最外层 contentHex，避免 payloadJson 再次保存密码/密钥。
+            fields.put("contentHex", "<REDACTED>");
+        }
         return new DecodedContent(commandName, resolveCategory(type), fields, warnings);
     }
 
@@ -97,8 +101,8 @@ public final class LklGatewayDownlinkContentParser {
                 case 0x05: return "L1继电器控制";
                 case 0x06: return "L2继电器控制";
                 case 0x07: return "闪烁联网指示灯3秒";
-                case 0x08: return "播报指定语音";
-                case 0x09: return "WIFI固件升级";
+                case 0x08: return "WIFI固件升级（上行协议C2/04~07回显示例F108）";
+                case 0x09: return "F1/09（当前上传协议未确认用途）";
                 case 0x0A: return "UTC对时";
                 default: return UNKNOWN_COMMAND;
             }
@@ -158,11 +162,13 @@ public final class LklGatewayDownlinkContentParser {
                     fields.put("deviceKind", "BLE门锁");
                     fields.put("connectionPolicy", "直连并保持长连接，断开后主动重连");
                     if (slot == 0) {
-                        fields.put("operation", "解绑（项目兼容约定，协议文档未定义）");
-                        commandName = "解绑BLE直连门锁（项目兼容约定）";
+                        fields.put("operation", "未定义");
+                        warnings.add("协议文档未定义F00400=解绑，禁止把00解释为正式解绑指令");
+                        commandName = "F004未知操作";
                     } else {
-                        fields.put("operation", "配置第" + slot + "个直连设备");
-                        commandName = "配置第" + slot + "个BLE直连门锁";
+                        fields.put("operation", "配置BLE直连设备");
+                        fields.put("slotInterpretation", slot == 1 ? "协议明确标识01" : "槽位解释需固件确认");
+                        commandName = slot == 1 ? "配置BLE直连门锁（F00401）" : "配置BLE直连门锁（槽位解释待确认）";
                     }
                 }
                 if (content.length >= 7) fields.put("childMac", mac(content, 1));
@@ -272,12 +278,16 @@ public final class LklGatewayDownlinkContentParser {
             case 0x05:
             case 0x06:
             case 0x07:
-            case 0x08:
                 parseOneByteMode(content, fields, warnings, "F1/" + hexByte(subType),
                         "value", "参见指令定义");
                 break;
+            case 0x08:
+                requireExactLength(content, 1, "F1/08", warnings);
+                if (content.length >= 1) fields.put("firmwareVersionHex", hexByte(content[0]));
+                break;
             case 0x09:
-                fields.put("firmwareVersionHex", LklHexUtils.toHex(content));
+                fields.put("unconfirmedContentHex", LklHexUtils.toHex(content));
+                warnings.add("当前上传协议未确认F1/09用途；历史代码曾把它解释为WIFI固件升级");
                 break;
             case 0x0A:
                 requireExactLength(content, 4, "F1/0A", warnings);

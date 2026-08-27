@@ -24,7 +24,7 @@ class LklGatewayDownlinkContentParserTest {
                 LklGatewayDownlinkContentParser.parse(
                         0xF0, 0x04, LklHexUtils.fromHex("01EE13BCE17727"));
 
-        assertEquals("配置第1个BLE直连门锁", decoded.getCommandName());
+        assertEquals("配置BLE直连门锁（F00401）", decoded.getCommandName());
         assertEquals("配置类型指令", decoded.getCategory());
         assertEquals(1, decoded.getFields().get("slotIndex"));
         assertEquals("01", decoded.getFields().get("slotHex"));
@@ -49,10 +49,10 @@ class LklGatewayDownlinkContentParserTest {
         assertEquals("0x50", log.get("frameHead"));
         assertEquals(1787631498L, log.get("commandId"));
         assertEquals("0x6A8D178A", log.get("commandIdHex"));
-        assertEquals("2026-08-25T04:18:18Z", log.get("commandUtcTime"));
+        assertEquals("opaque-uint32-correlation-id", log.get("commandIdSemantics"));
         assertEquals("0xF0", log.get("cmdType"));
         assertEquals("0x04", log.get("cmdSubType"));
-        assertEquals("配置第1个BLE直连门锁", log.get("commandName"));
+        assertEquals("配置BLE直连门锁（F00401）", log.get("commandName"));
         assertEquals(7, log.get("declaredContentLength"));
         assertEquals(7, log.get("actualContentLength"));
         assertEquals(21, log.get("payloadBytes"));
@@ -85,6 +85,7 @@ class LklGatewayDownlinkContentParserTest {
                         0xF0, 0x02, "12345678".getBytes(StandardCharsets.UTF_8));
         assertEquals(Boolean.TRUE, password.getFields().get("sensitive"));
         assertEquals("<WIFI密码已脱敏>", password.getFields().get("decodedValue"));
+        assertEquals("<REDACTED>", password.getFields().get("contentHex"));
 
         LklGatewayDownlinkContentParser.DecodedContent unknown =
                 LklGatewayDownlinkContentParser.parse(0xAA, 0x55, LklHexUtils.fromHex("010203"));

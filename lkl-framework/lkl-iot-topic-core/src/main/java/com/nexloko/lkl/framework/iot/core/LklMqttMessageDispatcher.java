@@ -1,5 +1,6 @@
 package com.nexloko.lkl.framework.iot.core;
 
+import com.nexloko.lkl.framework.iot.core.util.LklMqttPayloadLogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,12 +33,12 @@ public class LklMqttMessageDispatcher {
                 }
             } catch (Exception ex) {
                 log.error("【MQTT消息处理异常】topic={}, payloadHex={}, payloadBytes={}",
-                        message.getTopic(), message.getPayloadAsHex(), message.getPayloadLength(), ex);
+                        message.getTopic(), LklMqttPayloadLogSanitizer.safeHex(message.getPayload(), 256), message.getPayloadLength(), ex);
             }
         }
         if (!matched) {
             log.debug("【MQTT消息未匹配处理器】topic={}, payloadHex={}, payloadBytes={}",
-                    message.getTopic(), message.getPayloadAsHex(), message.getPayloadLength());
+                    message.getTopic(), LklMqttPayloadLogSanitizer.safeHex(message.getPayload(), 256), message.getPayloadLength());
         }
     }
 }

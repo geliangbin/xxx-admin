@@ -282,8 +282,10 @@ lkl:
       host: 47.107.62.167
       port: 1883
 
-      # 由三元组接口返回推导：clientId=productKey.deviceMac，username=deviceMac&productKey，password=device_secret。
-      # 建议正式环境给后台服务单独创建 server/client 身份；当前值仅用于联调测试。
+      # 这是 lkl-server 自己连接 EMQX 使用的“后台服务客户端身份”，不是目标网关的在线身份。
+      # 后台服务客户端身份必须与真实在线网关身份分开。建议在 EMQX 单独创建 lkl-server-* 账号。
+      # 下面支持环境变量覆盖，避免更换测试网关后仍然使用旧三元组导致 BAD_USER_NAME_OR_PASSWORD。
+      # 切勿把一个“当前正在在线的物理网关”的 clientId 同时配置给 lkl-server，否则会触发 ClientID 冲突互踢。
       client-id: e6cf1296.DC0D3080D2EA
       username: DC0D3080D2EA&e6cf1296
       password: 5d372619129201fe1cccedd44ae0d868
@@ -355,7 +357,7 @@ lkl:
         # 临时兼容：当前测试环境 lkl-server 还复用了设备三元组 clientId。
         # 该 clientId 只能用于后台服务订阅，不能写入 h_device 在线状态。
         # 正式环境应给后台服务单独创建 lkl-server-* clientId，并同步写入 EMQX 认证表。
-        ignore-client-ids: e6cf1296.DC0D3080D2EA
+        ignore-client-ids: ${LKL_MQTT5_CLIENT_ID:e6cf1296.DC0D3080D2EA}
 
     # Kafka 当前关闭：设备量还不大，先不引入运行链路；后续量大后再启用。
     kafka:

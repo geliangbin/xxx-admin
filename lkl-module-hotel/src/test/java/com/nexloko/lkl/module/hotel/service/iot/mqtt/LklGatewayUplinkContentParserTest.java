@@ -54,6 +54,25 @@ class LklGatewayUplinkContentParserTest {
         assertTrue(batch.getWarnings().isEmpty());
     }
 
+
+    @Test
+    void shouldTreatUndocumentedC208AsUnknown() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC2, 0x08, "F1010101");
+        assertEquals("未知上行日志", decoded.getEventName());
+        assertEquals(Boolean.FALSE, decoded.getFields().get("recognized"));
+    }
+
+    @Test
+    void shouldRedactSensitiveConfigurationEnvelope() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC3, 0x02, "F002083132333435363738");
+        assertEquals("<REDACTED>", decoded.getFields().get("contentHex"));
+        Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
+        assertEquals(Boolean.TRUE, configuration.get("sensitive"));
+        assertEquals("<REDACTED>", configuration.get("valueHex"));
+    }
+
     @Test
     void shouldPreserveUnknownLogContent() {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(0xAA, 0x55, "010203");

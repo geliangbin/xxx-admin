@@ -136,4 +136,13 @@ class LklGatewayMqttFrameCodecTest {
         assertEquals(0xF0010700L, frame.getUtcSeconds());
         assertEquals(0, frame.getContentLength());
     }
+    @Test
+    void fallbackCommandIdShouldNotCollideInBurst() {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (int i = 0; i < 10_000; i++) {
+            assertTrue(ids.add(LklGatewayMqttFrameCodec.currentCommandId()),
+                    "fallback commandId should be unique in local burst");
+        }
+    }
+
 }

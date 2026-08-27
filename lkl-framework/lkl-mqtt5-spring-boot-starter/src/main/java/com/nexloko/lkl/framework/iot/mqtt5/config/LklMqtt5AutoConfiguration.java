@@ -6,6 +6,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttMessageDispatcher;
 import com.nexloko.lkl.framework.iot.core.LklMqttMessageHandler;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.mqtt5.core.LklMqtt5ClientFactory;
+import com.nexloko.lkl.framework.iot.mqtt5.core.LklMqtt5ConnectionState;
 import com.nexloko.lkl.framework.iot.mqtt5.core.LklMqtt5LifecycleManager;
 import com.nexloko.lkl.framework.iot.mqtt5.core.LklMqtt5Template;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -34,6 +35,12 @@ public class LklMqtt5AutoConfiguration {
     }
 
     @Bean
+    public LklMqtt5ConnectionState lklMqtt5ConnectionState(LklMqtt5Properties properties,
+                                                           AtomicBoolean lklMqtt5ConnectedFlag) {
+        return new LklMqtt5ConnectionState(properties, lklMqtt5ConnectedFlag);
+    }
+
+    @Bean
     @ConditionalOnMissingBean
     public LklMqtt5ClientFactory lklMqtt5ClientFactory() {
         return new LklMqtt5ClientFactory();
@@ -43,8 +50,9 @@ public class LklMqtt5AutoConfiguration {
     public Mqtt5AsyncClient lklMqtt5AsyncClient(LklMqtt5ClientFactory factory,
                                                 LklMqtt5Properties properties,
                                                 AtomicBoolean lklMqtt5ConnectedFlag,
+                                                LklMqtt5ConnectionState connectionState,
                                                 List<LklMqttConnectionListener> listeners) {
-        return factory.create(properties, lklMqtt5ConnectedFlag,
+        return factory.create(properties, lklMqtt5ConnectedFlag, connectionState,
                 listeners == null ? Collections.emptyList() : listeners);
     }
 
@@ -55,8 +63,9 @@ public class LklMqtt5AutoConfiguration {
     }
 
     @Bean
-    public LklMqtt5Template lklMqtt5Template(Mqtt5AsyncClient client, AtomicBoolean lklMqtt5ConnectedFlag) {
-        return new LklMqtt5Template(client, lklMqtt5ConnectedFlag);
+    public LklMqtt5Template lklMqtt5Template(Mqtt5AsyncClient client, AtomicBoolean lklMqtt5ConnectedFlag,
+                                             LklMqtt5ConnectionState connectionState) {
+        return new LklMqtt5Template(client, lklMqtt5ConnectedFlag, connectionState);
     }
 
     @Bean
@@ -70,8 +79,9 @@ public class LklMqtt5AutoConfiguration {
                                                               LklMqtt5Properties properties,
                                                               LklMqttTemplate template,
                                                               LklMqttMessageDispatcher dispatcher,
+                                                              LklMqtt5ConnectionState connectionState,
                                                               List<LklMqttConnectionListener> listeners) {
-        return new LklMqtt5LifecycleManager(client, properties, template, dispatcher,
+        return new LklMqtt5LifecycleManager(client, properties, template, dispatcher, connectionState,
                 listeners == null ? Collections.emptyList() : listeners);
     }
 }
