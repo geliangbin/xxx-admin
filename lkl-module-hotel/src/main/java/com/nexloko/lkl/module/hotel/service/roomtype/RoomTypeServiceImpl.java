@@ -12,8 +12,10 @@ import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypePageReq
 import com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.roomtype.vo.RoomTypeWithRoomsRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +24,7 @@ import org.springframework.validation.annotation.Validated;
 import javax.annotation.Resource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -47,6 +50,9 @@ public class RoomTypeServiceImpl implements RoomTypeService {
 
     @Resource
     private RoomMapper roomMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -207,10 +213,13 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         
         List<RoomTypeDO> roomTypes = roomTypeMapper.selectListByStoreId(pageReqVO.getStoreId());
         
+        // 查询当前门店下所有房间的主门锁绑定关系
+        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper.selectActiveListByStoreId(pageReqVO.getStoreId()).stream()
+                .filter(item -> "MASTER_LOCK".equals(item.getBindRole()))
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
+        
         List<RoomTypeWithRoomsRespVO> result = new ArrayList<>();
         for (RoomTypeDO roomType : roomTypes) {
-            RoomTypeWithRoomsRespVO roomTypeRespVO = BeanUtils.toBean(roomType, RoomTypeWithRoomsRespVO.class);
-            
             LambdaQueryWrapper<RoomDO> queryWrapper = new LambdaQueryWrapper<RoomDO>()
                     .eq(RoomDO::getTypeId, roomType.getId())
                     .eq(RoomDO::getStoreId, pageReqVO.getStoreId())
@@ -220,6 +229,7 @@ public class RoomTypeServiceImpl implements RoomTypeService {
                 queryWrapper.eq(RoomDO::getBuildId, pageReqVO.getBuildId());
             }
             
+            // 如果有搜索关键词，只查询匹配的房间
             if (StrUtil.isNotBlank(pageReqVO.getName())) {
                 queryWrapper.like(RoomDO::getNickNum, pageReqVO.getName());
             }
@@ -228,8 +238,30 @@ public class RoomTypeServiceImpl implements RoomTypeService {
             
             List<RoomDO> rooms = roomMapper.selectList(queryWrapper);
             
+            // 如果有搜索关键词且没有匹配的房间，则跳过该房型
+            if (StrUtil.isNotBlank(pageReqVO.getName()) && rooms.isEmpty()) {
+                continue;
+            }
+            
+            RoomTypeWithRoomsRespVO roomTypeRespVO = BeanUtils.toBean(roomType, RoomTypeWithRoomsRespVO.class);
+            
             List<RoomStatusRespVO> roomCOList = rooms.stream()
-                    .map(room -> BeanUtils.toBean(room, RoomStatusRespVO.class))
+                    .map(room -> {
+                        RoomStatusRespVO respVO = BeanUtils.toBean(room, RoomStatusRespVO.class);
+                        // 设置门锁绑定信息
+                        RoomDeviceBindDO masterLock = masterLockMap.get(room.getId());
+                        if (masterLock != null) {
+                            respVO.setDeviceId(masterLock.getDeviceMac());
+                            respVO.setHasMasterLock(true);
+                        } else {
+                            respVO.setHasMasterLock(false);
+                        }
+                        // 设置电量（默认0）
+                        respVO.setPower(StrUtil.blankToDefault(room.getPower(), "0"));
+                        // 设置清洁状态
+                        respVO.setCleanState(room.getCleanState());
+                        return respVO;
+                    })
                     .collect(Collectors.toList());
             
             roomTypeRespVO.setRoomCOList(roomCOList);

@@ -10,9 +10,11 @@ import com.nexloko.lkl.module.hotel.controller.app.floor.vo.FloorRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.service.floor.FloorService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -22,6 +24,7 @@ import org.springframework.validation.annotation.Validated;
 import javax.annotation.Resource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -52,6 +55,9 @@ public class AppFloorServiceImpl implements AppFloorService {
     @Resource
     private RoomMapper roomMapper;
 
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
     /**
      * App 端创建统一复用管理端领域服务，避免出现两套编码生成逻辑。
      */
@@ -69,16 +75,19 @@ public class AppFloorServiceImpl implements AppFloorService {
 
         List<FloorDO> floors = floorMapper.selectList(reqVO);
         
+        // 查询当前门店下所有房间的主门锁绑定关系
+        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper.selectActiveListByStoreId(reqVO.getStoreId()).stream()
+                .filter(item -> "MASTER_LOCK".equals(item.getBindRole()))
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
+        
         List<FloorRespVO> result = new ArrayList<>();
         for (FloorDO floor : floors) {
-            FloorRespVO floorRespVO = BeanUtils.toBean(floor, FloorRespVO.class);
-            floorRespVO.setFloorCode(floor.getCode());
-            
             LambdaQueryWrapper<RoomDO> queryWrapper = new LambdaQueryWrapper<RoomDO>()
                     .eq(RoomDO::getFloorId, floor.getId())
                     .eq(RoomDO::getStoreId, reqVO.getStoreId())
                     .eq(RoomDO::getDeleted, false);
             
+            // 如果有搜索关键词，只查询匹配的房间
             if (StrUtil.isNotBlank(reqVO.getNickNum())) {
                 queryWrapper.like(RoomDO::getNickNum, reqVO.getNickNum());
             }
@@ -87,8 +96,31 @@ public class AppFloorServiceImpl implements AppFloorService {
             
             List<RoomDO> rooms = roomMapper.selectList(queryWrapper);
             
+            // 如果有搜索关键词且没有匹配的房间，则跳过该楼层
+            if (StrUtil.isNotBlank(reqVO.getNickNum()) && rooms.isEmpty()) {
+                continue;
+            }
+            
+            FloorRespVO floorRespVO = BeanUtils.toBean(floor, FloorRespVO.class);
+            floorRespVO.setFloorCode(floor.getCode());
+            
             List<RoomStatusRespVO> roomCOList = rooms.stream()
-                    .map(room -> BeanUtils.toBean(room, RoomStatusRespVO.class))
+                    .map(room -> {
+                        RoomStatusRespVO respVO = BeanUtils.toBean(room, RoomStatusRespVO.class);
+                        // 设置门锁绑定信息
+                        RoomDeviceBindDO masterLock = masterLockMap.get(room.getId());
+                        if (masterLock != null) {
+                            respVO.setDeviceId(masterLock.getDeviceMac());
+                            respVO.setHasMasterLock(true);
+                        } else {
+                            respVO.setHasMasterLock(false);
+                        }
+                        // 设置电量（默认0）
+                        respVO.setPower(StrUtil.blankToDefault(room.getPower(), "0"));
+                        // 设置清洁状态
+                        respVO.setCleanState(room.getCleanState());
+                        return respVO;
+                    })
                     .collect(Collectors.toList());
             
             floorRespVO.setRoomCOList(roomCOList);
