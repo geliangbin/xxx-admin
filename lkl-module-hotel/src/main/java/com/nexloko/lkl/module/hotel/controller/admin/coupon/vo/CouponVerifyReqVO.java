@@ -13,7 +13,7 @@ public class CouponVerifyReqVO {
 
     @Schema(description = "核销码", requiredMode = Schema.RequiredMode.REQUIRED, example = "CP202607220001")
     @NotBlank(message = "核销码不能为空")
-    private String code;
+        private String code;
 
     @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @NotNull(message = "门店ID不能为空")
