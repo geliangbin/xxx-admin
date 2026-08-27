@@ -1,35 +1,376 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckMatcher;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
-/** 当前阶段只打印动态解析结果；后续写库时从这里扩展，不需要改协议解析器。 */
+/**
+ * MQTT上行事件落库、ACK匹配和运行状态更新入口。
+ */
 @Slf4j
 @Component
 public class UplinkEventLogService {
 
-    @Resource
-    private CommandAckMatcher commandAckMatcher;
+    @Resource private CommandAckMatcher commandAckMatcher;
+    @Resource private SelfIotDeviceEventMapper eventMapper;
+    @Resource private SelfIotDeviceStatusMapper statusMapper;
+    @Resource private SelfIotGatewayTopologyMapper topologyMapper;
+    @Resource private DeviceMapper deviceMapper;
+    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource private RoomMapper roomMapper;
 
+    @Transactional(rollbackFor = Exception.class)
     public void write(UplinkEventContext context) {
         if (context == null) return;
+
+        DeviceResolution resolution = resolveDevice(context);
+        String beforeAckJson = JsonUtils.toJsonString(context.toLogMap());
+
         if (!Boolean.TRUE.equals(context.getTopicGatewayMacMatched())) {
-            log.warn("[LKL网关MQTT上行][MAC不一致][topic={}, topicGatewayMac={}, frameGatewayMac={}]",
-                    context.getTopic(), context.getTopicGatewayMac(), context.getGatewayMac());
+            context.getWarnings().add("Topic中的gatewayMac与51帧内gatewayMac不一致，已隔离，不进入ACK和状态更新流程");
+            persistEvent(context, resolution, "invalid", "TOPIC_MAC_NOT_MATCH_FRAME_MAC");
+            log.warn("[LKL网关MQTT上行][MAC不一致已隔离][topic={}, topicGatewayMac={}, frameGatewayMac={}, payload={}]",
+                    context.getTopic(), context.getTopicGatewayMac(), context.getGatewayMac(), beforeAckJson);
+            return;
         }
-        String resultJson = JsonUtils.toJsonString(context.toLogMap());
-        String matchedCommandNo = commandAckMatcher.match(
-                context.getGatewayMac(),
-                context.getLogId(),
-                context.getLogTypeHex() + "/" + context.getLogSubTypeHex(),
-                context.getEventName(),
-                resultJson);
+
+        String matchedCommandNo = commandAckMatcher.match(context, beforeAckJson);
         context.setCommandAckMatched(matchedCommandNo != null);
         context.setMatchedCommandNo(matchedCommandNo);
-        log.info("[LKL网关MQTT上行][动态解析完成] {}", JsonUtils.toJsonString(context.toLogMap()));
+
+        persistEvent(context, resolution, resolveEventType(context), context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
+        updateRuntimeState(context, resolution);
+
+        log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toLogMap()));
+    }
+
+    private void persistEvent(UplinkEventContext context,
+                              DeviceResolution resolution,
+                              String eventType,
+                              String eventCode) {
+        SelfIotDeviceEventDO event = new SelfIotDeviceEventDO();
+        event.setDeviceId(resolution.device == null ? null : resolution.device.getId());
+        event.setDeviceMac(firstNonBlank(resolution.deviceMac, context.getGatewayMac()));
+        event.setStoreId(resolution.storeId);
+        event.setRoomId(resolution.roomId);
+        event.setBindId(resolution.bindId);
+        event.setGatewayMac(context.getGatewayMac());
+        event.setProductKey(context.getProductKey());
+        event.setTopic(context.getTopic());
+        event.setTopicGatewayMac(context.getTopicGatewayMac());
+        event.setTopicGatewayMacMatched(context.getTopicGatewayMacMatched());
+        event.setEventType(eventType);
+        event.setEventName(context.getEventName());
+        event.setEventCode(eventCode);
+        event.setEventCategory(context.getCategory());
+        event.setLogId(context.getLogId());
+        event.setLogIdHex(context.getLogIdHex());
+        event.setLogType(context.getLogTypeHex());
+        event.setLogSubType(context.getLogSubTypeHex());
+        event.setContentHex(context.getContentHex());
+        event.setRawPayloadHex(context.getRawPayloadHex());
+        event.setCommandAckMatched(context.getCommandAckMatched());
+        event.setMatchedCommandNo(context.getMatchedCommandNo());
+        event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
+        event.setReportTime(resolveReportTime(context));
+        event.setReceiveTime(LocalDateTime.now());
+        event.setDeleted(false);
+        try {
+            eventMapper.insert(event);
+        } catch (DuplicateKeyException ex) {
+            log.warn("[LKL网关MQTT上行][重复事件跳过][gatewayMac={}, logId={}, type={}, subType={}]",
+                    context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex());
+        }
+    }
+
+    private void updateRuntimeState(UplinkEventContext context, DeviceResolution resolution) {
+        String json = JsonUtils.toJsonString(context.toLogMap());
+        LocalDateTime reportTime = resolveReportTime(context);
+        int logType = context.getLogType() == null ? -1 : context.getLogType();
+        int logSubType = context.getLogSubType() == null ? -1 : context.getLogSubType();
+
+        if (logType == 0xC1 && logSubType == 0x01) {
+            updateDeviceAndStatus(resolution.gatewayDevice, resolution.gatewayBind, null,
+                    1, "heartbeat", null, json, true, reportTime);
+            updateGatewayChildrenByStateMask(context, json, reportTime);
+            return;
+        }
+
+        if (logType == 0xC5 && (logSubType == 0x01 || logSubType == 0x02)) {
+            boolean connected = logSubType == 0x01;
+            updateTopology(context, resolution, connected ? 1 : 0, connected ? 1 : 0, null, json, reportTime);
+            updateDeviceAndStatus(resolution.device, resolution.bind, resolution.topology,
+                    connected ? 1 : 0, connected ? "ble_connected" : "ble_disconnected", null, json, false, reportTime);
+            return;
+        }
+
+        if (logType == 0xC4 && logSubType == 0x01) {
+            updateTopology(context, resolution, 1, 1, null, json, reportTime);
+            updateDeviceAndStatus(resolution.device, resolution.bind, resolution.topology,
+                    1, "ble_lock_log", null, json, false, reportTime);
+            return;
+        }
+
+        Integer power = numberFromPayload(context.getPayload(), "powerState");
+        updateDeviceAndStatus(resolution.device, resolution.bind, resolution.topology,
+                1, resolveEventType(context), power, json, false, reportTime);
+    }
+
+    private void updateGatewayChildrenByStateMask(UplinkEventContext context, String json, LocalDateTime reportTime) {
+        Integer stateMask = numberFromPayload(context.getPayload(), "bleDirectStateMask");
+        if (stateMask == null) {
+            return;
+        }
+        List<SelfIotGatewayTopologyDO> children = topologyMapper.selectActiveChildrenByGatewayMac(context.getGatewayMac());
+        for (SelfIotGatewayTopologyDO child : children) {
+            if (child == null || child.getDirectIndex() == null) {
+                continue;
+            }
+            int bit = child.getDirectIndex();
+            if (bit < 0 || bit > 7) {
+                continue;
+            }
+            int online = (stateMask & (1 << bit)) != 0 ? 1 : 0;
+            topologyMapper.updateRuntimeStatus(child.getId(), online, online, null, null,
+                    context.getLogTypeHex() + "/" + context.getLogSubTypeHex(), context.getEventName(), json, reportTime);
+            DeviceDO childDevice = deviceMapper.selectById(child.getChildDeviceId());
+            RoomDeviceBindDO childBind = roomDeviceBindMapper.selectActiveByDeviceId(child.getChildDeviceId());
+            updateDeviceAndStatus(childDevice, childBind, child, online,
+                    online == 1 ? "ble_connected" : "ble_disconnected", null, json, false, reportTime);
+        }
+    }
+
+    private void updateTopology(UplinkEventContext context,
+                                DeviceResolution resolution,
+                                Integer onlineStatus,
+                                Integer directConnectStatus,
+                                Integer signalStrength,
+                                String json,
+                                LocalDateTime reportTime) {
+        if (resolution.topology == null) {
+            return;
+        }
+        String broadcastHex = textFromPayload(context.getPayload(), "broadcastHex");
+        topologyMapper.updateRuntimeStatus(resolution.topology.getId(), onlineStatus, directConnectStatus,
+                signalStrength, broadcastHex, context.getLogTypeHex() + "/" + context.getLogSubTypeHex(),
+                context.getEventName(), json, reportTime);
+    }
+
+    private void updateDeviceAndStatus(DeviceDO device,
+                                       RoomDeviceBindDO bind,
+                                       SelfIotGatewayTopologyDO topology,
+                                       Integer onlineStatus,
+                                       String workStatus,
+                                       Integer power,
+                                       String json,
+                                       boolean property,
+                                       LocalDateTime reportTime) {
+        if (device == null) {
+            return;
+        }
+        if (onlineStatus != null) {
+            device.setOnlineStatus(onlineStatus);
+        }
+        if (power != null) {
+            device.setPower(power);
+        }
+        device.setUpdater("mqtt");
+        device.setUpdateTime(LocalDateTime.now());
+        deviceMapper.updateById(device);
+
+        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(device.getId());
+        if (status == null) {
+            status = new SelfIotDeviceStatusDO();
+            status.setDeviceId(device.getId());
+            status.setDeviceMac(device.getDeviceMac());
+            status.setDeleted(false);
+        }
+        if (bind != null) {
+            status.setStoreId(bind.getStoreId());
+            status.setRoomId(bind.getRoomId());
+            status.setBindId(bind.getId());
+            status.setGatewayDeviceId(bind.getGatewayDeviceId());
+            status.setGatewayMac(bind.getGatewayMac());
+        } else if (topology != null) {
+            status.setStoreId(topology.getStoreId());
+            status.setRoomId(topology.getRoomId());
+            status.setBindId(topology.getChildBindId());
+            status.setGatewayDeviceId(topology.getGatewayDeviceId());
+            status.setGatewayMac(topology.getGatewayMac());
+        }
+        if (onlineStatus != null) status.setOnlineStatus(onlineStatus);
+        if (workStatus != null) status.setWorkStatus(workStatus);
+        if (power != null) status.setPower(power);
+        status.setFirmwareVersion(firstNonBlank(status.getFirmwareVersion(), device.getFirmwareVersion()));
+        status.setHardwareVersion(firstNonBlank(status.getHardwareVersion(), device.getHardwareVersion()));
+        status.setProtocolVersion(firstNonBlank(status.getProtocolVersion(), device.getProtocolVersion()));
+        if (property) {
+            status.setLastPropertyJson(json);
+        } else {
+            status.setLastEventJson(json);
+        }
+        status.setLastReportTime(reportTime == null ? LocalDateTime.now() : reportTime);
+        status.setLastSeenTime(LocalDateTime.now());
+        if (status.getId() == null) {
+            statusMapper.insert(status);
+        } else {
+            statusMapper.updateById(status);
+        }
+
+        if (power != null && bind != null && bind.getStoreId() != null) {
+            try {
+                roomMapper.updateRoomPowerByStoreIdAndDeviceId(bind.getStoreId(), String.valueOf(power), device.getDeviceMac());
+            } catch (Exception ex) {
+                log.warn("[LKL网关MQTT上行][同步房间电量失败][storeId={}, mac={}, power={}]",
+                        bind.getStoreId(), device.getDeviceMac(), power, ex);
+            }
+        }
+    }
+
+    private DeviceResolution resolveDevice(UplinkEventContext context) {
+        DeviceResolution result = new DeviceResolution();
+        result.gatewayDevice = deviceMapper.selectByDeviceMac(context.getGatewayMac());
+        result.gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(context.getGatewayMac());
+
+        String childMac = resolveChildMac(context);
+        if (childMac != null && !Objects.equals(childMac, context.getGatewayMac())) {
+            result.topology = topologyMapper.selectActiveByGatewayChildMac(context.getGatewayMac(), childMac);
+            if (result.topology != null) {
+                result.device = deviceMapper.selectById(result.topology.getChildDeviceId());
+                result.bind = roomDeviceBindMapper.selectActiveByDeviceId(result.topology.getChildDeviceId());
+                result.deviceMac = result.topology.getChildMac();
+                result.storeId = result.topology.getStoreId();
+                result.roomId = result.topology.getRoomId();
+                result.bindId = result.topology.getChildBindId();
+                return result;
+            }
+            result.device = deviceMapper.selectByDeviceMac(childMac);
+            result.bind = roomDeviceBindMapper.selectActiveByDeviceMac(childMac);
+            result.deviceMac = childMac;
+            fillRoom(result, result.bind);
+            return result;
+        }
+
+        result.device = result.gatewayDevice;
+        result.bind = result.gatewayBind;
+        result.deviceMac = context.getGatewayMac();
+        fillRoom(result, result.gatewayBind);
+        return result;
+    }
+
+    private void fillRoom(DeviceResolution result, RoomDeviceBindDO bind) {
+        if (bind == null) {
+            return;
+        }
+        result.storeId = bind.getStoreId();
+        result.roomId = bind.getRoomId();
+        result.bindId = bind.getId();
+    }
+
+    private String resolveChildMac(UplinkEventContext context) {
+        Map<String, Object> payload = context.getPayload();
+        if (payload == null || payload.isEmpty()) {
+            return null;
+        }
+        return normalizeMac(firstNonBlank(
+                textFromPayload(payload, "childMac"),
+                textFromPayload(payload, "lockMac"),
+                textFromPayload(payload, "targetMac"),
+                textFromPayload(payload, "deviceMac")));
+    }
+
+    private String resolveEventType(UplinkEventContext context) {
+        if (context.getLogType() == null) return "event";
+        switch (context.getLogType()) {
+            case 0xC1: return "heartbeat";
+            case 0xC2: return "ack";
+            case 0xC3: return "config";
+            case 0xC4: return "ble_lock";
+            case 0xC5: return "ble_status";
+            case 0xCF: return "batch";
+            default: return "event";
+        }
+    }
+
+    private LocalDateTime resolveReportTime(UplinkEventContext context) {
+        if (context.getUtcSeconds() == null) {
+            return context.getReportTime() == null ? LocalDateTime.now() : context.getReportTime();
+        }
+        try {
+            return LocalDateTime.ofInstant(Instant.ofEpochSecond(context.getUtcSeconds()), ZoneId.systemDefault());
+        } catch (Exception ignored) {
+            return LocalDateTime.now();
+        }
+    }
+
+    private Integer numberFromPayload(Map<String, Object> payload, String key) {
+        if (payload == null || key == null) return null;
+        Object value = payload.get(key);
+        if (value instanceof Number) return ((Number) value).intValue();
+        if (value == null) return null;
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String textFromPayload(Map<String, Object> payload, String key) {
+        if (payload == null || key == null) return null;
+        Object value = payload.get(key);
+        if (value == null) return null;
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String normalizeMac(String mac) {
+        if (mac == null) return null;
+        String value = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static class DeviceResolution {
+        private DeviceDO gatewayDevice;
+        private RoomDeviceBindDO gatewayBind;
+        private DeviceDO device;
+        private RoomDeviceBindDO bind;
+        private SelfIotGatewayTopologyDO topology;
+        private String deviceMac;
+        private Long storeId;
+        private Long roomId;
+        private Long bindId;
     }
 }

@@ -33,10 +33,10 @@ public class SelfIotMqttCommandReqVO {
     /** content 文本，后台严格按 UTF-8 转换；与 contentHex 只能填写一个。 */
     private String contentText;
 
-    /** 完整下行帧尾部3字节校验密码；与checksumHex必须同时填写。 */
+    /** 已废弃：新版MQTT下行协议已确认不需要校验密码。传入会被后台拒绝。 */
     private String checkPasswordHex;
 
-    /** 完整下行帧尾部1字节校验位；与checkPasswordHex必须同时填写。 */
+    /** 已废弃：新版MQTT下行协议已确认不需要校验位。传入会被后台拒绝。 */
     private String checksumHex;
 
     @Min(value = 1, message = "expireSeconds不能小于1")
