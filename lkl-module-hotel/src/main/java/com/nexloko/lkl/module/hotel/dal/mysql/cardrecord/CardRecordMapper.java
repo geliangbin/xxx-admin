@@ -10,6 +10,7 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
+import com.nexloko.lkl.module.hotel.constant.CardRecordStatusConstants;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.CardRecordCountByOrderRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
@@ -22,7 +23,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static com.nexloko.lkl.module.hotel.service.writecard.WriteCardServiceImpl.CARD_STATUS_EFFECTIVE;
 
 /**
  * 酒店制卡记录 Mapper
@@ -62,14 +62,14 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .eq(CardRecordDO::getStoreId, storeId)
                 .eq(CardRecordDO::getOrderId, orderId)
                 .eq(CardRecordDO::getRoomId, roomId)
-                .in(CardRecordDO::getStatus, 0, CARD_STATUS_EFFECTIVE, 2, 3)
+                .in(CardRecordDO::getStatus, 0, CardRecordStatusConstants.EFFECTIVE, 2, 3)
                 .eq(CardRecordDO::getDeleted, false)
                 .isNotNull(CardRecordDO::getCreateTime)
                 .le(CardRecordDO::getCreateTime, eventTime)
                 .isNotNull(CardRecordDO::getValidTime)
                 .gt(CardRecordDO::getValidTime, eventTime)
                 // 延迟上传历史日志时，卡片现在可能已过期/重制/失效；只要失效时间晚于事件时间，事件发生时仍有效。
-                .and(w -> w.eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .and(w -> w.eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                         .or()
                         .gt(CardRecordDO::getUpdateTime, eventTime))
                 .orderByDesc(CardRecordDO::getId));
@@ -81,11 +81,14 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
             return null;
         }
 
+        LocalDateTime now = LocalDateTime.now();
         return selectOne(new LambdaQueryWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
                 .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
-                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false)
+                .isNotNull(CardRecordDO::getValidTime)
+                .gt(CardRecordDO::getValidTime, now)
                 .orderByDesc(CardRecordDO::getId)
                 .last("LIMIT 1"));
     }
@@ -194,7 +197,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         LambdaUpdateWrapper<CardRecordDO> wrapper = new LambdaUpdateWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
                 .eq(CardRecordDO::getCardNumber, StrUtil.trim(cardNumber))
-                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false);
 
         if (excludeId != null) {
@@ -239,7 +242,7 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
         LambdaUpdateWrapper<CardRecordDO> wrapper = new LambdaUpdateWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
                 .in(CardRecordDO::getCardNumber, normalizedNumbers)
-                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false);
 
         if (excludeId != null) {
@@ -888,6 +891,30 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
 
     /**
+     * 将已经超过有效截止时间、但数据库仍标记为“生效中”的卡片统一刷新为“已过期”。
+     *
+     * <p>只允许 1(生效中) -> 0(已过期)，不会覆盖已重制、已失效、制卡失败、待写卡确认等业务终态。</p>
+     * <p>该更新以 validTime 为事实来源，适合由 Quartz 每分钟调用一次。</p>
+     */
+    default int expireEffectiveCards(LocalDateTime now, String updater) {
+        if (now == null) {
+            return 0;
+        }
+
+        CardRecordDO updateDO = new CardRecordDO();
+        updateDO.setStatus(CardRecordStatusConstants.EXPIRED);
+        updateDO.setUpdateTime(now);
+        updateDO.setUpdater(StrUtil.blankToDefault(updater, "system"));
+
+        return update(updateDO, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
+                .eq(CardRecordDO::getDeleted, false)
+                .isNotNull(CardRecordDO::getValidTime)
+                .le(CardRecordDO::getValidTime, now));
+    }
+
+
+    /**
      * 按订单ID批量统计发卡数量
      *
      * 返回：key = orderId, value = count
@@ -929,8 +956,10 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 // 不应该再作为当前房间的有效房卡绑定数量展示。
                 // ---------------------------
                 .in(CardRecordDO::getOrderId, orderIds)
-                .eq(CardRecordDO::getStatus, CARD_STATUS_EFFECTIVE)
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false)
+                .isNotNull(CardRecordDO::getValidTime)
+                .gt(CardRecordDO::getValidTime, LocalDateTime.now())
 
                 // ---------------------------
                 // 入住单兜底条件
@@ -1075,11 +1104,12 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                                            String operator,
                                            LocalDateTime now) {
         return update(null, new LambdaUpdateWrapper<CardRecordDO>()
-                .set(CardRecordDO::getStatus, 0)
+                .set(CardRecordDO::getStatus, CardRecordStatusConstants.EXPIRED)
                 .set(CardRecordDO::getUpdateTime, now)
                 .set(CardRecordDO::getUpdater, operator)
                 .eq(CardRecordDO::getOrderId, orderId)
                 .eq(CardRecordDO::getStoreId, storeId)
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
                 .eq(CardRecordDO::getDeleted, false));
     }
 

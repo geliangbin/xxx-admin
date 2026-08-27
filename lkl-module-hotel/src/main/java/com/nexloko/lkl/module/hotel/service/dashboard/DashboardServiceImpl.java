@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.dashboard;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
+import com.nexloko.lkl.module.hotel.constant.CardRecordStatusConstants;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.NotifyRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
@@ -395,11 +396,13 @@ public class DashboardServiceImpl implements DashboardService {
 
         vo.setEffectiveCardCount(countCardRecord(new LambdaQueryWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
-                .eq(CardRecordDO::getStatus, 1)));
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
+                .isNotNull(CardRecordDO::getValidTime)
+                .gt(CardRecordDO::getValidTime, now)));
 
         vo.setPendingWriteCardCount(countCardRecord(new LambdaQueryWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getStoreId, storeId)
-                .eq(CardRecordDO::getStatus, 5)));
+                .eq(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE)));
 
         vo.setUnreadChatCount(countChatRecord(new LambdaQueryWrapper<ChatRecordDO>()
                 .eq(ChatRecordDO::getStoreId, storeId)

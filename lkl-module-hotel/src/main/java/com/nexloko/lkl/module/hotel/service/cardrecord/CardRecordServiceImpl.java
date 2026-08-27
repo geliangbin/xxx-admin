@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -54,6 +55,12 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     @Resource
     private FloorMapper floorMapper;
+
+    @Override
+    public int expireEffectiveCards(LocalDateTime now) {
+        LocalDateTime executeTime = now == null ? LocalDateTime.now() : now;
+        return cardRecordMapper.expireEffectiveCards(executeTime, "system");
+    }
 
     @Override
     public Long createCardRecord(CardRecordSaveReqVO createReqVO) {

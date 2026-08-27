@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.cardrecord;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import javax.validation.*;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.*;
@@ -74,4 +75,12 @@ public interface CardRecordService {
      * @return 酒店制卡记录
      */
     CardRecordDO getCardRecordByCardNumber(String storeId,String mac);
+
+    /**
+     * 刷新已经超过有效截止时间的生效中卡片。
+     *
+     * @param now 当前时间
+     * @return 更新数量
+     */
+    int expireEffectiveCards(LocalDateTime now);
 }
