@@ -16,7 +16,7 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
 
     default PageResult<AlertRuleDO> selectPage(AlertRulePageReqVO reqVO) {
         LambdaQueryWrapperX<AlertRuleDO> wrapper = new LambdaQueryWrapperX<AlertRuleDO>()
-                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
+                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getEnabledCodes())
                 .likeIfPresent(AlertRuleDO::getRuleName, reqVO.getRuleName())
                 .eqIfPresent(AlertRuleDO::getEventType, reqVO.getEventType())
                 .eqIfPresent(AlertRuleDO::getEnableStatus, reqVO.getEnableStatus())
@@ -58,7 +58,7 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
 
     default List<AlertRuleDO> selectEnabledByStoreId(Long storeId) {
         LambdaQueryWrapper<AlertRuleDO> wrapper = new LambdaQueryWrapper<AlertRuleDO>()
-                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
+                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getEnabledCodes())
                 .eq(AlertRuleDO::getEnableStatus, 1)
                 .eq(AlertRuleDO::getDeleted, false)
                 .and(storeId != null, w -> w.isNull(AlertRuleDO::getStoreId)
@@ -78,7 +78,7 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
      */
     default List<AlertRuleDO> selectApplicableByStoreId(Long storeId) {
         LambdaQueryWrapper<AlertRuleDO> wrapper = new LambdaQueryWrapper<AlertRuleDO>()
-                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getPdfEnabledCodes())
+                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getEnabledCodes())
                 .eq(AlertRuleDO::getDeleted, false)
                 .and(storeId != null, w -> w.isNull(AlertRuleDO::getStoreId)
                         .or()

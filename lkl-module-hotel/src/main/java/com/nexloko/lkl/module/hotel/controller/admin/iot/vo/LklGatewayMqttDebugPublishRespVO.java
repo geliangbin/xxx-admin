@@ -13,4 +13,9 @@ public class LklGatewayMqttDebugPublishRespVO {
     private String protocolVersion;
     private String subscribeByMqttFx;
     private String serverSubscribe;
+    private Long commandId;
+    private String commandIdHex;
+    private Boolean downlinkTrailerPresent;
+    private String checkPasswordHex;
+    private String checksumHex;
 }

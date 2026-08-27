@@ -698,10 +698,10 @@ public enum AlertEventTypeEnum {
 
 
     /**
-     * PDF《服务号推送内容以及飞防逻辑设计》当前允许生成/推送的事件类型。
+     * 《服务号推送内容以及飞防逻辑设计》当前允许生成/推送的事件类型。
      * 非名单内的历史扩展事件只保留枚举兼容，不再作为服务号推送条件。
      */
-    public static boolean isPdfEnabled(String code) {
+    public static boolean isEnabled(String code) {
         if (code == null) {
             return false;
         }
@@ -714,7 +714,7 @@ public enum AlertEventTypeEnum {
                 || UNLOCK_FAILED.code.equals(code);
     }
 
-    public static List<AlertEventTypeEnum> getPdfEnabledTypes() {
+    public static List<AlertEventTypeEnum> getEnabledTypes() {
         List<AlertEventTypeEnum> list = new ArrayList<AlertEventTypeEnum>();
         list.add(SUSPECTED_FLY_ROOM);
         list.add(NON_STAY_EXTERNAL_UNLOCK);
@@ -726,9 +726,9 @@ public enum AlertEventTypeEnum {
         return list;
     }
 
-    public static List<String> getPdfEnabledCodes() {
+    public static List<String> getEnabledCodes() {
         List<String> list = new ArrayList<String>();
-        for (AlertEventTypeEnum item : getPdfEnabledTypes()) {
+        for (AlertEventTypeEnum item : getEnabledTypes()) {
             list.add(item.getCode());
         }
         return list;

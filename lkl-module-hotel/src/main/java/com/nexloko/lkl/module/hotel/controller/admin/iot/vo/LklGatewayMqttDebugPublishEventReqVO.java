@@ -28,8 +28,8 @@ public class LklGatewayMqttDebugPublishEventReqVO {
     /** 4 字节无符号 UTC 秒；为空时使用后台当前 UTC。 */
     private Long utcSeconds;
 
-    /** 3 字节无符号日志流水号；为空时使用 1。 */
-    private Integer logId = 1;
+    /** 4 字节无符号日志流水号；为空时使用 1。 */
+    private Long logId = 1L;
 
     /** 日志类型，例如 C1/C2/C3/C4/C5/CF。 */
     private String logTypeHex;

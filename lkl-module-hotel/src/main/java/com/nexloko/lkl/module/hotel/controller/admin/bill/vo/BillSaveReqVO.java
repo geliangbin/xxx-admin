@@ -30,7 +30,7 @@ public class BillSaveReqVO {
     @Email(message = "接收邮箱格式不正确")
     private String mail;
 
-    @Schema(description = "发票格式，例如：PDF、OFD、XML")
+    @Schema(description = "发票格式，例如：、OFD、XML")
     private String format;
 
     @Schema(description = "公司/发票抬头 ID", example = "14905")

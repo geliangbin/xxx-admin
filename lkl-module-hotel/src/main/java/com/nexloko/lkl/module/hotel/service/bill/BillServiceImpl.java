@@ -641,7 +641,7 @@ public class BillServiceImpl implements BillService {
 
     private boolean isInvoiceFileCompatible(String fileUrl, String expectedFormat) {
         String extension = extractExtension(fileUrl);
-        if (!Objects.equals(extension, "pdf")
+        if (!Objects.equals(extension, "")
                 && !Objects.equals(extension, "ofd")
                 && !Objects.equals(extension, "xml")) {
             return false;
@@ -689,7 +689,7 @@ public class BillServiceImpl implements BillService {
             String extension = extractExtension(fileUrl);
             if (StrUtil.isBlank(extension)) {
                 String normalizedFormat = normalizeFormat(bill.getFormat());
-                extension = StrUtil.isBlank(normalizedFormat) ? "pdf" : normalizedFormat.toLowerCase(Locale.ROOT);
+                extension = StrUtil.isBlank(normalizedFormat) ? "" : normalizedFormat.toLowerCase(Locale.ROOT);
             }
             fileName = "电子发票-" + bill.getId() + (index > 1 ? "-" + index : "") + "." + extension;
         }

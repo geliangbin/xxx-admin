@@ -21,7 +21,7 @@ public class UplinkEventContext {
     private Boolean topicGatewayMacMatched;
     private Long utcSeconds;
     private String utcTime;
-    private Integer logId;
+    private Long logId;
     private String logIdHex;
     private Integer logType;
     private String logTypeHex;
@@ -35,6 +35,8 @@ public class UplinkEventContext {
     private String rawPayloadHex;
     private Map<String, Object> payload;
     private List<String> warnings;
+    private Boolean commandAckMatched;
+    private String matchedCommandNo;
 
     public static UplinkEventContext from(LklMqttMessage message,
                                           LklGatewayMqttFrame frame,
@@ -90,6 +92,8 @@ public class UplinkEventContext {
         result.put("contentHex", contentHex);
         result.put("decoded", payload == null ? new LinkedHashMap<>() : new LinkedHashMap<>(payload));
         result.put("warnings", warnings == null ? new ArrayList<>() : new ArrayList<>(warnings));
+        result.put("commandAckMatched", commandAckMatched);
+        result.put("matchedCommandNo", matchedCommandNo);
         result.put("rawPayloadHex", rawPayloadHex);
         result.put("receiveTime", reportTime);
         return result;

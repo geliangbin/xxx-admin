@@ -196,8 +196,8 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Integer scanDisconnectedLocks(Long storeId, Integer minutes, Integer limit) {
-        // PDF 当前未要求“门锁长期未连接”作为服务号推送/告警条件，这里保留接口兼容但不再生成告警，避免无关条件继续推送。
-        log.info("[scanDisconnectedLocks][已跳过][PDF未配置门锁长期未连接告警条件 storeId={}, minutes={}, limit={}]", storeId, minutes, limit);
+        //  当前未要求“门锁长期未连接”作为服务号推送/告警条件，这里保留接口兼容但不再生成告警，避免无关条件继续推送。
+        log.info("[scanDisconnectedLocks][已跳过][未配置门锁长期未连接告警条件 storeId={}, minutes={}, limit={}]", storeId, minutes, limit);
         return 0;
     }
 
@@ -275,7 +275,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         String text = context.getText();
 
         /*
-         * 严格按 PDF《服务号推送内容以及飞防逻辑设计》触发：
+         * 严格按 《服务号推送内容以及飞防逻辑设计》触发：
          * 1. 设备告警只认 B1 物理记录（RCU 上报的 B5 按 B1 兼容物理记录处理），不再用 B0/B4 文本或“电量<=40%”兜底误触发；
          * 2. 飞房只保留两条流程图条件；
          * 3. 外开/入住期非客人开锁只认 B1/B5 的外开动作 + 操作模式，不再把后台关键字、蓝牙关键字等泛化为告警。
@@ -283,10 +283,10 @@ public class AlertEventServiceImpl implements AlertEventService {
         String platformSource = normalizePlatformSource(logDO);
         boolean factoryTest = LockLogPlatformConstants.PLATFORM_FACTORY_TEST.equals(platformSource);
         LockPhysicalRecordParser.ParseResult physicalRecord = context.getPhysicalRecord();
-        boolean pdfPhysicalLog = physicalRecord != null && physicalRecord.isValid();
+        boolean PhysicalLog = physicalRecord != null && physicalRecord.isValid();
         boolean noActiveOrder = OccupancyState.NON_STAY.equals(context.getOccupancyState());
         boolean hasActiveOrder = OccupancyState.STAY.equals(context.getOccupancyState());
-        String physicalActionCode = pdfPhysicalLog ? physicalRecord.getPhysicalActionCode() : null;
+        String physicalActionCode = PhysicalLog ? physicalRecord.getPhysicalActionCode() : null;
 
         // “查不到订单”不能直接等于“确认非入住”。房间/时间/订单数据异常时，不生成两类高敏感开锁告警。
         if (OccupancyState.UNKNOWN.equals(context.getOccupancyState())) {
@@ -295,7 +295,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         }
 
         /* 低电量预警：收到门锁 B1 日志，物理模式 0x09 / 0x0A。 */
-        if (pdfPhysicalLog && isLowPowerPhysicalAction(physicalActionCode)) {
+        if (PhysicalLog && isLowPowerPhysicalAction(physicalActionCode)) {
             Integer power = parsePower(context.getLogDO().getPower(), text);
             list.add(new AlertCandidate(AlertEventTypeEnum.LOW_POWER.getCode(), 1,
                     "低电量预警",
@@ -303,21 +303,21 @@ public class AlertEventServiceImpl implements AlertEventService {
         }
 
         /* 假锁预警：收到门锁 B1 日志，物理模式 0x0B。 */
-        if (pdfPhysicalLog && isFakeLockPhysicalAction(physicalActionCode)) {
+        if (PhysicalLog && isFakeLockPhysicalAction(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.FAKE_LOCK_ALARM.getCode(), 1,
                     "假锁预警",
                     "门没有关紧"));
         }
 
         /* 操作门锁失败：收到门锁 B1 日志，物理模式 0xE0~0xE3。 */
-        if (pdfPhysicalLog && isLockOperationFailedCode(physicalActionCode)) {
+        if (PhysicalLog && isLockOperationFailedCode(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode(), 1,
                     "操作门锁失败",
                     StrUtil.blankToDefault(resolveLockResultName(physicalActionCode), "操作门锁异常")));
         }
 
         /* 开锁失败：收到门锁 B1 日志，物理模式 0xE4~0xF0。 */
-        if (pdfPhysicalLog && isUnlockFailedCode(physicalActionCode)) {
+        if (PhysicalLog && isUnlockFailedCode(physicalActionCode)) {
             list.add(new AlertCandidate(AlertEventTypeEnum.UNLOCK_FAILED.getCode(), 1,
                     "开锁失败",
                     StrUtil.blankToDefault(resolveLockResultName(physicalActionCode), "开锁失败")));
@@ -504,16 +504,16 @@ public class AlertEventServiceImpl implements AlertEventService {
                     && judgeCurrentGuestUnlock(historyContext).isConfirmedNonGuest();
         }
         if (AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode().equals(eventType)) {
-            return isPdfLockPhysicalLog(historyLog) && isLockOperationFailedCode(physicalActionCode);
+            return isLockPhysicalLog(historyLog) && isLockOperationFailedCode(physicalActionCode);
         }
         if (AlertEventTypeEnum.UNLOCK_FAILED.getCode().equals(eventType)) {
-            return isPdfLockPhysicalLog(historyLog) && isUnlockFailedCode(physicalActionCode);
+            return isLockPhysicalLog(historyLog) && isUnlockFailedCode(physicalActionCode);
         }
         if (AlertEventTypeEnum.LOW_POWER.getCode().equals(eventType)) {
-            return isPdfLockPhysicalLog(historyLog) && isLowPowerPhysicalAction(physicalActionCode);
+            return isLockPhysicalLog(historyLog) && isLowPowerPhysicalAction(physicalActionCode);
         }
         if (AlertEventTypeEnum.FAKE_LOCK_ALARM.getCode().equals(eventType)) {
-            return isPdfLockPhysicalLog(historyLog) && isFakeLockPhysicalAction(physicalActionCode);
+            return isLockPhysicalLog(historyLog) && isFakeLockPhysicalAction(physicalActionCode);
         }
         return false;
     }
@@ -545,7 +545,7 @@ public class AlertEventServiceImpl implements AlertEventService {
                 || containsAny(text, "RCU", "网关", "客控", "干接点开锁", "BEANCOMM", "C端RCU", "后台RCU");
     }
 
-    private boolean isPdfLockPhysicalLog(LogDO logDO) {
+    private boolean isLockPhysicalLog(LogDO logDO) {
         // B1 是门锁物理记录；B5 只在严格满足 B1 兼容/紧凑格式时才参与告警。
         return LockPhysicalRecordParser.parse(logDO).isValid();
     }
@@ -600,7 +600,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         return null;
     }
 
-    private boolean isPdfExternalOperationMode(String operationModeCode) {
+    private boolean isExternalOperationMode(String operationModeCode) {
         String code = upper(operationModeCode);
         // “其他卡”按协议完整覆盖：身份证卡、测试卡、离线制卡不能因为码表遗漏而绕过外开告警。
         // 工厂测试链路已在上层通过 platformSource=FACTORY_TEST 排除。
@@ -852,7 +852,7 @@ public class AlertEventServiceImpl implements AlertEventService {
     private boolean isExternalOpenSuccess(LockPhysicalRecordParser.ParseResult record) {
         return record != null && record.isValid()
                 && "01".equalsIgnoreCase(record.getPhysicalActionCode())
-                && isPdfExternalOperationMode(record.getOperationModeCode())
+                && isExternalOperationMode(record.getOperationModeCode())
                 && record.isExecuteSuccess();
     }
 
@@ -862,7 +862,7 @@ public class AlertEventServiceImpl implements AlertEventService {
         LockPhysicalRecordParser.ParseResult record = LockPhysicalRecordParser.parse(logDO);
         return record.isValid()
                 && "01".equalsIgnoreCase(record.getPhysicalActionCode())
-                && isPdfExternalOperationMode(record.getOperationModeCode());
+                && isExternalOperationMode(record.getOperationModeCode());
     }
 
     

@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttTopicParser;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 
 /**
@@ -20,68 +21,142 @@ public final class LklGatewayMqttFrameCodec {
     /** 协议约定 payload 最大 2K 字节。 */
     public static final int MAX_PAYLOAD_BYTES = 2048;
 
-    private static final int MAC_BYTES = 6;
-    private static final int DOWNLINK_FIXED_BYTES = 1 + MAC_BYTES + 1 + 1 + 1;
-    private static final int UPLINK_FIXED_BYTES = 1 + MAC_BYTES + 4 + 3 + 1 + 1 + 1;
+    public static final int MAC_BYTES = 6;
+    /** 50 + MAC(6B) + commandId/logId(4B) + type + subType + len。 */
+    public static final int DOWNLINK_CORE_FIXED_BYTES = 1 + MAC_BYTES + 4 + 1 + 1 + 1;
+    /** 新版协议已确认下行不再携带 checkPassword(3B) + checksum(1B)。 */
+    public static final int DOWNLINK_TRAILER_BYTES = 0;
+    /** 51 + MAC(6B) + UTC(4B) + logId(4B) + type + subType + len。 */
+    public static final int UPLINK_FIXED_BYTES = 1 + MAC_BYTES + 4 + 4 + 1 + 1 + 1;
+
+    private static final int DOWNLINK_COMMAND_ID_OFFSET = 7;
+    private static final int DOWNLINK_TYPE_OFFSET = 11;
+    private static final int DOWNLINK_SUB_TYPE_OFFSET = 12;
+    private static final int DOWNLINK_LENGTH_OFFSET = 13;
+    private static final int UPLINK_UTC_OFFSET = 7;
+    private static final int UPLINK_LOG_ID_OFFSET = 11;
+    private static final int UPLINK_TYPE_OFFSET = 15;
+    private static final int UPLINK_SUB_TYPE_OFFSET = 16;
+    private static final int UPLINK_LENGTH_OFFSET = 17;
 
     private LklGatewayMqttFrameCodec() {
     }
 
     /**
-     * 构建下行 payload：50 + gatewayMac(6B) + cmdType + cmdSubType + len + content。
+     * 使用当前 UTC 秒生成 4 字节 commandId，构建截图定义的下行核心帧。
      */
     public static byte[] buildDownlink(String gatewayMac, int cmdType, int cmdSubType, byte[] content) {
+        return buildDownlink(gatewayMac, currentCommandId(), cmdType, cmdSubType, content);
+    }
+
+    /**
+     * 构建下行核心帧：50 + gatewayMac(6B) + commandId(4B) + cmdType
+     * + cmdSubType + len + content。
+     */
+    public static byte[] buildDownlink(String gatewayMac,
+                                       long commandId,
+                                       int cmdType,
+                                       int cmdSubType,
+                                       byte[] content) {
+        return buildDownlinkInternal(gatewayMac, commandId, cmdType, cmdSubType, content, null, null);
+    }
+
+    /**
+     * 兼容旧调用签名。新版协议已确认不需要校验密码和校验位，调用方不得继续传入尾部。
+     */
+    @Deprecated
+    public static byte[] buildDownlink(String gatewayMac,
+                                       long commandId,
+                                       int cmdType,
+                                       int cmdSubType,
+                                       byte[] content,
+                                       byte[] checkPassword,
+                                       int checksum) {
+        throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
+    }
+
+    private static byte[] buildDownlinkInternal(String gatewayMac,
+                                                long commandId,
+                                                int cmdType,
+                                                int cmdSubType,
+                                                byte[] content,
+                                                byte[] checkPassword,
+                                                Byte checksum) {
         byte[] macBytes = macToBytes(gatewayMac);
         byte[] body = content == null ? new byte[0] : Arrays.copyOf(content, content.length);
-        if (body.length > 0xFF) {
-            throw new IllegalArgumentException("单帧content长度不能超过255字节，当前=" + body.length);
+        requireUnsignedInt32(commandId, "commandId");
+        requireContentLength(body);
+
+        if (checkPassword != null || checksum != null) {
+            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
         }
-        int totalLength = DOWNLINK_FIXED_BYTES + body.length;
-        if (totalLength > MAX_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("MQTT payload不能超过2K字节，当前=" + totalLength);
-        }
+        int totalLength = DOWNLINK_CORE_FIXED_BYTES + body.length;
+        requireTotalLength(totalLength);
+
         byte[] payload = new byte[totalLength];
         int index = 0;
         payload[index++] = (byte) DOWNLINK_HEAD;
         System.arraycopy(macBytes, 0, payload, index, MAC_BYTES);
         index += MAC_BYTES;
+        writeUnsignedInt32(payload, index, commandId);
+        index += 4;
         payload[index++] = requireOneByte(cmdType, "cmdType");
         payload[index++] = requireOneByte(cmdSubType, "cmdSubType");
         payload[index++] = requireOneByte(body.length, "contentLength");
         System.arraycopy(body, 0, payload, index, body.length);
+        index += body.length;
         return payload;
     }
 
-    public static byte[] buildDownlinkHex(String gatewayMac, String cmdTypeHex, String cmdSubTypeHex, String contentHex) {
-        return buildDownlink(gatewayMac, oneByteFromHex(cmdTypeHex, "cmdType"),
-                oneByteFromHex(cmdSubTypeHex, "cmdSubType"), LklHexUtils.fromHex(contentHex));
+    public static byte[] buildDownlinkHex(String gatewayMac,
+                                          String cmdTypeHex,
+                                          String cmdSubTypeHex,
+                                          String contentHex) {
+        return buildDownlink(gatewayMac,
+                oneByteFromHex(cmdTypeHex, "cmdType"),
+                oneByteFromHex(cmdSubTypeHex, "cmdSubType"),
+                LklHexUtils.fromHex(contentHex));
+    }
+
+    public static byte[] buildDownlinkHex(String gatewayMac,
+                                          long commandId,
+                                          String cmdTypeHex,
+                                          String cmdSubTypeHex,
+                                          String contentHex) {
+        return buildDownlink(gatewayMac, commandId,
+                oneByteFromHex(cmdTypeHex, "cmdType"),
+                oneByteFromHex(cmdSubTypeHex, "cmdSubType"),
+                LklHexUtils.fromHex(contentHex));
+    }
+
+    @Deprecated
+    public static byte[] buildDownlinkHex(String gatewayMac,
+                                          long commandId,
+                                          String cmdTypeHex,
+                                          String cmdSubTypeHex,
+                                          String contentHex,
+                                          String checkPasswordHex,
+                                          String checksumHex) {
+        throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请只发送核心帧");
     }
 
     /**
-     * 构建上行 payload：51 + gatewayMac(6B) + utc(4B) + logId(3B)
+     * 构建上行 payload：51 + gatewayMac(6B) + utc(4B) + logId(4B)
      * + logType + logSubType + len + content。
      */
     public static byte[] buildUplink(String gatewayMac,
                                      long utcSeconds,
-                                     int logId,
+                                     long logId,
                                      int logType,
                                      int logSubType,
                                      byte[] content) {
         byte[] macBytes = macToBytes(gatewayMac);
         byte[] body = content == null ? new byte[0] : Arrays.copyOf(content, content.length);
-        if (utcSeconds < 0 || utcSeconds > 0xFFFFFFFFL) {
-            throw new IllegalArgumentException("utcSeconds必须在无符号4字节范围内，实际=" + utcSeconds);
-        }
-        if (logId < 0 || logId > 0xFFFFFF) {
-            throw new IllegalArgumentException("logId必须在无符号3字节范围内，实际=" + logId);
-        }
-        if (body.length > 0xFF) {
-            throw new IllegalArgumentException("单帧content长度不能超过255字节，当前=" + body.length);
-        }
+        requireUnsignedInt32(utcSeconds, "utcSeconds");
+        requireUnsignedInt32(logId, "logId");
+        requireContentLength(body);
         int totalLength = UPLINK_FIXED_BYTES + body.length;
-        if (totalLength > MAX_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("MQTT payload不能超过2K字节，当前=" + totalLength);
-        }
+        requireTotalLength(totalLength);
 
         byte[] payload = new byte[totalLength];
         int index = 0;
@@ -90,8 +165,8 @@ public final class LklGatewayMqttFrameCodec {
         index += MAC_BYTES;
         writeUnsignedInt32(payload, index, utcSeconds);
         index += 4;
-        writeUnsignedInt24(payload, index, logId);
-        index += 3;
+        writeUnsignedInt32(payload, index, logId);
+        index += 4;
         payload[index++] = requireOneByte(logType, "logType");
         payload[index++] = requireOneByte(logSubType, "logSubType");
         payload[index++] = requireOneByte(body.length, "contentLength");
@@ -101,7 +176,7 @@ public final class LklGatewayMqttFrameCodec {
 
     public static byte[] buildUplinkHex(String gatewayMac,
                                         long utcSeconds,
-                                        int logId,
+                                        long logId,
                                         String logTypeHex,
                                         String logSubTypeHex,
                                         String contentHex) {
@@ -120,7 +195,8 @@ public final class LklGatewayMqttFrameCodec {
         if (head == UPLINK_HEAD) {
             return parseUplink(payload);
         }
-        throw new IllegalArgumentException("不支持的网关MQTT帧头，期望50/51，实际=" + String.format("%02X", head)
+        throw new IllegalArgumentException("不支持的网关MQTT帧头，期望50/51，实际="
+                + String.format("%02X", head)
                 + "。如果实际发送的是ASCII十六进制字符串，请改成发送真实byte[]。payloadHex="
                 + LklHexUtils.abbreviateHex(payload, 120));
     }
@@ -128,21 +204,34 @@ public final class LklGatewayMqttFrameCodec {
     public static LklGatewayMqttFrame parseDownlink(byte[] payload) {
         requirePayload(payload);
         requireHead(payload, DOWNLINK_HEAD);
-        if (payload.length < DOWNLINK_FIXED_BYTES) {
-            throw new IllegalArgumentException("下行payload长度不足，至少" + DOWNLINK_FIXED_BYTES + "字节，实际=" + payload.length);
+        if (payload.length < DOWNLINK_CORE_FIXED_BYTES) {
+            throw new IllegalArgumentException("下行payload长度不足，至少"
+                    + DOWNLINK_CORE_FIXED_BYTES + "字节，实际=" + payload.length);
         }
-        int contentLength = unsigned(payload[9]);
-        requireExactLength(payload, DOWNLINK_FIXED_BYTES, contentLength, "下行");
-        byte[] content = Arrays.copyOfRange(payload, DOWNLINK_FIXED_BYTES, payload.length);
+
+        int contentLength = unsigned(payload[DOWNLINK_LENGTH_OFFSET]);
+        int contentEnd = DOWNLINK_CORE_FIXED_BYTES + contentLength;
+        if (payload.length != contentEnd) {
+            throw new IllegalArgumentException("下行payload长度不匹配，新版协议不携带checkPassword/checksum，固定头="
+                    + DOWNLINK_CORE_FIXED_BYTES + ", len=" + contentLength
+                    + ", 期望总长=" + contentEnd
+                    + ", 实际=" + payload.length
+                    + ", payloadHex=" + LklHexUtils.abbreviateHex(payload, 160));
+        }
+
+        byte[] content = Arrays.copyOfRange(payload, DOWNLINK_CORE_FIXED_BYTES, contentEnd);
         return new LklGatewayMqttFrame(
                 LklGatewayMqttFrame.Direction.DOWNLINK,
                 unsigned(payload[0]),
                 macToHex(payload, 1),
-                unsigned(payload[7]),
-                unsigned(payload[8]),
+                unsigned(payload[DOWNLINK_TYPE_OFFSET]),
+                unsigned(payload[DOWNLINK_SUB_TYPE_OFFSET]),
                 contentLength,
                 content,
                 payload,
+                readUnsignedInt32(payload, DOWNLINK_COMMAND_ID_OFFSET),
+                null,
+                null,
                 null,
                 null);
     }
@@ -151,42 +240,41 @@ public final class LklGatewayMqttFrameCodec {
         requirePayload(payload);
         requireHead(payload, UPLINK_HEAD);
         if (payload.length < UPLINK_FIXED_BYTES) {
-            if (isCompactCommandLayout(payload)) {
-                throw compactCommandLayoutException(null);
-            }
-            throw new IllegalArgumentException("上行payload长度不足，至少" + UPLINK_FIXED_BYTES + "字节，实际=" + payload.length);
+            throwKnownObsoleteLayout(payload, null);
+            throw new IllegalArgumentException("上行payload长度不足，至少"
+                    + UPLINK_FIXED_BYTES + "字节，实际=" + payload.length);
         }
-        int contentLength = unsigned(payload[16]);
+
+        int contentLength = unsigned(payload[UPLINK_LENGTH_OFFSET]);
         try {
             requireExactLength(payload, UPLINK_FIXED_BYTES, contentLength, "上行");
         } catch (IllegalArgumentException ex) {
-            if (isCompactCommandLayout(payload)) {
-                throw compactCommandLayoutException(ex);
-            }
+            throwKnownObsoleteLayout(payload, ex);
             throw ex;
         }
-        long utcSeconds = readUnsignedInt32(payload, 7);
-        int logId = readUnsignedInt24(payload, 11);
+
         byte[] content = Arrays.copyOfRange(payload, UPLINK_FIXED_BYTES, payload.length);
         return new LklGatewayMqttFrame(
                 LklGatewayMqttFrame.Direction.UPLINK,
                 unsigned(payload[0]),
                 macToHex(payload, 1),
-                unsigned(payload[14]),
-                unsigned(payload[15]),
+                unsigned(payload[UPLINK_TYPE_OFFSET]),
+                unsigned(payload[UPLINK_SUB_TYPE_OFFSET]),
                 contentLength,
                 content,
                 payload,
-                utcSeconds,
-                logId);
+                null,
+                readUnsignedInt32(payload, UPLINK_UTC_OFFSET),
+                readUnsignedInt32(payload, UPLINK_LOG_ID_OFFSET),
+                null,
+                null);
     }
 
     /**
      * 解析 MQTT 实际收到的上行载荷。
      *
-     * <p>正式设备协议仍以原始二进制为准。为兼容 mqtt.fx 误选 Plain/Text 模式的联调场景，
-     * 当载荷是完整的 ASCII HEX 文本（例如字节 35 31 ... 表示文本 "51..."）时，
-     * 先解码成真实 byte[] 再执行同一套严格帧校验。</p>
+     * <p>正式设备协议以原始二进制为准。为兼容 mqtt.fx 误选 Plain/Text 模式的联调场景，
+     * 当载荷是完整 ASCII HEX 文本时，先解码成真实 byte[] 再执行严格帧校验。</p>
      */
     public static LklGatewayMqttFrame parseUplinkPayload(byte[] mqttPayload) {
         byte[] normalized = normalizeUplinkPayload(mqttPayload);
@@ -203,8 +291,7 @@ public final class LklGatewayMqttFrameCodec {
     }
 
     /**
-     * 将 MQTT 上行载荷规范成协议 byte[]。原始二进制返回等值副本；仅当 ASCII HEX
-     * 解码后以 50/51 协议帧头开头时才启用文本兼容，避免误解码普通文本消息。
+     * 将 MQTT 上行载荷规范成协议 byte[]。原始二进制返回等值副本。
      */
     public static byte[] normalizeUplinkPayload(byte[] mqttPayload) {
         requirePayload(mqttPayload);
@@ -220,22 +307,35 @@ public final class LklGatewayMqttFrameCodec {
             return Arrays.copyOf(mqttPayload, mqttPayload.length);
         }
         if (decoded.length > MAX_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("ASCII HEX解码后的MQTT payload不能超过2K字节，当前=" + decoded.length);
+            throw new IllegalArgumentException("ASCII HEX解码后的MQTT payload不能超过2K字节，当前="
+                    + decoded.length);
         }
         return decoded;
     }
 
-    public static String payloadHexForDownlink(String gatewayMac, int cmdType, int cmdSubType, byte[] content) {
+    public static String payloadHexForDownlink(String gatewayMac,
+                                               int cmdType,
+                                               int cmdSubType,
+                                               byte[] content) {
         return LklHexUtils.toHex(buildDownlink(gatewayMac, cmdType, cmdSubType, content));
+    }
+
+    public static String payloadHexForDownlink(String gatewayMac,
+                                               long commandId,
+                                               int cmdType,
+                                               int cmdSubType,
+                                               byte[] content) {
+        return LklHexUtils.toHex(buildDownlink(gatewayMac, commandId, cmdType, cmdSubType, content));
     }
 
     public static String payloadHexForUplink(String gatewayMac,
                                              long utcSeconds,
-                                             int logId,
+                                             long logId,
                                              int logType,
                                              int logSubType,
                                              byte[] content) {
-        return LklHexUtils.toHex(buildUplink(gatewayMac, utcSeconds, logId, logType, logSubType, content));
+        return LklHexUtils.toHex(buildUplink(gatewayMac, utcSeconds, logId,
+                logType, logSubType, content));
     }
 
     public static boolean isLikelyGatewayFrame(byte[] payload) {
@@ -266,6 +366,12 @@ public final class LklGatewayMqttFrameCodec {
         return unsigned(bytes[0]);
     }
 
+    public static long currentCommandId() {
+        long value = Instant.now().getEpochSecond();
+        requireUnsignedInt32(value, "当前UTC秒");
+        return value;
+    }
+
     private static void requirePayload(byte[] payload) {
         if (payload == null || payload.length == 0) {
             throw new IllegalArgumentException("MQTT payload不能为空");
@@ -278,12 +384,42 @@ public final class LklGatewayMqttFrameCodec {
     private static void requireHead(byte[] payload, int expectedHead) {
         int actual = unsigned(payload[0]);
         if (actual != expectedHead) {
-            throw new IllegalArgumentException("MQTT帧头不匹配，期望=" + String.format("%02X", expectedHead)
+            throw new IllegalArgumentException("MQTT帧头不匹配，期望="
+                    + String.format("%02X", expectedHead)
                     + ", 实际=" + String.format("%02X", actual));
         }
     }
 
-    private static void requireExactLength(byte[] payload, int fixedLength, int contentLength, String direction) {
+    private static void requireContentLength(byte[] content) {
+        if (content.length > 0xFF) {
+            throw new IllegalArgumentException("单帧content长度不能超过255字节，当前=" + content.length);
+        }
+    }
+
+    private static void requireTotalLength(int totalLength) {
+        if (totalLength > MAX_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("MQTT payload不能超过2K字节，当前=" + totalLength);
+        }
+    }
+
+    private static void requireUnsignedInt32(long value, String name) {
+        if (value < 0 || value > 0xFFFFFFFFL) {
+            throw new IllegalArgumentException(name + "必须在无符号4字节范围内，实际=" + value);
+        }
+    }
+
+    private static byte[] requireCheckPassword(byte[] value) {
+        if (value == null || value.length != 3) {
+            throw new IllegalArgumentException("checkPassword必须是3字节，实际="
+                    + (value == null ? 0 : value.length));
+        }
+        return Arrays.copyOf(value, value.length);
+    }
+
+    private static void requireExactLength(byte[] payload,
+                                           int fixedLength,
+                                           int contentLength,
+                                           String direction) {
         int expected = fixedLength + contentLength;
         if (payload.length != expected) {
             throw new IllegalArgumentException(direction + "payload长度不匹配，固定头=" + fixedLength
@@ -306,23 +442,11 @@ public final class LklGatewayMqttFrameCodec {
                 | (long) unsigned(bytes[offset + 3]);
     }
 
-    private static int readUnsignedInt24(byte[] bytes, int offset) {
-        return (unsigned(bytes[offset]) << 16)
-                | (unsigned(bytes[offset + 1]) << 8)
-                | unsigned(bytes[offset + 2]);
-    }
-
     private static void writeUnsignedInt32(byte[] bytes, int offset, long value) {
         bytes[offset] = (byte) (value >>> 24);
         bytes[offset + 1] = (byte) (value >>> 16);
         bytes[offset + 2] = (byte) (value >>> 8);
         bytes[offset + 3] = (byte) value;
-    }
-
-    private static void writeUnsignedInt24(byte[] bytes, int offset, int value) {
-        bytes[offset] = (byte) (value >>> 16);
-        bytes[offset + 1] = (byte) (value >>> 8);
-        bytes[offset + 2] = (byte) value;
     }
 
     private static byte[] tryDecodeAsciiHex(byte[] payload) {
@@ -338,25 +462,50 @@ public final class LklGatewayMqttFrameCodec {
         }
     }
 
+    private static void throwKnownObsoleteLayout(byte[] payload, IllegalArgumentException cause) {
+        if (isCompactCommandLayout(payload)) {
+            throw compactCommandLayoutException(cause);
+        }
+        if (isLegacyThreeByteLogIdLayout(payload)) {
+            throw legacyThreeByteLogIdException(cause);
+        }
+    }
+
     /**
-     * 识别把下行式短结构仅改成 51 帧头的常见错误。
+     * 识别把新下行结构仅改成 51 帧头的常见错误。
      */
     private static boolean isCompactCommandLayout(byte[] payload) {
-        if (payload.length < DOWNLINK_FIXED_BYTES || unsigned(payload[0]) != UPLINK_HEAD) {
+        if (payload.length < DOWNLINK_CORE_FIXED_BYTES || unsigned(payload[0]) != UPLINK_HEAD) {
             return false;
         }
-        int possibleCommandType = unsigned(payload[7]);
+        int possibleCommandType = unsigned(payload[DOWNLINK_TYPE_OFFSET]);
         if (possibleCommandType < 0xF0 || possibleCommandType > 0xF3) {
             return false;
         }
-        return payload.length == DOWNLINK_FIXED_BYTES + unsigned(payload[9]);
+        int coreLength = DOWNLINK_CORE_FIXED_BYTES + unsigned(payload[DOWNLINK_LENGTH_OFFSET]);
+        return payload.length == coreLength;
+    }
+
+    private static boolean isLegacyThreeByteLogIdLayout(byte[] payload) {
+        if (payload.length < 17 || unsigned(payload[0]) != UPLINK_HEAD) {
+            return false;
+        }
+        return payload.length == 17 + unsigned(payload[16]);
     }
 
     private static IllegalArgumentException compactCommandLayoutException(IllegalArgumentException cause) {
-        String message = "检测到错误的上行短帧：51+MAC+cmdType+cmdSubType+len+content。"
-                + "正确上行格式必须是51+MAC+UTC(4B)+logId(3B)+logType+logSubType+len+content；"
+        String message = "检测到错误的上行短帧：51+MAC+commandId(4B)+cmdType+cmdSubType+len+content。"
+                + "正确上行格式必须是51+MAC+UTC(4B)+logId(4B)+logType+logSubType+len+content；"
                 + "F0配置上传请使用C3/02并把F0配置放入content";
-        return cause == null ? new IllegalArgumentException(message) : new IllegalArgumentException(message, cause);
+        return cause == null ? new IllegalArgumentException(message)
+                : new IllegalArgumentException(message, cause);
+    }
+
+    private static IllegalArgumentException legacyThreeByteLogIdException(IllegalArgumentException cause) {
+        String message = "检测到旧版3字节logId上行帧；新版协议logId已经调整为4字节，"
+                + "日志类型/子类型/长度偏移应为15/16/17";
+        return cause == null ? new IllegalArgumentException(message)
+                : new IllegalArgumentException(message, cause);
     }
 
     private static int unsigned(byte value) {

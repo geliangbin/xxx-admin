@@ -13,6 +13,9 @@ public class UplinkEventDispatcher {
     @Resource
     private List<UplinkEventProcessor> processors;
 
+    @Resource
+    private UplinkEventLogService eventLogService;
+
     public void dispatch(UplinkEventContext context) {
         if (context == null) return;
         for (UplinkEventProcessor processor : processors) {
@@ -23,5 +26,6 @@ public class UplinkEventDispatcher {
         }
         log.warn("[LKL网关MQTT上行][没有匹配处理器][cmdType={}, cmdSubType={}, eventName={}]",
                 context.getLogTypeHex(), context.getLogSubTypeHex(), context.getEventName());
+        eventLogService.write(context);
     }
 }

@@ -80,7 +80,7 @@ public class AlertRuleController {
     @Operation(summary = "获得飞房/异常事件类型列表")
     public CommonResult<List<Map<String, Object>>> getEventTypeList() {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (AlertEventTypeEnum item : AlertEventTypeEnum.getPdfEnabledTypes()) {
+        for (AlertEventTypeEnum item : AlertEventTypeEnum.getEnabledTypes()) {
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("code", item.getCode());
             row.put("name", item.getName());

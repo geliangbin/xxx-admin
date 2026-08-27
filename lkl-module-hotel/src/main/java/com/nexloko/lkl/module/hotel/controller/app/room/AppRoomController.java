@@ -89,7 +89,6 @@ public class AppRoomController {
         return success(roomService.batchAddRoom(batchReqVO));
     }
 
-
     @PutMapping("/update")
     @Operation(summary = "更新房间")
 //    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
@@ -165,5 +164,4 @@ public class AppRoomController {
         
         return success(respVO);
     }
-
 }

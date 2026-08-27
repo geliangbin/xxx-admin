@@ -1123,7 +1123,7 @@ public interface ErrorCodeConstants {
     ErrorCode BILL_MAIL_NOT_CONFIGURED = new ErrorCode(1_030_040_009, "系统尚未配置发件邮箱，请联系管理员");
     ErrorCode BILL_MAIL_SEND_FAILED = new ErrorCode(1_030_040_010, "发票邮件发送失败，请检查邮箱配置后重试");
     ErrorCode BILL_COMPANY_NOT_EXISTS = new ErrorCode(1_030_040_011, "发票抬头不存在");
-    ErrorCode BILL_FILE_FORMAT_INVALID = new ErrorCode(1_030_040_012, "发票文件格式必须与申请格式一致，仅支持 PDF、OFD、XML");
+    ErrorCode BILL_FILE_FORMAT_INVALID = new ErrorCode(1_030_040_012, "发票文件格式必须与申请格式一致，仅支持 、OFD、XML");
 
 
     ErrorCode CHAT_SEND_PARAM_EMPTY = new ErrorCode(1_008_010_000, "发送消息参数不能为空");

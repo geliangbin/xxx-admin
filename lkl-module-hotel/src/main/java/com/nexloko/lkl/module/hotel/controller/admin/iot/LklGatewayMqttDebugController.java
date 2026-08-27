@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
@@ -12,6 +13,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -78,12 +80,23 @@ public class LklGatewayMqttDebugController {
         resp.setQos(qos);
         resp.setRetained(retained);
         resp.setMqttConnected(lklMqttTemplate.isConnected());
-        resp.setProtocolVersion(lklMqttTemplate.protocolVersion() == null ? null : lklMqttTemplate.protocolVersion().name());
+        resp.setProtocolVersion(lklMqttTemplate.protocolVersion() == null
+                ? null : lklMqttTemplate.protocolVersion().name());
         resp.setSubscribeByMqttFx(topic);
         resp.setServerSubscribe(LklMqttTopicBuilder.sharedEvent());
+        resp.setCommandId(frame.getCommandId());
+        resp.setCommandIdHex(frame.getCommandIdHex());
+        resp.setDownlinkTrailerPresent(false);
+        resp.setCheckPasswordHex(null);
+        resp.setChecksumHex(null);
 
-        log.info("[LKL网关MQTT联调][下行发布完成] topic={}, payloadBytes={}, payloadHex={}",
-                topic, payload.length, LklHexUtils.abbreviateHex(payload, 160));
+        DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
+        logContext.setQos(qos);
+        logContext.setRetained(retained);
+        logContext.setMqttProtocol(resp.getProtocolVersion());
+        logContext.setMqttConnected(resp.getMqttConnected());
+        log.info("[LKL网关MQTT联调][下行发布完成][结构化明细] {}",
+                JsonUtils.toJsonString(logContext.toLogMap()));
         return success(resp);
     }
 
@@ -163,7 +176,8 @@ public class LklGatewayMqttDebugController {
         resp.setMqttFxGatewaySubscribeTopic(resp.getServiceTopic());
         resp.setMqttFxGatewayPublishTopic(resp.getEventTopic());
         resp.setExampleDownlinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForDownlink(
-                mac, 0xF0, 0x01, "nexloko".getBytes(StandardCharsets.UTF_8)));
+                mac, 0x65D46A20L, 0xF0, 0x01,
+                "nexloko".getBytes(StandardCharsets.UTF_8)));
         // C1/01 网关5分钟事件包：18字节content，mqtt.fx必须用HEX/Binary模式发送真实byte[]。
         String gatewaySnapshot = mac + "05" + "AABBCCDDEEFF" + "03" + "10" + "01" + "01" + "01";
         resp.setExampleUplinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
@@ -180,6 +194,9 @@ public class LklGatewayMqttDebugController {
         if (StrUtil.isBlank(reqVO.getCmdTypeHex()) || StrUtil.isBlank(reqVO.getCmdSubTypeHex())) {
             throw new IllegalArgumentException("payloadHex为空时，cmdTypeHex和cmdSubTypeHex不能为空");
         }
+        if (StrUtil.isNotBlank(reqVO.getContentHex()) && reqVO.getContentText() != null) {
+            throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+        }
         byte[] content;
         if (StrUtil.isNotBlank(reqVO.getContentHex())) {
             content = LklHexUtils.fromHex(reqVO.getContentHex());
@@ -188,8 +205,14 @@ public class LklGatewayMqttDebugController {
         } else {
             content = new byte[0];
         }
+        long commandId = reqVO.getCommandId() == null
+                ? LklGatewayMqttFrameCodec.currentCommandId() : reqVO.getCommandId();
+        if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
+            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
+        }
         return LklGatewayMqttFrameCodec.buildDownlinkHex(
-                reqVO.getGatewayMac(), reqVO.getCmdTypeHex(), reqVO.getCmdSubTypeHex(), LklHexUtils.toHex(content));
+                reqVO.getGatewayMac(), commandId,
+                reqVO.getCmdTypeHex(), reqVO.getCmdSubTypeHex(), LklHexUtils.toHex(content));
     }
 
     private byte[] resolveUplinkPayload(LklGatewayMqttDebugPublishEventReqVO reqVO) {
@@ -211,7 +234,7 @@ public class LklGatewayMqttDebugController {
         }
         long utcSeconds = reqVO.getUtcSeconds() == null
                 ? Instant.now().getEpochSecond() : reqVO.getUtcSeconds();
-        int logId = reqVO.getLogId() == null ? 1 : reqVO.getLogId();
+        long logId = reqVO.getLogId() == null ? 1L : reqVO.getLogId();
         return LklGatewayMqttFrameCodec.buildUplinkHex(
                 reqVO.getGatewayMac(), utcSeconds, logId,
                 reqVO.getLogTypeHex(), reqVO.getLogSubTypeHex(), LklHexUtils.toHex(content));
