@@ -2,22 +2,22 @@ package com.nexloko.lkl.module.hotel.controller.app.alert;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventHandleReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventPageReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventRespVO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
+
+import java.util.List;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -32,21 +32,6 @@ public class AppAlertEventController {
     @Resource
     private LogMongoRepository logMongoRepository;
 
-    @GetMapping("/page")
-    @Operation(summary = "获得告警事件分页")
-    public CommonResult<PageResult<AlertEventRespVO>> getEventPage(@Valid AlertEventPageReqVO pageReqVO) {
-        PageResult<AlertEventDO> pageResult = alertEventService.getEventPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, AlertEventRespVO.class));
-    }
-
-    @GetMapping("/get")
-    @Operation(summary = "获得告警事件详情")
-    @Parameter(name = "id", description = "告警事件ID", required = true)
-    public CommonResult<AlertEventRespVO> getEvent(@RequestParam("id") Long id) {
-        AlertEventDO event = alertEventService.getEvent(id);
-        return success(BeanUtils.toBean(event, AlertEventRespVO.class));
-    }
-
     @PutMapping("/handle")
     @Operation(summary = "处理/忽略告警事件")
     public CommonResult<Boolean> handleEvent(@Valid @RequestBody AlertEventHandleReqVO reqVO) {
@@ -54,20 +39,18 @@ public class AppAlertEventController {
         return success(true);
     }
 
-    @PostMapping("/manual-detect")
-    @Operation(summary = "根据指定门锁日志手动触发一次飞房识别")
-    @Parameter(name = "logId", description = "Mongo 中的业务日志ID", required = true)
-    public CommonResult<Boolean> manualDetect(@RequestParam("logId") Long logId) {
-        LogDO log = logMongoRepository.selectByBusinessId(logId);
-        alertEventService.detectByLockLog(log);
-        return success(true);
+    @GetMapping("/summary")
+    @Operation(summary = "获取告警事件汇总（按事件类型分组）")
+    public CommonResult<List<AppAlertEventSummaryRespVO>> getEventSummary(@Valid AppAlertEventSummaryReqVO reqVO) {
+        List<AppAlertEventSummaryRespVO> summaryList = alertEventService.getEventSummary(reqVO.getStoreId());
+        return success(summaryList);
     }
-    @PostMapping("/scan-disconnected-locks")
-    @Operation(summary = "扫描门锁长期未连接并生成告警")
-    public CommonResult<Integer> scanDisconnectedLocks(@RequestParam("storeId") Long storeId,
-                                                       @RequestParam(value = "minutes", required = false, defaultValue = "1440") Integer minutes,
-                                                       @RequestParam(value = "limit", required = false, defaultValue = "200") Integer limit) {
-        return success(alertEventService.scanDisconnectedLocks(storeId, minutes, limit));
+
+    @GetMapping("/detail-page")
+    @Operation(summary = "获取告警事件详情分页列表")
+    public CommonResult<PageResult<AppAlertEventDetailRespVO>> getEventDetailPage(@Valid AppAlertEventDetailReqVO reqVO) {
+        PageResult<AppAlertEventDetailRespVO> pageResult = alertEventService.getEventDetailPage(reqVO);
+        return success(pageResult);
     }
 
 }
