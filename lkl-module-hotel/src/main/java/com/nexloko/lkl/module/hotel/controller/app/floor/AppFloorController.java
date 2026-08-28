@@ -4,15 +4,12 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.floor.vo.FloorRespVO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
-import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.service.app.floor.AppFloorService;
 import com.nexloko.lkl.module.hotel.service.floor.FloorService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,7 +34,6 @@ public class AppFloorController {
     private FloorService floorServiceBase;
 
 
-
     @GetMapping("/list")
     @Operation(summary = "根据门店id 获得酒店楼层列表")
     public CommonResult<List<FloorRespVO>> getFloorList(@Valid FloorPageReqVO pageReqVO) {
@@ -47,7 +43,6 @@ public class AppFloorController {
 
     @PostMapping("/create")
     @Operation(summary = "新增酒店楼层")
-    @PreAuthorize("@ss.hasPermission('hotel:floor:create')")
     public CommonResult<Long> createFloor(@Valid @RequestBody FloorCreateReqVO reqVO) {
         return success(floorService.createFloor(reqVO));
     }
