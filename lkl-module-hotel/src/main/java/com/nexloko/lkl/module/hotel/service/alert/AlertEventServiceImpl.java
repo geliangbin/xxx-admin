@@ -2,11 +2,15 @@ package com.nexloko.lkl.module.hotel.service.alert;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventHandleReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
@@ -48,11 +52,14 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @Validated
@@ -1926,5 +1933,123 @@ public class AlertEventServiceImpl implements AlertEventService {
         private Integer eventLevel;
         private String title;
         private String content;
+    }
+
+    /**
+     * 小程序端固定展示的7个事件类型
+     */
+    private static final List<AlertEventTypeEnum> APP_FIXED_EVENT_TYPES = List.of(
+            AlertEventTypeEnum.SUSPECTED_FLY_ROOM,
+            AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK,
+            AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK,
+            AlertEventTypeEnum.LOCK_OPERATION_FAILED,
+            AlertEventTypeEnum.FAKE_LOCK_ALARM,
+            AlertEventTypeEnum.LOW_POWER,
+            AlertEventTypeEnum.UNLOCK_FAILED
+    );
+
+    @Override
+    public List<AppAlertEventSummaryRespVO> getEventSummary(Long storeId) {
+        List<AlertEventDO> allEvents = alertEventMapper.selectList(new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getStoreId, storeId)
+                .eq(AlertEventDO::getDeleted, false));
+        
+        Map<String, List<AlertEventDO>> eventGroupMap = allEvents.stream()
+                .collect(Collectors.groupingBy(AlertEventDO::getEventType));
+        
+        List<AppAlertEventSummaryRespVO> summaryList = new ArrayList<>();
+        
+        int totalAllCount = 0;
+        int totalHandledCount = 0;
+        
+        // 固定返回7个事件类型，即使没有数据也返回（未处理数为0）
+        for (AlertEventTypeEnum fixedType : APP_FIXED_EVENT_TYPES) {
+            String eventType = fixedType.getCode();
+            List<AlertEventDO> events = eventGroupMap.getOrDefault(eventType, new ArrayList<>());
+            
+            AppAlertEventSummaryRespVO summary = new AppAlertEventSummaryRespVO();
+            summary.setEventType(eventType);
+            summary.setEventTitle(fixedType.getName());
+            summary.setTotalCount(events.size());
+            
+            long handledCount = events.stream()
+                    .filter(e -> Integer.valueOf(1).equals(e.getStatus()))
+                    .count();
+            summary.setHandledCount((int) handledCount);
+            summary.setUnhandledCount(events.size() - (int) handledCount);
+            
+            summaryList.add(summary);
+            
+            totalAllCount += events.size();
+            totalHandledCount += (int) handledCount;
+        }
+        
+        // 添加"全部"汇总项
+        AppAlertEventSummaryRespVO allSummary = new AppAlertEventSummaryRespVO();
+        allSummary.setEventType("ALL");
+        allSummary.setEventTitle("全部");
+        allSummary.setTotalCount(totalAllCount);
+        allSummary.setHandledCount(totalHandledCount);
+        allSummary.setUnhandledCount(totalAllCount - totalHandledCount);
+        summaryList.add(0, allSummary);
+        
+        return summaryList;
+    }
+
+    @Override
+    public PageResult<AppAlertEventDetailRespVO> getEventDetailPage(AppAlertEventDetailReqVO reqVO) {
+        LambdaQueryWrapper<AlertEventDO> wrapper = new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getStoreId, reqVO.getStoreId())
+                .eq(AlertEventDO::getDeleted, false)
+                .eq(reqVO.getEventType() != null, AlertEventDO::getEventType, reqVO.getEventType())
+                .eq(reqVO.getStatus() != null, AlertEventDO::getStatus, reqVO.getStatus());
+        
+        // 处理时间范围查询，避免空指针异常
+        if (reqVO.getEventTime() != null && reqVO.getEventTime().length > 0) {
+            wrapper.ge(AlertEventDO::getEventTime, reqVO.getEventTime()[0]);
+        }
+        if (reqVO.getEventTime() != null && reqVO.getEventTime().length > 1) {
+            wrapper.le(AlertEventDO::getEventTime, reqVO.getEventTime()[1]);
+        }
+        
+        wrapper.orderByDesc(AlertEventDO::getEventTime)
+                .orderByDesc(AlertEventDO::getId);
+        
+        PageResult<AlertEventDO> pageResult = alertEventMapper.selectPage(reqVO, wrapper);
+        
+        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper.selectActiveListByStoreId(reqVO.getStoreId()).stream()
+                .filter(item -> "MASTER_LOCK".equals(item.getBindRole()))
+                .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
+        
+        List<AppAlertEventDetailRespVO> detailList = pageResult.getList().stream()
+                .map(event -> {
+                    AppAlertEventDetailRespVO respVO = new AppAlertEventDetailRespVO();
+                    respVO.setId(event.getId());
+                    respVO.setRoomNo(event.getRoomNo());
+                    respVO.setEventTitle(event.getEventTitle());
+                    respVO.setEventContent(event.getEventContent());
+                    respVO.setEventTime(event.getEventTime());
+                    respVO.setStatus(event.getStatus());
+                    respVO.setNotifyStatus(event.getNotifyStatus());
+                    
+                    RoomDeviceBindDO masterLock = masterLockMap.get(event.getRoomId());
+                    respVO.setHasMasterLock(masterLock != null);
+                    
+                    if (event.getRoomId() != null) {
+                        RoomDO room = roomMapper.selectById(event.getRoomId());
+                        if (room != null) {
+                            respVO.setPower(StrUtil.blankToDefault(room.getPower(), "0"));
+                        } else {
+                            respVO.setPower("0");
+                        }
+                    } else {
+                        respVO.setPower("0");
+                    }
+                    
+                    return respVO;
+                })
+                .collect(Collectors.toList());
+        
+        return new PageResult<>(detailList, pageResult.getTotal());
     }
 }
