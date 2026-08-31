@@ -23,7 +23,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.*;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
-import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandDeliveryService;
+import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
+import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandRecordService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
@@ -32,8 +33,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -87,7 +86,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Resource private SelfIotFirmwareMapper firmwareMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
     @Resource private GatewayCommandIdGenerator commandIdGenerator;
-    @Resource private SelfIotCommandDeliveryService commandDeliveryService;
+    @Resource private SelfIotCommandRecordService commandRecordService;
     @Resource private SelfIotGatewayTopologyService topologyService;
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
 
@@ -106,6 +105,324 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             list.add(buildRoomDeviceResp(bind, statusMapper.selectByDeviceId(bind.getDeviceId())));
         }
         return list;
+    }
+
+
+    /**
+     * 查询后台已经真实消费并落库的 MQTT 0x51 上行事件。
+     *
+     * <p>storeId 兼容保留但不再要求前端选择。传入 storeId 时按指定门店校验权限；
+     * 未传时先按 gatewayMac 精确查询，再逐条按当前账号门店权限过滤，避免联调页暴露门店选择。
+     * limit 限制 1~200；无 storeId 时最多预取 5 倍（上限 1000）用于权限过滤。</p>
+     */
+    @Override
+    public List<SelfIotMqttEventRespVO> listRecentMqttEvents(
+            Long storeId, String gatewayMac, Long logId, Long afterId, Integer limit) {
+        return listRecentMqttEventsInternal(storeId, gatewayMac, logId, afterId, limit, false);
+    }
+
+    @Override
+    public List<SelfIotMqttEventRespVO> listRecentMqttEventsForDebug(
+            String gatewayMac, Long logId, Long afterId, Integer limit) {
+        return listRecentMqttEventsInternal(null, gatewayMac, logId, afterId, limit, true);
+    }
+
+    private List<SelfIotMqttEventRespVO> listRecentMqttEventsInternal(
+            Long storeId, String gatewayMac, Long logId, Long afterId, Integer limit, boolean debugQuery) {
+        if (!debugQuery && storeId != null) {
+            requireStorePermission(storeId);
+        }
+        String mac = normalizeMac(gatewayMac);
+        if (StrUtil.isBlank(mac)) {
+            throw new IllegalArgumentException("gatewayMac不能为空");
+        }
+        int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
+        int queryLimit = (!debugQuery && storeId == null) ? Math.min(1000, safeLimit * 5) : safeLimit;
+        List<SelfIotDeviceEventDO> events = eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(!debugQuery && storeId != null, SelfIotDeviceEventDO::getStoreId, storeId)
+                .eq(SelfIotDeviceEventDO::getGatewayMac, mac)
+                .eq(logId != null, SelfIotDeviceEventDO::getLogId, logId)
+                .gt(afterId != null, SelfIotDeviceEventDO::getId, afterId)
+                .eq(SelfIotDeviceEventDO::getDeleted, false)
+                .orderByDesc(SelfIotDeviceEventDO::getId)
+                .last("LIMIT " + queryLimit));
+        Set<Long> relatedCommandIds = Collections.emptySet();
+        if (debugQuery && !events.isEmpty()) {
+            Set<Long> eventLogIds = new HashSet<>();
+            for (SelfIotDeviceEventDO event : events) {
+                if (event.getLogId() != null) eventLogIds.add(event.getLogId());
+            }
+            if (!eventLogIds.isEmpty()) {
+                relatedCommandIds = new HashSet<>();
+                for (SelfIotCommandDO command : commandMapper.selectByGatewayMacAndProtocolCommandIds(mac, eventLogIds)) {
+                    if (command.getProtocolCommandId() != null) relatedCommandIds.add(command.getProtocolCommandId());
+                }
+            }
+        }
+
+        List<SelfIotMqttEventRespVO> result = new ArrayList<>(Math.min(events.size(), safeLimit));
+        for (SelfIotDeviceEventDO event : events) {
+            if (!debugQuery && storeId == null && !hasStorePermission(event.getStoreId())) {
+                continue;
+            }
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedCommandIds);
+            result.add(vo);
+            if (result.size() >= safeLimit) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private SelfIotMqttEventRespVO buildMqttEventResp(
+            SelfIotDeviceEventDO event, boolean debugQuery, Set<Long> relatedCommandIds) {
+        SelfIotMqttEventRespVO vo = new SelfIotMqttEventRespVO();
+        vo.setId(event.getId());
+        vo.setDeviceId(event.getDeviceId());
+        vo.setDeviceMac(event.getDeviceMac());
+        vo.setStoreId(event.getStoreId());
+        vo.setRoomId(event.getRoomId());
+        vo.setBindId(event.getBindId());
+        vo.setGatewayMac(event.getGatewayMac());
+        vo.setProductKey(event.getProductKey());
+        vo.setTopic(event.getTopic());
+        vo.setEventType(event.getEventType());
+        vo.setEventName(event.getEventName());
+        vo.setEventCode(event.getEventCode());
+        vo.setEventCategory(event.getEventCategory());
+        vo.setLogId(event.getLogId());
+        vo.setLogIdHex(event.getLogIdHex());
+        vo.setLogType(event.getLogType());
+        vo.setLogSubType(event.getLogSubType());
+        vo.setContentHex(event.getContentHex());
+        vo.setRawPayloadHex(event.getRawPayloadHex());
+        vo.setCommandAckMatched(event.getCommandAckMatched());
+        vo.setMatchedCommandNo(event.getMatchedCommandNo());
+
+        boolean commandResponse = Boolean.TRUE.equals(event.getCommandAckMatched())
+                || StrUtil.isNotBlank(event.getMatchedCommandNo());
+        if (debugQuery && !commandResponse && event.getLogId() != null) {
+            // 调试台按 gatewayMac + 4B logId/commandId 做传输层关联。
+            // 即使业务 ACK 因内容签名/认证关系未最终确认，也不会把一次明确的命令回复误当成“主动上报”。
+            commandResponse = relatedCommandIds != null && relatedCommandIds.contains(event.getLogId());
+        }
+        vo.setSourceType(commandResponse ? "COMMAND_RESPONSE" : "DEVICE_REPORT");
+        vo.setSourceName(commandResponse
+                ? (Boolean.TRUE.equals(event.getCommandAckMatched()) ? "下发响应（ACK已匹配）" : "下发响应（commandId关联）")
+                : "网关主动上报");
+        vo.setPayloadJson(event.getPayloadJson());
+        vo.setReportTime(event.getReportTime());
+        vo.setReceiveTime(event.getReceiveTime());
+        return vo;
+    }
+
+    /**
+     * 查询 MQTT 调试台当前协议指令的正式下行历史。
+     *
+     * <p>只读取 h_self_iot_command，不使用前端会话内存，因此刷新页面后历史仍然存在。
+     * cmdType/cmdSubType 从 payloadJson/frameHex 中解析；DEBUG 与动态 MQTT 业务接口使用同一命令表，
+     * 页面可以按当前选择的 F0/F1/F2/F3 指令稳定切换。</p>
+     */
+    @Override
+    public List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommands(
+            Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit) {
+        return listRecentMqttCommandsInternal(storeId, gatewayMac, cmdType, cmdSubType, limit, false);
+    }
+
+    @Override
+    public List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsForDebug(
+            String gatewayMac, String cmdType, String cmdSubType, Integer limit) {
+        return listRecentMqttCommandsInternal(null, gatewayMac, cmdType, cmdSubType, limit, true);
+    }
+
+    private List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsInternal(
+            Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit, boolean debugQuery) {
+        if (!debugQuery && storeId != null) {
+            requireStorePermission(storeId);
+        }
+        String mac = normalizeMac(gatewayMac);
+        if (StrUtil.isBlank(mac)) {
+            throw new IllegalArgumentException("gatewayMac不能为空");
+        }
+        String expectedType = normalizeProtocolByte(cmdType);
+        String expectedSubType = normalizeProtocolByte(cmdSubType);
+        int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
+
+        // 调试指令共享同一 gatewayMac。最多预取 1000 条再按协议类型筛选，
+        // 避免依赖数据库 JSON 方言，同时保证常规联调历史足够完整。
+        int queryLimit = Math.max(200, Math.min(1000, safeLimit * 20));
+        List<SelfIotCommandDO> commands = commandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(!debugQuery && storeId != null, SelfIotCommandDO::getStoreId, storeId)
+                .eq(SelfIotCommandDO::getGatewayMac, mac)
+                .eq(SelfIotCommandDO::getCommandType, "mqtt_dynamic")
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT " + queryLimit));
+
+        RoomDeviceBindDO gatewayBind = (!debugQuery && storeId == null)
+                ? roomDeviceBindMapper.selectActiveByDeviceMac(mac) : null;
+        Long fallbackStoreId = gatewayBind == null ? null : gatewayBind.getStoreId();
+        List<SelfIotMqttCommandHistoryRespVO> result = new ArrayList<>(Math.min(commands.size(), safeLimit));
+        for (SelfIotCommandDO command : commands) {
+            if (!debugQuery && storeId == null && !canReadMqttCommand(command, fallbackStoreId)) {
+                continue;
+            }
+            Map<String, Object> payload = safeParseMap(command.getPayloadJson());
+            MqttCommandFrameView frameView = resolveMqttCommandFrame(command, payload);
+            if (expectedType != null && !Objects.equals(expectedType, frameView.cmdType)) {
+                continue;
+            }
+            if (expectedSubType != null && !Objects.equals(expectedSubType, frameView.cmdSubType)) {
+                continue;
+            }
+            result.add(buildMqttCommandHistoryResp(command, frameView));
+            if (result.size() >= safeLimit) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private boolean canReadMqttCommand(SelfIotCommandDO command, Long fallbackStoreId) {
+        if (command == null) {
+            return false;
+        }
+        if (command.getStoreId() != null) {
+            return hasStorePermission(command.getStoreId());
+        }
+        // Debug 命令可能在早期版本中未写 storeId；仅当该网关当前已绑定到有权限门店时兼容展示。
+        return fallbackStoreId != null && hasStorePermission(fallbackStoreId);
+    }
+
+    private SelfIotMqttCommandHistoryRespVO buildMqttCommandHistoryResp(
+            SelfIotCommandDO command, MqttCommandFrameView frameView) {
+        SelfIotMqttCommandHistoryRespVO vo = new SelfIotMqttCommandHistoryRespVO();
+        vo.setId(command.getId());
+        vo.setCommandNo(command.getCommandNo());
+        vo.setProtocolCommandId(command.getProtocolCommandId());
+        vo.setProtocolCommandIdHex(command.getProtocolCommandId() == null ? null
+                : String.format("%08X", command.getProtocolCommandId() & 0xFFFFFFFFL));
+        vo.setStoreId(command.getStoreId());
+        vo.setRoomId(command.getRoomId());
+        vo.setBindId(command.getBindId());
+        vo.setDeviceId(command.getDeviceId());
+        vo.setDeviceMac(command.getDeviceMac());
+        vo.setGatewayDeviceId(command.getGatewayDeviceId());
+        vo.setGatewayMac(command.getGatewayMac());
+        vo.setCommandType(command.getCommandType());
+        vo.setCommandName(command.getCommandName());
+        vo.setAction(command.getAction());
+        vo.setAckMode(command.getAckMode());
+        vo.setSourceType(command.getSourceType());
+        vo.setStatus(command.getStatus());
+        vo.setStatusName(mqttCommandStatusName(command.getStatus()));
+        vo.setCmdType(frameView.cmdType);
+        vo.setCmdSubType(frameView.cmdSubType);
+        vo.setContentHex(frameView.contentHex);
+        vo.setContentLength(frameView.contentLength);
+        vo.setPayloadHex(frameView.payloadHex);
+        vo.setPayloadBytes(frameView.payloadBytes);
+        vo.setTopic(LklMqttTopicBuilder.service(
+                StrUtil.blankToDefault(gatewayDispatchProperties.getProductKey(), "GATEWAY_BASIC"),
+                normalizeMac(command.getGatewayMac())));
+        vo.setPayloadJson(command.getPayloadJson());
+        vo.setResultCode(command.getResultCode());
+        vo.setResultMsg(command.getResultMsg());
+        vo.setResultJson(command.getResultJson());
+        vo.setCreateTime(command.getCreateTime());
+        vo.setSendTime(command.getSendTime());
+        vo.setAckTime(command.getAckTime());
+        vo.setExpireTime(command.getExpireTime());
+        vo.setUpdateTime(command.getUpdateTime());
+        return vo;
+    }
+
+    private MqttCommandFrameView resolveMqttCommandFrame(SelfIotCommandDO command, Map<String, Object> payload) {
+        MqttCommandFrameView view = new MqttCommandFrameView();
+        if (payload != null) {
+            view.cmdType = normalizeProtocolByte(valueString(payload, "cmdType", "cmdTypeHex"));
+            view.cmdSubType = normalizeProtocolByte(valueString(payload, "cmdSubType", "cmdSubTypeHex"));
+            view.contentHex = normalizeOptionalHex(valueString(payload, "contentHex"));
+            view.payloadHex = normalizeOptionalHex(valueString(payload, "frameHex", "payloadHex"));
+            Object contentLength = payload.get("contentLength");
+            if (contentLength instanceof Number) {
+                view.contentLength = ((Number) contentLength).intValue();
+            }
+        }
+        if (StrUtil.isNotBlank(view.payloadHex)) {
+            try {
+                LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(LklHexUtils.fromHex(view.payloadHex));
+                view.cmdType = frame.getCommandTypeHex();
+                view.cmdSubType = frame.getCommandSubTypeHex();
+                view.contentHex = frame.getContentHex();
+                view.contentLength = frame.getContentLength();
+                view.payloadBytes = LklHexUtils.fromHex(view.payloadHex).length;
+            } catch (Exception ex) {
+                log.debug("[MQTT下行历史][frameHex解析失败][commandNo={}, payloadHex={}]",
+                        command.getCommandNo(), view.payloadHex, ex);
+            }
+        }
+        if (view.contentLength == null && StrUtil.isNotBlank(view.contentHex)) {
+            view.contentLength = view.contentHex.length() / 2;
+        }
+        if (view.payloadBytes == null && StrUtil.isNotBlank(view.payloadHex)) {
+            view.payloadBytes = view.payloadHex.length() / 2;
+        }
+        return view;
+    }
+
+    private String valueString(Map<String, Object> payload, String... keys) {
+        if (payload == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object value = payload.get(key);
+            if (value != null && StrUtil.isNotBlank(String.valueOf(value))) {
+                return String.valueOf(value);
+            }
+        }
+        return null;
+    }
+
+    private String normalizeProtocolByte(String value) {
+        if (StrUtil.isBlank(value)) {
+            return null;
+        }
+        String hex = value.trim().replace("0x", "").replace("0X", "").toUpperCase(Locale.ROOT);
+        if (!hex.matches("[0-9A-F]{1,2}")) {
+            return null;
+        }
+        return hex.length() == 1 ? "0" + hex : hex;
+    }
+
+    private String normalizeOptionalHex(String value) {
+        if (StrUtil.isBlank(value)) {
+            return null;
+        }
+        String hex = value.replace("0x", "").replace("0X", "")
+                .replace(" ", "").replace(":", "").replace("-", "").toUpperCase(Locale.ROOT);
+        return hex.matches("[0-9A-F]*") && (hex.length() & 1) == 0 ? hex : value;
+    }
+
+    private String mqttCommandStatusName(Integer status) {
+        if (status == null) return "未知";
+        switch (status) {
+            case 0: return "待投递";
+            case 1: return "已发送/待回执";
+            case 2: return "回执成功";
+            case 3: return "失败";
+            case 4: return "超时";
+            default: return "状态" + status;
+        }
+    }
+
+    private static final class MqttCommandFrameView {
+        private String cmdType;
+        private String cmdSubType;
+        private String contentHex;
+        private Integer contentLength;
+        private String payloadHex;
+        private Integer payloadBytes;
     }
 
     /**
@@ -613,6 +930,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         command.setCommandType(commandType);
         command.setCommandName(commandName);
         command.setAction(action);
+        command.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
         validateActionTopology(bind, gateway);
         // MQTT 默认协议必须在落库前完成纯编码校验：不做网络 I/O，但要让未确认协议、非法槽位、
         // 缺失 BLE 门锁透传 payload 等错误立即返回给调用方，避免留下“已创建但必然无法发送”的命令。
@@ -625,8 +943,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         command.setDeleted(false);
         command.setResultCode("CREATED");
         command.setResultMsg("命令已持久化，事务提交后投递到消息通道");
-        commandMapper.insert(command);
-        dispatchAfterCommit(command.getId());
+        commandRecordService.createAndDispatch(command);
 
         SelfIotCommandRespVO resp = new SelfIotCommandRespVO();
         resp.setCommandId(command.getId());
@@ -634,6 +951,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         resp.setProtocolCommandId(command.getProtocolCommandId());
         resp.setProtocolCommandIdHex(String.format("%08X", command.getProtocolCommandId() & 0xFFFFFFFFL));
         resp.setStatus(command.getStatus());
+        resp.setAckMode(command.getAckMode());
+        resp.setSourceType(command.getSourceType());
         resp.setMessage(command.getResultMsg());
         return resp;
     }
@@ -715,28 +1034,6 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             return fixed;
         }
         return commandIdGenerator.next(gatewayMac);
-    }
-
-    private void dispatchAfterCommit(Long commandId) {
-        if (commandId == null) return;
-        Runnable task = () -> {
-            try {
-                commandDeliveryService.dispatchById(commandId);
-            } catch (Exception ex) {
-                log.error("[SelfIotDevice][命令事务后投递异常][commandId={}]，保留status=0由补偿Job处理", commandId, ex);
-            }
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()
-                && TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    task.run();
-                }
-            });
-        } else {
-            task.run();
-        }
     }
 
     private Long extractFrameCommandId(Object payload) {

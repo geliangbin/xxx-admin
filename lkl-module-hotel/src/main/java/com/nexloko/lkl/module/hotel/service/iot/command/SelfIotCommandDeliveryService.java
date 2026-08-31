@@ -23,6 +23,8 @@ public class SelfIotCommandDeliveryService {
     private SelfIotCommandMapper commandMapper;
     @Resource
     private SelfIotCommandDispatcher commandDispatcher;
+    @Resource
+    private CommandAckPolicyResolver ackPolicyResolver;
 
     public boolean dispatchById(Long commandId) {
         if (commandId == null) return false;
@@ -52,7 +54,12 @@ public class SelfIotCommandDeliveryService {
             log.error("[SelfIotCommandDelivery][投递异常][commandNo={}]", command.getCommandNo(), ex);
         }
         if (accepted) {
-            return commandMapper.markBrokerAccepted(command.getId(), now) > 0;
+            String ackMode = command.getAckMode();
+            if (ackMode == null) ackMode = ackPolicyResolver.resolveAckMode(command);
+            if (ackPolicyResolver.waitsForTerminalAck(ackMode)) {
+                return commandMapper.markBrokerAccepted(command.getId(), now) > 0;
+            }
+            return commandMapper.markBrokerAcceptedNoDirectAck(command.getId(), now, ackMode) > 0;
         }
 
         String resultCode = command.getResultCode();

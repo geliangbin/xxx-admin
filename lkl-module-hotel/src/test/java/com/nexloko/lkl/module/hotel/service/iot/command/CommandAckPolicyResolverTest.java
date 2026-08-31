@@ -1,0 +1,75 @@
+package com.nexloko.lkl.module.hotel.service.iot.command;
+
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CommandAckPolicyResolverTest {
+
+    private static final String GATEWAY = "ED9DB319AEFE";
+    private static final long ID = 0xBE0D6ED4L;
+    private final CommandAckPolicyResolver resolver = new CommandAckPolicyResolver();
+
+    @Test
+    void f202ShouldStrictMatchC302WithSameRequestedConfig() {
+        SelfIotCommandDO command = command(0xF2, 0x02, "F001");
+        UplinkEventContext context = context(0xC3, 0x02, "F001076E65786C6F6B6F");
+        assertEquals(CommandAckPolicyResolver.ACK_MODE_STRICT, resolver.resolveAckMode(command));
+        assertTrue(resolver.matchesExpectedAck(command, context));
+    }
+
+    @Test
+    void f001MustNotTreatC302AsDirectAck() {
+        SelfIotCommandDO command = command(0xF0, 0x01, "6E65786C6F6B6F");
+        UplinkEventContext context = context(0xC3, 0x02, "F001076E65786C6F6B6F");
+        assertEquals(CommandAckPolicyResolver.ACK_MODE_READBACK, resolver.resolveAckMode(command));
+        assertFalse(resolver.waitsForTerminalAck(resolver.resolveAckMode(command)));
+        assertFalse(resolver.matchesExpectedAck(command, context));
+    }
+
+    @Test
+    void f301ShouldAlsoValidateLockMacForC401() {
+        SelfIotCommandDO command = command(0xF3, 0x01, "DB74B85F30D6A001");
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC4, 0x01, "DB74B85F30D6B001")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC4, 0x01, "EE13BCE17727B001")));
+    }
+
+    private SelfIotCommandDO command(int type, int subType, String contentHex) {
+        byte[] frame = LklGatewayMqttFrameCodec.buildDownlink(GATEWAY, ID, type, subType, LklHexUtils.fromHex(contentHex));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("frameHex", LklHexUtils.toHex(frame));
+        SelfIotCommandDO command = new SelfIotCommandDO();
+        command.setGatewayMac(GATEWAY);
+        command.setDeviceMac(GATEWAY);
+        command.setProtocolCommandId(ID);
+        command.setPayloadJson(JsonUtils.toJsonString(payload));
+        command.setAction("mqtt_dynamic");
+        return command;
+    }
+
+    private UplinkEventContext context(int type, int subType, String contentHex) {
+        LklGatewayUplinkContentParser.DecodedContent decoded =
+                LklGatewayUplinkContentParser.parse(type, subType, LklHexUtils.fromHex(contentHex));
+        UplinkEventContext context = new UplinkEventContext();
+        context.setGatewayMac(GATEWAY);
+        context.setLogId(ID);
+        context.setLogType(type);
+        context.setLogTypeHex(String.format("%02X", type));
+        context.setLogSubType(subType);
+        context.setLogSubTypeHex(String.format("%02X", subType));
+        context.setEventName(decoded.getEventName());
+        context.setPayload(decoded.getFields());
+        return context;
+    }
+}
