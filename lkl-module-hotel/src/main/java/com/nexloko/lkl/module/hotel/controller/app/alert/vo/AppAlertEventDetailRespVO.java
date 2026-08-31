@@ -23,7 +23,10 @@ public class AppAlertEventDetailRespVO {
     @Schema(description = "事件标题")
     private String eventTitle;
     
-    @Schema(description = "事件内容")
+    @Schema(description = "简要说明（B端页面优先使用该字段）")
+    private String eventBrief;
+
+    @Schema(description = "兼容旧版小程序：返回与 eventBrief 相同的用户可读说明，不返回技术排查内容")
     private String eventContent;
     
     @Schema(description = "发生时间")

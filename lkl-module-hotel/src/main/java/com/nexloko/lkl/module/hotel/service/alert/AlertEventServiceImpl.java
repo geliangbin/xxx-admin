@@ -126,12 +126,22 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     @Override
     public PageResult<AlertEventDO> getEventPage(AlertEventPageReqVO reqVO) {
-        return alertEventMapper.selectPage(reqVO);
+        PageResult<AlertEventDO> pageResult = alertEventMapper.selectPage(reqVO);
+        if (pageResult != null && CollUtil.isNotEmpty(pageResult.getList())) {
+            // 历史记录中的 eventBrief 可能还是旧版“泛化说明”。
+            // 返回给前端前统一根据 eventContent 重新生成用户可读摘要，不改动原始技术内容。
+            pageResult.getList().forEach(event -> event.setEventBrief(resolveEventBrief(event)));
+        }
+        return pageResult;
     }
 
     @Override
     public AlertEventDO getEvent(Long id) {
-        return alertEventMapper.selectById(id);
+        AlertEventDO event = alertEventMapper.selectById(id);
+        if (event != null) {
+            event.setEventBrief(resolveEventBrief(event));
+        }
+        return event;
     }
 
     @Override
@@ -424,6 +434,8 @@ public class AlertEventServiceImpl implements AlertEventService {
         if (duplicate != null) {
             return;
         }
+        String eventContent = buildEventContent(context, candidate);
+        String eventBrief = buildUserEventBrief(candidate.getEventType(), candidate.getTitle(), eventContent, context.getRoomNo());
         AlertEventDO event = AlertEventDO.builder()
                 .storeId(context.getLogDO().getStoreId())
                 .roomId(context.getRoom() == null ? null : context.getRoom().getId())
@@ -432,7 +444,8 @@ public class AlertEventServiceImpl implements AlertEventService {
                 .eventType(candidate.getEventType())
                 .eventLevel(rule.getEventLevel() == null ? candidate.getEventLevel() : rule.getEventLevel())
                 .eventTitle(candidate.getTitle())
-                .eventContent(buildEventContent(context, candidate))
+                .eventBrief(eventBrief)
+                .eventContent(eventContent)
                 .sourceLogId(context.getLogDO().getId())
                 .sourceMongoId(context.getLogDO().getMongoId())
                 .messageId(context.getLogDO().getMessageId())
@@ -1196,6 +1209,196 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     private String safeCode(String code) {
         return StrUtil.isBlank(code) ? "-" : "0x" + upper(code);
+    }
+
+    /**
+     * 生成给酒店员工/B端小程序看的简短说明。
+     *
+     * <p>eventContent 继续保存完整技术证据；eventBrief 从 eventContent 中提取“房间、入住状态、
+     * 开门方式、执行结果、业务原因”等关键内容，再转换成普通用户能直接理解的表达。</p>
+     *
+     * <p>例如：</p>
+     * <pre>
+     * eventContent = 小程序/蓝牙开锁-外开成功 门店ID=47，房间=702，...，入住状态=NON_STAY，...
+     * eventBrief   = 702房当前无入住订单；开门方式：小程序/蓝牙；结果：从门外开门成功。请确认是否为工作人员正常操作。
+     * </pre>
+     */
+    private String buildUserEventBrief(String eventType, String eventTitle, String eventContent, String roomNo) {
+        String technicalContent = StrUtil.blankToDefault(eventContent, "");
+        String roomLabel = buildBriefRoomLabel(roomNo, technicalContent);
+        String businessText = extractBusinessText(technicalContent);
+
+        if (AlertEventTypeEnum.LOW_POWER.getCode().equals(eventType)) {
+            Integer power = extractPowerFromEventContent(technicalContent);
+            return power == null
+                    ? roomLabel + "门锁电量较低，请尽快更换电池。"
+                    : roomLabel + "门锁电量仅剩 " + power + "%，请尽快更换电池。";
+        }
+        if (AlertEventTypeEnum.FAKE_LOCK_ALARM.getCode().equals(eventType)) {
+            return roomLabel + "房门未关紧，请到现场检查并重新关门。";
+        }
+        if (AlertEventTypeEnum.LOCK_OPERATION_FAILED.getCode().equals(eventType)) {
+            String reason = cleanBusinessReason(businessText, "门锁操作失败");
+            return roomLabel + "门锁操作失败" + (StrUtil.isBlank(reason) ? "" : "；原因：" + reason) + "。请检查门锁状态后重试。";
+        }
+        if (AlertEventTypeEnum.UNLOCK_FAILED.getCode().equals(eventType)) {
+            String reason = cleanBusinessReason(businessText, "开锁失败");
+            return roomLabel + "开锁失败" + (StrUtil.isBlank(reason) ? "" : "；原因：" + reason) + "。请检查开锁权限和门锁状态。";
+        }
+        if (AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode().equals(eventType)) {
+            if (technicalContent.contains("反锁") || businessText.contains("反锁")) {
+                return roomLabel + "当前无入住订单；异常情况：反锁持续超过 "
+                        + FLY_ROOM_ANTI_LOCK_CANCEL_TIMEOUT_MINUTES + " 分钟未解除，疑似房间被使用，请及时核查。";
+            }
+            return roomLabel + "当前无入住订单；异常情况：开门后持续有活动或通电超过 1 小时，疑似房间被使用，请及时核查。";
+        }
+        if (AlertEventTypeEnum.NON_STAY_EXTERNAL_UNLOCK.getCode().equals(eventType)) {
+            String unlockSource = extractUnlockSource(businessText, technicalContent);
+            return roomLabel + "当前无入住订单；开门方式：" + StrUtil.blankToDefault(unlockSource, "未知方式")
+                    + "；结果：从门外开门成功。请确认是否为工作人员正常操作。";
+        }
+        if (AlertEventTypeEnum.STAY_NON_GUEST_UNLOCK.getCode().equals(eventType)) {
+            String unlockSource = extractUnlockSource(businessText, technicalContent);
+            return roomLabel + "当前有住客入住；开门方式：" + StrUtil.blankToDefault(unlockSource, "未知方式")
+                    + "；结果：从门外开门成功，但未匹配当前住客。请核查实际开门人员。";
+        }
+
+        if (StrUtil.isNotBlank(businessText)) {
+            return roomLabel + businessText + (businessText.endsWith("。") ? "" : "。");
+        }
+        return roomLabel + StrUtil.blankToDefault(eventTitle, "发现异常，请及时核查。");
+    }
+
+    /**
+     * 兼容历史告警：旧数据即使已经保存了旧版 eventBrief，只要 eventContent 仍包含结构化技术证据，
+     * 返回接口时就实时重建摘要，因此不需要批量更新历史数据。
+     */
+    private String resolveEventBrief(AlertEventDO event) {
+        if (event == null) {
+            return "发现异常，请及时核查。";
+        }
+        String technicalContent = StrUtil.blankToDefault(event.getEventContent(), "");
+        if (isStructuredEventContent(technicalContent)) {
+            return buildUserEventBrief(event.getEventType(), event.getEventTitle(), technicalContent, event.getRoomNo());
+        }
+        if (StrUtil.isNotBlank(event.getEventBrief())) {
+            return event.getEventBrief().trim();
+        }
+        return buildUserEventBrief(event.getEventType(), event.getEventTitle(), technicalContent, event.getRoomNo());
+    }
+
+    private boolean isStructuredEventContent(String content) {
+        return StrUtil.isNotBlank(content)
+                && (content.contains("门店ID=")
+                || content.contains("入住状态=")
+                || content.contains("日志摘要=")
+                || content.contains("设备MAC=")
+                || content.contains("messageId="));
+    }
+
+    private String buildBriefRoomLabel(String roomNo, String eventContent) {
+        String resolvedRoomNo = StrUtil.blankToDefault(roomNo, extractStructuredValue(eventContent, "房间"));
+        if (StrUtil.isBlank(resolvedRoomNo) || "-".equals(resolvedRoomNo)) {
+            return "该房间";
+        }
+        return resolvedRoomNo.trim() + "房";
+    }
+
+    /** 只取 eventContent 前面的业务语义，截掉门店ID、MAC、messageId、日志摘要等技术信息。 */
+    private String extractBusinessText(String eventContent) {
+        if (StrUtil.isBlank(eventContent)) {
+            return "";
+        }
+        String text = eventContent.trim();
+        String[] technicalMarkers = {" 门店ID=", "，门店ID=", ",门店ID=", "门店ID="};
+        int cut = -1;
+        for (String marker : technicalMarkers) {
+            int index = text.indexOf(marker);
+            if (index >= 0 && (cut < 0 || index < cut)) {
+                cut = index;
+            }
+        }
+        if (cut >= 0) {
+            text = text.substring(0, cut);
+        }
+        return text.trim();
+    }
+
+    private String extractStructuredValue(String eventContent, String key) {
+        if (StrUtil.isBlank(eventContent) || StrUtil.isBlank(key)) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?:^|[\\s，,])" + java.util.regex.Pattern.quote(key) + "=([^，,\\s]+)")
+                .matcher(eventContent);
+        return matcher.find() ? matcher.group(1).trim() : null;
+    }
+
+    private Integer extractPowerFromEventContent(String eventContent) {
+        if (StrUtil.isBlank(eventContent)) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?:门锁剩余电量|电量(?:仅剩)?)\\s*(\\d{1,3})%")
+                .matcher(eventContent);
+        if (!matcher.find()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(matcher.group(1));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private String cleanBusinessReason(String businessText, String defaultText) {
+        String reason = StrUtil.blankToDefault(businessText, "").trim();
+        if (StrUtil.isBlank(reason) || reason.equals(defaultText)) {
+            return null;
+        }
+        while (reason.endsWith("。") || reason.endsWith("；") || reason.endsWith(";")) {
+            reason = reason.substring(0, reason.length() - 1).trim();
+        }
+        return reason;
+    }
+
+    /**
+     * 从 eventContent 的业务前缀或 B1/B5 解析摘要中提取“开门方式”。
+     * 对用户展示时不出现操作模式码（15/16/18 等），只保留“蓝牙、房卡、密码、远程控制”等可理解名称。
+     */
+    private String extractUnlockSource(String businessText, String eventContent) {
+        String source = StrUtil.blankToDefault(businessText, "").trim();
+        int successIndex = source.indexOf("-外开成功");
+        if (successIndex >= 0) {
+            source = source.substring(0, successIndex).trim();
+        }
+        if (source.startsWith("外开成功")) {
+            source = "";
+        }
+        if (StrUtil.isBlank(source)) {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern
+                    .compile("操作模式=[^，,\\s]*\\(([^)]+)\\)")
+                    .matcher(StrUtil.blankToDefault(eventContent, ""));
+            if (matcher.find()) {
+                source = matcher.group(1).trim();
+            }
+        }
+        source = source.replace("开锁", "").trim();
+        if (source.contains("小程序/蓝牙") || source.contains("蓝牙")) {
+            return "小程序/蓝牙";
+        }
+        if (source.contains("客户房卡")) return "客户房卡";
+        if (source.contains("离线房卡")) return "离线房卡";
+        if (source.contains("楼层卡")) return "楼层卡";
+        if (source.contains("楼栋卡")) return "楼栋卡";
+        if (source.contains("其他卡")) return "其他房卡";
+        if (source.contains("身份证")) return "身份证";
+        if (source.contains("二维码")) return "二维码";
+        if (source.contains("密码")) return "密码";
+        if (source.contains("远程控制")) return "远程控制";
+        if (source.contains("测试A卡")) return "测试A卡";
+        if (source.contains("测试B卡")) return "测试B卡";
+        return StrUtil.isBlank(source) ? null : source;
     }
 
     private String buildEventContent(AlertContext context, AlertCandidate candidate) {
@@ -2027,7 +2230,11 @@ public class AlertEventServiceImpl implements AlertEventService {
                     respVO.setId(event.getId());
                     respVO.setRoomNo(event.getRoomNo());
                     respVO.setEventTitle(event.getEventTitle());
-                    respVO.setEventContent(event.getEventContent());
+                    String eventBrief = resolveEventBrief(event);
+                    respVO.setEventBrief(eventBrief);
+                    // 兼容已经上线、仍读取 eventContent 的旧版 B 端：这里也只返回用户可读文案，
+                    // 不再把 MAC、messageId、内部枚举、日志摘要等技术信息暴露给普通用户。
+                    respVO.setEventContent(eventBrief);
                     respVO.setEventTime(event.getEventTime());
                     respVO.setStatus(event.getStatus());
                     respVO.setNotifyStatus(event.getNotifyStatus());
