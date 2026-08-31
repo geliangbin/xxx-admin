@@ -12,5 +12,9 @@ public interface SelfIotDeviceService {
     SelfIotRoomDeviceRespVO getStatus(Long bindId);
     SelfIotCommandRespVO applyConfig(SelfIotConfigApplyReqVO reqVO);
     SelfIotMqttCommandRespVO sendMqttCommand(SelfIotMqttCommandReqVO reqVO);
+    List<SelfIotMqttEventRespVO> listRecentMqttEvents(Long storeId, String gatewayMac, Long logId, Long afterId, Integer limit);
+    List<SelfIotMqttEventRespVO> listRecentMqttEventsForDebug(String gatewayMac, Long logId, Long afterId, Integer limit);
+    List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommands(Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit);
+    List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsForDebug(String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO);
 }

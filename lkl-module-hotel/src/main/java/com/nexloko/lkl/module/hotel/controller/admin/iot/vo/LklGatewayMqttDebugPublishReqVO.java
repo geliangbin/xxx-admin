@@ -25,7 +25,7 @@ public class LklGatewayMqttDebugPublishReqVO {
     /** 完整下行帧 HEX；非空时优先于其余组帧字段。 */
     private String payloadHex;
 
-    /** 4 字节无符号指令 ID；为空时使用后台当前 UTC 秒。 */
+    /** 4 字节无符号关联ID；为空时使用与真实业务相同的 GatewayCommandIdGenerator 自动生成。 */
     private Long commandId;
 
     /** 指令类型，例如 F0。payloadHex 为空时必填。 */
@@ -49,4 +49,7 @@ public class LklGatewayMqttDebugPublishReqVO {
     private Integer qos = 1;
 
     private Boolean retained = false;
+
+    /** 正式命令等待ACK/过程结果的最长秒数。 */
+    private Integer expireSeconds = 60;
 }

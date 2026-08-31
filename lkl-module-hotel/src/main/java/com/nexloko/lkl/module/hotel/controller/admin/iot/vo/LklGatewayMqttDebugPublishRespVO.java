@@ -4,6 +4,12 @@ import lombok.Data;
 
 @Data
 public class LklGatewayMqttDebugPublishRespVO {
+    private String commandNo;
+    private Integer status;
+    private String resultCode;
+    private String resultMsg;
+    private String ackMode;
+    private String sourceType;
     private String topic;
     private String payloadHex;
     private Integer payloadBytes;

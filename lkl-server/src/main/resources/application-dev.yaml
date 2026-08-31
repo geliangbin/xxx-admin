@@ -74,7 +74,7 @@ spring:
 # Quartz 配置项，对应 QuartzProperties 配置类
 spring:
   quartz:
-    auto-startup: true # 测试环境，需要开启 Job
+    auto-startup: ${LKL_SCHEDULING_ENABLED:false} # 本地 dev 默认关闭 Quartz；需要联调定时任务时设置 LKL_SCHEDULING_ENABLED=true
     scheduler-name: ${spring.application.name:lkl-server}-${spring.profiles.active:default}-scheduler # Scheduler 名字：按应用+环境隔离，避免不同环境共用 Quartz JDBC 表抢任务
     job-store-type: jdbc # Job 存储器类型。默认为 memory 表示内存，可选 jdbc 使用数据库。
     wait-for-jobs-to-complete-on-shutdown: true # 应用关闭时，是否等待定时任务执行完成。默认为 false ，建议设置为 true
@@ -99,6 +99,17 @@ spring:
             class: org.quartz.simpl.SimpleThreadPool # 线程池类型
     jdbc: # 使用 JDBC 的 JobStore 的时候，JDBC 的配置
       initialize-schema: NEVER # 是否自动使用 SQL 初始化 Quartz 表结构。这里设置成 never ，我们手动创建表结构。
+
+# 本地调试总开关：关闭 Redis @Scheduled 定时任务 Bean 的注册。
+# 如需临时联调定时任务，启动前设置环境变量 LKL_SCHEDULING_ENABLED=true。
+lkl:
+  scheduling:
+    enabled: ${LKL_SCHEDULING_ENABLED:false}
+
+# 验证码组件自身也带定时清理逻辑；dev 默认设为 0，避免后台线程周期执行影响调试日志。
+aj:
+  captcha:
+    timing-clear: ${LKL_CAPTCHA_TIMING_CLEAR:0}
 
 
 # Lock4j 配置项

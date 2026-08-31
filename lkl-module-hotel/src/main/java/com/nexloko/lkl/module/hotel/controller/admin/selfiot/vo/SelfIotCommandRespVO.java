@@ -9,5 +9,7 @@ public class SelfIotCommandRespVO {
     private Long protocolCommandId;
     private String protocolCommandIdHex;
     private Integer status;
+    private String ackMode;
+    private String sourceType;
     private String message;
 }

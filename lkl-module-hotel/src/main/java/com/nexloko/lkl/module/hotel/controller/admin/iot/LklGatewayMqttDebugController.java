@@ -13,7 +13,20 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandHistoryRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttEventRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
+import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandRecordService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
+import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,6 +45,10 @@ import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
@@ -53,57 +70,98 @@ public class LklGatewayMqttDebugController {
     private static final int DEFAULT_QOS = 1;
     private static final long PUBLISH_TIMEOUT_SECONDS = 10L;
 
-    @Resource
-    private LklMqttTemplate lklMqttTemplate;
+    @Resource private LklMqttTemplate lklMqttTemplate;
+    @Resource private GatewayCommandIdGenerator commandIdGenerator;
+    @Resource private SelfIotCommandRecordService commandRecordService;
+    @Resource private SelfIotCommandMapper commandMapper;
+    @Resource private DeviceMapper deviceMapper;
+    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
+    @Resource private SelfIotDeviceService selfIotDeviceService;
 
     @PermitAll
     @GetMapping("/connection-status")
     @Operation(summary = "调试：查看lkl-server自身MQTT连接状态（不是网关设备在线状态）")
-    public CommonResult<java.util.Map<String, Object>> connectionStatus() {
+    public CommonResult<Map<String, Object>> connectionStatus() {
         return success(lklMqttTemplate.diagnostics());
     }
 
     @PermitAll
     @PostMapping("/publish-service")
-    @Operation(summary = "调试：后台发布网关下行service二进制payload")
-    public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(@Valid @RequestBody LklGatewayMqttDebugPublishReqVO reqVO) throws Exception {
-        byte[] payload = resolvePayload(reqVO);
-        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
+    @Operation(summary = "调试：创建正式命令记录并通过统一Dispatcher发布网关下行")
+    public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(
+            @Valid @RequestBody LklGatewayMqttDebugPublishReqVO reqVO) {
         String gatewayMac = normalizeMac(reqVO.getGatewayMac());
+        validateDebugTransport(reqVO);
+        byte[] payload = resolvePayload(reqVO, gatewayMac);
+        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
         if (!gatewayMac.equals(frame.getGatewayMac())) {
             throw new IllegalArgumentException("请求gatewayMac与payload内gatewayMac不一致: request="
                     + gatewayMac + ", payload=" + frame.getGatewayMac());
         }
 
-        String topic = LklMqttTopicBuilder.service(reqVO.getProductKey(), gatewayMac);
-        int qos = reqVO.getQos() == null ? DEFAULT_QOS : reqVO.getQos();
-        boolean retained = Boolean.TRUE.equals(reqVO.getRetained());
+        // Debug 调试台只要求 MQTT 通道和协议参数可用，不要求房间/设备绑定。
+        // 如果主数据、绑定关系已经存在则带入命令记录，便于追溯；不存在时保持为空，不阻断 MQTT 联调。
+        DeviceDO gatewayDevice = deviceMapper.selectByDeviceMac(gatewayMac);
+        if (gatewayDevice != null && Boolean.TRUE.equals(gatewayDevice.getDeleted())) {
+            gatewayDevice = null;
+        }
+        RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gatewayMac);
 
-        if (!lklMqttTemplate.isConnected()) {
-            String message = "后台lkl-server的MQTT客户端未READY，网关设备在线不代表后台发布客户端在线。diagnostics="
-                    + lklMqttTemplate.diagnostics();
-            log.warn("[LKL网关MQTT联调][下行拒绝][{}]", message);
-            return error(500, message);
-        }
-        try {
-            lklMqttTemplate.publish(topic, payload, qos, retained).get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (Exception ex) {
-            Throwable cause = rootCause(ex);
-            String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
-            log.error("[LKL网关MQTT联调][下行发布失败][topic={}, diagnostics={}]",
-                    topic, lklMqttTemplate.diagnostics(), cause);
-            return error(500, message);
-        }
+        Map<String, Object> commandPayload = new LinkedHashMap<>();
+        commandPayload.put("cmdType", frame.getCommandTypeHex());
+        commandPayload.put("cmdSubType", frame.getCommandSubTypeHex());
+        commandPayload.put("contentHex", frame.getContentHex());
+        commandPayload.put("contentLength", frame.getContentLength());
+        commandPayload.put("commandId", frame.getCommandId());
+        commandPayload.put("commandIdHex", frame.getCommandIdHex());
+        commandPayload.put("frameHex", LklHexUtils.toHex(payload));
+        commandPayload.put("debug", true);
+
+        SelfIotCommandDO command = new SelfIotCommandDO();
+        command.setProtocolCommandId(frame.getCommandId());
+        command.setStoreId(gatewayBind == null ? null : gatewayBind.getStoreId());
+        command.setRoomId(gatewayBind == null ? null : gatewayBind.getRoomId());
+        command.setBindId(gatewayBind == null ? null : gatewayBind.getId());
+        command.setDeviceId(gatewayDevice == null ? null : gatewayDevice.getId());
+        command.setDeviceMac(gatewayMac);
+        command.setGatewayDeviceId(gatewayDevice == null ? null : gatewayDevice.getId());
+        command.setGatewayMac(gatewayMac);
+        command.setCommandType("mqtt_dynamic");
+        command.setCommandName("MQTT联调 " + frame.getCommandTypeHex() + "/" + frame.getCommandSubTypeHex());
+        command.setAction("mqtt_dynamic");
+        command.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
+        command.setPayloadJson(JsonUtils.toJsonString(commandPayload));
+        command.setExpireTime(LocalDateTime.now().plusSeconds(
+                reqVO.getExpireSeconds() == null ? 60 : Math.max(1, reqVO.getExpireSeconds())));
+        command.setStatus(0);
+        command.setRetryCount(0);
+        command.setMaxRetry(0);
+        command.setDeleted(false);
+        command.setResultCode("CREATED");
+        command.setResultMsg("Debug正式命令已持久化，使用与真实业务相同的Dispatcher投递");
+        commandRecordService.createAndDispatch(command);
+
+        SelfIotCommandDO latest = commandMapper.selectById(command.getId());
+        if (latest == null) latest = command;
+        String productKey = configuredProductKey();
+        int qos = configuredQos();
+        String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
 
         LklGatewayMqttDebugPublishRespVO resp = new LklGatewayMqttDebugPublishRespVO();
+        resp.setCommandNo(latest.getCommandNo());
+        resp.setStatus(latest.getStatus());
+        resp.setResultCode(latest.getResultCode());
+        resp.setResultMsg(latest.getResultMsg());
+        resp.setAckMode(latest.getAckMode());
+        resp.setSourceType(latest.getSourceType());
         resp.setTopic(topic);
         resp.setPayloadHex(LklHexUtils.toHex(payload));
         resp.setPayloadBytes(payload.length);
         resp.setQos(qos);
-        resp.setRetained(retained);
+        resp.setRetained(false);
         resp.setMqttConnected(lklMqttTemplate.isConnected());
-        resp.setProtocolVersion(lklMqttTemplate.protocolVersion() == null
-                ? null : lklMqttTemplate.protocolVersion().name());
+        resp.setProtocolVersion(lklMqttTemplate.protocolVersion() == null ? null : lklMqttTemplate.protocolVersion().name());
         resp.setSubscribeByMqttFx(topic);
         resp.setServerSubscribe(LklMqttTopicBuilder.sharedEvent());
         resp.setCommandId(frame.getCommandId());
@@ -113,13 +171,41 @@ public class LklGatewayMqttDebugController {
         resp.setChecksumHex(null);
 
         DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
+        logContext.setCommandNo(latest.getCommandNo());
+        logContext.setAction(latest.getAction());
         logContext.setQos(qos);
-        logContext.setRetained(retained);
+        logContext.setRetained(false);
         logContext.setMqttProtocol(resp.getProtocolVersion());
         logContext.setMqttConnected(resp.getMqttConnected());
-        log.info("[LKL网关MQTT联调][下行发布完成][结构化明细] {}",
+        log.info("[LKL网关MQTT联调][正式命令已创建][ackMode={}, sourceType={}, status={}, resultCode={}][结构化明细] {}",
+                latest.getAckMode(), latest.getSourceType(), latest.getStatus(), latest.getResultCode(),
                 JsonUtils.toJsonString(logContext.toLogMap()));
         return success(resp);
+    }
+
+
+    @PermitAll
+    @GetMapping("/commands")
+    @Operation(summary = "调试：查询当前网关正式下行历史（不要求房间/设备绑定）")
+    public CommonResult<List<SelfIotMqttCommandHistoryRespVO>> listDebugCommands(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam(value = "cmdType", required = false) String cmdType,
+            @RequestParam(value = "cmdSubType", required = false) String cmdSubType,
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+        return success(selfIotDeviceService.listRecentMqttCommandsForDebug(
+                gatewayMac, cmdType, cmdSubType, limit));
+    }
+
+    @PermitAll
+    @GetMapping("/events")
+    @Operation(summary = "调试：查询当前网关真实上行事件（不要求房间/设备绑定）")
+    public CommonResult<List<SelfIotMqttEventRespVO>> listDebugEvents(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam(value = "logId", required = false) Long logId,
+            @RequestParam(value = "afterId", required = false) Long afterId,
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+        return success(selfIotDeviceService.listRecentMqttEventsForDebug(
+                gatewayMac, logId, afterId, limit));
     }
 
     @PermitAll
@@ -221,10 +307,15 @@ public class LklGatewayMqttDebugController {
         return success(resp);
     }
 
-    private byte[] resolvePayload(LklGatewayMqttDebugPublishReqVO reqVO) {
+    private byte[] resolvePayload(LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
         if (StrUtil.isNotBlank(reqVO.getPayloadHex())) {
             byte[] payload = LklHexUtils.fromHex(reqVO.getPayloadHex());
-            LklGatewayMqttFrameCodec.parseDownlink(payload);
+            LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
+            if (reqVO.getCommandId() != null && !reqVO.getCommandId().equals(frame.getCommandId())) {
+                throw new IllegalArgumentException("请求commandId与payloadHex内commandId不一致: request="
+                        + reqVO.getCommandId() + ", frame=" + frame.getCommandId());
+            }
+            commandIdGenerator.assertAvailable(gatewayMac, frame.getCommandId());
             return payload;
         }
         if (StrUtil.isBlank(reqVO.getCmdTypeHex()) || StrUtil.isBlank(reqVO.getCmdSubTypeHex())) {
@@ -233,22 +324,48 @@ public class LklGatewayMqttDebugController {
         if (StrUtil.isNotBlank(reqVO.getContentHex()) && reqVO.getContentText() != null) {
             throw new IllegalArgumentException("contentHex与contentText只能填写一个");
         }
-        byte[] content;
-        if (StrUtil.isNotBlank(reqVO.getContentHex())) {
-            content = LklHexUtils.fromHex(reqVO.getContentHex());
-        } else if (reqVO.getContentText() != null) {
-            content = reqVO.getContentText().getBytes(StandardCharsets.UTF_8);
+        byte[] content = StrUtil.isNotBlank(reqVO.getContentHex()) ? LklHexUtils.fromHex(reqVO.getContentHex())
+                : reqVO.getContentText() == null ? new byte[0]
+                : reqVO.getContentText().getBytes(StandardCharsets.UTF_8);
+        long commandId;
+        if (reqVO.getCommandId() == null) {
+            commandId = commandIdGenerator.next(gatewayMac);
         } else {
-            content = new byte[0];
+            commandIdGenerator.assertAvailable(gatewayMac, reqVO.getCommandId());
+            commandId = reqVO.getCommandId();
         }
-        long commandId = reqVO.getCommandId() == null
-                ? LklGatewayMqttFrameCodec.currentCommandId() : reqVO.getCommandId();
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
             throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
         }
         return LklGatewayMqttFrameCodec.buildDownlinkHex(
-                reqVO.getGatewayMac(), commandId,
-                reqVO.getCmdTypeHex(), reqVO.getCmdSubTypeHex(), LklHexUtils.toHex(content));
+                gatewayMac, commandId, reqVO.getCmdTypeHex(), reqVO.getCmdSubTypeHex(), LklHexUtils.toHex(content));
+    }
+
+    private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {
+        String configuredProductKey = configuredProductKey();
+        if (!configuredProductKey.equals(reqVO.getProductKey().trim())) {
+            throw new IllegalArgumentException("Debug下发必须与真实业务使用同一个productKey: configured="
+                    + configuredProductKey + ", request=" + reqVO.getProductKey());
+        }
+        int configuredQos = configuredQos();
+        if (reqVO.getQos() != null && reqVO.getQos() != configuredQos) {
+            throw new IllegalArgumentException("Debug下发QoS必须与真实业务一致: configured="
+                    + configuredQos + ", request=" + reqVO.getQos());
+        }
+        if (Boolean.TRUE.equals(reqVO.getRetained())) {
+            throw new IllegalArgumentException("Debug下发必须与真实业务一致：retained=false");
+        }
+    }
+
+    private String configuredProductKey() {
+        return StrUtil.blankToDefault(gatewayDispatchProperties.getProductKey(), "GATEWAY_BASIC");
+    }
+
+    private int configuredQos() {
+        Integer qos = gatewayDispatchProperties.getMqttQos();
+        int value = qos == null ? DEFAULT_QOS : qos;
+        if (value < 0 || value > 2) throw new IllegalStateException("MQTT QoS配置非法: " + value);
+        return value;
     }
 
     private byte[] resolveUplinkPayload(LklGatewayMqttDebugPublishEventReqVO reqVO) {
