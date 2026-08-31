@@ -39,4 +39,13 @@ public class AppAuthLoginRespVO {
     @Schema(description = "手机号", example = "13800138000")
     private String mobile;
 
+    @Schema(description = "角色编码", example = "store_admin")
+    private String roleCode;
+
+    @Schema(description = "角色名称", example = "门店管理员")
+    private String roleName;
+
+    @Schema(description = "是否管理员（门店管理员/酒店管理员/平台管理员/超级管理员）", example = "true")
+    private Boolean isAdmin;
+
 }

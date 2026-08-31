@@ -127,6 +127,40 @@ public interface AdminUserService {
     PageResult<AdminUserDO> getUserPage(UserPageReqVO reqVO);
 
     /**
+     * 获得小程序用户分页列表（简化版）
+     *
+     * @param reqVO 分页条件
+     * @return 分页列表
+     */
+    PageResult<Map<String, Object>> getAppUserPage(UserPageReqVO reqVO);
+
+    /**
+     * 获得小程序用户详情
+     *
+     * @param id 用户ID
+     * @param storeId 门店ID
+     * @return 用户详情
+     */
+    Map<String, Object> getAppUserDetail(Long id, Long storeId);
+
+    /**
+     * 修改用户角色
+     *
+     * @param id 用户ID
+     * @param role 角色标识
+     * @param storeId 门店ID
+     */
+    void updateUserRole(Long id, String role, Long storeId);
+
+    /**
+     * 分配用户角色
+     *
+     * @param userId 用户ID
+     * @param roleCode 角色标识
+     */
+    void assignUserRole(Long userId, String roleCode);
+
+    /**
      * 通过用户 ID 查询用户
      *
      * @param id 用户ID

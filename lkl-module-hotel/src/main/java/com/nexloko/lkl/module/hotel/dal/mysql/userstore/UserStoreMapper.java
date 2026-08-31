@@ -63,6 +63,30 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
     }
 
     /**
+     * 根据门店 ID 查询已授权的用户 ID 列表
+     */
+    default List<Long> selectUserIdsByStoreId(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        List<UserStoreDO> list = selectList(new LambdaQueryWrapper<UserStoreDO>()
+                .eq(UserStoreDO::getStoreId, storeId)
+                .eq(UserStoreDO::getDeleted, false)
+                .orderByAsc(UserStoreDO::getId));
+
+        if (list == null || list.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        return list.stream()
+                .map(UserStoreDO::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    /**
      * 判断用户是否拥有某个门店权限
      *
      * 注意：
@@ -111,6 +135,21 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
         }
         delete(new LambdaQueryWrapper<UserStoreDO>()
                 .in(UserStoreDO::getStoreId, storeIds));
+    }
+
+    /**
+     * 插入用户门店授权记录
+     *
+     * @param userId 用户ID
+     * @param storeId 门店ID
+     * @param tenantId 租户ID
+     */
+    default void insertUserStore(Long userId, Long storeId, Long tenantId) {
+        UserStoreDO userStore = new UserStoreDO();
+        userStore.setUserId(userId);
+        userStore.setStoreId(storeId);
+        userStore.setTenantId(tenantId);
+        insert(userStore);
     }
 
 }

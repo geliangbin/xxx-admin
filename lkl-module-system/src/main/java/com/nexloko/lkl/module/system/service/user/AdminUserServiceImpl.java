@@ -20,15 +20,18 @@ import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserImportExc
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserImportRespVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.UserPostDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.dept.UserPostMapper;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.service.dept.DeptService;
 import com.nexloko.lkl.module.system.service.dept.PostService;
 import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.permission.RoleService;
 import com.nexloko.lkl.module.system.service.tenant.TenantService;
 import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
@@ -73,6 +76,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     private PostService postService;
     @Resource
     private PermissionService permissionService;
+    @Resource
+    private RoleService roleService;
     @Resource
     private PasswordEncoder passwordEncoder;
     @Resource
@@ -295,6 +300,162 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         // 分页查询
         return userMapper.selectPage(reqVO, getDeptCondition(reqVO.getDeptId()), userIds);
+    }
+
+    @Override
+    public PageResult<Map<String, Object>> getAppUserPage(UserPageReqVO reqVO) {
+        // 分页查询
+        PageResult<AdminUserDO> pageResult = getUserPage(reqVO);
+        if (CollUtil.isEmpty(pageResult.getList())) {
+            return new PageResult<>(pageResult.getTotal());
+        }
+
+        // 获取用户角色映射
+        Map<Long, String> userRoleMap = getUserRoleMap(pageResult.getList());
+
+        // 过滤角色
+        String filterRole = reqVO.getRole();
+        List<AdminUserDO> filteredList = pageResult.getList();
+        if (StrUtil.isNotBlank(filterRole)) {
+            // 小程序端管理员角色：super_admin、platform_admin、store_manager、store_admin
+            List<String> adminRoles = Arrays.asList(
+                    RoleCodeEnum.SUPER_ADMIN.getCode(),
+                    RoleCodeEnum.PLATFORM_ADMIN.getCode(),
+                    RoleCodeEnum.store_manager.getCode(),
+                    RoleCodeEnum.STORE_ADMIN.getCode()
+            );
+            
+            filteredList = pageResult.getList().stream()
+                    .filter(user -> {
+                        String userRole = userRoleMap.get(user.getId());
+                        // 匹配指定角色的用户
+                        if (filterRole.equals(userRole)) {
+                            return true;
+                        }
+                        // 小程序端管理员角色互相兼容，都能在账号管理中查到
+                        if (adminRoles.contains(filterRole) && adminRoles.contains(userRole)) {
+                            return true;
+                        }
+                        return false;
+                    })
+                    .collect(java.util.stream.Collectors.toList());
+        }
+
+        // 转换为简化 Map
+        List<Map<String, Object>> voList = filteredList.stream()
+                .map(user -> {
+                    Map<String, Object> map = new HashMap<>();
+                    map.put("id", user.getId());
+                    map.put("username", user.getUsername());
+                    map.put("nickname", user.getNickname());
+                    map.put("mobile", user.getMobile());
+                    String roleCode = userRoleMap.get(user.getId());
+                    map.put("role", roleCode);
+                    map.put("roleName", getRoleNameByCode(roleCode));
+                    map.put("createTime", user.getCreateTime());
+                    return map;
+                })
+                .collect(java.util.stream.Collectors.toList());
+
+        return new PageResult<>(voList, pageResult.getTotal());
+    }
+
+    /**
+     * 根据角色编码获取角色中文名称
+     */
+    private String getRoleNameByCode(String roleCode) {
+        if (StrUtil.isBlank(roleCode)) {
+            return null;
+        }
+        RoleCodeEnum roleEnum = RoleCodeEnum.getByCode(roleCode);
+        return roleEnum != null ? roleEnum.getName() : roleCode;
+    }
+
+    /**
+     * 获取用户ID到角色标识的映射
+     */
+    private Map<Long, String> getUserRoleMap(List<AdminUserDO> userList) {
+        Map<Long, String> userRoleMap = new HashMap<>();
+        List<RoleDO> allRoles = roleService.getRoleList();
+        Map<Long, String> roleIdToCodeMap = allRoles.stream()
+                .collect(java.util.stream.Collectors.toMap(RoleDO::getId, RoleDO::getCode, (v1, v2) -> v1));
+
+        for (AdminUserDO user : userList) {
+            Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(user.getId());
+            if (CollUtil.isNotEmpty(roleIds)) {
+                Long roleId = roleIds.iterator().next();
+                String roleCode = roleIdToCodeMap.get(roleId);
+                userRoleMap.put(user.getId(), roleCode);
+            }
+        }
+        return userRoleMap;
+    }
+
+    @Override
+    public Map<String, Object> getAppUserDetail(Long id, Long storeId) {
+        AdminUserDO user = userMapper.selectById(id);
+        if (user == null) {
+            throw new RuntimeException("用户不存在");
+        }
+
+        // 获取角色
+        Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(id);
+        String role = null;
+        if (CollUtil.isNotEmpty(roleIds)) {
+            List<RoleDO> allRoles = roleService.getRoleList();
+            Map<Long, String> roleIdToCodeMap = allRoles.stream()
+                    .collect(java.util.stream.Collectors.toMap(RoleDO::getId, RoleDO::getCode, (v1, v2) -> v1));
+            Long roleId = roleIds.iterator().next();
+            role = roleIdToCodeMap.get(roleId);
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("id", user.getId());
+        result.put("username", user.getUsername());
+        result.put("nickname", user.getNickname());
+        result.put("mobile", user.getMobile());
+        result.put("role", role);
+        result.put("roleName", getRoleNameByCode(role));
+        return result;
+    }
+
+    @Override
+    public void updateUserRole(Long id, String role, Long storeId) {
+        // 获取用户
+        AdminUserDO user = userMapper.selectById(id);
+        if (user == null) {
+            throw new RuntimeException("用户不存在");
+        }
+
+        // 获取角色ID
+        List<RoleDO> allRoles = roleService.getRoleList();
+        Map<String, Long> roleCodeToIdMap = allRoles.stream()
+                .collect(java.util.stream.Collectors.toMap(RoleDO::getCode, RoleDO::getId, (v1, v2) -> v1));
+        Long roleId = roleCodeToIdMap.get(role);
+        if (roleId == null) {
+            throw new RuntimeException("角色不存在");
+        }
+
+        // 删除旧角色
+        permissionService.assignUserRole(id, null);
+
+        // 分配新角色
+        permissionService.assignUserRole(id, java.util.Collections.singleton(roleId));
+    }
+
+    @Override
+    public void assignUserRole(Long userId, String roleCode) {
+        // 获取角色ID
+        List<RoleDO> allRoles = roleService.getRoleList();
+        Map<String, Long> roleCodeToIdMap = allRoles.stream()
+                .collect(java.util.stream.Collectors.toMap(RoleDO::getCode, RoleDO::getId, (v1, v2) -> v1));
+        Long roleId = roleCodeToIdMap.get(roleCode);
+        if (roleId == null) {
+            throw new RuntimeException("角色不存在: " + roleCode);
+        }
+
+        // 分配角色
+        permissionService.assignUserRole(userId, java.util.Collections.singleton(roleId));
     }
 
     @Override

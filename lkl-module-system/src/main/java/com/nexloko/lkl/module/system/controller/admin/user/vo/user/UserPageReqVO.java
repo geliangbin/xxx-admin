@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND;
 
@@ -37,5 +38,17 @@ public class UserPageReqVO extends PageParam {
 
     @Schema(description = "角色编号", example = "1024")
     private Long roleId;
+
+    @Schema(description = "角色标识", example = "store_admin")
+    private String role;
+
+    @Schema(description = "搜索关键词，匹配用户名、手机号或昵称", example = "admin")
+    private String keyword;
+
+    @Schema(description = "门店编号", example = "53")
+    private Long storeId;
+
+    @Schema(description = "用户编号列表，用于过滤指定用户", hidden = true)
+    private List<Long> userIds;
 
 }

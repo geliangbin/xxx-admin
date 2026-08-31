@@ -29,11 +29,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import java.util.Objects;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.permission.RoleService;
+import cn.hutool.core.collection.CollUtil;
+import java.util.Set;
+import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.AUTH_LOGIN_USER_NOT_EXISTS;
 import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.AUTH_LOGIN_BAD_CREDENTIALS;
 import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.AUTH_LOGIN_USER_DISABLED;
+
 
 /**
  * 小程序认证 Service 实现类
@@ -54,6 +62,10 @@ public class AppAuthServiceImpl implements AppAuthService {
     private SocialClientApi socialClientApi;
     @Resource
     private LoginLogService loginLogService;
+    @Resource
+    private PermissionService permissionService;
+    @Resource
+    private RoleService roleService;
 
     private static final String SOURCE_MANAGER = "manager";
     private static final String SOURCE_CUSTOMER = "customer";
@@ -153,6 +165,24 @@ public class AppAuthServiceImpl implements AppAuthService {
             respVO.setNickname(user.getNickname());
             respVO.setAvatar(user.getAvatar());
             respVO.setMobile(user.getMobile());
+
+            // 获取用户角色信息
+            Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(user.getId());
+            if (CollUtil.isNotEmpty(roleIds)) {
+                List<RoleDO> roles = roleService.getRoleList(roleIds);
+                if (CollUtil.isNotEmpty(roles)) {
+                    // 取第一个角色（通常用户只有一个角色）
+                    RoleDO role = roles.get(0);
+                    String roleCode = role.getCode();
+                    respVO.setRoleCode(roleCode);
+                    respVO.setRoleName(role.getName());
+
+                    // 判断是否管理员角色（员工角色返回 false）
+                    boolean isAdmin = !RoleCodeEnum.isStoreStaff(roleCode) 
+                        && !RoleCodeEnum.isPlatformStaff(roleCode);
+                    respVO.setIsAdmin(isAdmin);
+                }
+            }
         }
         respVO.setType(getUserType(source));
         return respVO;

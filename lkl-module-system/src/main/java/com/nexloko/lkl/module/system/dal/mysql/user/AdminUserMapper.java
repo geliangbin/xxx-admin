@@ -26,14 +26,28 @@ public interface AdminUserMapper extends BaseMapperX<AdminUserDO> {
     }
 
     default PageResult<AdminUserDO> selectPage(UserPageReqVO reqVO, Collection<Long> deptIds, Collection<Long> userIds) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<AdminUserDO>()
+        LambdaQueryWrapperX<AdminUserDO> queryWrapper = new LambdaQueryWrapperX<AdminUserDO>()
                 .likeIfPresent(AdminUserDO::getUsername, reqVO.getUsername())
                 .likeIfPresent(AdminUserDO::getMobile, reqVO.getMobile())
                 .eqIfPresent(AdminUserDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(AdminUserDO::getCreateTime, reqVO.getCreateTime())
                 .inIfPresent(AdminUserDO::getDeptId, deptIds)
                 .inIfPresent(AdminUserDO::getId, userIds)
-                .orderByDesc(AdminUserDO::getId));
+                .inIfPresent(AdminUserDO::getId, reqVO.getUserIds())
+                .orderByDesc(AdminUserDO::getId);
+        
+        // keyword 搜索：同时匹配 username、mobile、nickname
+        if (reqVO.getKeyword() != null && !reqVO.getKeyword().isEmpty()) {
+            queryWrapper.and(wrapper -> wrapper
+                    .like(AdminUserDO::getUsername, reqVO.getKeyword())
+                    .or()
+                    .like(AdminUserDO::getMobile, reqVO.getKeyword())
+                    .or()
+                    .like(AdminUserDO::getNickname, reqVO.getKeyword())
+            );
+        }
+        
+        return selectPage(reqVO, queryWrapper);
     }
 
     default List<AdminUserDO> selectListByNickname(String nickname) {
