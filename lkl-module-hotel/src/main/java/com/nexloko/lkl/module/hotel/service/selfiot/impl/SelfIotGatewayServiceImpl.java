@@ -96,13 +96,18 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             log.warn("[SelfIotGateway][ack][命令不存在][commandNo={}, body={}]", reqDTO.getCommandNo(), JsonUtils.toJsonString(reqDTO));
             return true;
         }
-        command.setStatus(reqDTO.getStatus() == null ? 2 : reqDTO.getStatus());
-        command.setAckTime(reqDTO.getAckTime() == null ? LocalDateTime.now() : reqDTO.getAckTime());
-        command.setResultCode(reqDTO.getResultCode());
-        command.setResultMsg(reqDTO.getResultMsg());
-        command.setResultJson(JsonUtils.toJsonString(reqDTO.getResult()));
-        commandMapper.updateById(command);
-        insertEvent(null, buildVirtualBind(command), reqDTO.getGatewayMac(), "ack", "命令回执", JsonUtils.toJsonString(reqDTO), command.getAckTime());
+        boolean success = reqDTO.getStatus() == null || reqDTO.getStatus() == 2;
+        LocalDateTime ackTime = reqDTO.getAckTime() == null ? LocalDateTime.now() : reqDTO.getAckTime();
+        String resultJson = JsonUtils.toJsonString(reqDTO.getResult());
+        int rows = commandMapper.markAckResult(command.getId(), success, ackTime,
+                reqDTO.getResultCode(), reqDTO.getResultMsg(), resultJson);
+        if (rows == 0) {
+            log.warn("[SelfIotGateway][ack][迟到ACK或命令已进入终态，不覆盖][commandNo={}, currentStatus={}]",
+                    command.getCommandNo(), command.getStatus());
+            return true;
+        }
+        insertEvent(null, buildVirtualBind(command), reqDTO.getGatewayMac(), "ack", "命令回执",
+                JsonUtils.toJsonString(reqDTO), ackTime);
         return true;
     }
 

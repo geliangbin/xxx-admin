@@ -192,7 +192,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
                 .eventType(eventType)
                 .eventLevel(AlertEventTypeEnum.getDefaultLevel(eventType) == null ? 3 : AlertEventTypeEnum.getDefaultLevel(eventType))
                 .eventTitle(eventTitle)
-                .eventContent(StrUtil.blankToDefault(reqVO.getEventContent(), "Postman模拟飞房/门锁异常通知"))
+                .eventBrief(StrUtil.blankToDefault(reqVO.getEventContent(), eventTitle))
+                .eventContent(StrUtil.blankToDefault(reqVO.getEventContent(), "模拟飞房/门锁异常通知"))
                 .eventTime(eventTime)
                 .status(AlertStatusEnum.UNHANDLED)
                 .notifyStatus(NotifyStatusEnum.WAITING)
@@ -380,7 +381,7 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
                 + "; 告警地点=" + buildAlertLocation(eventDO)
                 + "; 告警时间=" + (eventDO.getEventTime() == null ? FORMATTER.format(LocalDateTime.now()) : FORMATTER.format(eventDO.getEventTime()))
                 + "; 告警原因=" + buildAlertReason(eventDO)
-                + "; 内容=" + safe(eventDO.getEventContent());
+                + "; 内容=" + buildAlertReason(eventDO);
     }
 
     private String buildAlertTarget(AlertEventDO eventDO) {
@@ -401,7 +402,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     }
 
     private String buildAlertReason(AlertEventDO eventDO) {
-        String reason = StrUtil.blankToDefault(eventDO.getEventContent(), eventDO.getEventTitle());
+        String reason = StrUtil.blankToDefault(eventDO.getEventBrief(), eventDO.getEventContent());
+        reason = StrUtil.blankToDefault(reason, eventDO.getEventTitle());
         if (StrUtil.isBlank(reason)) {
             return buildEventTypeText(eventDO);
         }

@@ -22,6 +22,9 @@ public class AlertEventRespVO {
     private String eventType;
     private Integer eventLevel;
     private String eventTitle;
+    @Schema(description = "面向用户展示的简短说明")
+    private String eventBrief;
+    @Schema(description = "技术排查详情，仅供后台诊断使用")
     private String eventContent;
     private Long sourceLogId;
     private String sourceMongoId;

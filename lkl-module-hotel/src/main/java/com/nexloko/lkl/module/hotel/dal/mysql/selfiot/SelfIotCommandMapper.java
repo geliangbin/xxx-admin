@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
@@ -37,6 +38,20 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .last("LIMIT 2"));
     }
 
+
+    /** 批量查询同网关的协议ID，用于调试台区分“下发响应”和“网关主动上报”，避免逐事件 N+1 查询。 */
+    default List<SelfIotCommandDO> selectByGatewayMacAndProtocolCommandIds(
+            String gatewayMac, Collection<Long> protocolCommandIds) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty()
+                || protocolCommandIds == null || protocolCommandIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .select(SelfIotCommandDO::getProtocolCommandId)
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
 
     default boolean existsProtocolCommandId(String gatewayMac, Long protocolCommandId) {
         if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
@@ -92,6 +107,19 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 
+    default int markBrokerAcceptedNoDirectAck(Long id, LocalDateTime sendTime, String ackMode) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 1)
+                .set(SelfIotCommandDO::getSendTime, sendTime == null ? LocalDateTime.now() : sendTime)
+                .set(SelfIotCommandDO::getResultCode, "BROKER_ACCEPTED_NO_DIRECT_ACK")
+                .set(SelfIotCommandDO::getResultMsg, "消息通道已接受；该协议不要求直接ACK，ackMode=" + ackMode)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, 0)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
     default int keepPendingForRetry(Long id, String resultCode, String message) {
         if (id == null) return 0;
         return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
@@ -132,10 +160,26 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 
+
+    /** OTA过程事件：已匹配命令，但不提前进入终态。 */
+    default int markAckProgress(Long id, String resultCode, String resultMsg, String resultJson) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getResultCode, resultCode)
+                .set(SelfIotCommandDO::getResultMsg, resultMsg)
+                .set(SelfIotCommandDO::getResultJson, resultJson)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
     default List<SelfIotCommandDO> selectExpiredPending(LocalDateTime now, int limit) {
         int safeLimit = limit <= 0 ? 200 : Math.min(limit, 1000);
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
                 .in(SelfIotCommandDO::getStatus, 0, 1)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getAckMode)
+                        .or().in(SelfIotCommandDO::getAckMode, "STRICT", "PROGRESS"))
                 .isNotNull(SelfIotCommandDO::getExpireTime)
                 .le(SelfIotCommandDO::getExpireTime, now == null ? LocalDateTime.now() : now)
                 .eq(SelfIotCommandDO::getDeleted, false)

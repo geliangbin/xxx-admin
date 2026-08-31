@@ -30,6 +30,10 @@ public class SelfIotCommandDO extends BaseDO {
     private String commandType;
     private String commandName;
     private String action;
+    /** ACK模式：STRICT/PROGRESS/READBACK/STATE/TRIGGER/NONE。 */
+    private String ackMode;
+    /** 命令来源：BUSINESS/DEBUG/SYSTEM。 */
+    private String sourceType;
     private String payloadJson;
     private Integer status;
     private Integer retryCount;

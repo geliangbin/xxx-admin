@@ -78,6 +78,33 @@ public class SelfIotDeviceController {
         return success(selfIotDeviceService.sendMqttCommand(reqVO));
     }
 
+
+    @GetMapping("/mqtt-commands")
+    @Operation(summary = "查询网关最近MQTT下行命令",
+            description = "直接查询h_self_iot_command正式命令记录，可按当前所选cmdType/cmdSubType筛选，返回真实0x50 Payload、发送时间、ACK与结果")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<List<SelfIotMqttCommandHistoryRespVO>> listRecentMqttCommands(
+            @RequestParam(value = "storeId", required = false) Long storeId,
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam(value = "cmdType", required = false) String cmdType,
+            @RequestParam(value = "cmdSubType", required = false) String cmdSubType,
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+        return success(selfIotDeviceService.listRecentMqttCommands(storeId, gatewayMac, cmdType, cmdSubType, limit));
+    }
+
+    @GetMapping("/mqtt-events")
+    @Operation(summary = "查询网关最近MQTT上行事件",
+            description = "按网关MAC查询后台真实订阅并落库的0x51 event帧；storeId可选，省略时后台按当前账号门店权限自动过滤")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<List<SelfIotMqttEventRespVO>> listRecentMqttEvents(
+            @RequestParam(value = "storeId", required = false) Long storeId,
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam(value = "logId", required = false) Long logId,
+            @RequestParam(value = "afterId", required = false) Long afterId,
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+        return success(selfIotDeviceService.listRecentMqttEvents(storeId, gatewayMac, logId, afterId, limit));
+    }
+
     @PostMapping("/upgrade")
     @Operation(summary = "创建设备升级任务")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")

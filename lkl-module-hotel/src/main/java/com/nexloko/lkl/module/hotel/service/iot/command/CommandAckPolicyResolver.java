@@ -1,0 +1,221 @@
+package com.nexloko.lkl.module.hotel.service.iot.command;
+
+import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
+import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
+import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+
+/**
+ * MQTT 命令 ACK/回读关联策略。
+ *
+ * <p>统一真实业务下发和 Debug 联调的协议语义，避免只按 gatewayMac + logId 误关联。</p>
+ */
+@Component
+public class CommandAckPolicyResolver {
+
+    public static final String ACK_MODE_STRICT = "STRICT";
+    public static final String ACK_MODE_PROGRESS = "PROGRESS";
+    public static final String ACK_MODE_READBACK = "READBACK";
+    public static final String ACK_MODE_STATE = "STATE";
+    public static final String ACK_MODE_TRIGGER = "TRIGGER";
+    public static final String ACK_MODE_NONE = "NONE";
+
+    public static final String SOURCE_BUSINESS = "BUSINESS";
+    public static final String SOURCE_DEBUG = "DEBUG";
+    public static final String SOURCE_SYSTEM = "SYSTEM";
+
+    public String resolveAckMode(SelfIotCommandDO command) {
+        ProtocolSignature signature = resolveExpectedSignature(command);
+        if (signature == null) {
+            // 无法识别的历史/HTTP命令保持原行为：等待显式ACK/超时，避免静默改变现网语义。
+            return ACK_MODE_STRICT;
+        }
+        if (signature.type == 0xF1 && signature.subType == 0x08) return ACK_MODE_PROGRESS;
+        if ((signature.type == 0xF2 && (signature.subType == 0x10 || signature.subType == 0x11
+                || signature.subType == 0x01 || signature.subType == 0x02))
+                || (signature.type == 0xF1 && signature.subType == 0x0A)
+                || (signature.type == 0xF3 && signature.subType == 0x01)) {
+            return ACK_MODE_STRICT;
+        }
+        if (signature.type == 0xF0 && (signature.subType == 0x04 || signature.subType == 0x05)) return ACK_MODE_STATE;
+        if (signature.type == 0xF0) return ACK_MODE_READBACK;
+        if (signature.type == 0xF1 && signature.subType >= 0x01 && signature.subType <= 0x07) return ACK_MODE_STATE;
+        if (signature.type == 0xF2 && signature.subType == 0x03) return ACK_MODE_TRIGGER;
+        return ACK_MODE_NONE;
+    }
+
+    public boolean waitsForTerminalAck(String ackMode) {
+        return ACK_MODE_STRICT.equalsIgnoreCase(ackMode) || ACK_MODE_PROGRESS.equalsIgnoreCase(ackMode);
+    }
+
+    public boolean matchesExpectedAck(SelfIotCommandDO command, UplinkEventContext context) {
+        ProtocolSignature expected = resolveExpectedSignature(command);
+        if (expected == null || context == null || context.getLogType() == null || context.getLogSubType() == null) {
+            return false;
+        }
+        int type = context.getLogType();
+        int subType = context.getLogSubType();
+
+        if (expected.type == 0xF2 && expected.subType == 0x10) {
+            return type == 0xC2 && subType == 0x01 && matchesEcho(expected, context);
+        }
+        if (expected.type == 0xF2 && expected.subType == 0x11) {
+            return type == 0xC2 && subType == 0x02 && matchesEcho(expected, context);
+        }
+        if (expected.type == 0xF1 && expected.subType == 0x0A) {
+            return type == 0xC2 && subType == 0x03;
+        }
+        if (expected.type == 0xF1 && expected.subType == 0x08) {
+            return type == 0xC2 && subType >= 0x04 && subType <= 0x07 && matchesEcho(expected, context);
+        }
+        if (expected.type == 0xF2 && expected.subType == 0x01) {
+            return type == 0xC3 && subType == 0x01;
+        }
+        if (expected.type == 0xF2 && expected.subType == 0x02) {
+            return type == 0xC3 && subType == 0x02 && matchesRequestedConfig(expected, context);
+        }
+        if (expected.type == 0xF3 && expected.subType == 0x01) {
+            return type == 0xC4 && subType == 0x01 && matchesLockMac(expected, context);
+        }
+        return false;
+    }
+
+    public boolean isProgressEvent(UplinkEventContext context) {
+        return context != null && Integer.valueOf(0xC2).equals(context.getLogType())
+                && (Integer.valueOf(0x04).equals(context.getLogSubType())
+                || Integer.valueOf(0x05).equals(context.getLogSubType()));
+    }
+
+    public boolean isFailureEvent(UplinkEventContext context) {
+        return context != null && Integer.valueOf(0xC2).equals(context.getLogType())
+                && Integer.valueOf(0x07).equals(context.getLogSubType());
+    }
+
+    private boolean matchesEcho(ProtocolSignature expected, UplinkEventContext context) {
+        Map<String, Object> payload = context.getPayload();
+        Integer echoType = oneByte(payload == null ? null : payload.get("echoCmdType"));
+        Integer echoSubType = oneByte(payload == null ? null : payload.get("echoCmdSubType"));
+        return echoType != null && echoSubType != null && echoType == expected.type && echoSubType == expected.subType;
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean matchesRequestedConfig(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length < 2) return false;
+        int requestedType = expected.content[0] & 0xFF;
+        int requestedSubType = expected.content[1] & 0xFF;
+        Map<String, Object> payload = context.getPayload();
+        Object value = payload == null ? null : payload.get("configuration");
+        if (!(value instanceof Map)) return false;
+        Map<String, Object> config = (Map<String, Object>) value;
+        Integer actualType = oneByte(config.get("configType"));
+        Integer actualSubType = oneByte(config.get("configSubType"));
+        return actualType != null && actualSubType != null
+                && actualType == requestedType && actualSubType == requestedSubType;
+    }
+
+    private boolean matchesLockMac(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length < 6) return false;
+        String expectedMac = LklHexUtils.toHex(Arrays.copyOfRange(expected.content, 0, 6));
+        Map<String, Object> payload = context.getPayload();
+        String actualMac = payload == null || payload.get("lockMac") == null ? null : normalizeMac(String.valueOf(payload.get("lockMac")));
+        return expectedMac.equals(actualMac);
+    }
+
+    @SuppressWarnings("unchecked")
+    public ProtocolSignature resolveExpectedSignature(SelfIotCommandDO command) {
+        if (command == null) return null;
+        Map<String, Object> payload = Collections.emptyMap();
+        if (StrUtil.isNotBlank(command.getPayloadJson())) {
+            try {
+                Map<String, Object> parsed = JsonUtils.parseObject(command.getPayloadJson(), Map.class);
+                if (parsed != null) payload = parsed;
+            } catch (Exception ignored) {
+                // fail-closed，继续按 action 推导。
+            }
+        }
+        String frameHex = firstText(payload.get("frameHex"), payload.get("payloadHex"));
+        if (StrUtil.isNotBlank(frameHex)) {
+            try {
+                LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(LklHexUtils.fromHex(frameHex));
+                return new ProtocolSignature(frame.getCommandType(), frame.getCommandSubType(), frame.getContent());
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        Integer type = oneByte(firstText(payload.get("cmdTypeHex"), payload.get("cmdType")));
+        Integer subType = oneByte(firstText(payload.get("cmdSubTypeHex"), payload.get("cmdSubType")));
+        if (type != null && subType != null) {
+            String contentHex = firstText(payload.get("contentHex"), payload.get("content"));
+            String contentText = firstText(payload.get("contentText"));
+            byte[] content = StrUtil.isNotBlank(contentHex) ? LklHexUtils.fromHex(contentHex)
+                    : contentText == null ? new byte[0] : contentText.getBytes(StandardCharsets.UTF_8);
+            return new ProtocolSignature(type, subType, content);
+        }
+        try {
+            byte[] frame = LklGatewayBleProtocol.buildDefaultDownlink(
+                    normalizeMac(command.getGatewayMac()),
+                    command.getProtocolCommandId() == null ? 0L : command.getProtocolCommandId(),
+                    normalizeMac(command.getDeviceMac()),
+                    command.getAction(), payload);
+            LklGatewayMqttFrame parsed = LklGatewayMqttFrameCodec.parseDownlink(frame);
+            return new ProtocolSignature(parsed.getCommandType(), parsed.getCommandSubType(), parsed.getContent());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private Integer oneByte(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number) {
+            int number = ((Number) value).intValue();
+            return number >= 0 && number <= 255 ? number : null;
+        }
+        String text = String.valueOf(value).trim();
+        if (text.startsWith("0x") || text.startsWith("0X")) text = text.substring(2);
+        if (!text.matches("(?i)^[0-9a-f]{1,2}$")) return null;
+        return Integer.parseInt(text, 16);
+    }
+
+    private String firstText(Object... values) {
+        if (values == null) return null;
+        for (Object value : values) {
+            if (value != null && StrUtil.isNotBlank(String.valueOf(value))) return String.valueOf(value).trim();
+        }
+        return null;
+    }
+
+    private String normalizeMac(String mac) {
+        return mac == null ? null : mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
+
+    public static class ProtocolSignature {
+        private final int type;
+        private final int subType;
+        private final byte[] content;
+
+        private ProtocolSignature(int type, int subType, byte[] content) {
+            this.type = type;
+            this.subType = subType;
+            this.content = content == null ? new byte[0] : Arrays.copyOf(content, content.length);
+        }
+
+        public int getType() { return type; }
+        public int getSubType() { return subType; }
+        public byte[] getContent() { return Arrays.copyOf(content, content.length); }
+
+        @Override
+        public String toString() {
+            return String.format("%02X/%02X", type, subType);
+        }
+    }
+}

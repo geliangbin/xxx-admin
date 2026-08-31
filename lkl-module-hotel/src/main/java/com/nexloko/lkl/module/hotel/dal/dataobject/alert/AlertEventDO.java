@@ -30,6 +30,13 @@ public class AlertEventDO extends BaseDO {
     private String eventType;
     private Integer eventLevel;
     private String eventTitle;
+    /**
+     * 面向酒店员工/B端小程序展示的简短说明。
+     *
+     * <p>禁止写入 MAC、messageId、内部枚举、日志摘要等技术排查信息；
+     * 技术证据继续保存在 eventContent 中，供后台排障使用。</p>
+     */
+    private String eventBrief;
     private String eventContent;
     private Long sourceLogId;
     private String sourceMongoId;
