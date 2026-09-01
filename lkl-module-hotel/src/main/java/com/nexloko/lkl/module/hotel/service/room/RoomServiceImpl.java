@@ -289,8 +289,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // 12. 构建候选房间 DO
         List<RoomDO> candidateRoomList = new ArrayList<>();
-        Set<String> currentBatchRoomNumSet = new HashSet<>();
-        Set<String> currentBatchNickNumSet = new HashSet<>();
+        // 房间号与房间别名共用同一业务标识命名空间；同一门店内必须唯一。
+        Set<String> currentBatchIdentifierSet = new HashSet<>();
 
         LocalDateTime now = LocalDateTime.now();
 
@@ -304,17 +304,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             validateTextRequired(nickNum, "房间别名不能为空");
             validateTextLength(nickNum, 50, "房间别名长度不能超过50个字符");
 
-            // 当前批次内部重复，这属于参数生成规则问题，仍然应该抛异常
-            if (!currentBatchRoomNumSet.add(roomNum)) {
-                log.warn("[batchAddRoom] 当前批次房间号重复，storeId={}, buildId={}, floorId={}, roomNum={}",
+            // 当前批次内部也按“门店全局标识”去重。当前批量逻辑 nickNum=roomNum，
+            // 因此同一房间自身的 num/nickNum 相同是允许的，但不同房间不能重复。
+            String identifierKey = normalizeRoomIdentifierKey(roomNum);
+            if (!currentBatchIdentifierSet.add(identifierKey)) {
+                log.warn("[batchAddRoom] 当前批次房间标识重复，storeId={}, buildId={}, floorId={}, roomNum={}",
                         storeId, buildId, floorId, roomNum);
                 throw exception(ROOM_BATCH_NUM_DUPLICATE, roomNum);
-            }
-
-            if (!currentBatchNickNumSet.add(nickNum)) {
-                log.warn("[batchAddRoom] 当前批次房间别名重复，storeId={}, buildId={}, floorId={}, nickNum={}",
-                        storeId, buildId, floorId, nickNum);
-                throw exception(ROOM_BATCH_NICK_NUM_DUPLICATE, nickNum);
             }
 
             RoomDO room = new RoomDO();
@@ -348,16 +344,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         // 14. 一次性查询所有已存在房间：num 或 nickNum 命中都算重复
         List<RoomDO> existingDbRooms = roomMapper.selectExistingBatchRooms(
                 storeId,
-                buildId,
-                floorId,
                 candidateRoomNums
         );
 
         // 15. 构建已存在房间明细：这里会把所有重复房间完整展示出来
         List<RoomBatchAddItemRespVO> existingItems = buildExistingItemsFromDbRooms(
                 storeId,
-                build,
-                floor,
                 existingDbRooms,
                 candidateRoomNumSet
         );
@@ -521,8 +513,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
      * 3. 每一个命中的候选房号都要展示出来
      */
     private List<RoomBatchAddItemRespVO> buildExistingItemsFromDbRooms(Long storeId,
-                                                                       BuildDO build,
-                                                                       FloorDO floor,
                                                                        List<RoomDO> existingDbRooms,
                                                                        Set<String> candidateRoomNumSet) {
         if (CollUtil.isEmpty(existingDbRooms) || CollUtil.isEmpty(candidateRoomNumSet)) {
@@ -530,6 +520,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         List<RoomBatchAddItemRespVO> result = new ArrayList<>();
+        Map<Long, BuildDO> buildCache = new HashMap<>();
+        Map<Long, FloorDO> floorCache = new HashMap<>();
 
         for (String candidateRoomNum : candidateRoomNumSet) {
             if (StrUtil.isBlank(candidateRoomNum)) {
@@ -537,24 +529,27 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
 
             RoomDO matchedRoom = null;
-
             for (RoomDO existingRoom : existingDbRooms) {
                 if (existingRoom == null) {
                     continue;
                 }
-
-                if (StrUtil.equals(candidateRoomNum, existingRoom.getNum())
-                        || StrUtil.equals(candidateRoomNum, existingRoom.getNickNum())) {
+                String candidateKey = normalizeRoomIdentifierKey(candidateRoomNum);
+                if (candidateKey.equals(normalizeRoomIdentifierKey(existingRoom.getNum()))
+                        || candidateKey.equals(normalizeRoomIdentifierKey(existingRoom.getNickNum()))) {
                     matchedRoom = existingRoom;
                     break;
                 }
             }
 
             if (matchedRoom != null) {
+                BuildDO actualBuild = matchedRoom.getBuildId() == null ? null
+                        : buildCache.computeIfAbsent(matchedRoom.getBuildId(), buildMapper::selectById);
+                FloorDO actualFloor = matchedRoom.getFloorId() == null ? null
+                        : floorCache.computeIfAbsent(matchedRoom.getFloorId(), floorMapper::selectById);
                 result.add(buildRoomItem(
                         storeId,
-                        build,
-                        floor,
+                        actualBuild,
+                        actualFloor,
                         matchedRoom.getId(),
                         candidateRoomNum,
                         StrUtil.blankToDefault(matchedRoom.getNickNum(), candidateRoomNum)
@@ -1060,8 +1055,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     /**
      * 导入规则说明：
      * 1. Excel 中：门店名称 / 所属楼栋 / 所属楼层 / 房间类型 必须与系统现有数据一致
-     * 2. 房间号：同楼层下唯一
-     * 3. 房间别名：同楼层下唯一
+     * 2. 房间号：同一门店内全局唯一，不区分楼栋/楼层
+     * 3. 房间别名：同一门店内全局唯一，且不能与其它房间的房间号冲突
      * 4. 绑定设备ID：全局唯一（若不为空）
      * 5. 如果 updateSupport = true，则房间号已存在时更新，否则报错
      * 6. 如果传入 storeId，则 Excel 中的门店名称必须和当前 storeId 对应门店一致
@@ -1087,9 +1082,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         int failureCount = 0;
         StringBuilder failureMsg = new StringBuilder();
 
-        // 用于校验 Excel 文件内部重复
-        Set<String> excelRoomUniqueSet = new HashSet<>();
-        Set<String> excelNickUniqueSet = new HashSet<>();
+        // 用于校验 Excel 文件内部重复。num/nickNum 共用一个标识集合，作用域为门店。
+        Set<String> excelIdentifierUniqueSet = new HashSet<>();
         Set<String> excelDeviceUniqueSet = new HashSet<>();
 
         for (int i = 0; i < list.size(); i++) {
@@ -1117,17 +1111,17 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 // 4. 根据门店 + 房型名称 查房型
                 RoomTypeDO roomType = getRoomTypeByStoreAndName(Long.valueOf(store.getId()), item.getTypeName(), rowNum);
 
-                // 5. 当前 Excel 内部重复校验
-                String roomUniqueKey = store.getId() + "_" + floor.getId() + "_" + item.getNum();
-                if (!excelRoomUniqueSet.add(roomUniqueKey)) {
-                    log.warn("[importRoomList] Excel内房间号重复，rowNum={}, roomNum={}", rowNum, item.getNum());
-                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：Excel 中房间号重复【" + item.getNum() + "】");
+                // 5. 当前 Excel 内部按门店全局唯一校验；房间号与别名共用标识命名空间。
+                String roomUniqueKey = store.getId() + "_" + normalizeRoomIdentifierKey(item.getNum());
+                if (!excelIdentifierUniqueSet.add(roomUniqueKey)) {
+                    log.warn("[importRoomList] Excel内房间号/别名冲突，rowNum={}, roomNum={}", rowNum, item.getNum());
+                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间号已在本次导入中被占用【" + item.getNum() + "】");
                 }
 
-                String nickUniqueKey = store.getId() + "_" + floor.getId() + "_" + item.getNickNum();
-                if (!excelNickUniqueSet.add(nickUniqueKey)) {
-                    log.warn("[importRoomList] Excel内房间别名重复，rowNum={}, nickNum={}", rowNum, item.getNickNum());
-                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：Excel 中房间别名重复【" + item.getNickNum() + "】");
+                String nickUniqueKey = store.getId() + "_" + normalizeRoomIdentifierKey(item.getNickNum());
+                if (!roomUniqueKey.equals(nickUniqueKey) && !excelIdentifierUniqueSet.add(nickUniqueKey)) {
+                    log.warn("[importRoomList] Excel内房间别名/房间号冲突，rowNum={}, nickNum={}", rowNum, item.getNickNum());
+                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间别名已在本次导入中被占用【" + item.getNickNum() + "】");
                 }
 
                 if (StrUtil.isNotBlank(item.getDeviceId())) {
@@ -1137,12 +1131,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     }
                 }
 
-                // 6. 按“楼层 + 房间号”查是否已存在
-                RoomDO existsRoom = findRoomByStoreIdAndFloorIdAndNum(store.getId(), floor.getId(), item.getNum(), null);
+                // 6. 按“门店 + 房间号”查是否已存在；不再按楼层缩小范围。
+                RoomDO existsRoom = findRoomByStoreIdAndNum(store.getId(), item.getNum(), null);
 
                 if (existsRoom == null) {
-                    // 新增
-                    validateRoomNickNumDuplicate(store.getId(), floor.getId(), item.getNickNum(), null);
+                    // 新增：num/nickNum 都必须在整个门店的标识命名空间中可用。
+                    validateRoomIdentifierUnique(null, store.getId(), item.getNum(), true);
+                    validateRoomIdentifierUnique(null, store.getId(), item.getNickNum(), false);
                     validateRoomDeviceIdDuplicate(store.getId(), item.getDeviceId(), null);
 
                     RoomDO room = new RoomDO();
@@ -1169,7 +1164,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                         throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间号已存在【" + item.getNum() + "】");
                     }
 
-                    validateRoomNickNumDuplicate(store.getId(), floor.getId(), item.getNickNum(), existsRoom.getId());
+                    validateRoomIdentifierUnique(existsRoom.getId(), store.getId(), item.getNum(), true);
+                    validateRoomIdentifierUnique(existsRoom.getId(), store.getId(), item.getNickNum(), false);
                     validateRoomDeviceIdDuplicate(store.getId(), item.getDeviceId(), existsRoom.getId());
 
                     RoomDO updateObj = new RoomDO();
@@ -1202,18 +1198,20 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         return resultMsg;
     }
 
-    private RoomDO findRoomByStoreIdAndFloorIdAndNum(Long storeId, Long floorId, String num, Long excludeId) {
+    private RoomDO findRoomByStoreIdAndNum(Long storeId, String num, Long excludeId) {
+        if (storeId == null || StrUtil.isBlank(num)) {
+            return null;
+        }
         LambdaQueryWrapperX<RoomDO> queryWrapper = new LambdaQueryWrapperX<RoomDO>()
                 .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNum, num)
+                .eq(RoomDO::getNum, num.trim())
                 .eq(RoomDO::getDeleted, false);
 
         if (excludeId != null) {
             queryWrapper.ne(RoomDO::getId, excludeId);
         }
 
-        return roomMapper.selectOne(queryWrapper);
+        return roomMapper.selectOne(queryWrapper.last("LIMIT 1"));
     }
 
 
@@ -1228,7 +1226,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
      * 3. 楼层必须属于当前门店 + 当前楼栋
      * 4. 房型必须属于当前门店
      * 5. 房间号、别名不能为空
-     * 6. 房间号、别名在同一门店 + 同一楼层下唯一
+     * 6. 房间号、别名在同一门店范围内全局唯一，不再按楼栋/楼层区分；num/nickNum 共用标识命名空间
      * 7. 设备 ID 不为空时，在当前门店下唯一
      */
     private void validateSaveReq(RoomSaveReqVO reqVO, Long roomId) {
@@ -1283,11 +1281,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         validateTextLength(reqVO.getNum(), 50, "房间号长度不能超过 50");
         validateTextLength(reqVO.getNickNum(), 50, "房间别名长度不能超过 50");
 
-        // 7. 同一门店 + 同一楼层下，房间号不能重复
-        validateRoomNumDuplicate(storeId, floorId, reqVO.getNum(), roomId);
+        // 7. 同一门店内，房间号必须全局唯一；同时不能与其它房间的别名冲突。
+        validateRoomIdentifierUnique(roomId, storeId, reqVO.getNum(), true);
 
-        // 8. 同一门店 + 同一楼层下，房间别名不能重复
-        validateRoomNickNumDuplicate(storeId, floorId, reqVO.getNickNum(), roomId);
+        // 8. 同一门店内，房间别名必须全局唯一；同时不能与其它房间的房间号冲突。
+        validateRoomIdentifierUnique(roomId, storeId, reqVO.getNickNum(), false);
 
         // 9. h_room.device_id 已删除；房间保存不再校验/写入设备字段。
         //    设备绑定请单独调用 /hotel/room/bind-device，由 h_room_device_bind 维护。
@@ -1298,75 +1296,43 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
 
     /**
-     * 校验同一门店 + 同一楼层下房间号不能重复
+     * 校验房间业务标识在同一门店内全局唯一。
      *
-     * @param storeId 门店 ID
-     * @param floorId 楼层 ID
-     * @param num 房间号
-     * @param roomId 当前房间 ID，新增传 null，修改传当前 id
+     * <p>num 与 nickNum 共用一个命名空间：例如已有房间 num=500，
+     * 其它房间既不能再使用 num=500，也不能使用 nickNum=500。
+     * 修改时排除当前房间自身，因此同一房间 num 与 nickNum 相同仍然允许。</p>
      */
-    private void validateRoomNumDuplicate(Long storeId, Long floorId, String num, Long roomId) {
+    private void validateRoomIdentifierUnique(Long roomId, Long storeId, String identifier, boolean roomNumField) {
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
         }
-
-        if (floorId == null) {
-            throw exception(ROOM_FLOOR_ID_REQUIRED);
-        }
-
-        if (StrUtil.isBlank(num)) {
+        if (StrUtil.isBlank(identifier)) {
             return;
         }
 
-        Long count = roomMapper.selectCount(new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNum, num)
-                .eq(RoomDO::getDeleted, false)
-                .ne(roomId != null, RoomDO::getId, roomId));
-
-        if (count != null && count > 0) {
-            log.warn("[validateRoomNumDuplicate] 房间号重复，storeId={}, floorId={}, roomId={}, num={}",
-                    storeId, floorId, roomId, num);
-            throw exception(ROOM_NUM_DUPLICATE);
-        }
-    }
-
-
-    /**
-     * 校验同一门店 + 同一楼层下房间别名不能重复
-     *
-     * @param storeId 门店 ID
-     * @param floorId 楼层 ID
-     * @param nickNum 房间别名
-     * @param roomId 当前房间 ID，新增传 null，修改传当前 id
-     */
-    private void validateRoomNickNumDuplicate(Long storeId, Long floorId, String nickNum, Long roomId) {
-        if (storeId == null) {
-            throw exception(STORE_ID_REQUIRED);
-        }
-
-        if (floorId == null) {
-            throw exception(ROOM_FLOOR_ID_REQUIRED);
-        }
-
-        if (StrUtil.isBlank(nickNum)) {
+        String normalized = identifier.trim();
+        RoomDO exists = roomMapper.selectIdentifierConflictInStore(storeId, normalized, roomId);
+        if (exists == null) {
             return;
         }
 
-        Long count = roomMapper.selectCount(new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNickNum, nickNum)
-                .eq(RoomDO::getDeleted, false)
-                .ne(roomId != null, RoomDO::getId, roomId));
+        FloorDO existsFloor = exists.getFloorId() == null ? null : floorMapper.selectById(exists.getFloorId());
+        BuildDO existsBuild = exists.getBuildId() == null ? null : buildMapper.selectById(exists.getBuildId());
+        String buildName = existsBuild == null || StrUtil.isBlank(existsBuild.getName()) ? "未知楼栋" : existsBuild.getName();
+        String floorName = existsFloor == null || StrUtil.isBlank(existsFloor.getName()) ? "未知楼层" : existsFloor.getName();
+        String roomDisplayName = StrUtil.isNotBlank(exists.getNickNum()) ? exists.getNickNum() : exists.getNum();
 
-        if (count != null && count > 0) {
-            log.warn("[validateRoomNickNumDuplicate] 房间别名重复，storeId={}, floorId={}, roomId={}, nickNum={}",
-                    storeId, floorId, roomId, nickNum);
-            throw exception(ROOM_NICK_NUM_DUPLICATE);
+        log.warn("[validateRoomIdentifierUnique] 门店内房间标识重复，roomId={}, storeId={}, field={}, identifier={}, "
+                        + "existsRoomId={}, existsNum={}, existsNickNum={}, buildName={}, floorName={}",
+                roomId, storeId, roomNumField ? "num" : "nickNum", normalized, exists.getId(),
+                exists.getNum(), exists.getNickNum(), buildName, floorName);
+
+        if (roomNumField) {
+            throw exception(ROOM_NUM_EXISTS, normalized, buildName, floorName, roomDisplayName);
         }
+        throw exception(ROOM_NICK_NUM_EXISTS, normalized, buildName, floorName, roomDisplayName);
     }
+
 
     /**
      * h_room.device_id 已删除。
@@ -1380,60 +1346,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeDeviceMac(deviceId));
         if (bind != null && (roomId == null || !Objects.equals(bind.getRoomId(), roomId))) {
             throw exception(ROOM_DEVICE_ID_DUPLICATE);
-        }
-    }
-
-    /**
-     * 校验房间号是否重复
-     *
-     * 规则：
-     * 1. 同一个门店下
-     * 2. 同一个楼层下
-     * 3. 房间号不能重复
-     * 4. 修改时排除当前房间 ID
-     */
-    private void validateRoomNumUnique(Long roomId, Long storeId, Long floorId, String num) {
-        if (StrUtil.isBlank(num)) {
-            return;
-        }
-
-        Long count = roomMapper.selectCount(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNum, num)
-                .ne(roomId != null, RoomDO::getId, roomId));
-
-        if (count != null && count > 0) {
-            log.info("[validateRoomNumUnique] 房间号重复，roomId={}, storeId={}, floorId={}, num={}",
-                    roomId, storeId, floorId, num);
-            throw exception(ROOM_NUM_DUPLICATE);
-        }
-    }
-
-    /**
-     * 校验房间别名是否重复
-     *
-     * 规则：
-     * 1. 同一个门店下
-     * 2. 同一个楼层下
-     * 3. 房间别名不能重复
-     * 4. 修改时排除当前房间 ID
-     */
-    private void validateRoomNickNumUnique(Long roomId, Long storeId, Long floorId, String nickNum) {
-        if (StrUtil.isBlank(nickNum)) {
-            return;
-        }
-
-        Long count = roomMapper.selectCount(new LambdaQueryWrapper<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNickNum, nickNum)
-                .ne(roomId != null, RoomDO::getId, roomId));
-
-        if (count != null && count > 0) {
-            log.warn("[validateRoomNickNumUnique] 房间别名重复，roomId={}, storeId={}, floorId={}, nickNum={}",
-                    roomId, storeId, floorId, nickNum);
-            throw exception(ROOM_NICK_NUM_DUPLICATE);
         }
     }
 
@@ -1686,128 +1598,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     // ==================== 唯一性校验 ====================
 
-    /**
-     * 房间号：同楼层下唯一
-     */
-    private void validateRoomNumUnique(Long roomId, Long floorId, String num) {
-        if (floorId == null || StrUtil.isBlank(num)) {
-            return;
-        }
-
-        RoomDO exists = findRoomByFloorIdAndNum(floorId, num, roomId);
-        if (exists == null) {
-            return;
-        }
-
-        // 查楼层
-        FloorDO floor = floorMapper.selectById(exists.getFloorId());
-        String floorName = floor != null ? floor.getName() : "未知楼层";
-
-        // 查楼栋
-        String buildName = "未知楼栋";
-        if (floor != null && floor.getBuildId() != null) {
-            BuildDO build = buildMapper.selectById(floor.getBuildId());
-            if (build != null && StrUtil.isNotBlank(build.getName())) {
-                buildName = build.getName();
-            }
-        } else if (exists.getBuildId() != null) {
-            BuildDO build = buildMapper.selectById(exists.getBuildId());
-            if (build != null && StrUtil.isNotBlank(build.getName())) {
-                buildName = build.getName();
-            }
-        }
-
-        // 房间展示名称：优先房间号，其次别名
-        String roomDisplayName = StrUtil.isNotBlank(exists.getNickNum()) ? exists.getNickNum() : exists.getNum();
-
-        log.warn("[validateRoomNumUnique] 房间号重复，roomId={}, floorId={}, num={}, existsRoomId={}, buildName={}, floorName={}, roomDisplayName={}",
-                roomId, floorId, num, exists.getId(), buildName, floorName, roomDisplayName);
-
-        throw exception(ROOM_NUM_EXISTS, num, buildName, floorName, roomDisplayName);
-    }
-
-    /**
-     * 房间别名：同楼层下唯一
-     */
-    private void validateRoomNickNumUnique(Long roomId, Long floorId, String nickNum) {
-        if (floorId == null || StrUtil.isBlank(nickNum)) {
-            return;
-        }
-
-        LambdaQueryWrapperX<RoomDO> queryWrapper = new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNickNum, nickNum);
-
-        if (roomId != null) {
-            queryWrapper.ne(RoomDO::getId, roomId);
-        }
-
-        RoomDO exists = roomMapper.selectOne(queryWrapper);
-        if (exists == null) {
-            return;
-        }
-
-        // 查楼层
-        FloorDO floor = floorMapper.selectById(exists.getFloorId());
-        String floorName = floor != null ? floor.getName() : "未知楼层";
-
-        // 查楼栋
-        String buildName = "未知楼栋";
-        if (floor != null && floor.getBuildId() != null) {
-            BuildDO build = buildMapper.selectById(floor.getBuildId());
-            if (build != null && StrUtil.isNotBlank(build.getName())) {
-                buildName = build.getName();
-            }
-        } else if (exists.getBuildId() != null) {
-            BuildDO build = buildMapper.selectById(exists.getBuildId());
-            if (build != null && StrUtil.isNotBlank(build.getName())) {
-                buildName = build.getName();
-            }
-        }
-
-        String roomDisplayName = StrUtil.isNotBlank(exists.getNum()) ? exists.getNum() : exists.getNickNum();
-
-        log.warn("[validateRoomNickNumUnique] 房间别名重复，roomId={}, floorId={}, nickNum={}, existsRoomId={}, buildName={}, floorName={}, roomDisplayName={}",
-                roomId, floorId, nickNum, exists.getId(), buildName, floorName, roomDisplayName);
-
-        throw exception(ROOM_NICK_NUM_EXISTS, nickNum, buildName, floorName, roomDisplayName);
-    }
-
-    /**
-     * 门锁ID：全局唯一（为空则不校验）
-     */
-    private void validateDeviceIdUnique(Long roomId, String deviceId) {
-        if (StrUtil.isBlank(deviceId)) {
-            return;
-        }
-
-        String deviceMac = normalizeDeviceMac(deviceId);
-        RoomDeviceBindDO exists = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
-        if (exists == null) {
-            return;
-        }
-
-        if (roomId != null && Objects.equals(exists.getRoomId(), roomId)) {
-            return;
-        }
-
-        log.warn("[validateDeviceIdUnique] 门锁MAC已绑定其它房间，roomId={}, deviceMac={}, existsRoomId={}",
-                roomId, deviceMac, exists.getRoomId());
-        throw exception(ROOM_DEVICE_ID_EXISTS);
-    }
-
-    private RoomDO findRoomByFloorIdAndNum(Long floorId, String num, Long excludeId) {
-        LambdaQueryWrapperX<RoomDO> queryWrapper = new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNum, num);
-
-        if (excludeId != null) {
-            queryWrapper.ne(RoomDO::getId, excludeId);
-        }
-
-        return roomMapper.selectOne(queryWrapper);
-    }
-
     // ==================== 通用字符串工具 ====================
 
     private void validateTextRequired(String value, String message) {
@@ -1822,6 +1612,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             log.warn("[validateTextLength] 校验失败，value={}, maxLength={}, message={}", value, maxLength, message);
             throw new IllegalArgumentException(message);
         }
+    }
+
+    private String normalizeRoomIdentifierKey(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
     private String trim(String value) {

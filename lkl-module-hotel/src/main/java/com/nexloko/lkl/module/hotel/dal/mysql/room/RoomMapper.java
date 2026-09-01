@@ -1079,44 +1079,24 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
 
     /**
-     * 校验门店内楼层下房间号是否重复
+     * 查询同一门店内占用指定房间标识的房间。
      *
-     * 必须过滤 deleted = false。
+     * <p>房间号 num 与房间别名 nickNum 共用一个业务标识命名空间：
+     * 任意一个字段命中都视为冲突。这样可以避免同一门店不同楼栋/楼层出现
+     * “房间号=500”或“别名=500”的歧义。</p>
      */
-    default RoomDO selectByStoreIdAndFloorIdAndNum(Long storeId, Long floorId, String num, Long excludeRoomId) {
-        if (storeId == null || floorId == null || num == null || num.trim().isEmpty()) {
+    default RoomDO selectIdentifierConflictInStore(Long storeId, String identifier, Long excludeRoomId) {
+        if (storeId == null || StrUtil.isBlank(identifier)) {
             return null;
         }
 
-        LambdaQueryWrapperX<RoomDO> wrapper = new LambdaQueryWrapperX<RoomDO>()
+        String normalized = identifier.trim();
+        LambdaQueryWrapperX<RoomDO> wrapper = (LambdaQueryWrapperX<RoomDO>) new LambdaQueryWrapperX<RoomDO>()
                 .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNum, num.trim())
-                .eq(RoomDO::getDeleted, false);
-
-        if (excludeRoomId != null) {
-            wrapper.ne(RoomDO::getId, excludeRoomId);
-        }
-
-        return selectOne(wrapper.last("LIMIT 1"));
-    }
-
-
-    /**
-     * 校验门店内楼层下房间别名是否重复
-     *
-     * 必须过滤 deleted = false。
-     */
-    default RoomDO selectByStoreIdAndFloorIdAndNickNum(Long storeId, Long floorId, String nickNum, Long excludeRoomId) {
-        if (storeId == null || floorId == null || nickNum == null || nickNum.trim().isEmpty()) {
-            return null;
-        }
-
-        LambdaQueryWrapperX<RoomDO> wrapper = new LambdaQueryWrapperX<RoomDO>()
-                .eq(RoomDO::getStoreId, storeId)
-                .eq(RoomDO::getFloorId, floorId)
-                .eq(RoomDO::getNickNum, nickNum.trim())
-                .eq(RoomDO::getDeleted, false);
+                .eq(RoomDO::getDeleted, false)
+                .and(item -> item.eq(RoomDO::getNum, normalized)
+                        .or()
+                        .eq(RoomDO::getNickNum, normalized));
 
         if (excludeRoomId != null) {
             wrapper.ne(RoomDO::getId, excludeRoomId);
@@ -1309,31 +1289,23 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
 
 
     /**
-     * 查询当前门店 + 楼栋 + 楼层下，指定房间号/房间别名是否已存在。
+     * 查询同一门店内已经占用候选房间标识的房间。
      *
-     * 重点：
-     * 1. 必须带 storeId
-     * 2. 必须带 buildId
-     * 3. 必须带 floorId
-     * 4. 房间号 num 或房间别名 nickNum 任意一个重复，都认为不能新增
+     * <p>不再按楼栋/楼层缩小范围；num 或 nickNum 任意命中都视为重复。
+     * 这是批量新增房间的门店级全局唯一校验。</p>
      */
-    default List<RoomDO> selectExistingBatchRooms(Long storeId,
-                                                  Long buildId,
-                                                  Long floorId,
-                                                  Collection<String> roomNums) {
-        if (storeId == null || buildId == null || floorId == null || CollUtil.isEmpty(roomNums)) {
+    default List<RoomDO> selectExistingBatchRooms(Long storeId, Collection<String> roomIdentifiers) {
+        if (storeId == null || CollUtil.isEmpty(roomIdentifiers)) {
             return Collections.emptyList();
         }
 
         LambdaQueryWrapper<RoomDO> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(RoomDO::getStoreId, storeId);
-        wrapper.eq(RoomDO::getBuildId, buildId);
-        wrapper.eq(RoomDO::getFloorId, floorId);
         wrapper.eq(RoomDO::getDeleted, false);
         wrapper.and(item -> item
-                .in(RoomDO::getNum, roomNums)
+                .in(RoomDO::getNum, roomIdentifiers)
                 .or()
-                .in(RoomDO::getNickNum, roomNums)
+                .in(RoomDO::getNickNum, roomIdentifiers)
         );
 
         return selectList(wrapper);
