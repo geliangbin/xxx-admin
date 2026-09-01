@@ -62,12 +62,10 @@ public class BluetoothTestLogController {
             respVO.setStoreCode(logDO.getStoreCode());
             respVO.setStoreName(logDO.getStoreName());
             respVO.setDeviceMac(logDO.getDeviceMac());
-            respVO.setContentStr(logDO.getTestItem());
-            respVO.setExecuteResult(logDO.getTestResult());
+            respVO.setRoomNum(logDO.getRoomNum());
+            respVO.setTestItemsJson(logDO.getTestItemsJson());
             respVO.setPhone(logDO.getOperatorNickname());
             respVO.setOperatorPhone(logDO.getOperatorPhone());
-            respVO.setSendTime(logDO.getTestTime() != null ? 
-                    logDO.getTestTime().format(DATE_TIME_FORMATTER) : null);
             respVO.setCreateTime(logDO.getCreateTime() != null ? 
                     logDO.getCreateTime().format(DATE_TIME_FORMATTER) : null);
             respList.add(respVO);

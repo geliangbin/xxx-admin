@@ -21,16 +21,19 @@ public class BluetoothTestLogPageReqVO extends PageParam {
     @Schema(description = "设备MAC", example = "C51EFC2C8902")
     private String deviceMac;
 
-    @Schema(description = "测试项名称", example = "假锁预警")
+    @Schema(description = "房号", example = "8888")
+    private String roomNum;
+
+    @Schema(description = "测试项关键字（模糊匹配JSON中的测试项名称）", example = "对时")
     private String contentStr;
 
-    @Schema(description = "测试结果", example = "成功")
+    @Schema(description = "测试结果关键字（模糊匹配JSON中的测试结果）", example = "成功")
     private String executeResult;
 
     @Schema(description = "操作人昵称", example = "张三")
     private String phone;
 
-    @Schema(description = "测试时间")
+    @Schema(description = "创建时间范围")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] createTime;
 }

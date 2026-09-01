@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.bluetoothtestlog;
 
 import cn.hutool.core.util.StrUtil;
+import com.alibaba.fastjson.JSON;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.BluetoothTestLogReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.bluetoothtestlog.BluetoothTestLogDO;
@@ -13,8 +14,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 
 @Service
 @Slf4j
@@ -22,8 +23,6 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
 
     @Resource
     private BluetoothTestLogMongoRepository bluetoothTestLogMongoRepository;
-
-    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private AdminUserApi adminUserApi;
@@ -33,7 +32,6 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
 
     @Override
     public void reportBluetoothTest(BluetoothTestLogReqVO reqVO) {
-        // 获取当前登录用户信息
         String operatorNickname = null;
         String operatorPhone = null;
         Long userId = SecurityFrameworkUtils.getLoginUserId();
@@ -46,9 +44,9 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
             }
         }
 
-        log.info("【上报蓝牙测试结果】操作人: {} ({})", operatorNickname, operatorPhone);
+        log.info("【上报蓝牙测试结果】操作人: {} ({}), 门店: {}, 设备: {}, 测试项数: {}",
+                operatorNickname, operatorPhone, reqVO.getStoreCode(), reqVO.getDeviceMac(), reqVO.getTestItems().size());
 
-        // 获取门店名称
         String storeName = null;
         if (reqVO.getStoreId() != null) {
             StoreDO store = storeService.getStore(reqVO.getStoreId());
@@ -57,35 +55,33 @@ public class BluetoothTestLogServiceImpl implements BluetoothTestLogService {
             }
         }
 
+        List<BluetoothTestLogReqVO.TestItem> validItems = new ArrayList<>();
         for (BluetoothTestLogReqVO.TestItem item : reqVO.getTestItems()) {
-            if (StrUtil.isBlank(item.getTestItem()) || StrUtil.isBlank(item.getTestResult())) {
+            if (StrUtil.isNotBlank(item.getTestItem()) && StrUtil.isNotBlank(item.getTestResult())) {
+                validItems.add(item);
+            } else {
                 log.warn("【上报蓝牙测试结果】跳过无效测试项: {}", item);
-                continue;
             }
-
-            BluetoothTestLogDO testLogDO = BluetoothTestLogDO.builder()
-                    .storeId(reqVO.getStoreId())
-                    .storeCode(reqVO.getStoreCode())
-                    .storeName(storeName)
-                    .deviceMac(reqVO.getDeviceMac())
-                    .testItem(item.getTestItem())
-                    .testResult(item.getTestResult())
-                    .operatorNickname(operatorNickname)
-                    .operatorPhone(operatorPhone)
-                    .build();
-
-            if (StrUtil.isNotBlank(item.getTestTime())) {
-                try {
-                    LocalDateTime testTime = LocalDateTime.parse(item.getTestTime(), DATE_TIME_FORMATTER);
-                    testLogDO.setTestTime(testTime);
-                } catch (Exception e) {
-                    log.warn("【上报蓝牙测试结果】时间解析失败: {}", item.getTestTime());
-                }
-            }
-
-            bluetoothTestLogMongoRepository.insert(testLogDO);
-            log.info("【上报蓝牙测试结果】写入成功: testItem={}, testResult={}, operator={}",
-                    item.getTestItem(), item.getTestResult(), operatorNickname);
         }
+
+        if (validItems.isEmpty()) {
+            log.warn("【上报蓝牙测试结果】无有效测试项，跳过入库");
+            return;
+        }
+
+        BluetoothTestLogDO testLogDO = BluetoothTestLogDO.builder()
+                .storeId(reqVO.getStoreId())
+                .storeCode(reqVO.getStoreCode())
+                .storeName(storeName)
+                .deviceMac(reqVO.getDeviceMac())
+                .roomNum(reqVO.getRoomNum())
+                .testItemsJson(JSON.toJSONString(validItems))
+                .operatorNickname(operatorNickname)
+                .operatorPhone(operatorPhone)
+                .build();
+
+        bluetoothTestLogMongoRepository.insert(testLogDO);
+        log.info("【上报蓝牙测试结果】写入成功: storeCode={}, deviceMac={}, roomNum={}, 测试项数={}",
+                reqVO.getStoreCode(), reqVO.getDeviceMac(), reqVO.getRoomNum(), validItems.size());
     }
 }

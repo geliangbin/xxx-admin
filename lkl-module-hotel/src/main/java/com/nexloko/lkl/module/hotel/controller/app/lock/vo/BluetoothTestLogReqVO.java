@@ -24,6 +24,9 @@ public class BluetoothTestLogReqVO {
     @Parameter(name = "deviceMac", description = "门锁MAC地址", example = "C51EFC2C8902", required = true)
     private String deviceMac;
 
+    @Parameter(name = "roomNum", description = "房号", example = "8888")
+    private String roomNum;
+
     @Parameter(name = "testItems", description = "测试项列表", required = true)
     private List<TestItem> testItems;
 

@@ -27,7 +27,7 @@ public class BluetoothTestLogMongoRepository {
     }
 
     public PageResult<BluetoothTestLogDO> selectPage(Long storeId, String deviceMac, 
-            String testItem, String testResult, String operatorNickname, 
+            String contentStr, String executeResult, String operatorNickname, 
             LocalDateTime[] createTime) {
         
         Query query = new Query();
@@ -38,22 +38,22 @@ public class BluetoothTestLogMongoRepository {
         if (StrUtil.isNotBlank(deviceMac)) {
             query.addCriteria(Criteria.where("deviceMac").regex(deviceMac, "i"));
         }
-        if (StrUtil.isNotBlank(testItem)) {
-            query.addCriteria(Criteria.where("testItem").regex(testItem, "i"));
+        if (StrUtil.isNotBlank(contentStr)) {
+            query.addCriteria(Criteria.where("testItemsJson").regex(contentStr, "i"));
         }
-        if (StrUtil.isNotBlank(testResult)) {
-            query.addCriteria(Criteria.where("testResult").is(testResult));
+        if (StrUtil.isNotBlank(executeResult)) {
+            query.addCriteria(Criteria.where("testItemsJson").regex(executeResult, "i"));
         }
         if (StrUtil.isNotBlank(operatorNickname)) {
             query.addCriteria(Criteria.where("operatorNickname").regex(operatorNickname, "i"));
         }
         if (createTime != null && createTime.length == 2) {
-            query.addCriteria(Criteria.where("testTime").gte(createTime[0]).lte(createTime[1]));
+            query.addCriteria(Criteria.where("createTime").gte(createTime[0]).lte(createTime[1]));
         }
 
         long total = mongoTemplate.count(query, BluetoothTestLogDO.class);
         
-        query.with(Sort.by(Sort.Order.desc("_id")));
+        query.with(Sort.by(Sort.Order.desc("createTime")));
         query.skip(0).limit(1000);
 
         List<BluetoothTestLogDO> list = mongoTemplate.find(query, BluetoothTestLogDO.class);

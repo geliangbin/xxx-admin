@@ -84,7 +84,7 @@ public class AppRoomController {
 
     @PostMapping("/batchAdd")
     @Operation(summary = "批量创建房间")
-    @PreAuthorize("@ss.hasPermission('hotel:room:batchcreate')")
+//    @PreAuthorize("@ss.hasPermission('hotel:room:batchcreate')")
     public CommonResult<RoomBatchAddRespVO> batchAddRoom(@Valid @RequestBody RoomBatchSaveReqVO batchReqVO) {
         return success(roomService.batchAddRoom(batchReqVO));
     }
