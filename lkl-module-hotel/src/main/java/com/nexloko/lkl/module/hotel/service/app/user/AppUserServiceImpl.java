@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeR
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -50,6 +51,9 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Resource
     private StoreService storeService;
+
+    @Resource
+    private StoreMapper storeMapper;
 
     @Resource
     private SocialClientApi socialClientApi;
@@ -120,7 +124,7 @@ public class AppUserServiceImpl implements AppUserService {
                 reqVO.getRole(),
                 maskPhone(phone));
 
-        StoreDO store = storeService.getStore(reqVO.getStoreId());
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(reqVO.getStoreId());
         if (store == null) {
             throw new IllegalArgumentException("门店不存在");
         }
