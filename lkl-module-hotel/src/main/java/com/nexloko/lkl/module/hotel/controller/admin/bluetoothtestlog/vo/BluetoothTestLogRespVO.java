@@ -22,20 +22,17 @@ public class BluetoothTestLogRespVO {
     @Schema(description = "设备MAC", example = "C51EFC2C8902")
     private String deviceMac;
 
-    @Schema(description = "测试项", example = "假锁预警")
-    private String contentStr;
+    @Schema(description = "房号", example = "8888")
+    private String roomNum;
 
-    @Schema(description = "测试结果", example = "成功")
-    private String executeResult;
+    @Schema(description = "测试项JSON", example = "[{\"testItem\":\"初始化门锁对时\",\"testResult\":\"成功\",\"testTime\":\"2024-01-01 10:00:00\"}]")
+    private String testItemsJson;
 
     @Schema(description = "操作人", example = "张三")
     private String phone;
 
     @Schema(description = "操作人手机号", example = "13800138000")
     private String operatorPhone;
-
-    @Schema(description = "测试时间", example = "2024-01-01 10:00:00")
-    private String sendTime;
 
     @Schema(description = "后台接收时间", example = "2024-01-01 10:00:01")
     private String createTime;

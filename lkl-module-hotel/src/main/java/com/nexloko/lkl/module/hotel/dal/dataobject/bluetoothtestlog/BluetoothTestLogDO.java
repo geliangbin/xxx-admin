@@ -27,11 +27,9 @@ public class BluetoothTestLogDO {
     @Indexed
     private String deviceMac;
 
-    private String testItem;
+    private String roomNum;
 
-    private String testResult;
-
-    private LocalDateTime testTime;
+    private String testItemsJson;
 
     private String operatorNickname;
 
