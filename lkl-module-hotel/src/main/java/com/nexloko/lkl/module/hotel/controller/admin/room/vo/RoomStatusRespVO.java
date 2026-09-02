@@ -60,6 +60,12 @@ public class RoomStatusRespVO {
     @Schema(description = "电量")
     private String power;
 
+    @Schema(description = "硬件版本")
+    private String hardwareVersion;
+
+    @Schema(description = "软件版本")
+    private String firmwareVersion;
+
     @Schema(description = "门店信息")
     private StoreSimpleVO storeVO;
 

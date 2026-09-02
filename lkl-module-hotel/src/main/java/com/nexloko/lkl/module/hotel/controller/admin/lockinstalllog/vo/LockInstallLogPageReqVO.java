@@ -5,7 +5,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import org.springframework.format.annotation.DateTimeFormat;
-
 import java.time.LocalDateTime;
 
 import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND;
@@ -17,6 +16,9 @@ public class LockInstallLogPageReqVO extends PageParam {
 
     @Schema(description = "门店ID", example = "1")
     private Long storeId;
+
+    @Schema(description = "房间号", example = "8001")
+    private String roomNickNum;  // 新增
 
     @Schema(description = "设备MAC", example = "C51EFC2C8902")
     private String deviceMac;

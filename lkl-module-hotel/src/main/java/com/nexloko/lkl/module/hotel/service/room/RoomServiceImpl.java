@@ -2000,6 +2000,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             respVO.setPower(StrUtil.blankToDefault(item.getPower(), "0"));
 
             // ---------------------------
+            // 设备版本信息
+            // ---------------------------
+            respVO.setHardwareVersion(item.getHardwareVersion());
+            respVO.setFirmwareVersion(item.getFirmwareVersion());
+
+            // ---------------------------
             // 入住人数
             // ---------------------------
             if (item.getLiveOrderId() != null) {

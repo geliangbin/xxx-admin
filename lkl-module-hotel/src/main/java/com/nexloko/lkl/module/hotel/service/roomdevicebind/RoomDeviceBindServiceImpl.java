@@ -521,6 +521,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setActivationStatus(device.getActivationStatus());
         respVO.setBindTime(lockBind.getBindTime());
         respVO.setOperatorName(lockBind.getOperatorName());
+        respVO.setFirmwareVersion(device.getFirmwareVersion());
         return respVO;
     }
 

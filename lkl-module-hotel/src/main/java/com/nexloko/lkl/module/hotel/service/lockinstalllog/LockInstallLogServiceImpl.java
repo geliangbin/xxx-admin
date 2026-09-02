@@ -54,40 +54,26 @@ public class LockInstallLogServiceImpl implements LockInstallLogService {
                 storeName = store.getName();
             }
         }
+                LocalDateTime batchCreateTime = LocalDateTime.now();
 
-        LocalDateTime batchCreateTime = LocalDateTime.now();
+        // 将所有测试项转为 JSON 字符串
+        String testItemsJson = cn.hutool.json.JSONUtil.toJsonStr(reqVO.getTestItems());
 
-        for (LockInstallLogReqVO.TestItem item : reqVO.getTestItems()) {
-            if (StrUtil.isBlank(item.getTestItem()) || StrUtil.isBlank(item.getTestResult())) {
-                log.warn("【上报门锁安装日志】跳过无效测试项: {}", item);
-                continue;
-            }
+        LockInstallLogDO logDO = LockInstallLogDO.builder()
+                .storeId(reqVO.getStoreId())
+                .storeCode(reqVO.getStoreCode())
+                .storeName(storeName)
+                .deviceMac(reqVO.getDeviceMac())
+                .roomNickNum(reqVO.getRoomNickNum())
+                .testItemsJson(testItemsJson)
+                .operatorNickname(operatorNickname)
+                .operatorPhone(operatorPhone)
+                .createTime(batchCreateTime)
+                .build();
 
-            LockInstallLogDO testLogDO = LockInstallLogDO.builder()
-                    .storeId(reqVO.getStoreId())
-                    .storeCode(reqVO.getStoreCode())
-                    .storeName(storeName)
-                    .deviceMac(reqVO.getDeviceMac())
-                    .tabType(reqVO.getTabType())
-                    .testItem(item.getTestItem())
-                    .testResult(item.getTestResult())
-                    .operatorNickname(operatorNickname)
-                    .operatorPhone(operatorPhone)
-                    .createTime(batchCreateTime)
-                    .build();
+        lockInstallLogMongoRepository.insert(logDO);
+        log.info("【上报门锁安装日志】写入成功: roomNickNum={}, testItemsCount={}, operator={}",
+                reqVO.getRoomNickNum(), reqVO.getTestItems().size(), operatorNickname);
 
-            if (StrUtil.isNotBlank(item.getTestTime())) {
-                try {
-                    LocalDateTime testTime = LocalDateTime.parse(item.getTestTime(), DATE_TIME_FORMATTER);
-                    testLogDO.setTestTime(testTime);
-                } catch (Exception e) {
-                    log.warn("【上报门锁安装日志】时间解析失败: {}", item.getTestTime());
-                }
-            }
-
-            lockInstallLogMongoRepository.insert(testLogDO);
-            log.info("【上报门锁安装日志】写入成功: tabType={}, testItem={}, testResult={}, operator={}",
-                    reqVO.getTabType(), item.getTestItem(), item.getTestResult(), operatorNickname);
-        }
     }
 }

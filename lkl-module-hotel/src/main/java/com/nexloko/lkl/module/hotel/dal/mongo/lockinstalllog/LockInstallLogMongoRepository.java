@@ -22,13 +22,15 @@ public class LockInstallLogMongoRepository {
     private MongoTemplate mongoTemplate;
 
     public void insert(LockInstallLogDO logDO) {
-        logDO.setCreateTime(LocalDateTime.now());
+        if (logDO.getCreateTime() == null) {
+            logDO.setCreateTime(LocalDateTime.now());
+        }
         mongoTemplate.insert(logDO);
     }
 
     public PageResult<LockInstallLogDO> selectPage(Long storeId, String deviceMac,
-            String tabType, String testItem, String testResult, String operatorNickname,
-            LocalDateTime[] createTime) {
+        String roomNickNum, String operatorNickname,
+        LocalDateTime[] createTime) {
 
         Query query = new Query();
 
@@ -38,20 +40,14 @@ public class LockInstallLogMongoRepository {
         if (StrUtil.isNotBlank(deviceMac)) {
             query.addCriteria(Criteria.where("deviceMac").regex(deviceMac, "i"));
         }
-        if (StrUtil.isNotBlank(tabType)) {
-            query.addCriteria(Criteria.where("tabType").is(tabType));
-        }
-        if (StrUtil.isNotBlank(testItem)) {
-            query.addCriteria(Criteria.where("testItem").regex(testItem, "i"));
-        }
-        if (StrUtil.isNotBlank(testResult)) {
-            query.addCriteria(Criteria.where("testResult").is(testResult));
+        if (StrUtil.isNotBlank(roomNickNum)) {
+            query.addCriteria(Criteria.where("roomNickNum").regex(roomNickNum, "i"));
         }
         if (StrUtil.isNotBlank(operatorNickname)) {
             query.addCriteria(Criteria.where("operatorNickname").regex(operatorNickname, "i"));
         }
         if (createTime != null && createTime.length == 2) {
-            query.addCriteria(Criteria.where("testTime").gte(createTime[0]).lte(createTime[1]));
+            query.addCriteria(Criteria.where("createTime").gte(createTime[0]).lte(createTime[1]));
         }
 
         long total = mongoTemplate.count(query, LockInstallLogDO.class);

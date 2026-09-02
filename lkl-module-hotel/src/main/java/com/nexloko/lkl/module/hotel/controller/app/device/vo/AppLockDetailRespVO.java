@@ -47,4 +47,7 @@ public class AppLockDetailRespVO {
 
     @Schema(description = "绑定操作人名称", example = "张三")
     private String operatorName;
+
+    @Schema(description = "固件版本", example = "V1.0.0")
+    private String firmwareVersion;
 }

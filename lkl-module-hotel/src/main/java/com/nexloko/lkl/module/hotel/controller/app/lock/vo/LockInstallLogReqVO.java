@@ -24,8 +24,8 @@ public class LockInstallLogReqVO {
     @Parameter(name = "deviceMac", description = "门锁MAC地址", example = "C51EFC2C8902", required = true)
     private String deviceMac;
 
-    @Parameter(name = "tabType", description = "类型", example = "physical", required = true)
-    private String tabType;
+    @Parameter(name = "roomNickNum", description = "房间号", example = "8001")
+    private String roomNickNum;
 
     @Parameter(name = "testItems", description = "测试项列表", required = true)
     private List<TestItem> testItems;
@@ -35,6 +35,9 @@ public class LockInstallLogReqVO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class TestItem {
+        @Parameter(name = "tabType", description = "类型", example = "physical", required = true)
+        private String tabType;
+        
         @Parameter(name = "testItem", description = "测试项名称", example = "面板安装牢固无歪斜", required = true)
         private String testItem;
 

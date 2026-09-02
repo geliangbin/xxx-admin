@@ -207,9 +207,6 @@ public class AppLockController {
         if (StrUtil.isBlank(reqVO.getDeviceMac())) {
             throw exception(LOCK_MAC_EMPTY);
         }
-        if (StrUtil.isBlank(reqVO.getTabType())) {
-            throw exception(LOCK_PARAM_ERROR, "类型不能为空");
-        }
         if (reqVO.getTestItems() == null || reqVO.getTestItems().isEmpty()) {
             log.warn("【上报门锁安装日志】测试项列表为空");
             throw exception(LOCK_PARAM_ERROR, "测试项列表不能为空");

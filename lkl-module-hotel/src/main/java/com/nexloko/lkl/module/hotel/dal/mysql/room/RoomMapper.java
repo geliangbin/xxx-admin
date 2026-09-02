@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
@@ -714,6 +715,12 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .selectAs(LiveOrderDO::getOriginalOrderId, RoomStatusJoinRespVO::getOriginalOrderId)
                 .selectAs(LiveOrderDO::getIsReplaced, RoomStatusJoinRespVO::getIsReplaced)
 
+                // ---------------------------
+                // 设备版本信息
+                // ---------------------------
+                .selectAs(DeviceDO::getHardwareVersion, RoomStatusJoinRespVO::getHardwareVersion)
+                .selectAs(DeviceDO::getFirmwareVersion, RoomStatusJoinRespVO::getFirmwareVersion)
+
                 .leftJoin(StoreDO.class, on -> on
                         .eq(StoreDO::getId, RoomDO::getStoreId)
                         .eq(StoreDO::getId, storeId)
@@ -739,6 +746,17 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                         .eq(LiveOrderDO::getStoreId, storeId)
                         .eq(LiveOrderDO::getStatus, 1)
                         .eq(LiveOrderDO::getDeleted, false)
+                )
+                .leftJoin(RoomDeviceBindDO.class, on -> on
+                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
+                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
+                        .eq(RoomDeviceBindDO::getStoreId, storeId)
+                        .eq(RoomDeviceBindDO::getBindRole, "MASTER_LOCK")
+                        .eq(RoomDeviceBindDO::getDeleted, false)
+                )
+                .leftJoin(DeviceDO.class, on -> on
+                        .eq(DeviceDO::getDeviceMac, RoomDeviceBindDO::getDeviceMac)
+                        .eq(DeviceDO::getDeleted, false)
                 )
 
                 // ---------------------------

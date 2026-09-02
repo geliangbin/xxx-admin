@@ -39,19 +39,12 @@ public class LockInstallLogController {
     public CommonResult<PageResult<LockInstallLogRespVO>> getLockInstallLogPage(
             @Validated LockInstallLogPageReqVO pageReqVO) {
         
-        LocalDateTime[] createTime = null;
-        if (pageReqVO.getCreateTime() != null && pageReqVO.getCreateTime().length == 2) {
-            createTime = pageReqVO.getCreateTime();
-        }
-
         PageResult<LockInstallLogDO> pageResult = lockInstallLogMongoRepository.selectPage(
                 pageReqVO.getStoreId(),
                 pageReqVO.getDeviceMac(),
-                pageReqVO.getTabType(),
-                pageReqVO.getContentStr(),
-                pageReqVO.getExecuteResult(),
+                pageReqVO.getRoomNickNum(),
                 pageReqVO.getPhone(),
-                createTime
+                pageReqVO.getCreateTime()
         );
 
         List<LockInstallLogRespVO> respList = new ArrayList<>();
@@ -61,14 +54,11 @@ public class LockInstallLogController {
             respVO.setStoreId(logDO.getStoreId());
             respVO.setStoreCode(logDO.getStoreCode());
             respVO.setStoreName(logDO.getStoreName());
+            respVO.setRoomNickNum(logDO.getRoomNickNum());
             respVO.setDeviceMac(logDO.getDeviceMac());
-            respVO.setTabType(logDO.getTabType());
-            respVO.setContentStr(logDO.getTestItem());
-            respVO.setExecuteResult(logDO.getTestResult());
+            respVO.setTestItemsJson(logDO.getTestItemsJson());
             respVO.setPhone(logDO.getOperatorNickname());
             respVO.setOperatorPhone(logDO.getOperatorPhone());
-            respVO.setSendTime(logDO.getTestTime() != null ? 
-                    logDO.getTestTime().format(DATE_TIME_FORMATTER) : null);
             respVO.setCreateTime(logDO.getCreateTime() != null ? 
                     logDO.getCreateTime().format(DATE_TIME_FORMATTER) : null);
             respList.add(respVO);

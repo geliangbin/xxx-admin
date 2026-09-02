@@ -27,6 +27,12 @@ public class RoomStatusJoinRespVO {
     private String power;
 
     // ---------------------------
+    // 设备版本信息
+    // ---------------------------
+    private String hardwareVersion;
+    private String firmwareVersion;
+
+    // ---------------------------
     // 门店 / 楼栋 / 楼层 / 房型
     // ---------------------------
     private String storeName;
