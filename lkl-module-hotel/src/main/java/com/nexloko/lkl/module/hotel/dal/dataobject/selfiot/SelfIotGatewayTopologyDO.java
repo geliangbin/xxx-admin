@@ -42,7 +42,21 @@ public class SelfIotGatewayTopologyDO extends BaseDO {
     private String bindRole;
     private Integer positionNo;
 
-    /** F004 直连槽位，协议 bit0 表示第 1 个直连设备；数据库按 0~7 存储。 */
+    /** 关系类型：LOGICAL / BLE_DIRECT / BLE_SEARCH / MESH / RS485。 */
+    private String linkMode;
+    /**
+     * 协议槽位号，从 1 开始；仅特定物理链路需要，纯逻辑拓扑必须为 NULL。
+     *
+     * <p>必须显式写 NULL。否则 MyBatis-Plus 默认 NOT_NULL 策略会在 INSERT/UPDATE 时忽略 null，
+     * 数据库若存在历史默认值 0，会把 LOGICAL 拓扑错误地写成 0 号物理槽位。</p>
+     */
+    @TableField(insertStrategy = FieldStrategy.ALWAYS, updateStrategy = FieldStrategy.ALWAYS)
+    private Integer slotNo;
+    /**
+     * F004 BLE 直连槽位索引，协议 bit0 表示第 1 个直连设备；仅 BLE_DIRECT 使用。
+     * LOGICAL 拓扑必须为 NULL，避免触发 gateway + direct_index 唯一键冲突。
+     */
+    @TableField(insertStrategy = FieldStrategy.ALWAYS, updateStrategy = FieldStrategy.ALWAYS)
     private Integer directIndex;
     /** 是否已配置到网关：0未配置 1已配置。 */
     private Integer configuredFlag;
@@ -67,4 +81,6 @@ public class SelfIotGatewayTopologyDO extends BaseDO {
     private String activeChildMac;
     @TableField(value = "active_direct_index", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Integer activeDirectIndex;
+    @TableField(value = "active_child_device_id", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long activeChildDeviceId;
 }

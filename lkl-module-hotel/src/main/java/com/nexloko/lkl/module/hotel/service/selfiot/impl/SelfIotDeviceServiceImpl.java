@@ -69,7 +69,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     private static final int DEVICE_TYPE_ACCESS_CONTROL = 9;
 
     private static final int BIND_SOURCE_SELF = 1;
-    private static final int MAX_GATEWAY_DIRECT_LOCKS = 6;
+    private static final int MAX_GATEWAY_DIRECT_LOCKS = 3;
     private static final String CHANNEL_SELF_GATEWAY = "SELF_GATEWAY";
 
     @Resource private DeviceMapper deviceMapper;
@@ -536,12 +536,17 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         resp.setDeviceId(device.getId());
         resp.setDeviceMac(device.getDeviceMac());
         if (!gatewayDevice && Boolean.TRUE.equals(reqVO.getSendConfigCommand())) {
-            try {
-                createAndDispatchCommand(bind, "config", "配置网关直连子设备", "bind_child", defaultChildConfigPayload(bind), 60);
-                resp.setMessage("绑定成功，已向网关下发子设备直连配置");
-            } catch (Exception ex) {
-                log.warn("[SelfIotDevice][bindDevice][子设备配置命令下发失败但绑定已完成][bindId={}, deviceMac={}]", bind.getId(), bind.getDeviceMac(), ex);
-                resp.setMessage("绑定成功，但网关直连配置命令下发失败，请稍后在配置页重新下发");
+            if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_LOCK)) {
+                try {
+                    createAndDispatchCommand(bind, "config", "配置网关BLE直连门锁", "bind_child", defaultChildConfigPayload(bind), 60);
+                    resp.setMessage("绑定成功，已向网关下发门锁BLE直连配置");
+                } catch (Exception ex) {
+                    log.warn("[SelfIotDevice][bindDevice][门锁直连配置命令下发失败但绑定已完成][bindId={}, deviceMac={}]", bind.getId(), bind.getDeviceMac(), ex);
+                    resp.setMessage("绑定成功，但门锁BLE直连配置命令下发失败，请稍后在配置页重新下发");
+                }
+            } else {
+                // F004 是门锁 BLE 直连配置。其它子设备必须走各自已确认协议，不能把 MAC 强行拼成 F004。
+                resp.setMessage("绑定成功；当前设备类型未配置已确认的自动下发协议，仅建立平台拓扑");
             }
         } else {
             resp.setMessage("绑定成功");
@@ -802,13 +807,14 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     /**
      * 子设备绑定时解析房间网关。
      *
-     * 未指定 gatewayBindId 时，自动取当前房间唯一有效网关；
-     * 指定 gatewayBindId 时，必须属于同门店、同房间，且必须是网关绑定记录。
+     * 未指定 gatewayBindId 时，为兼容旧流程仍自动取当前房间唯一有效网关；
+     * 显式指定 gatewayBindId 时，只要求网关与子设备属于同门店，不再要求同房间，
+     * 从而支持楼层/区域网关管理多个房间中的门锁或其它网关子设备。
      */
     private RoomDeviceBindDO resolveGatewayBind(SelfIotBindReqVO reqVO) {
         RoomDeviceBindDO gatewayBind;
         if (reqVO.getGatewayBindId() != null) {
-            gatewayBind = roomDeviceBindMapper.selectActiveGatewayByBindId(reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getGatewayBindId());
+            gatewayBind = roomDeviceBindMapper.selectActiveGatewayByStoreAndBindId(reqVO.getStoreId(), reqVO.getGatewayBindId());
         } else {
             gatewayBind = roomDeviceBindMapper.selectActiveGatewayByRoom(reqVO.getStoreId(), reqVO.getRoomId());
         }
@@ -1055,7 +1061,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     /**
      * 解析实际下发命令的网关。
      *
-     * 网关控制自己时直接下发到网关；子设备控制时，必须通过同房间有效网关代控。
+     * 网关控制自己时直接下发到网关；子设备控制时，通过同门店有效网关代控。
+     * 网关与子设备允许处于同门店不同房间。
      */
     private RoomDeviceBindDO resolveCommandGateway(RoomDeviceBindDO bind) {
         RoomDeviceBindDO gateway;
@@ -1065,8 +1072,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (bind.getGatewayBindId() == null) {
                 throw exception(SELF_IOT_COMMAND_GATEWAY_REQUIRED);
             }
-            gateway = roomDeviceBindMapper.selectActiveGatewayByBindId(
-                    bind.getStoreId(), bind.getRoomId(), bind.getGatewayBindId());
+            gateway = roomDeviceBindMapper.selectActiveGatewayByStoreAndBindId(
+                    bind.getStoreId(), bind.getGatewayBindId());
             if (gateway == null) {
                 throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
             }
@@ -1371,14 +1378,22 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     }
 
     private Map<String, Object> defaultChildConfigPayload(RoomDeviceBindDO bind) {
+        if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_LOCK)) {
+            throw new UnsupportedOperationException("F004只用于已确认的BLE直连门锁配置，其它子设备请使用对应协议");
+        }
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(bind.getDeviceId());
+        if (topology == null || !"BLE_DIRECT".equals(topology.getLinkMode()) || topology.getSlotNo() == null) {
+            throw new IllegalStateException("门锁尚未分配网关F004直连槽位，不能下发BLE直连配置");
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("gatewayMac", bind.getGatewayMac());
         payload.put("targetMac", bind.getDeviceMac());
         payload.put("childMac", bind.getDeviceMac());
         payload.put("deviceType", bind.getDeviceType());
-        payload.put("positionNo", bind.getPositionNo());
-        payload.put("directIndex", bind.getPositionNo() == null ? 0 : bind.getPositionNo() - 1);
-        payload.put("configProtocol", "F00401+MAC");
+        // positionNo 是房间内业务槽位；F004 使用 topology.slotNo（网关范围全局槽位）。
+        payload.put("positionNo", topology.getSlotNo());
+        payload.put("directIndex", topology.getDirectIndex());
+        payload.put("configProtocol", "F004_SLOT+MAC");
         return payload;
     }
 

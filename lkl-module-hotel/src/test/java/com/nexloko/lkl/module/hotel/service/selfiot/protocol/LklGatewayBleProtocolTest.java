@@ -30,17 +30,23 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void undocumentedF004SlotsShouldFailClosedUnlessFirmwareConfirmed() {
+    void documentedF004SlotsTwoAndThreeShouldEncodeAndFourthShouldFailClosed() {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("positionNo", 2);
         payload.put("childMac", LOCK);
-        assertThrows(UnsupportedOperationException.class, () ->
-                LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, LOCK, "bind_child", payload));
 
-        payload.put("f004SlotEncodingConfirmed", true);
-        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+        payload.put("positionNo", 2);
+        LklGatewayMqttFrame slot2 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
                 GATEWAY, ID, LOCK, "bind_child", payload));
-        assertEquals("02" + LOCK, frame.getContentHex());
+        assertEquals("02" + LOCK, slot2.getContentHex());
+
+        payload.put("positionNo", 3);
+        LklGatewayMqttFrame slot3 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "bind_child", payload));
+        assertEquals("03" + LOCK, slot3.getContentHex());
+
+        payload.put("positionNo", 4);
+        assertThrows(IllegalArgumentException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, LOCK, "bind_child", payload));
     }
 
     @Test

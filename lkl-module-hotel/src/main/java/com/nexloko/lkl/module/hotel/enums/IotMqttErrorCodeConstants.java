@@ -28,4 +28,24 @@ public interface IotMqttErrorCodeConstants {
     ErrorCode IOT_CREDENTIAL_CREATE_FAIL = new ErrorCode(1_002_025_017, "IOT_CREDENTIAL_CREATE_FAIL：MQTT三元组生成失败，请稍后重试");
     ErrorCode IOT_MQTT_SECRET_KEY_INVALID = new ErrorCode(1_002_025_018, "IOT_MQTT_SECRET_KEY_INVALID：lkl.iot.mqtt.secret-key未配置或强度不足");
 
+    ErrorCode IOT_PRODUCT_REGISTER_DISABLED = new ErrorCode(1_002_025_019, "PRODUCT_REGISTER_DISABLED：产品已关闭新设备动态注册");
+    ErrorCode IOT_MANAGE_PRODUCT_NOT_FOUND = new ErrorCode(1_002_025_020, "IoT产品不存在");
+    ErrorCode IOT_MANAGE_PRODUCT_MODEL_USED = new ErrorCode(1_002_025_021, "该硬件型号已绑定IoT产品");
+    ErrorCode IOT_MANAGE_PRODUCT_KEY_USED = new ErrorCode(1_002_025_022, "ProductKey已存在");
+    ErrorCode IOT_MANAGE_DEVICE_MAC_USED = new ErrorCode(1_002_025_023, "设备MAC已存在");
+    ErrorCode IOT_MANAGE_DEVICE_BOUND = new ErrorCode(1_002_025_024, "设备已绑定房间，禁止删除");
+    ErrorCode IOT_MANAGE_GATEWAY_INVALID = new ErrorCode(1_002_025_025, "目标设备不是网关设备");
+    ErrorCode IOT_MANAGE_SUBDEVICE_INVALID = new ErrorCode(1_002_025_026, "目标设备不是网关子设备");
+    ErrorCode IOT_MANAGE_TOPOLOGY_ROOM_REQUIRED = new ErrorCode(1_002_025_027, "子设备已绑定房间时，网关必须先建立门店/房间绑定，才能校验同门店拓扑");
+    ErrorCode IOT_MANAGE_GROUP_IN_USE = new ErrorCode(1_002_025_028, "设备分组仍被设备使用，禁止删除");
+    ErrorCode IOT_MANAGE_THING_MODEL_DUPLICATE = new ErrorCode(1_002_025_029, "同一产品下物模型标识符和类型已存在");
+    ErrorCode IOT_MANAGE_TOPOLOGY_STORE_MISMATCH = new ErrorCode(1_002_025_030, "网关与子设备不属于同一门店，禁止建立拓扑");
+    ErrorCode IOT_MANAGE_TOPOLOGY_CHILD_BOUND = new ErrorCode(1_002_025_031, "子设备已经绑定到其它网关，请先解绑后再绑定");
+    ErrorCode IOT_MANAGE_TOPOLOGY_PARENT_MISMATCH = new ErrorCode(1_002_025_032, "子设备型号要求的父设备类型与当前网关不匹配");
+    ErrorCode IOT_MANAGE_DEVICE_TOPOLOGY_BOUND = new ErrorCode(1_002_025_033, "设备仍存在有效网关拓扑关系，请先解除网关/子设备关系再删除");
+    ErrorCode IOT_MANAGE_GATEWAY_LOCATION_REQUIRED = new ErrorCode(1_002_025_034, "网关尚未绑定安装房间，请先设置网关安装位置");
+    ErrorCode IOT_MANAGE_SUBDEVICE_ROOM_REQUIRED = new ErrorCode(1_002_025_035, "子设备尚未绑定房间，请先完成房间设备绑定后再关联网关");
+    ErrorCode IOT_MANAGE_STORE_PERMISSION_DENIED = new ErrorCode(1_002_025_036, "当前账号无此门店的设备操作权限");
+
 }
+

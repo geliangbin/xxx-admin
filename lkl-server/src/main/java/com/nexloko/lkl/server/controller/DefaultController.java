@@ -74,7 +74,8 @@ public class DefaultController {
     @RequestMapping(value = { "/admin-api/iot/**"})
     public CommonResult<Boolean> iot404() {
         return CommonResult.error(NOT_IMPLEMENTED.getCode(),
-                "[IoT 物联网 lkl-module-iot - 已禁用][参考 https://doc.iocoder.cn/iot/build/ 开启]");
+                "[IoT 物联网 lkl-module-iot - 已禁用][");
+        //参考 https://doc.iocoder.cn/iot/build/ 开启]
     }
 
     /**

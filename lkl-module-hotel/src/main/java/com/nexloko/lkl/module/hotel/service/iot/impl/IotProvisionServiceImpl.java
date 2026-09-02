@@ -65,6 +65,11 @@ public class IotProvisionServiceImpl implements IotProvisionService {
         IotProductDO product = checkAndGetIotProduct(model);
 
         IotDeviceAuthDO auth = iotDeviceAuthMapper.selectByDeviceDbId(device.getId());
+        // registerEnabled 只控制“首次取证”。已经生成过三元组的设备必须仍可重取已有凭证，
+        // 否则关闭动态注册会把存量设备一起误伤，和阿里云设备生命周期语义不一致。
+        if (auth == null && Integer.valueOf(0).equals(product.getRegisterEnabled())) {
+            throw exception(IOT_PRODUCT_REGISTER_DISABLED);
+        }
         if (auth == null) {
             auth = createNewAuth(device, product, deviceMac, requestIp);
             try {

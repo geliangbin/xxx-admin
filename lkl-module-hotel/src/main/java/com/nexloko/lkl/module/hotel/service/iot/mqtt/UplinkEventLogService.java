@@ -17,6 +17,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckMatcher;
+import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
@@ -45,6 +46,7 @@ public class UplinkEventLogService {
     @Resource private DeviceMapper deviceMapper;
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private RoomMapper roomMapper;
+    @Resource private IotDeviceProjectionService projectionService;
 
     @Transactional(rollbackFor = Exception.class)
     public void write(UplinkEventContext context) {
@@ -86,6 +88,11 @@ public class UplinkEventLogService {
         }
 
         updateRuntimeState(context, resolution);
+        DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
+        if (projectedDevice != null) {
+            projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
+                    context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
+        }
         log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toLogMap()));
     }
 
@@ -387,6 +394,12 @@ public class UplinkEventLogService {
                 textFromPayload(payload, "lockMac"),
                 textFromPayload(payload, "targetMac"),
                 textFromPayload(payload, "deviceMac")));
+    }
+
+    private String resolveProjectionMethod(UplinkEventContext context) {
+        if (context.getLogType() != null && context.getLogType() == 0xC1) return "thing.property.post";
+        if (context.getLogType() != null && context.getLogType() == 0xC5) return "thing.state.update";
+        return "thing.event.post";
     }
 
     private String resolveEventType(UplinkEventContext context) {

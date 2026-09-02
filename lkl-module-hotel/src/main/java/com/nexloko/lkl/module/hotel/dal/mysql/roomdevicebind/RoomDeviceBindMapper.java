@@ -217,6 +217,22 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 子设备跨房间挂载时的命令路由：只校验同门店 + 指定网关绑定ID，不要求网关与子设备同房间。
+     */
+    default RoomDeviceBindDO selectActiveGatewayByStoreAndBindId(Long storeId, Long gatewayBindId) {
+        if (storeId == null || gatewayBindId == null) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getId, gatewayBindId)
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
+                .eq(RoomDeviceBindDO::getDeviceType, 7)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .last("LIMIT 1"));
+    }
+
     default Long countActiveChildrenByGatewayBindId(Long gatewayBindId) {
         if (gatewayBindId == null) {
             return 0L;

@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.iot.command;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 public class CommandAckMatcher {
 
     @Resource private SelfIotCommandMapper mapper;
+    @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private CommandAckPolicyResolver policyResolver;
 
     /** HTTP/显式 commandNo 之外的直接 protocolCommandId 回执兼容入口。 */
@@ -33,7 +35,11 @@ public class CommandAckMatcher {
         if (candidates.size() != 1) return null;
         SelfIotCommandDO command = candidates.get(0);
         int rows = mapper.markAckResult(command.getId(), true, LocalDateTime.now(), resultCode, resultMsg, resultJson);
-        return rows > 0 ? command.getCommandNo() : null;
+        if (rows > 0) {
+            markTopologyConfigured(command, true);
+            return command.getCommandNo();
+        }
+        return null;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -85,9 +91,19 @@ public class CommandAckMatcher {
                     command.getCommandNo(), context.getGatewayMac(), context.getLogId());
             return null;
         }
+        markTopologyConfigured(command, success);
         log.info("[LKL网关MQTT回执][严格匹配完成][commandNo={}, gatewayMac={}, protocolCommandId={}, success={}, resultCode={}, detail={}]",
                 command.getCommandNo(), context.getGatewayMac(), context.getLogId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
+    }
+
+    private void markTopologyConfigured(SelfIotCommandDO command, boolean success) {
+        if (command == null || command.getDeviceId() == null || !"bind_child".equals(command.getAction())) {
+            return;
+        }
+        topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), success ? 1 : 0,
+                success ? "mqtt_config_ack" : "mqtt_config_ack_failed",
+                success ? "MQTT回执确认子设备配置成功" : "MQTT回执确认子设备配置失败");
     }
 }
