@@ -253,6 +253,55 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .orderByAsc(RoomDeviceBindDO::getPositionNo));
     }
 
+    /**
+     * 清空子设备的网关路由字段，但保留“设备仍绑定当前房间”的业务关系。
+     *
+     * <p>不能使用 {@link #updateById(Object)} 配合实体字段置 null 的方式完成解绑：
+     * MyBatis-Plus 默认字段更新策略会忽略 null 值，导致 gateway_bind_id / gateway_device_id /
+     * gateway_mac 实际没有被写成 NULL。该问题会造成拓扑表已删除、房间绑定表仍残留旧网关，
+     * 从而出现“提示解绑成功但列表仍显示、候选列表也不出现”的假解绑。</p>
+     *
+     * <p>这里使用 LambdaUpdateWrapper 显式 SET NULL，并带上旧关系条件，避免并发场景下误清除
+     * 已经被重新绑定到其它网关的关系。</p>
+     *
+     * @param childBindId            子设备当前房间绑定 ID
+     * @param expectedGatewayDeviceId 解绑前记录中的 gateway_device_id，可为空（历史数据）
+     * @param expectedGatewayBindId   解绑前记录中的 gateway_bind_id，可为空
+     * @return 受影响行数
+     */
+    default int clearGatewayRelation(Long childBindId,
+                                     Long expectedGatewayDeviceId,
+                                     Long expectedGatewayBindId) {
+        if (childBindId == null) {
+            return 0;
+        }
+        if (expectedGatewayDeviceId == null && expectedGatewayBindId == null) {
+            return 0;
+        }
+
+        LambdaUpdateWrapper<RoomDeviceBindDO> update = new LambdaUpdateWrapper<RoomDeviceBindDO>()
+                .set(RoomDeviceBindDO::getGatewayBindId, null)
+                .set(RoomDeviceBindDO::getGatewayDeviceId, null)
+                .set(RoomDeviceBindDO::getGatewayMac, null)
+                .set(RoomDeviceBindDO::getUpdateTime, LocalDateTime.now())
+                .eq(RoomDeviceBindDO::getId, childBindId)
+                .eq(RoomDeviceBindDO::getDeleted, false);
+
+        if (expectedGatewayDeviceId != null) {
+            update.eq(RoomDeviceBindDO::getGatewayDeviceId, expectedGatewayDeviceId);
+        } else {
+            update.isNull(RoomDeviceBindDO::getGatewayDeviceId);
+        }
+
+        if (expectedGatewayBindId != null) {
+            update.eq(RoomDeviceBindDO::getGatewayBindId, expectedGatewayBindId);
+        } else {
+            update.isNull(RoomDeviceBindDO::getGatewayBindId);
+        }
+
+        return update(null, update);
+    }
+
     default RoomDeviceBindDO selectActiveBeancommByRoomType(Long storeId, Long roomId, Integer deviceType) {
         if (storeId == null || roomId == null || deviceType == null) {
             return null;

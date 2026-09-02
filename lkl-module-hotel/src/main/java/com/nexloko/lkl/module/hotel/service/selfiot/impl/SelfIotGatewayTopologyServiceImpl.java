@@ -159,9 +159,33 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
         return topologyMapper.selectActiveByChildDeviceId(childDeviceId);
     }
 
+
+    @Override
+    public List<SelfIotGatewayTopologyDO> listActiveByDeviceIds(List<Long> deviceIds) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return topologyMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(SelfIotGatewayTopologyDO::getDeleted, false)
+                        .and(w -> w.in(SelfIotGatewayTopologyDO::getGatewayDeviceId, deviceIds)
+                                .or()
+                                .in(SelfIotGatewayTopologyDO::getChildDeviceId, deviceIds))
+                        .orderByDesc(SelfIotGatewayTopologyDO::getId)
+        );
+    }
+
     @Override
     public List<SelfIotGatewayTopologyDO> listActiveChildrenByGatewayDeviceId(Long gatewayDeviceId) {
         return topologyMapper.selectActiveChildrenByGatewayDeviceId(gatewayDeviceId);
+    }
+
+    @Override
+    public List<SelfIotGatewayTopologyDO> listHistoryByGatewayDeviceId(Long gatewayDeviceId) {
+        if (gatewayDeviceId == null) {
+            return Collections.emptyList();
+        }
+        return topologyMapper.selectHistoryByGatewayDeviceId(gatewayDeviceId);
     }
 
     @Override

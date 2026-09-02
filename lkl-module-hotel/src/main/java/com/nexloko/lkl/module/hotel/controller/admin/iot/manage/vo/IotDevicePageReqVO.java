@@ -19,9 +19,14 @@ public class IotDevicePageReqVO extends PageParam {
     private Long productId;
     private Integer deviceType;
     private Integer state;
+    /** 兼容旧设备状态筛选参数。 */
     private Integer status;
+    /** 在线状态：0 离线，1 在线；设备管理新页面优先使用该字段。 */
+    private Integer onlineStatus;
     private String nickname;
     private Long groupId;
+    /** 房间关键字：匹配房间号、房间别名或房间名称。 */
+    private String roomKeyword;
     private Long gatewayId;
     private String keyword;
 }

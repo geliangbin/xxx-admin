@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -25,6 +27,16 @@ import java.util.List;
 @Mapper
 public interface SelfIotGatewayTopologyMapper
         extends BaseMapperX<SelfIotGatewayTopologyDO> {
+
+    /**
+     * 查询指定网关的全部拓扑历史（包含已经逻辑删除的解绑记录）。
+     *
+     * <p>MyBatis-Plus 的普通 selectList 会自动附加 deleted=0，无法读取历史解绑行，
+     * 因此这里使用显式 SQL 绕过逻辑删除过滤，仅用于只读审计查询。</p>
+     */
+    @Select("SELECT * FROM h_self_iot_gateway_topology " +
+            "WHERE gateway_device_id = #{gatewayDeviceId} ORDER BY id DESC")
+    List<SelfIotGatewayTopologyDO> selectHistoryByGatewayDeviceId(@Param("gatewayDeviceId") Long gatewayDeviceId);
 
     /**
      * 统计指定门店、房间当前有效的自有 IoT 网关拓扑数量。

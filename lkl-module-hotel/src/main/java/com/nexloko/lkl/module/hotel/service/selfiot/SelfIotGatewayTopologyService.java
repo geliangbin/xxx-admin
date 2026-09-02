@@ -36,7 +36,15 @@ public interface SelfIotGatewayTopologyService {
 
     SelfIotGatewayTopologyDO getActiveByChildDeviceId(Long childDeviceId);
 
+    /**
+     * 批量查询一组设备作为网关或子设备时涉及的有效拓扑，用于设备列表批量组装，避免 N+1。
+     */
+    List<SelfIotGatewayTopologyDO> listActiveByDeviceIds(List<Long> deviceIds);
+
     List<SelfIotGatewayTopologyDO> listActiveChildrenByGatewayDeviceId(Long gatewayDeviceId);
+
+    /** 查询指定网关的全部绑定生命周期，包括已经解绑的逻辑删除记录。 */
+    List<SelfIotGatewayTopologyDO> listHistoryByGatewayDeviceId(Long gatewayDeviceId);
 
     boolean hasActiveTopologyForDevice(Long deviceId);
 

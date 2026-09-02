@@ -1,8 +1,13 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot.manage;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceAuthInfoRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceExportExcelVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceImportExcelVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceImportRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceGroupUpdateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceMessagePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceMessageRespVO;
@@ -12,6 +17,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceProp
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindingHistoryRespVO;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceManagementService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -23,10 +29,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -52,6 +63,49 @@ public class IotDeviceManagementController {
     public CommonResult<PageResult<IotDeviceRespVO>> page(
             @Valid IotDevicePageReqVO reqVO) {
         return success(service.page(reqVO));
+    }
+
+    /**
+     * 导出设备。
+     *
+     * <p>前端已经固定调用 /iot/device/export-excel；原兼容 Controller 未实现该路由，
+     * 请求会落入 lkl-server 的 /admin-api/iot/** 兜底，因此出现“lkl-module-iot 已禁用”。</p>
+     */
+    @GetMapping("/export-excel")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:export','iot:device:query','hotel:device:query')")
+    public void exportExcel(@Valid IotDevicePageReqVO reqVO, HttpServletResponse response) throws IOException {
+        reqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<IotDeviceExportExcelVO> list = service.page(reqVO).getList().stream()
+                .map(IotDeviceExportExcelVO::from)
+                .collect(Collectors.toList());
+        ExcelUtils.write(response, "物联网设备.xls", "设备列表", IotDeviceExportExcelVO.class, list);
+    }
+
+    /** 下载设备导入模板。 */
+    @GetMapping("/get-import-template")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:import','iot:device:query','hotel:device:query')")
+    public void importTemplate(HttpServletResponse response) throws IOException {
+        List<IotDeviceImportExcelVO> list = Arrays.asList(
+                IotDeviceImportExcelVO.builder()
+                        .productKey("示例ProductKey")
+                        .deviceMac("AABBCCDDEEFF")
+                        .deviceName("示例设备")
+                        .serialNumber("SN000001")
+                        .nickname("示例备注")
+                        .build()
+        );
+        ExcelUtils.write(response, "设备导入模板.xls", "设备列表", IotDeviceImportExcelVO.class, list);
+    }
+
+    /** 导入设备。 */
+    @PostMapping("/import")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:import','iot:device:create','hotel:device:create')")
+    public CommonResult<IotDeviceImportRespVO> importExcel(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "updateSupport", required = false, defaultValue = "false") Boolean updateSupport)
+            throws Exception {
+        List<IotDeviceImportExcelVO> list = ExcelUtils.read(file, IotDeviceImportExcelVO.class);
+        return success(service.importDevices(list, Boolean.TRUE.equals(updateSupport)));
     }
 
     /**
@@ -189,6 +243,16 @@ public class IotDeviceManagementController {
     public CommonResult<List<IotDeviceRespVO>> subDeviceList(
             @RequestParam Long gatewayId) {
         return success(service.subDevices(gatewayId));
+    }
+
+    /**
+     * 查询指定网关的绑定/解绑历史。
+     */
+    @GetMapping("/gateway-binding-history")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    public CommonResult<List<IotGatewayBindingHistoryRespVO>> gatewayBindingHistory(
+            @RequestParam Long gatewayId) {
+        return success(service.gatewayBindingHistory(gatewayId));
     }
 
     /**

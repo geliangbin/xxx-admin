@@ -14,6 +14,10 @@ public class IotDeviceRespVO {
     private Long productId;
     private String productName;
     private String productKey;
+    /** 产品状态，设备详情首屏复用，避免前端再次查询产品。 */
+    private Integer productStatus;
+    /** 产品协议类型，例如 mqtt / modbus_tcp_client。 */
+    private String productProtocolType;
     /** 连接形态：0直连/独立、1网关子设备、2网关。 */
     private Integer deviceType;
     /** 业务硬件类型：1门锁、4取电、7网关等。 */
@@ -28,6 +32,10 @@ public class IotDeviceRespVO {
     private LocalDateTime activeTime;
     private LocalDateTime createTime;
     private String ip;
+    /** 最新有效电量百分比，0-100；255/异常值统一返回 null。 */
+    private Integer power;
+    /** 最近一次电量/状态上报时间。 */
+    private LocalDateTime powerReportTime;
     private String firmwareVersion;
     private String deviceSecret;
     private String mqttClientId;
@@ -45,6 +53,7 @@ public class IotDeviceRespVO {
     /** 酒店房间绑定上下文（可为空，设备级网关拓扑不强依赖房间）。 */
     private Long bindId;
     private Long storeId;
+    private String storeName;
     private Long roomId;
     private String roomName;
     private String roomNum;

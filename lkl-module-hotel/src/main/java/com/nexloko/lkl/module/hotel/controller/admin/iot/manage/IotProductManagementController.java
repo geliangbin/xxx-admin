@@ -1,7 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot.manage;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductExportExcelVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductSaveReqVO;
@@ -19,8 +22,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
+import java.io.IOException;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -47,6 +53,17 @@ public class IotProductManagementController {
     public CommonResult<PageResult<IotProductRespVO>> page(
             @Valid IotProductPageReqVO reqVO) {
         return success(service.getPage(reqVO));
+    }
+
+    /** 导出产品；补齐前端 ProductApi.exportProduct 对应的兼容路由。 */
+    @GetMapping("/export-excel")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:product:export','iot:product:query','hotel:device-model:query')")
+    public void exportExcel(@Valid IotProductPageReqVO reqVO, HttpServletResponse response) throws IOException {
+        reqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<IotProductExportExcelVO> list = service.getPage(reqVO).getList().stream()
+                .map(IotProductExportExcelVO::from)
+                .collect(Collectors.toList());
+        ExcelUtils.write(response, "物联网产品.xls", "产品列表", IotProductExportExcelVO.class, list);
     }
 
     /**
