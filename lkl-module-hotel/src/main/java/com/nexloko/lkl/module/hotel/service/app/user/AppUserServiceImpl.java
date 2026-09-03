@@ -77,6 +77,12 @@ public class AppUserServiceImpl implements AppUserService {
     @Resource
     private OAuth2TokenService oauth2TokenService;
 
+    @Resource
+    private PermissionService permissionService;
+
+    @Resource
+    private RoleService roleService;
+
     @Override
     public PageResult<Map<String, Object>> getUserPage(UserPageReqVO pageReqVO) {
         // 如果传了 storeId，查询授权该门店的所有用户
