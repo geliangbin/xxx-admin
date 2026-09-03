@@ -257,8 +257,13 @@ public class AdminUserServiceImpl implements AdminUserService {
         userMapper.deleteById(id);
         // 2.2 删除用户关联数据
         permissionService.processUserDeleted(id);
-        // 2.2 删除用户岗位
+        // 2.3 删除用户岗位
         userPostMapper.deleteByUserId(id);
+
+        // 2.4 删除用户token，使其失效
+        oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
+        oauth2TokenService.removeAccessToken(id, UserTypeEnum.MEMBER.getValue());
+
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("user", user);
@@ -274,6 +279,10 @@ public class AdminUserServiceImpl implements AdminUserService {
         ids.forEach(id -> {
             permissionService.processUserDeleted(id);
             userPostMapper.deleteByUserId(id);
+            // 2.4 删除用户token，使其失效
+            oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
+            oauth2TokenService.removeAccessToken(id, UserTypeEnum.MEMBER.getValue());
+
         });
     }
 

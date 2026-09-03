@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.app.user;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
@@ -34,9 +35,9 @@ public interface AppUserService {
      * 扫码添加用户
      *
      * @param reqVO 扫码添加用户请求参数
-     * @return 用户ID
+     * @return 登录响应对象
      */
-    Long scanAddUser(UserScanAddReqVO reqVO);
+    AppAuthLoginRespVO scanAddUser(UserScanAddReqVO reqVO);
 
     /**
      * 删除用户

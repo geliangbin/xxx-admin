@@ -33,22 +33,25 @@ public class LockInstallLogMongoRepository {
         LocalDateTime[] createTime) {
 
         Query query = new Query();
+        Criteria criteria = new Criteria();
 
         if (storeId != null) {
-            query.addCriteria(Criteria.where("storeId").is(storeId));
+            criteria.and("storeId").is(storeId);
         }
         if (StrUtil.isNotBlank(deviceMac)) {
-            query.addCriteria(Criteria.where("deviceMac").regex(deviceMac, "i"));
+            criteria.and("deviceMac").regex(deviceMac, "i");
         }
         if (StrUtil.isNotBlank(roomNickNum)) {
-            query.addCriteria(Criteria.where("roomNickNum").regex(roomNickNum, "i"));
+            criteria.and("roomNickNum").regex(roomNickNum, "i");
         }
         if (StrUtil.isNotBlank(operatorNickname)) {
-            query.addCriteria(Criteria.where("operatorNickname").regex(operatorNickname, "i"));
+            criteria.and("operatorNickname").regex(operatorNickname, "i");
         }
         if (createTime != null && createTime.length == 2) {
-            query.addCriteria(Criteria.where("createTime").gte(createTime[0]).lte(createTime[1]));
+            criteria.and("createTime").gte(createTime[0]).lte(createTime[1]);
         }
+
+        query.addCriteria(criteria);
 
         long total = mongoTemplate.count(query, LockInstallLogDO.class);
 

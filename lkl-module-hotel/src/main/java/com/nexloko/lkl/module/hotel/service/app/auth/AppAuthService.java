@@ -44,4 +44,11 @@ public interface AppAuthService {
      */
     void logout(String token);
 
+    /**
+     * 踢出用户（使该用户的所有token失效）
+     *
+     * @param userId 用户ID
+     */
+    void kickOutUser(Long userId);
+
 }
