@@ -19,11 +19,14 @@ import com.nexloko.lkl.module.system.api.social.dto.SocialWxPhoneNumberInfoRespD
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import com.nexloko.lkl.module.system.enums.oauth2.OAuth2ClientConstants;
 import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.permission.RoleService;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -178,6 +182,29 @@ public class AppUserServiceImpl implements AppUserService {
         respVO.setRefreshToken(accessTokenDO.getRefreshToken());
         respVO.setExpiresTime(accessTokenDO.getExpiresTime());
         respVO.setUserId(userId);
+
+        AdminUserDO user = userMapper.selectById(userId);
+        if (user != null) {
+            respVO.setNickname(user.getNickname());
+            respVO.setAvatar(user.getAvatar());
+            respVO.setMobile(user.getMobile());
+
+            Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(userId);
+            if (CollUtil.isNotEmpty(roleIds)) {
+                List<RoleDO> roles = roleService.getRoleList(roleIds);
+                if (CollUtil.isNotEmpty(roles)) {
+                    RoleDO role = roles.get(0);
+                    String roleCode = role.getCode();
+                    respVO.setRoleCode(roleCode);
+                    respVO.setRoleName(role.getName());
+
+                    boolean isAdmin = !RoleCodeEnum.isStoreStaff(roleCode)
+                        && !RoleCodeEnum.isPlatformStaff(roleCode);
+                    respVO.setIsAdmin(isAdmin);
+                }
+            }
+        }
+
         return respVO;
     }
 
