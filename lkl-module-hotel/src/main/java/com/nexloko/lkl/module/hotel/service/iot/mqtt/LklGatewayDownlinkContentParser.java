@@ -167,8 +167,8 @@ public final class LklGatewayDownlinkContentParser {
                         commandName = "F004未知操作";
                     } else {
                         fields.put("operation", "配置BLE直连设备");
-                        fields.put("slotInterpretation", slot == 1 ? "协议明确标识01" : "槽位解释需固件确认");
-                        commandName = slot == 1 ? "配置BLE直连门锁（F00401）" : "配置BLE直连门锁（槽位解释待确认）";
+                        fields.put("slotInterpretation", "网关级BLE直连槽位" + slot);
+                        commandName = String.format("配置BLE直连门锁（F004%02X）", slot);
                     }
                 }
                 if (content.length >= 7) fields.put("childMac", mac(content, 1));

@@ -27,9 +27,9 @@ public final class LklGatewayBleProtocol {
     public static final int LOG_SUB_TYPE_DIRECT_CONNECTED = 0x01;
     public static final int LOG_SUB_TYPE_DIRECT_DISCONNECTED = 0x02;
 
-    /** F004 + 槽位(01/02/03) + MAC：配置网关 BLE 直连门锁。 */
+    /** F004 + 槽位(01~20) + MAC：配置网关 BLE 直连门锁。槽位字段本身为 1B。 */
     public static final byte[] F004_LOCK_CONFIG_PREFIX = new byte[]{(byte) 0xF0, 0x04};
-    public static final int MAX_F004_DIRECT_LOCK_SLOTS = 3;
+    public static final int MAX_F004_DIRECT_LOCK_SLOTS = 20;
 
     private LklGatewayBleProtocol() {
     }
@@ -110,8 +110,11 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * 当前协议表已明确“配置第1/第2/第3个直连设备：门锁”，内容分别为 01/02/03 + 6B MAC。
-     * 因此这里只开放 1~3；协议中的 01~06 另一组是“定向搜索从机广播”槽位，不能混成 F004 直连门锁槽位。
+     * F004 content 固定为 1B 槽位 + 6B MAC。业务侧将一个网关的门锁直连容量扩展为 20，
+     * 因而开放槽位 1~20；序号 10~20 仍按单字节数值编码（0A~14），不是 ASCII 十进制。
+     * 注意：当前已提供的上行资料中，网关 5 分钟事件包的 BLE 状态仍只有 1B bitmask，
+     * 只能覆盖 directIndex 0~7。第 9~20 把锁的在线态不能依赖该 bitmask，需要依赖 C5 单锁事件
+     * 或后续固件扩展状态字段。
      */
     private static int resolveF004Marker(Map<String, Object> payloadMap) {
         Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));

@@ -30,7 +30,7 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void documentedF004SlotsTwoAndThreeShouldEncodeAndFourthShouldFailClosed() {
+    void f004ShouldEncodeSlotsUpToTwentyAndRejectTwentyOne() {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("childMac", LOCK);
 
@@ -44,7 +44,12 @@ class LklGatewayBleProtocolTest {
                 GATEWAY, ID, LOCK, "bind_child", payload));
         assertEquals("03" + LOCK, slot3.getContentHex());
 
-        payload.put("positionNo", 4);
+        payload.put("positionNo", 20);
+        LklGatewayMqttFrame slot20 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "bind_child", payload));
+        assertEquals("14" + LOCK, slot20.getContentHex());
+
+        payload.put("positionNo", 21);
         assertThrows(IllegalArgumentException.class, () ->
                 LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, LOCK, "bind_child", payload));
     }

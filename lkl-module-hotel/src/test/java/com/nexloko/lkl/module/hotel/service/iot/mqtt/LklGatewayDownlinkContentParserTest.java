@@ -33,6 +33,18 @@ class LklGatewayDownlinkContentParserTest {
     }
 
     @Test
+    void shouldDecodeTwentiethF004LockSlot() {
+        LklGatewayDownlinkContentParser.DecodedContent decoded =
+                LklGatewayDownlinkContentParser.parse(
+                        0xF0, 0x04, LklHexUtils.fromHex("14EE13BCE17727"));
+
+        assertEquals("配置BLE直连门锁（F00414）", decoded.getCommandName());
+        assertEquals(20, decoded.getFields().get("slotIndex"));
+        assertEquals("14", decoded.getFields().get("slotHex"));
+        assertEquals("EE13BCE17727", decoded.getFields().get("childMac"));
+    }
+
+    @Test
     void shouldBuildCompleteStructuredLogForProvidedFrame() {
         byte[] payload = LklGatewayMqttFrameCodec.buildDownlink(
                 GATEWAY_MAC, COMMAND_ID, 0xF0, 0x04,

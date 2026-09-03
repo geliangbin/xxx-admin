@@ -3,9 +3,11 @@ package com.nexloko.lkl.module.hotel.service.iot.manage;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.framework.mybatis.core.util.MyBatisUtils;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
@@ -26,6 +28,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.util.iot.IotMacUtils;
@@ -89,6 +92,9 @@ public class IotDeviceManagementService {
 
     @Resource
     private SelfIotGatewayTopologyService topologyService;
+
+    @Resource
+    private SelfIotGatewayTopologyMapper topologyMapper;
 
     @Resource
     private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
@@ -493,7 +499,7 @@ public class IotDeviceManagementService {
             bindMapper.updateById(childBind);
 
             // 网关绑定不能只停留在“平台逻辑关系”：门锁是已确认的 F004 BLE_DIRECT 设备，
-            // 必须由统一拓扑服务分配网关级 1~3 号物理槽位；其它子设备仍保持 LOGICAL，
+            // 必须由统一拓扑服务分配网关级 1~20 号物理槽位；其它子设备仍保持 LOGICAL，
             // 不能把任意子设备 MAC 擅自编码成 F004。
             topologyService.ensureTopologyForBind(childBind, gatewayBind);
 
@@ -816,6 +822,184 @@ public class IotDeviceManagementService {
                         x.getUnbindTime() == null ? x.getBindTime() : x.getUnbindTime(),
                 Comparator.nullsLast(Comparator.reverseOrder())
         ));
+        return result;
+    }
+
+    /**
+     * 独立“绑定记录”菜单分页查询。
+     *
+     * <p>与单个网关弹窗查询不同，这里从当前门店维度统一分页展示所有网关的
+     * 绑定/解绑生命周期；分页在数据库完成，避免门店设备量上来以后出现
+     * “先查所有网关、再逐网关 N 次查询”的性能问题。</p>
+     */
+    public PageResult<IotGatewayBindingHistoryRespVO> gatewayBindingHistoryPage(
+            IotGatewayBindingHistoryPageReqVO req) {
+        Long headerStoreId = StoreRequestUtils.getRequestStoreId();
+        if (req.getStoreId() != null && headerStoreId != null
+                && !Objects.equals(req.getStoreId(), headerStoreId)) {
+            throw exception(IOT_MANAGE_TOPOLOGY_STORE_MISMATCH);
+        }
+
+        Long storeId = req.getStoreId() != null ? req.getStoreId() : headerStoreId;
+        if (storeId == null) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+        if (!storePermissionHelper.hasStorePermission(storeId)) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+
+        Boolean deleted = null;
+        if ("BOUND".equalsIgnoreCase(StrUtil.trim(req.getRelationStatus()))) {
+            deleted = false;
+        } else if ("UNBOUND".equalsIgnoreCase(StrUtil.trim(req.getRelationStatus()))) {
+            deleted = true;
+        }
+
+        IPage<SelfIotGatewayTopologyDO> mpPage = MyBatisUtils.buildPage(req);
+        topologyMapper.selectHistoryPage(
+                mpPage,
+                storeId,
+                req.getGatewayId(),
+                deleted,
+                StrUtil.trim(req.getKeyword())
+        );
+
+        return new PageResult<>(
+                buildGatewayBindingHistoryPageRows(mpPage.getRecords(), storeId),
+                mpPage.getTotal()
+        );
+    }
+
+    /**
+     * 批量补齐绑定记录页面需要的展示字段。
+     *
+     * <p>网关、子设备、产品、房间均批量查询，单页 SQL 数量保持常数级；
+     * 历史设备/房间已经删除时，继续使用拓扑快照中的 MAC/ID 兜底，确保审计记录不丢。</p>
+     */
+    private List<IotGatewayBindingHistoryRespVO> buildGatewayBindingHistoryPageRows(
+            List<SelfIotGatewayTopologyDO> histories, Long storeId) {
+        if (histories == null || histories.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> gatewayIds = histories.stream()
+                .map(SelfIotGatewayTopologyDO::getGatewayDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, DeviceDO> gatewayById = gatewayIds.isEmpty()
+                ? Collections.emptyMap()
+                : deviceMapper.selectBatchIds(gatewayIds).stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(DeviceDO::getId, x -> x, (a, b) -> a));
+
+        Set<Long> childIds = histories.stream()
+                .map(SelfIotGatewayTopologyDO::getChildDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, DeviceDO> childById = childIds.isEmpty()
+                ? Collections.emptyMap()
+                : deviceMapper.selectBatchIds(childIds).stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(DeviceDO::getId, x -> x, (a, b) -> a));
+
+        Set<Long> modelIds = childById.values().stream()
+                .map(DeviceDO::getModelId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, IotProductDO> productByModelId = modelIds.isEmpty()
+                ? Collections.emptyMap()
+                : productMapper.selectList(new LambdaQueryWrapper<IotProductDO>()
+                                .in(IotProductDO::getModelId, modelIds)
+                                .eq(IotProductDO::getDeleted, false)
+                                .orderByDesc(IotProductDO::getId))
+                        .stream()
+                        .filter(x -> x.getModelId() != null)
+                        .collect(Collectors.toMap(IotProductDO::getModelId, x -> x, (a, b) -> a));
+
+        Set<Long> roomIds = histories.stream()
+                .map(SelfIotGatewayTopologyDO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, RoomDO> roomById = roomIds.isEmpty()
+                ? Collections.emptyMap()
+                : roomMapper.selectBatchIds(roomIds).stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(RoomDO::getId, x -> x, (a, b) -> a));
+
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        String storeName = store == null ? null : store.getName();
+        List<IotGatewayBindingHistoryRespVO> result = new ArrayList<>(histories.size());
+
+        for (SelfIotGatewayTopologyDO topology : histories) {
+            DeviceDO gateway = gatewayById.get(topology.getGatewayDeviceId());
+            DeviceDO child = childById.get(topology.getChildDeviceId());
+            IotProductDO product = child == null ? null : productByModelId.get(child.getModelId());
+            RoomDO room = roomById.get(topology.getRoomId());
+
+            String gatewayMac = StrUtil.blankToDefault(
+                    topology.getGatewayMac(), gateway == null ? null : gateway.getDeviceMac());
+            String gatewayName = gateway == null
+                    ? StrUtil.blankToDefault(gatewayMac, "历史网关")
+                    : StrUtil.blankToDefault(gateway.getDeviceName(), gateway.getDeviceMac());
+            String childMac = StrUtil.blankToDefault(
+                    topology.getChildMac(), child == null ? null : child.getDeviceMac());
+            String childName = child == null
+                    ? StrUtil.blankToDefault(childMac, "历史子设备")
+                    : StrUtil.blankToDefault(child.getDeviceName(), child.getDeviceMac());
+            String productName = product == null
+                    ? (child == null ? null : child.getProductName())
+                    : product.getProductName();
+
+            IotGatewayBindingHistoryRespVO item = new IotGatewayBindingHistoryRespVO();
+            item.setTopologyId(topology.getId());
+            item.setStoreId(topology.getStoreId());
+            item.setStoreName(storeName);
+            item.setGatewayDeviceId(topology.getGatewayDeviceId());
+            item.setGatewayBindId(topology.getGatewayBindId());
+            item.setGatewayName(gatewayName);
+            item.setGatewayMac(gatewayMac);
+            item.setChildDeviceId(topology.getChildDeviceId());
+            item.setChildBindId(topology.getChildBindId());
+            item.setChildDeviceName(childName);
+            item.setChildMac(childMac);
+            item.setChildDeviceType(topology.getChildDeviceType());
+            item.setChildProductName(productName);
+            item.setChildRoomId(topology.getRoomId());
+            if (room != null) {
+                item.setChildRoomName(room.getName());
+                item.setChildRoomNum(room.getNum());
+                item.setChildRoomNickNum(room.getNickNum());
+            }
+            item.setBindRole(topology.getBindRole());
+            item.setPositionNo(topology.getPositionNo());
+            item.setLinkMode(topology.getLinkMode());
+            item.setSlotNo(topology.getSlotNo());
+
+            boolean unbound = Boolean.TRUE.equals(topology.getDeleted());
+            item.setRelationStatus(unbound ? "UNBOUND" : "BOUND");
+            item.setBindTime(topology.getCreateTime());
+            item.setBindOperator(StrUtil.blankToDefault(topology.getCreator(), "system"));
+            if (unbound) {
+                item.setUnbindTime(topology.getUpdateTime());
+                item.setUnbindOperator(StrUtil.blankToDefault(topology.getUpdater(), "system"));
+            }
+
+            String roomLabel = room == null
+                    ? (topology.getRoomId() == null ? "未记录房间" : "房间ID " + topology.getRoomId())
+                    : StrUtil.blankToDefault(room.getNickNum(),
+                    StrUtil.blankToDefault(room.getNum(), StrUtil.blankToDefault(room.getName(), "房间ID " + room.getId())));
+            String childLabel = childName + "(" + StrUtil.blankToDefault(childMac, "无MAC") + ")";
+            String productLabel = StrUtil.blankToDefault(productName, "未知产品");
+            String linkLabel = StrUtil.blankToDefault(topology.getLinkMode(), "LOGICAL");
+            String relation = "网关 " + gatewayName + "(" + StrUtil.blankToDefault(gatewayMac, "无MAC") + ")"
+                    + " → 子设备 " + childLabel
+                    + "，产品：" + productLabel
+                    + "，房间：" + roomLabel
+                    + "，关系：" + linkLabel;
+            item.setBindContent("绑定 " + relation);
+            item.setUnbindContent(unbound ? "解绑 " + relation : null);
+            result.add(item);
+        }
         return result;
     }
 

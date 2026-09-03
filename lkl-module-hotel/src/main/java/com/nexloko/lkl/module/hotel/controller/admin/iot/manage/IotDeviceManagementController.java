@@ -18,6 +18,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceResp
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindingHistoryRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindingHistoryPageReqVO;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceManagementService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -253,6 +254,16 @@ public class IotDeviceManagementController {
     public CommonResult<List<IotGatewayBindingHistoryRespVO>> gatewayBindingHistory(
             @RequestParam Long gatewayId) {
         return success(service.gatewayBindingHistory(gatewayId));
+    }
+
+    /**
+     * 分页查询当前门店全部网关绑定/解绑记录，供“设备接入 -> 绑定记录”独立菜单使用。
+     */
+    @GetMapping("/gateway-binding-history-page")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<IotGatewayBindingHistoryRespVO>> gatewayBindingHistoryPage(
+            @Valid IotGatewayBindingHistoryPageReqVO reqVO) {
+        return success(service.gatewayBindingHistoryPage(reqVO));
     }
 
     /**
