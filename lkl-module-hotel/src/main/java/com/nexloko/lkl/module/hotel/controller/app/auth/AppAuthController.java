@@ -29,6 +29,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @Slf4j
 public class AppAuthController {
 
+
     @Resource
     private AppAuthService appAuthService;
     @Resource

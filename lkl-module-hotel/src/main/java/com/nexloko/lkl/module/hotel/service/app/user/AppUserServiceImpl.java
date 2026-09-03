@@ -1,9 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.app.user;
 
-import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.codec.Base64;
+import cn.hutool.core.collection.CollUtil;
 import com.alibaba.fastjson.JSONObject;
+import com.nexloko.lkl.framework.common.enums.UserTypeEnum;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
@@ -16,8 +18,12 @@ import com.nexloko.lkl.module.system.api.social.SocialClientApi;
 import com.nexloko.lkl.module.system.api.social.dto.SocialWxPhoneNumberInfoRespDTO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
+import com.nexloko.lkl.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import com.nexloko.lkl.module.system.enums.oauth2.OAuth2ClientConstants;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
+import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -64,19 +70,22 @@ public class AppUserServiceImpl implements AppUserService {
     @Value("${wx.miniapp.secret}")
     private String wxMiniAppSecret;
 
+    @Resource
+    private OAuth2TokenService oauth2TokenService;
+
     @Override
     public PageResult<Map<String, Object>> getUserPage(UserPageReqVO pageReqVO) {
         // 如果传了 storeId，查询授权该门店的所有用户
         Long storeId = pageReqVO.getStoreId();
         if (storeId != null) {
             List<Long> authorizedUserIds = new ArrayList<>();
-            
+
             // 1. 查询授权了该门店的普通用户
             List<Long> storeAuthorizedUserIds = userStoreMapper.selectUserIdsByStoreId(storeId);
             if (CollUtil.isNotEmpty(storeAuthorizedUserIds)) {
                 authorizedUserIds.addAll(storeAuthorizedUserIds);
             }
-            
+
             // 2. 查询所有用户，筛选平台端角色的用户（他们默认拥有所有门店权限）
             List<AdminUserDO> allUsers = userMapper.selectList();
             for (AdminUserDO user : allUsers) {
@@ -84,18 +93,18 @@ public class AppUserServiceImpl implements AppUserService {
                     authorizedUserIds.add(user.getId());
                 }
             }
-            
+
             // 3. 去重
             authorizedUserIds = authorizedUserIds.stream().distinct().collect(Collectors.toList());
-            
+
             if (CollUtil.isEmpty(authorizedUserIds)) {
                 return new PageResult<>(0L);
             }
-            
+
             // 4. 设置 userIds 过滤条件
             pageReqVO.setUserIds(authorizedUserIds);
         }
-        
+
         return userService.getAppUserPage(pageReqVO);
     }
 
@@ -105,7 +114,7 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     @Override
-    public Long scanAddUser(UserScanAddReqVO reqVO) {
+    public AppAuthLoginRespVO scanAddUser(UserScanAddReqVO reqVO) {
         String phoneCode = reqVO.getPhoneCode();
         if (cn.hutool.core.util.StrUtil.isBlank(phoneCode)) {
             throw new IllegalArgumentException("授权code不能为空");
@@ -140,15 +149,33 @@ public class AppUserServiceImpl implements AppUserService {
 
         userService.assignUserRole(userId, reqVO.getRole());
 
-        userStoreMapper.insertUserStore(userId, reqVO.getStoreId(), store.getTenantId().longValue());
+        //门店员工需要授权门店，门店管理为空默认授权全部
+        if (!RoleCodeEnum.STORE_ADMIN.getCode().equals(reqVO.getRole())) {
+            userStoreMapper.insertUserStore(userId, reqVO.getStoreId(), store.getTenantId().longValue());
+        }
 
-        return userId;
+        // 创建token，实现自动登录
+        OAuth2AccessTokenDO accessTokenDO = oauth2TokenService.createAccessToken(
+                userId, UserTypeEnum.MEMBER.getValue(),
+                OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
+
+        // 构建登录响应
+        return buildLoginRespVO(accessTokenDO, userId);
+    }
+
+    private AppAuthLoginRespVO buildLoginRespVO(OAuth2AccessTokenDO accessTokenDO, Long userId) {
+        AppAuthLoginRespVO respVO = new AppAuthLoginRespVO();
+        respVO.setAccessToken(accessTokenDO.getAccessToken());
+        respVO.setRefreshToken(accessTokenDO.getRefreshToken());
+        respVO.setExpiresTime(accessTokenDO.getExpiresTime());
+        respVO.setUserId(userId);
+        return respVO;
     }
 
     private LiveOrderQrcodeRespVO generateQrcode(UserQrcodeReqVO reqVO) {
         LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
         String pagePath = "subpackages/more/pages/accountManagement/scanAdd/scanAdd";
-        
+
         String scene = reqVO.getStoreId() + "," + reqVO.getRole();
         log.info("[generateQrcode] scene内容: {}, 长度: {}", scene, scene.length());
 
@@ -166,7 +193,7 @@ public class AppUserServiceImpl implements AppUserService {
                 return respVO;
             }
 
-            log.info("[generateQrcode] 开始生成小程序码，storeId={}, role={}, envVersion={}", 
+            log.info("[generateQrcode] 开始生成小程序码，storeId={}, role={}, envVersion={}",
                     reqVO.getStoreId(), reqVO.getRole(), envVersion);
 
             String url = "https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=" + accessToken;
@@ -267,7 +294,6 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public void deleteUser(Long id) {
-        // 软删除用户（MyBatis-Plus 的 @TableLogic 会自动转为逻辑删除）
         userMapper.deleteById(id);
     }
 

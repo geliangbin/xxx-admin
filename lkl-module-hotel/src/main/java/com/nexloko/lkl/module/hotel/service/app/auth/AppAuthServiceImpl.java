@@ -141,6 +141,14 @@ public class AppAuthServiceImpl implements AppAuthService {
         createLogoutLog(accessTokenDO.getUserId(), LoginLogTypeEnum.LOGOUT_SELF.getType());
     }
 
+    @Override
+    public void kickOutUser(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        oauth2TokenService.removeAccessToken(userId, UserTypeEnum.MEMBER.getValue());
+    }
+
     private AdminUserDO authenticate(String username, String password) {
         final LoginLogTypeEnum logTypeEnum = LoginLogTypeEnum.LOGIN_USERNAME;
         AdminUserDO user = userService.getUserByUsername(username);

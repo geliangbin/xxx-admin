@@ -4,9 +4,11 @@ package com.nexloko.lkl.module.hotel.controller.app.user;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
+import com.nexloko.lkl.module.hotel.service.app.auth.AppAuthService;
 import com.nexloko.lkl.module.hotel.service.app.user.AppUserService;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
@@ -34,6 +36,9 @@ public class AppUserController {
 
     @Resource
     private AdminUserService userService;
+
+    @Resource
+    private AppAuthService appAuthService;
 
     @PostMapping("/create")
     @Operation(summary = "新增用户")
@@ -70,9 +75,9 @@ public class AppUserController {
     }
 
     @PostMapping("/scan-add")
-    @Operation(summary = "扫码添加用户")
+    @Operation(summary = "扫码添加用户") 
     @PermitAll
-    public CommonResult<Long> scanAddUser(@Valid @RequestBody UserScanAddReqVO reqVO) {
+    public CommonResult<AppAuthLoginRespVO> scanAddUser(@Valid @RequestBody UserScanAddReqVO reqVO) {
         return success(appUserService.scanAddUser(reqVO));
     }
 
@@ -81,6 +86,8 @@ public class AppUserController {
     public CommonResult<Boolean> deleteUser(@RequestParam("id") Long id, @RequestParam("storeId") Long storeId) {
         // 软删除用户
         appUserService.deleteUser(id);
+        //删除token
+        appAuthService.kickOutUser(id);
         return success(true);
     }
 }
