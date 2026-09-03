@@ -69,7 +69,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     private static final int DEVICE_TYPE_ACCESS_CONTROL = 9;
 
     private static final int BIND_SOURCE_SELF = 1;
-    private static final int MAX_GATEWAY_DIRECT_LOCKS = 3;
+    private static final int MAX_GATEWAY_DIRECT_LOCKS = LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS;
     private static final String CHANNEL_SELF_GATEWAY = "SELF_GATEWAY";
 
     @Resource private DeviceMapper deviceMapper;
@@ -1366,7 +1366,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             throw exception0(SELF_IOT_ROOM_TYPE_ALREADY_BIND.getCode(), "网关固定使用 positionNo=1，当前={}", positionNo);
         }
         if (Objects.equals(model.getDeviceType(), DEVICE_TYPE_LOCK) && (positionNo < 1 || positionNo > MAX_GATEWAY_DIRECT_LOCKS)) {
-            throw exception0(SELF_IOT_ROOM_TYPE_ALREADY_BIND.getCode(), "一个网关当前按协议实现最多直连 {} 把门锁，门锁槽位必须为1~{}，当前={}",
+            throw exception0(SELF_IOT_ROOM_TYPE_ALREADY_BIND.getCode(), "一个网关当前最多直连 {} 把门锁，门锁槽位必须为1~{}，当前={}",
                     MAX_GATEWAY_DIRECT_LOCKS, MAX_GATEWAY_DIRECT_LOCKS, positionNo);
         }
         RoomDeviceBindDO sameSlotBind = roomDeviceBindMapper.selectActiveByRoomRolePosition(reqVO.getStoreId(), reqVO.getRoomId(), bindRole, positionNo);

@@ -37,8 +37,8 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
 
     private static final int DEVICE_TYPE_LOCK = 1;
     private static final int DEVICE_TYPE_GATEWAY = 7;
-    /** 协议表明确配置第1/2/3个直连门锁，F004直连槽位按3个执行。 */
-    private static final int MAX_DIRECT_LOCK_SIZE = 3;
+    /** 网关 BLE 直连门锁业务容量。与 F004 编码器保持一致，避免前后端/拓扑层出现多套上限。 */
+    private static final int MAX_DIRECT_LOCK_SIZE = com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS;
 
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
@@ -354,7 +354,7 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
      *
      * 房间 positionNo 是“房间内业务槽位”，不同房间都可能是 1，不能直接拿来做网关 F004 槽位。
      * F004 槽位必须在同一个 gatewayDeviceId 下全局唯一，因此优先保留当前子设备原槽位，
-     * 否则从 0~2 中取第一个空闲 directIndex。
+     * 否则从 0~19 中取第一个空闲 directIndex。
      */
     private int resolveDirectIndex(Long gatewayDeviceId, Long childDeviceId) {
         SelfIotGatewayTopologyDO current = topologyMapper.selectActiveByChildDeviceId(childDeviceId);
@@ -378,7 +378,7 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
                 return i;
             }
         }
-        throw new IllegalStateException("当前网关F004直连门锁槽位已满，协议明确仅支持1~" + MAX_DIRECT_LOCK_SIZE + "号直连槽位");
+        throw new IllegalStateException("当前网关F004直连门锁槽位已满，系统当前最多支持1~" + MAX_DIRECT_LOCK_SIZE + "号直连槽位");
     }
 
     private Integer firstInteger(Object... values) {

@@ -493,7 +493,7 @@ public class IotDeviceManagementService {
             bindMapper.updateById(childBind);
 
             // 网关绑定不能只停留在“平台逻辑关系”：门锁是已确认的 F004 BLE_DIRECT 设备，
-            // 必须由统一拓扑服务分配网关级 1~3 号物理槽位；其它子设备仍保持 LOGICAL，
+            // 必须由统一拓扑服务分配网关级 1~20 号物理槽位；其它子设备仍保持 LOGICAL，
             // 不能把任意子设备 MAC 擅自编码成 F004。
             topologyService.ensureTopologyForBind(childBind, gatewayBind);
 
