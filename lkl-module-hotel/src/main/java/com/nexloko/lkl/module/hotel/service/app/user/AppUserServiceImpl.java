@@ -149,8 +149,17 @@ public class AppUserServiceImpl implements AppUserService {
 
         userService.assignUserRole(userId, reqVO.getRole());
 
-        //门店员工需要授权门店，门店管理为空默认授权全部
-        if (!RoleCodeEnum.STORE_ADMIN.getCode().equals(reqVO.getRole())) {
+        //门店管理员授权全部门店，门店员工只授权当前门店
+        if (RoleCodeEnum.STORE_ADMIN.getCode().equals(reqVO.getRole())) {
+            // 门店管理员：授权全部门店
+            List<StoreDO> allStores = storeMapper.selectSimpleList();
+            if (CollUtil.isNotEmpty(allStores)) {
+                for (StoreDO s : allStores) {
+                    userStoreMapper.insertUserStore(userId, s.getId(), store.getTenantId().longValue());
+                }
+            }
+        } else {
+            // 门店员工：只授权当前门店
             userStoreMapper.insertUserStore(userId, reqVO.getStoreId(), store.getTenantId().longValue());
         }
 
