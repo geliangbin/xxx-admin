@@ -72,9 +72,13 @@ public class DefaultController {
     }
 
     @RequestMapping(value = { "/admin-api/iot/**"})
-    public CommonResult<Boolean> iot404() {
+    public CommonResult<Boolean> iot404(HttpServletRequest request) {
+        String method = request.getMethod();
+        String uri = request.getRequestURI();
+        log.warn("[iot404][自有 IoT 兼容接口未实现] method={}, uri={}, query={}",
+                method, uri, ServletUtils.getParamMap(request));
         return CommonResult.error(NOT_IMPLEMENTED.getCode(),
-                "[IoT 物联网 lkl-module-iot - 已禁用][参考 https://doc.iocoder.cn/iot/build/ 开启]");
+                "[IoT 接口未实现] " + method + " " + uri + "；该请求尚未被自有 IoT Controller 接管");
     }
 
     /**

@@ -1,0 +1,2032 @@
+package com.nexloko.lkl.module.hotel.service.iot.manage;
+
+import cn.hutool.core.util.IdUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
+import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotConfigApplyReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.*;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
+import com.nexloko.lkl.module.hotel.util.iot.IotMacUtils;
+import com.nexloko.lkl.module.hotel.util.iot.IotMqttSecretKeyValidator;
+import com.nexloko.lkl.module.hotel.util.iot.IotSecretUtils;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.annotation.Resource;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.*;
+
+@Service
+public class IotDeviceManagementService {
+
+    @Resource
+    private DeviceMapper deviceMapper;
+
+    @Resource
+    private DeviceModelMapper modelMapper;
+
+    @Resource
+    private IotProductMapper productMapper;
+
+    @Resource
+    private IotDeviceProfileMapper profileMapper;
+
+    @Resource
+    private IotDeviceGroupRelMapper groupRelMapper;
+
+    @Resource
+    private IotDeviceAuthMapper authMapper;
+
+    @Resource
+    private IotDeviceSessionMapper sessionMapper;
+
+    @Resource
+    private RoomDeviceBindMapper bindMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private StoreMapper storeMapper;
+
+    /**
+     * 当前登录用户门店权限校验。
+     *
+     * <p>设备主表 h_device 没有 store_id，设备归属由 h_room_device_bind 的当前有效绑定确定，
+     * 因此这里不能直接在 DeviceDO 上套普通门店字段过滤，必须先校验门店权限，再通过 EXISTS 子查询限定设备集合。</p>
+     */
+    @Resource
+    private StorePermissionHelper storePermissionHelper;
+
+    @Resource
+    private SelfIotGatewayTopologyService topologyService;
+
+    @Resource
+    private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
+
+    @Resource
+    private IotDevicePropertyLatestMapper latestMapper;
+
+    @Resource
+    private IotDevicePropertyHistoryMapper historyMapper;
+
+    @Resource
+    private IotThingModelMapper thingModelMapper;
+
+    @Resource
+    private IotDeviceMessageLogMapper iotDeviceMessageLogMapper;
+
+    @Resource
+    private IotDeviceProjectionService projectionService;
+
+    @Resource
+    private SelfIotDeviceService selfIotDeviceService;
+
+    @Value("${lkl.iot.mqtt.secret-key:}")
+    private String mqttSecretKey;
+
+    public PageResult<IotDeviceRespVO> page(IotDevicePageReqVO req) {
+        LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
+        appendCurrentStoreScope(wrapper, req.getStoreId());
+        PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
+
+        return new PageResult<>(
+                respList(page.getList()),
+                page.getTotal()
+        );
+    }
+
+    public IotDeviceRespVO get(Long id) {
+        return resp(check(id));
+    }
+
+    public long count(Long productId) {
+        IotProductDO p = checkProduct(productId);
+
+        Long c = deviceMapper.selectCount(
+                new LambdaQueryWrapper<DeviceDO>()
+                        .eq(DeviceDO::getModelId, p.getModelId())
+                        .eq(DeviceDO::getDeleted, false)
+        );
+
+        return c == null ? 0 : c;
+    }
+
+    public List<IotDeviceRespVO> simple(Integer connectType, Long productId) {
+        IotDevicePageReqVO r = new IotDevicePageReqVO();
+
+        r.setDeviceType(connectType);
+        r.setProductId(productId);
+        r.setPageSize(200);
+
+        return deviceMapper.selectList(deviceWrapper(r))
+                .stream()
+                .map(this::resp)
+                .collect(Collectors.toList());
+    }
+
+    public List<IotDeviceRespVO> locations() {
+        return deviceMapper.selectList(
+                        new LambdaQueryWrapper<DeviceDO>()
+                                .eq(DeviceDO::getDeleted, false)
+                )
+                .stream()
+                .map(this::resp)
+                .filter(x -> x.getLatitude() != null && x.getLongitude() != null)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long create(IotDeviceSaveReqVO req) {
+        IotProductDO product = checkProduct(req.getProductId());
+        DeviceModelDO model = checkModel(product.getModelId());
+        String mac = IotMacUtils.normalize(req.getDeviceMac());
+
+        if (deviceMapper.selectByDeviceMac(mac) != null) {
+            throw exception(IOT_MANAGE_DEVICE_MAC_USED);
+        }
+
+        DeviceDO d = new DeviceDO();
+
+        d.setDeviceMac(mac);
+        d.setDeviceSn(StrUtil.trim(req.getSerialNumber()));
+        d.setDeviceName(
+                StrUtil.blankToDefault(
+                        StrUtil.trim(req.getDeviceName()),
+                        mac
+                )
+        );
+
+        d.setProductName(product.getProductName());
+        d.setModelId(model.getId());
+        d.setDeviceType(model.getDeviceType());
+        d.setDeviceSource(3);
+        d.setProtocolVersion(model.getProtocolVersion());
+        d.setHardwareVersion(model.getHardwareVersion());
+        d.setHardwareConfig(model.getHardwareConfig());
+        d.setFunctionDesc(model.getFunctionDesc());
+        d.setActivationStatus(1);
+        d.setTestStatus(0);
+        d.setBindStatus(0);
+        d.setOnlineStatus(0);
+        d.setStatus(1);
+        d.setDeleted(false);
+
+        deviceMapper.insert(d);
+
+        upsertProfile(
+                d.getId(),
+                product.getId(),
+                req
+        );
+
+        replaceGroups(
+                Collections.singletonList(d.getId()),
+                req.getGroupIds()
+        );
+
+        return d.getId();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void update(IotDeviceSaveReqVO req) {
+        DeviceDO d = check(req.getId());
+        IotProductDO product = checkProduct(req.getProductId());
+
+        if (!Objects.equals(d.getModelId(), product.getModelId())) {
+            throw new IllegalArgumentException(
+                    "设备创建后禁止直接切换产品/硬件型号，请新建设备或走设备迁移流程"
+            );
+        }
+
+        String mac = IotMacUtils.normalize(req.getDeviceMac());
+
+        if (!Objects.equals(mac, d.getDeviceMac())) {
+            if (authMapper.selectByDeviceDbId(d.getId()) != null) {
+                throw exception(IOT_DEVICE_MAC_CHANGED_NEED_RESET);
+            }
+
+            if (deviceMapper.selectByDeviceMac(mac) != null) {
+                throw exception(IOT_MANAGE_DEVICE_MAC_USED);
+            }
+
+            d.setDeviceMac(mac);
+        }
+
+        d.setDeviceName(
+                StrUtil.blankToDefault(
+                        StrUtil.trim(req.getDeviceName()),
+                        mac
+                )
+        );
+        d.setDeviceSn(StrUtil.trim(req.getSerialNumber()));
+
+        deviceMapper.updateById(d);
+
+        upsertProfile(
+                d.getId(),
+                product.getId(),
+                req
+        );
+
+        replaceGroups(
+                Collections.singletonList(d.getId()),
+                req.getGroupIds()
+        );
+    }
+
+    /**
+     * Excel 批量导入设备。
+     *
+     * <p>导入只维护设备基础身份和昵称，不自动绑定门店/房间/网关。
+     * 这样与当前“未绑定房间的设备不在门店设备页展示”的规则保持一致。</p>
+     */
+    public IotDeviceImportRespVO importDevices(List<IotDeviceImportExcelVO> rows, boolean updateSupport) {
+        List<String> created = new ArrayList<>();
+        List<String> updated = new ArrayList<>();
+        Map<String, String> failed = new LinkedHashMap<>();
+
+        if (rows == null || rows.isEmpty()) {
+            return IotDeviceImportRespVO.builder()
+                    .createDeviceNames(created)
+                    .updateDeviceNames(updated)
+                    .failureDeviceNames(failed)
+                    .build();
+        }
+
+        for (IotDeviceImportExcelVO row : rows) {
+            String displayName = row == null ? "空行" : StrUtil.blankToDefault(
+                    StrUtil.trim(row.getDeviceName()),
+                    StrUtil.blankToDefault(StrUtil.trim(row.getDeviceMac()), "未知设备")
+            );
+            try {
+                if (row == null) {
+                    throw new IllegalArgumentException("导入行不能为空");
+                }
+                String productKey = StrUtil.trim(row.getProductKey());
+                if (StrUtil.isBlank(productKey)) {
+                    throw new IllegalArgumentException("ProductKey 不能为空");
+                }
+                IotProductDO product = productMapper.selectByProductKey(productKey);
+                if (product == null || Boolean.TRUE.equals(product.getDeleted())) {
+                    throw new IllegalArgumentException("ProductKey 不存在：" + productKey);
+                }
+
+                String mac = IotMacUtils.normalize(row.getDeviceMac());
+                if (StrUtil.isBlank(mac)) {
+                    throw new IllegalArgumentException("设备MAC不能为空");
+                }
+                displayName = StrUtil.blankToDefault(StrUtil.trim(row.getDeviceName()), mac);
+
+                DeviceDO existing = deviceMapper.selectByDeviceMac(mac);
+                if (existing == null) {
+                    IotDeviceSaveReqVO req = new IotDeviceSaveReqVO();
+                    req.setProductId(product.getId());
+                    req.setDeviceMac(mac);
+                    req.setDeviceName(StrUtil.trim(row.getDeviceName()));
+                    req.setSerialNumber(StrUtil.trim(row.getSerialNumber()));
+                    req.setNickname(StrUtil.trim(row.getNickname()));
+                    create(req);
+                    created.add(displayName);
+                    continue;
+                }
+
+                if (!updateSupport) {
+                    failed.put(displayName, "设备MAC已存在；如需覆盖基础信息请勾选‘是否更新已经存在的设备数据’");
+                    continue;
+                }
+
+                if (!Objects.equals(existing.getModelId(), product.getModelId())) {
+                    failed.put(displayName, "设备已存在且所属产品/硬件型号不同，禁止通过导入直接迁移产品");
+                    continue;
+                }
+
+                if (StrUtil.isNotBlank(row.getDeviceName())) {
+                    existing.setDeviceName(StrUtil.trim(row.getDeviceName()));
+                }
+                if (row.getSerialNumber() != null) {
+                    existing.setDeviceSn(StrUtil.trim(row.getSerialNumber()));
+                }
+                deviceMapper.updateById(existing);
+
+                IotDeviceProfileDO profile = profileMapper.selectByDeviceId(existing.getId());
+                if (profile == null) {
+                    profile = new IotDeviceProfileDO();
+                    profile.setDeviceId(existing.getId());
+                    profile.setProductId(product.getId());
+                    profile.setDeleted(false);
+                    profile.setNickname(StrUtil.trim(row.getNickname()));
+                    profileMapper.insert(profile);
+                } else {
+                    profile.setProductId(product.getId());
+                    if (row.getNickname() != null) {
+                        profile.setNickname(StrUtil.trim(row.getNickname()));
+                    }
+                    profileMapper.updateById(profile);
+                }
+                updated.add(displayName);
+            } catch (Exception ex) {
+                String message = StrUtil.blankToDefault(ex.getMessage(), ex.getClass().getSimpleName());
+                failed.put(displayName, message);
+            }
+        }
+
+        return IotDeviceImportRespVO.builder()
+                .createDeviceNames(created)
+                .updateDeviceNames(updated)
+                .failureDeviceNames(failed)
+                .build();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long id) {
+        DeviceDO d = check(id);
+
+        if (bindMapper.selectActiveByDeviceId(id) != null) {
+            throw exception(IOT_MANAGE_DEVICE_BOUND);
+        }
+
+        if (topologyService.hasActiveTopologyForDevice(id)) {
+            throw exception(IOT_MANAGE_DEVICE_TOPOLOGY_BOUND);
+        }
+
+        groupRelMapper.deleteByDeviceId(id);
+
+        IotDeviceProfileDO p = profileMapper.selectByDeviceId(id);
+
+        if (p != null) {
+            profileMapper.deleteById(p);
+        }
+
+        deviceMapper.deleteById(d);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteList(List<Long> ids) {
+        if (ids == null) {
+            return;
+        }
+
+        for (Long id : ids) {
+            delete(id);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateGroups(IotDeviceGroupUpdateReqVO req) {
+        for (Long id : req.getIds()) {
+            check(id);
+        }
+
+        replaceGroups(
+                req.getIds(),
+                req.getGroupIds()
+        );
+    }
+
+    public IotDeviceAuthInfoRespVO authInfo(Long id) {
+        DeviceDO d = check(id);
+        IotDeviceAuthDO a = authMapper.selectByDeviceDbId(id);
+
+        if (a == null) {
+            return null;
+        }
+
+        IotDeviceAuthInfoRespVO r = new IotDeviceAuthInfoRespVO();
+
+        r.setClientId(a.getClientId());
+        r.setUsername(a.getUsername());
+        r.setProductKey(a.getProductKey());
+        r.setDeviceMac(a.getDeviceMac());
+        r.setTopicPrefix(a.getTopicPrefix());
+        r.setTopicFilter(a.getTopicFilter());
+
+        try {
+            r.setPassword(
+                    IotSecretUtils.decryptDeviceSecret(
+                            a.getDeviceSecretCipher(),
+                            IotMqttSecretKeyValidator.requireValid(mqttSecretKey)
+                    )
+            );
+        } catch (Exception ignored) {
+            r.setPassword(a.getDeviceSecretMask());
+        }
+
+        return r;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void bindGateway(IotGatewayBindReqVO req) {
+        DeviceDO gateway = check(req.getGatewayId());
+
+        if (connectType(gateway) != 2) {
+            throw exception(IOT_MANAGE_GATEWAY_INVALID);
+        }
+
+        RoomDeviceBindDO gatewayBind =
+                bindMapper.selectActiveByDeviceId(gateway.getId());
+
+        validateGatewayLocation(gatewayBind);
+        validateCurrentStorePermission(gatewayBind.getStoreId());
+
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            DeviceDO sub = check(subId);
+
+            if (Objects.equals(sub.getId(), gateway.getId())
+                    || connectType(sub) != 1) {
+                throw exception(IOT_MANAGE_SUBDEVICE_INVALID);
+            }
+
+            validateParentCompatibility(sub, gateway);
+
+            SelfIotGatewayTopologyDO oldTopology =
+                    topologyService.getActiveByChildDeviceId(subId);
+
+            if (oldTopology != null
+                    && oldTopology.getGatewayDeviceId() != null
+                    && !Objects.equals(
+                    oldTopology.getGatewayDeviceId(),
+                    gateway.getId()
+            )) {
+                throw exception(IOT_MANAGE_TOPOLOGY_CHILD_BOUND);
+            }
+
+            RoomDeviceBindDO childBind =
+                    bindMapper.selectActiveByDeviceId(subId);
+
+            validateChildLocation(childBind);
+            validateStoreScope(gatewayBind, childBind);
+
+            childBind.setGatewayBindId(gatewayBind.getId());
+            childBind.setGatewayDeviceId(gateway.getId());
+            childBind.setGatewayMac(gateway.getDeviceMac());
+
+            bindMapper.updateById(childBind);
+
+            // 网关绑定不能只停留在“平台逻辑关系”：门锁是已确认的 F004 BLE_DIRECT 设备，
+            // 必须由统一拓扑服务分配网关级 1~3 号物理槽位；其它子设备仍保持 LOGICAL，
+            // 不能把任意子设备 MAC 擅自编码成 F004。
+            topologyService.ensureTopologyForBind(childBind, gatewayBind);
+
+            SelfIotGatewayTopologyDO newTopology = topologyService.getActiveByChildDeviceId(subId);
+            boolean bleDirectLock = newTopology != null
+                    && "BLE_DIRECT".equals(newTopology.getLinkMode())
+                    && newTopology.getSlotNo() != null;
+
+            // 默认开启“绑定即配置”。一把门锁对应一条 F0/04 指令：
+            // content = slotNo(1B) + childMac(6B)。批量绑定 N 把门锁即创建 N 条正式命令，
+            // 命令先落 h_self_iot_command，事务提交后再投递 MQTT，避免事务未提交就发到设备。
+            if (bleDirectLock && !Boolean.FALSE.equals(req.getSendConfigCommand())) {
+                SelfIotConfigApplyReqVO configReq = new SelfIotConfigApplyReqVO();
+                configReq.setBindId(childBind.getId());
+                configReq.setConfigType("gateway_ble_direct");
+                Map<String, Object> config = new LinkedHashMap<>();
+                config.put("gatewayMac", gateway.getDeviceMac());
+                config.put("targetMac", sub.getDeviceMac());
+                config.put("childMac", sub.getDeviceMac());
+                config.put("deviceType", childBind.getDeviceType());
+                config.put("positionNo", newTopology.getSlotNo());
+                config.put("directIndex", newTopology.getDirectIndex());
+                config.put("configProtocol", "F004_SLOT+MAC");
+                configReq.setConfig(config);
+                configReq.setSendNow(true);
+                selfIotDeviceService.applyConfig(configReq);
+            }
+
+            Map<String, Object> logPayload = new LinkedHashMap<>();
+
+            logPayload.put("gatewayId", gateway.getId());
+            logPayload.put("gatewayMac", gateway.getDeviceMac());
+            logPayload.put("childId", sub.getId());
+            logPayload.put("childType", sub.getDeviceType());
+            logPayload.put("storeId", childBind.getStoreId());
+            logPayload.put("roomId", childBind.getRoomId());
+
+            projectionService.recordManagementMessage(
+                    subId,
+                    "thing.topo.add",
+                    logPayload,
+                    true,
+                    IdUtil.getSnowflakeNextIdStr(),
+                    "设备级网关拓扑已建立"
+            );
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void unbindGateway(IotGatewayBindReqVO req) {
+        DeviceDO gateway = check(req.getGatewayId());
+
+        if (connectType(gateway) != 2) {
+            throw exception(IOT_MANAGE_GATEWAY_INVALID);
+        }
+
+        // 历史兼容关系可能只有 gateway_bind_id，没有 gateway_device_id；
+        // 因此解绑时同时拿到当前网关房间绑定 ID，用于识别这类旧关系。
+        RoomDeviceBindDO gatewayBind =
+                bindMapper.selectActiveByDeviceId(gateway.getId());
+
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            DeviceDO sub = check(subId);
+
+            SelfIotGatewayTopologyDO topology =
+                    topologyService.getActiveByChildDeviceId(subId);
+            RoomDeviceBindDO childBind =
+                    bindMapper.selectActiveByDeviceId(subId);
+
+            // 明确属于其它网关时绝不误解绑。
+            if (topology != null
+                    && topology.getGatewayDeviceId() != null
+                    && !Objects.equals(topology.getGatewayDeviceId(), gateway.getId())) {
+                continue;
+            }
+            if (childBind != null
+                    && childBind.getGatewayDeviceId() != null
+                    && !Objects.equals(childBind.getGatewayDeviceId(), gateway.getId())) {
+                continue;
+            }
+
+            boolean topologyMatched = topology != null
+                    && (Objects.equals(topology.getGatewayDeviceId(), gateway.getId())
+                    || (gatewayBind != null
+                    && Objects.equals(topology.getGatewayBindId(), gatewayBind.getId())));
+
+            boolean roomBindMatched = childBind != null
+                    && (Objects.equals(childBind.getGatewayDeviceId(), gateway.getId())
+                    || (childBind.getGatewayDeviceId() == null
+                    && gatewayBind != null
+                    && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId())));
+
+            // 现有协议资料只明确 F004 + 槽位 + MAC 的“配置直连门锁”，没有定义删除/解绑字节。
+            // 仅当本次请求确实命中当前网关的 BLE_DIRECT 关系时才要求显式确认，避免其它网关关系被误拦截。
+            if (topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
+                    && !Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                throw new UnsupportedOperationException(
+                        "协议文档未定义F004门锁解绑指令，不能安全删除网关设备侧配置；"
+                                + "如已在设备侧人工/其它已确认协议完成清理，请传forcePlatformOnly=true仅解除平台关系");
+            }
+
+            // 两张关系表都已经没有当前网关关系时按幂等处理，不制造“解除成功”假日志。
+            if (!topologyMatched && !roomBindMatched) {
+                continue;
+            }
+
+            if (topologyMatched) {
+                topologyService.deleteTopologyByChildDeviceId(
+                        subId,
+                        currentOperatorName()
+                );
+            }
+
+            if (roomBindMatched) {
+                int affected = bindMapper.clearGatewayRelation(
+                        childBind.getId(),
+                        childBind.getGatewayDeviceId(),
+                        childBind.getGatewayBindId()
+                );
+                if (affected <= 0) {
+                    // 关系在本事务读取后被改动时主动失败并回滚，避免 topology 已删而 room bind 未清。
+                    throw new IllegalStateException(
+                            "解除网关关系失败：房间设备绑定已发生变化，childBindId=" + childBind.getId()
+                    );
+                }
+            }
+
+            Map<String, Object> logPayload = new LinkedHashMap<>();
+            logPayload.put("gatewayId", gateway.getId());
+            logPayload.put("gatewayBindId", gatewayBind == null ? null : gatewayBind.getId());
+            logPayload.put("childId", sub.getId());
+            logPayload.put("topologyCleared", topologyMatched);
+            logPayload.put("roomGatewayRouteCleared", roomBindMatched);
+            logPayload.put("deviceSideUnbindProtocol", topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
+                    ? "UNSUPPORTED_F004_DELETE" : "NOT_REQUIRED");
+            logPayload.put("forcePlatformOnly", req.getForcePlatformOnly());
+
+            projectionService.recordManagementMessage(
+                    sub.getId(),
+                    "thing.topo.delete",
+                    logPayload,
+                    true,
+                    IdUtil.getSnowflakeNextIdStr(),
+                    "设备级网关拓扑已解除"
+            );
+        }
+    }
+
+    public List<IotDeviceRespVO> subDevices(Long gatewayId) {
+        DeviceDO gateway = check(gatewayId);
+
+        if (connectType(gateway) != 2) {
+            throw exception(IOT_MANAGE_GATEWAY_INVALID);
+        }
+
+        LinkedHashSet<Long> childIds =
+                topologyService.listActiveChildrenByGatewayDeviceId(gatewayId)
+                        .stream()
+                        .map(SelfIotGatewayTopologyDO::getChildDeviceId)
+                        .filter(Objects::nonNull)
+                        .collect(
+                                Collectors.toCollection(LinkedHashSet::new)
+                        );
+
+        // 兼容历史数据：旧版本只有 h_room_device_bind.gateway_bind_id 时也能继续显示。
+        RoomDeviceBindDO gatewayBind =
+                bindMapper.selectActiveByDeviceId(gatewayId);
+
+        if (gatewayBind != null) {
+            bindMapper.selectActiveChildrenByGatewayBindId(gatewayBind.getId())
+                    .stream()
+                    .map(RoomDeviceBindDO::getDeviceId)
+                    .filter(Objects::nonNull)
+                    .forEach(childIds::add);
+        }
+
+        if (childIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<Long, DeviceDO> childById = deviceMapper.selectBatchIds(childIds)
+                .stream()
+                .filter(Objects::nonNull)
+                .filter(d -> !Boolean.TRUE.equals(d.getDeleted()))
+                .collect(Collectors.toMap(DeviceDO::getId, d -> d, (a, b) -> a));
+
+        List<DeviceDO> children = childIds.stream()
+                .map(childById::get)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        return respList(children);
+    }
+
+    /**
+     * 查询网关绑定历史。
+     *
+     * <p>不新增重复的“绑定记录表”，直接复用 h_self_iot_gateway_topology 的绑定生命周期：
+     * create_time/creator 是绑定时间、绑定人；逻辑删除后的 update_time/updater 是解绑时间、解绑人。
+     * 查询时只返回当前门店的数据，避免网关历史跨门店泄露。</p>
+     */
+    public List<IotGatewayBindingHistoryRespVO> gatewayBindingHistory(Long gatewayId) {
+        DeviceDO gateway = check(gatewayId);
+        if (connectType(gateway) != 2) {
+            throw exception(IOT_MANAGE_GATEWAY_INVALID);
+        }
+
+        RoomDeviceBindDO gatewayBind = bindMapper.selectActiveByDeviceId(gatewayId);
+        validateGatewayLocation(gatewayBind);
+        validateCurrentStorePermission(gatewayBind.getStoreId());
+
+        Long currentStoreId = gatewayBind.getStoreId();
+        List<SelfIotGatewayTopologyDO> histories = topologyService.listHistoryByGatewayDeviceId(gatewayId)
+                .stream()
+                .filter(x -> Objects.equals(currentStoreId, x.getStoreId()))
+                .collect(Collectors.toList());
+        if (histories.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> childIds = histories.stream()
+                .map(SelfIotGatewayTopologyDO::getChildDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, DeviceDO> childById = childIds.isEmpty()
+                ? Collections.emptyMap()
+                : deviceMapper.selectBatchIds(childIds).stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(DeviceDO::getId, x -> x, (a, b) -> a));
+
+        Set<Long> modelIds = childById.values().stream()
+                .map(DeviceDO::getModelId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, IotProductDO> productByModelId = modelIds.isEmpty()
+                ? Collections.emptyMap()
+                : productMapper.selectList(new LambdaQueryWrapper<IotProductDO>()
+                                .in(IotProductDO::getModelId, modelIds)
+                                .eq(IotProductDO::getDeleted, false)
+                                .orderByDesc(IotProductDO::getId))
+                        .stream()
+                        .filter(x -> x.getModelId() != null)
+                        .collect(Collectors.toMap(IotProductDO::getModelId, x -> x, (a, b) -> a));
+
+        Set<Long> roomIds = histories.stream()
+                .map(SelfIotGatewayTopologyDO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, RoomDO> roomById = roomIds.isEmpty()
+                ? Collections.emptyMap()
+                : roomMapper.selectBatchIds(roomIds).stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(RoomDO::getId, x -> x, (a, b) -> a));
+
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(currentStoreId);
+        String storeName = store == null ? null : store.getName();
+        String gatewayName = StrUtil.blankToDefault(gateway.getDeviceName(), gateway.getDeviceMac());
+
+        List<IotGatewayBindingHistoryRespVO> result = new ArrayList<>(histories.size());
+        for (SelfIotGatewayTopologyDO topology : histories) {
+            DeviceDO child = childById.get(topology.getChildDeviceId());
+            IotProductDO product = child == null ? null : productByModelId.get(child.getModelId());
+            RoomDO room = roomById.get(topology.getRoomId());
+
+            IotGatewayBindingHistoryRespVO item = new IotGatewayBindingHistoryRespVO();
+            item.setTopologyId(topology.getId());
+            item.setStoreId(topology.getStoreId());
+            item.setStoreName(storeName);
+            item.setGatewayDeviceId(topology.getGatewayDeviceId());
+            item.setGatewayBindId(topology.getGatewayBindId());
+            item.setGatewayName(gatewayName);
+            item.setGatewayMac(StrUtil.blankToDefault(topology.getGatewayMac(), gateway.getDeviceMac()));
+            item.setChildDeviceId(topology.getChildDeviceId());
+            item.setChildBindId(topology.getChildBindId());
+            item.setChildDeviceName(child == null
+                    ? StrUtil.blankToDefault(topology.getChildMac(), "历史子设备")
+                    : StrUtil.blankToDefault(child.getDeviceName(), child.getDeviceMac()));
+            item.setChildMac(StrUtil.blankToDefault(topology.getChildMac(), child == null ? null : child.getDeviceMac()));
+            item.setChildDeviceType(topology.getChildDeviceType());
+            item.setChildProductName(product == null ? (child == null ? null : child.getProductName()) : product.getProductName());
+            item.setChildRoomId(topology.getRoomId());
+            if (room != null) {
+                item.setChildRoomName(room.getName());
+                item.setChildRoomNum(room.getNum());
+                item.setChildRoomNickNum(room.getNickNum());
+            }
+            item.setBindRole(topology.getBindRole());
+            item.setPositionNo(topology.getPositionNo());
+            item.setLinkMode(topology.getLinkMode());
+            item.setSlotNo(topology.getSlotNo());
+
+            boolean unbound = Boolean.TRUE.equals(topology.getDeleted());
+            item.setRelationStatus(unbound ? "UNBOUND" : "BOUND");
+            item.setBindTime(topology.getCreateTime());
+            item.setBindOperator(StrUtil.blankToDefault(topology.getCreator(), "system"));
+            if (unbound) {
+                item.setUnbindTime(topology.getUpdateTime());
+                item.setUnbindOperator(StrUtil.blankToDefault(topology.getUpdater(), "system"));
+            }
+
+            String roomLabel = room == null
+                    ? (topology.getRoomId() == null ? "未记录房间" : "房间ID " + topology.getRoomId())
+                    : StrUtil.blankToDefault(room.getNickNum(),
+                    StrUtil.blankToDefault(room.getNum(), StrUtil.blankToDefault(room.getName(), "房间ID " + room.getId())));
+            String childLabel = item.getChildDeviceName() + "(" + StrUtil.blankToDefault(item.getChildMac(), "无MAC") + ")";
+            String productLabel = StrUtil.blankToDefault(item.getChildProductName(), "未知产品");
+            String linkLabel = StrUtil.blankToDefault(item.getLinkMode(), "LOGICAL");
+            String relation = "网关 " + gatewayName + "(" + StrUtil.blankToDefault(item.getGatewayMac(), "无MAC") + ")"
+                    + " → 子设备 " + childLabel
+                    + "，产品：" + productLabel
+                    + "，房间：" + roomLabel
+                    + "，关系：" + linkLabel;
+            item.setBindContent("绑定 " + relation);
+            item.setUnbindContent(unbound ? "解绑 " + relation : null);
+            result.add(item);
+        }
+
+        result.sort(Comparator.comparing(
+                (IotGatewayBindingHistoryRespVO x) ->
+                        x.getUnbindTime() == null ? x.getBindTime() : x.getUnbindTime(),
+                Comparator.nullsLast(Comparator.reverseOrder())
+        ));
+        return result;
+    }
+
+    public PageResult<IotDeviceRespVO> unboundSubDevices(
+            IotDevicePageReqVO req) {
+
+        req.setDeviceType(1);
+
+        LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
+
+        wrapper.notExists(
+                "SELECT 1 FROM h_self_iot_gateway_topology t " +
+                        "WHERE t.deleted=0 " +
+                        "AND t.child_device_id=h_device.id"
+        );
+
+        // 兼容历史 room bind 关系，避免未迁移数据被重复绑定。
+        wrapper.notExists(
+                "SELECT 1 FROM h_room_device_bind b " +
+                        "WHERE b.deleted=0 " +
+                        "AND b.device_id=h_device.id " +
+                        "AND b.gateway_device_id IS NOT NULL"
+        );
+
+        if (req.getGatewayId() != null) {
+            DeviceDO gateway = check(req.getGatewayId());
+
+            if (connectType(gateway) != 2) {
+                throw exception(IOT_MANAGE_GATEWAY_INVALID);
+            }
+
+            RoomDeviceBindDO gatewayBind =
+                    bindMapper.selectActiveByDeviceId(gateway.getId());
+
+            validateGatewayLocation(gatewayBind);
+            validateCurrentStorePermission(gatewayBind.getStoreId());
+
+            long storeId = gatewayBind.getStoreId();
+
+            // 网关绑定弹窗只展示“当前门店且已绑定房间”的子设备。
+            // 未绑定房间的库存设备没有 room_id，既不具备明确业务归属，也无法写入
+            // h_self_iot_gateway_topology(room_id NOT NULL)，因此必须在候选查询阶段排除。
+            wrapper.exists(
+                    "SELECT 1 FROM h_room_device_bind rb " +
+                            "WHERE rb.deleted=0 " +
+                            "AND rb.device_id=h_device.id " +
+                            "AND rb.store_id=" + storeId + " " +
+                            "AND rb.room_id IS NOT NULL"
+            );
+        }
+
+        PageResult<DeviceDO> page =
+                deviceMapper.selectPage(req, wrapper);
+
+        return new PageResult<>(
+                respList(page.getList()),
+                page.getTotal()
+        );
+    }
+
+    private void validateParentCompatibility(
+            DeviceDO child,
+            DeviceDO gateway) {
+
+        DeviceModelDO childModel = child.getModelId() == null
+                ? null
+                : modelMapper.selectById(child.getModelId());
+
+        if (childModel == null
+                || Boolean.TRUE.equals(childModel.getDeleted())) {
+            throw exception(IOT_DEVICE_MODEL_NOT_FOUND);
+        }
+
+        if (Integer.valueOf(1).equals(childModel.getParentRequired())
+                && childModel.getParentDeviceType() != null
+                && !Objects.equals(
+                childModel.getParentDeviceType(),
+                gateway.getDeviceType()
+        )) {
+            throw exception(IOT_MANAGE_TOPOLOGY_PARENT_MISMATCH);
+        }
+    }
+
+    /**
+     * 网关与子设备允许跨房间，但必须属于同一门店。
+     *
+     * <p>网关安装房间用于表达网关自身的物理安装位置；子设备房间用于表达被控设备的业务位置。
+     * 两者不要求相同，避免“一个网关只能服务一个房间”的错误建模。</p>
+     */
+    private void validateStoreScope(
+            RoomDeviceBindDO gatewayBind,
+            RoomDeviceBindDO childBind) {
+
+        if (!Objects.equals(
+                childBind.getStoreId(),
+                gatewayBind.getStoreId()
+        )) {
+            throw exception(IOT_MANAGE_TOPOLOGY_STORE_MISMATCH);
+        }
+    }
+
+    /**
+     * 网关必须先有明确安装位置。
+     */
+    private void validateGatewayLocation(RoomDeviceBindDO gatewayBind) {
+        if (gatewayBind == null
+                || gatewayBind.getStoreId() == null
+                || gatewayBind.getRoomId() == null) {
+            throw exception(IOT_MANAGE_GATEWAY_LOCATION_REQUIRED);
+        }
+    }
+
+    /**
+     * 子设备必须先绑定房间，未绑定房间的库存设备不进入网关候选列表。
+     */
+    private void validateChildLocation(RoomDeviceBindDO childBind) {
+        if (childBind == null
+                || childBind.getStoreId() == null
+                || childBind.getRoomId() == null) {
+            throw exception(IOT_MANAGE_SUBDEVICE_ROOM_REQUIRED);
+        }
+    }
+
+    /**
+     * 写操作必须落在当前账号有权限的门店内，并与顶部当前门店保持一致。
+     */
+    private void validateCurrentStorePermission(Long storeId) {
+        if (!storePermissionHelper.hasStorePermission(storeId)) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+
+        Long requestStoreId = StoreRequestUtils.getRequestStoreId();
+        if (requestStoreId != null
+                && !Objects.equals(requestStoreId, storeId)) {
+            throw exception(IOT_MANAGE_TOPOLOGY_STORE_MISMATCH);
+        }
+    }
+
+    public List<IotDevicePropertyRespVO> latestProperties(Long deviceId) {
+        check(deviceId);
+
+        Map<String, IotThingModelDO> defs =
+                thingDefinitions(deviceId);
+
+        List<IotDevicePropertyRespVO> out =
+                new ArrayList<>();
+
+        for (IotDevicePropertyLatestDO d :
+                latestMapper.selectListByDeviceId(deviceId)) {
+
+            IotDevicePropertyRespVO r =
+                    new IotDevicePropertyRespVO();
+
+            r.setIdentifier(d.getIdentifier());
+            r.setValue(parseJson(d.getValueJson()));
+            r.setUpdateTime(d.getReportTime());
+
+            IotThingModelDO tm = defs.get(d.getIdentifier());
+
+            if (tm != null) {
+                r.setName(tm.getName());
+
+                Object prop = parseJson(tm.getProperty());
+
+                if (prop instanceof Map) {
+                    Map<?, ?> m = (Map<?, ?>) prop;
+
+                    Object dt = m.get("dataType");
+
+                    if (dt != null) {
+                        r.setDataType(String.valueOf(dt));
+                    }
+
+                    r.setDataSpecs(m.get("dataSpecs"));
+                    r.setDataSpecsList(m.get("dataSpecsList"));
+                }
+            }
+
+            out.add(r);
+        }
+
+        return out;
+    }
+
+    public List<IotDevicePropertyRespVO> history(
+            Long deviceId,
+            String identifier,
+            Integer limit) {
+
+        check(deviceId);
+
+        return historyMapper.selectRecent(
+                        deviceId,
+                        identifier,
+                        limit
+                )
+                .stream()
+                .map(d -> {
+                    IotDevicePropertyRespVO r =
+                            new IotDevicePropertyRespVO();
+
+                    r.setIdentifier(d.getIdentifier());
+                    r.setValue(parseJson(d.getValueJson()));
+                    r.setUpdateTime(d.getReportTime());
+
+                    return r;
+                })
+                .collect(Collectors.toList());
+    }
+
+    public PageResult<IotDeviceMessageRespVO> messages(
+            IotDeviceMessagePageReqVO req) {
+
+        PageResult<IotDeviceMessageLogDO> p =
+                iotDeviceMessageLogMapper.selectPage(
+                        req,
+                        req.getDeviceId(),
+                        req.getMethod(),
+                        req.getUpstream()
+                );
+
+        return new PageResult<>(
+                p.getList()
+                        .stream()
+                        .map(this::messageResp)
+                        .collect(Collectors.toList()),
+                p.getTotal()
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    @Transactional(rollbackFor = Exception.class)
+    public Object sendMessage(IotDeviceMessageSendReqVO req) {
+        DeviceDO d = check(req.getDeviceId());
+
+        String method = req.getMethod();
+        Object params = req.getParams();
+
+        if (method.startsWith("thing.property.post")) {
+            if (params instanceof Map) {
+                Map<String, Object> m =
+                        (Map<String, Object>) params;
+
+                for (Map.Entry<String, Object> e : m.entrySet()) {
+                    projectionService.reportProperty(
+                            d.getId(),
+                            e.getKey(),
+                            e.getValue(),
+                            LocalDateTime.now(),
+                            "MANAGEMENT_SIMULATOR"
+                    );
+                }
+            }
+
+            projectionService.recordManagementMessage(
+                    d.getId(),
+                    method,
+                    params,
+                    true,
+                    IdUtil.getSnowflakeNextIdStr(),
+                    "管理端模拟上行（不冒充物理设备）"
+            );
+
+            return true;
+        }
+
+        if (method.equals("thing.state.update")) {
+            if (params instanceof Map) {
+                Object state =
+                        ((Map<?, ?>) params).get("state");
+
+                boolean online =
+                        state != null
+                                && Integer.parseInt(
+                                String.valueOf(state)
+                        ) == 1;
+
+                projectionService.reportOnline(
+                        d.getId(),
+                        online,
+                        LocalDateTime.now(),
+                        "MANAGEMENT_SIMULATOR"
+                );
+            }
+
+            projectionService.recordManagementMessage(
+                    d.getId(),
+                    method,
+                    params,
+                    true,
+                    IdUtil.getSnowflakeNextIdStr(),
+                    "管理端状态模拟"
+            );
+
+            return true;
+        }
+
+        if (method.startsWith("thing.event.post")) {
+            projectionService.recordManagementMessage(
+                    d.getId(),
+                    method,
+                    params,
+                    true,
+                    IdUtil.getSnowflakeNextIdStr(),
+                    "管理端事件模拟"
+            );
+
+            return true;
+        }
+
+        if (params instanceof Map
+                && ((Map<?, ?>) params).get("cmdType") != null
+                && ((Map<?, ?>) params).get("cmdSubType") != null) {
+
+            RoomDeviceBindDO bind =
+                    bindMapper.selectActiveByDeviceId(d.getId());
+
+            if (bind == null) {
+                throw new IllegalArgumentException(
+                        "正式私有协议下行要求设备已绑定房间"
+                );
+            }
+
+            Map<?, ?> m = (Map<?, ?>) params;
+
+            SelfIotMqttCommandReqVO raw =
+                    new SelfIotMqttCommandReqVO();
+
+            raw.setBindId(bind.getId());
+
+            raw.setCmdType(
+                    String.valueOf(m.get("cmdType"))
+            );
+
+            raw.setCmdSubType(
+                    String.valueOf(m.get("cmdSubType"))
+            );
+
+            if (m.get("contentHex") != null) {
+                raw.setContentHex(
+                        String.valueOf(m.get("contentHex"))
+                );
+            }
+
+            if (m.get("contentText") != null) {
+                raw.setContentText(
+                        String.valueOf(m.get("contentText"))
+                );
+            }
+
+            if (m.get("expireSeconds") != null) {
+                raw.setExpireSeconds(
+                        Integer.valueOf(
+                                String.valueOf(
+                                        m.get("expireSeconds")
+                                )
+                        )
+                );
+            }
+
+            return selfIotDeviceService.sendMqttCommand(raw);
+        }
+
+        projectionService.recordManagementMessage(
+                d.getId(),
+                method,
+                params,
+                false,
+                IdUtil.getSnowflakeNextIdStr(),
+                "仅记录云端期望值；未配置私有协议 cmdType/cmdSubType，不发送物理指令"
+        );
+
+        throw new IllegalArgumentException(
+                "当前设备使用私有二进制协议：真实下行必须携带 cmdType、cmdSubType，" +
+                        "以及 contentHex/contentText；普通物模型属性设置只作为管理模型，" +
+                        "不能伪造物理指令"
+        );
+    }
+
+    private LambdaQueryWrapperX<DeviceDO> deviceWrapper(
+            IotDevicePageReqVO req) {
+
+        LambdaQueryWrapperX<DeviceDO> w =
+                new LambdaQueryWrapperX<DeviceDO>()
+                        .likeIfPresent(
+                                DeviceDO::getDeviceName,
+                                req.getDeviceName()
+                        )
+                        .likeIfPresent(
+                                DeviceDO::getDeviceMac,
+                                normalizeMacLoose(req.getDeviceMac())
+                        )
+                        .eq(
+                                DeviceDO::getDeleted,
+                                false
+                        )
+                        .orderByDesc(DeviceDO::getId);
+
+        if (StrUtil.isNotBlank(req.getKeyword())) {
+            String k = req.getKeyword().trim();
+            String mac = normalizeMacLoose(k);
+
+            w.and(
+                    x -> x.like(DeviceDO::getDeviceName, k)
+                            .or()
+                            .like(DeviceDO::getDeviceSn, k)
+                            .or()
+                            .like(DeviceDO::getDeviceMac, mac)
+            );
+        }
+
+        if (req.getProductId() != null) {
+            IotProductDO p =
+                    checkProduct(req.getProductId());
+
+            w.eq(
+                    DeviceDO::getModelId,
+                    p.getModelId()
+            );
+        } else if (req.getDeviceType() != null) {
+            List<Long> mids =
+                    productMapper.selectList(
+                                    new LambdaQueryWrapper<IotProductDO>()
+                                            .eq(
+                                                    IotProductDO::getConnectType,
+                                                    req.getDeviceType()
+                                            )
+                                            .eq(
+                                                    IotProductDO::getDeleted,
+                                                    false
+                                            )
+                            )
+                            .stream()
+                            .map(IotProductDO::getModelId)
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toList());
+
+            if (mids.isEmpty()) {
+                w.eq(DeviceDO::getId, -1L);
+            } else {
+                w.in(DeviceDO::getModelId, mids);
+            }
+        }
+
+        // 新页面“在线状态”直接映射 h_device.online_status，避免把激活状态与在线状态混用。
+        if (req.getOnlineStatus() != null) {
+            if (Integer.valueOf(1).equals(req.getOnlineStatus())) {
+                w.eq(DeviceDO::getOnlineStatus, 1);
+            } else {
+                // 历史数据 online_status 可能为 NULL，统一按离线处理。
+                w.and(x -> x.isNull(DeviceDO::getOnlineStatus)
+                        .or()
+                        .ne(DeviceDO::getOnlineStatus, 1));
+            }
+        } else {
+            // 兼容旧页面 state/status 参数。
+            Integer queryState = req.getState() != null
+                    ? req.getState()
+                    : req.getStatus();
+
+            if (queryState != null) {
+                if (queryState == 1) {
+                    w.eq(DeviceDO::getOnlineStatus, 1);
+                } else if (queryState == 2) {
+                    w.ne(DeviceDO::getOnlineStatus, 1);
+                } else if (queryState == 0) {
+                    w.eq(DeviceDO::getActivationStatus, 1);
+                }
+            }
+        }
+
+        if (StrUtil.isNotBlank(req.getNickname())) {
+            String nickname =
+                    req.getNickname().replace("'", "''");
+
+            w.exists(
+                    "SELECT 1 FROM iot_device_profile p " +
+                            "WHERE p.deleted=0 " +
+                            "AND p.device_id=h_device.id " +
+                            "AND p.nickname LIKE '%" + nickname + "%'"
+            );
+        }
+
+        if (StrUtil.isNotBlank(req.getRoomKeyword())) {
+            String roomKeyword = req.getRoomKeyword().trim();
+
+            // 使用绑定参数，不直接拼接用户输入；房间号、别名、名称任一匹配即可。
+            w.apply(
+                    "EXISTS (" +
+                            "SELECT 1 FROM h_room_device_bind room_bind " +
+                            "INNER JOIN h_room room ON room.id=room_bind.room_id AND room.deleted=0 " +
+                            "WHERE room_bind.deleted=0 " +
+                            "AND room_bind.device_id=h_device.id " +
+                            "AND (room.num LIKE CONCAT('%',{0},'%') " +
+                            "OR room.nick_num LIKE CONCAT('%',{0},'%') " +
+                            "OR room.name LIKE CONCAT('%',{0},'%'))" +
+                            ")",
+                    roomKeyword
+            );
+        }
+
+        if (req.getGroupId() != null) {
+            w.exists(
+                    "SELECT 1 FROM iot_device_group_rel gr " +
+                            "WHERE gr.device_id=h_device.id " +
+                            "AND gr.group_id=" + req.getGroupId()
+            );
+        }
+
+        return w;
+    }
+
+    /**
+     * 按顶部当前门店限定设备集合。
+     *
+     * <p>归属定义：设备在 {@code h_room_device_bind} 中存在 deleted=0 且 store_id=当前门店
+     * 的有效绑定，即认为属于当前门店。这样网关、门锁、取电开关、门禁等所有已经进入门店业务
+     * 上下文的设备都使用同一套规则；网关可以与同门店不同房间的多个子设备建立拓扑，不要求同房间。</p>
+     *
+     * <p>兼容策略：请求参数 storeId 优先，其次读取 Axios 自动携带的 X-Store-Id。
+     * 若两者都没有，则保持历史全局查询行为，避免影响后台任务或已有非门店场景调用。
+     * 一旦指定门店，必须先校验当前登录用户是否有该门店权限；无权限时强制返回空结果，
+     * 防止伪造 storeId/X-Store-Id 越权查看其它门店设备。</p>
+     */
+    private void appendCurrentStoreScope(
+            LambdaQueryWrapperX<DeviceDO> wrapper,
+            Long requestStoreId) {
+
+        Long headerStoreId = StoreRequestUtils.getRequestStoreId();
+
+        // 页面 storeId 与全局请求头必须保持一致；出现不一致时宁可返回空，也不能串到其它门店。
+        if (requestStoreId != null
+                && headerStoreId != null
+                && !Objects.equals(requestStoreId, headerStoreId)) {
+            wrapper.eq(DeviceDO::getId, -1L);
+            return;
+        }
+
+        Long storeId = requestStoreId != null
+                ? requestStoreId
+                : headerStoreId;
+
+        if (storeId == null) {
+            return;
+        }
+
+        if (!storePermissionHelper.hasStorePermission(storeId)) {
+            wrapper.eq(DeviceDO::getId, -1L);
+            return;
+        }
+
+        wrapper.apply(
+                "EXISTS (" +
+                        "SELECT 1 FROM h_room_device_bind store_bind " +
+                        "WHERE store_bind.deleted=0 " +
+                        "AND store_bind.device_id=h_device.id " +
+                        "AND store_bind.store_id={0}" +
+                        ")",
+                storeId
+        );
+    }
+
+    /**
+     * 设备列表批量组装。
+     *
+     * <p>原 page() 对每一行调用 resp()，会逐条查询产品、Profile、分组、认证、Session、
+     * 房间绑定、门店、房间、拓扑和网关子设备数量，20 行分页很容易放大成上百次 SQL。
+     * 列表页面实际只需要产品/房间/网关/在线时间/拓扑等摘要字段，因此这里一次性批量预取，
+     * 将 SQL 数量控制为常数级；详情页仍使用 resp()，保持完整字段兼容。</p>
+     */
+    private List<IotDeviceRespVO> respList(List<DeviceDO> devices) {
+        if (devices == null || devices.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Long> deviceIds = devices.stream()
+                .map(DeviceDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        Set<Long> modelIds = devices.stream()
+                .map(DeviceDO::getModelId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, IotProductDO> productByModelId = modelIds.isEmpty()
+                ? Collections.emptyMap()
+                : productMapper.selectList(
+                                new LambdaQueryWrapper<IotProductDO>()
+                                        .in(IotProductDO::getModelId, modelIds)
+                                        .eq(IotProductDO::getDeleted, false)
+                                        .orderByDesc(IotProductDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getModelId() != null)
+                        .collect(Collectors.toMap(
+                                IotProductDO::getModelId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        Map<Long, RoomDeviceBindDO> bindByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : bindMapper.selectList(
+                                new LambdaQueryWrapper<RoomDeviceBindDO>()
+                                        .in(RoomDeviceBindDO::getDeviceId, deviceIds)
+                                        .eq(RoomDeviceBindDO::getDeleted, false)
+                                        .orderByDesc(RoomDeviceBindDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceId() != null)
+                        .collect(Collectors.toMap(
+                                RoomDeviceBindDO::getDeviceId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        Set<Long> storeIds = bindByDeviceId.values().stream()
+                .map(RoomDeviceBindDO::getStoreId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, StoreDO> storeById = storeIds.isEmpty()
+                ? Collections.emptyMap()
+                : storeMapper.selectBatchIds(storeIds).stream()
+                        .filter(Objects::nonNull)
+                        .filter(x -> !Boolean.TRUE.equals(x.getDeleted()))
+                        .collect(Collectors.toMap(StoreDO::getId, x -> x, (a, b) -> a));
+
+        Set<Long> roomIds = bindByDeviceId.values().stream()
+                .map(RoomDeviceBindDO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, RoomDO> roomById = roomIds.isEmpty()
+                ? Collections.emptyMap()
+                : roomMapper.selectBatchIds(roomIds).stream()
+                        .filter(Objects::nonNull)
+                        .filter(x -> !Boolean.TRUE.equals(x.getDeleted()))
+                        .collect(Collectors.toMap(RoomDO::getId, x -> x, (a, b) -> a));
+
+        Map<Long, IotDeviceProfileDO> profileByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : profileMapper.selectList(
+                                new LambdaQueryWrapper<IotDeviceProfileDO>()
+                                        .in(IotDeviceProfileDO::getDeviceId, deviceIds)
+                                        .eq(IotDeviceProfileDO::getDeleted, false)
+                                        .orderByDesc(IotDeviceProfileDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceId() != null)
+                        .collect(Collectors.toMap(
+                                IotDeviceProfileDO::getDeviceId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        Map<Long, List<Long>> groupIdsByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : groupRelMapper.selectList(
+                                new LambdaQueryWrapper<IotDeviceGroupRelDO>()
+                                        .in(IotDeviceGroupRelDO::getDeviceId, deviceIds)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceId() != null && x.getGroupId() != null)
+                        .collect(Collectors.groupingBy(
+                                IotDeviceGroupRelDO::getDeviceId,
+                                LinkedHashMap::new,
+                                Collectors.mapping(IotDeviceGroupRelDO::getGroupId, Collectors.toList())
+                        ));
+
+        Map<Long, IotDeviceAuthDO> authByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : authMapper.selectList(
+                                new LambdaQueryWrapper<IotDeviceAuthDO>()
+                                        .in(IotDeviceAuthDO::getDeviceDbId, deviceIds)
+                                        .eq(IotDeviceAuthDO::getDeleted, false)
+                                        .orderByDesc(IotDeviceAuthDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceDbId() != null)
+                        .collect(Collectors.toMap(
+                                IotDeviceAuthDO::getDeviceDbId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        Map<Long, IotDeviceSessionDO> sessionByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : sessionMapper.selectList(
+                                new LambdaQueryWrapper<IotDeviceSessionDO>()
+                                        .in(IotDeviceSessionDO::getDeviceDbId, deviceIds)
+                                        .eq(IotDeviceSessionDO::getDeleted, false)
+                                        .orderByDesc(IotDeviceSessionDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceDbId() != null)
+                        .collect(Collectors.toMap(
+                                IotDeviceSessionDO::getDeviceDbId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        // 电量、固件优先使用自有 IoT 最近一次上报快照；没有快照时再回退 h_device。
+        Map<Long, SelfIotDeviceStatusDO> statusByDeviceId = deviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : selfIotDeviceStatusMapper.selectList(
+                                new LambdaQueryWrapper<SelfIotDeviceStatusDO>()
+                                        .in(SelfIotDeviceStatusDO::getDeviceId, deviceIds)
+                                        .eq(SelfIotDeviceStatusDO::getDeleted, false)
+                                        .orderByDesc(SelfIotDeviceStatusDO::getId)
+                        )
+                        .stream()
+                        .filter(x -> x.getDeviceId() != null)
+                        .collect(Collectors.toMap(
+                                SelfIotDeviceStatusDO::getDeviceId,
+                                x -> x,
+                                (left, right) -> left,
+                                LinkedHashMap::new
+                        ));
+
+        List<SelfIotGatewayTopologyDO> topologies = deviceIds.isEmpty()
+                ? Collections.emptyList()
+                : topologyService.listActiveByDeviceIds(deviceIds);
+
+        Map<Long, SelfIotGatewayTopologyDO> topologyByChildId = topologies.stream()
+                .filter(x -> x.getChildDeviceId() != null)
+                .sorted(Comparator.comparing(SelfIotGatewayTopologyDO::getId).reversed())
+                .collect(Collectors.toMap(
+                        SelfIotGatewayTopologyDO::getChildDeviceId,
+                        x -> x,
+                        (left, right) -> left,
+                        LinkedHashMap::new
+                ));
+
+        Map<Long, Integer> childCountByGatewayId = new HashMap<>();
+        for (SelfIotGatewayTopologyDO topology : topologies) {
+            if (topology.getGatewayDeviceId() != null) {
+                childCountByGatewayId.merge(topology.getGatewayDeviceId(), 1, Integer::sum);
+            }
+        }
+
+        List<IotDeviceRespVO> result = new ArrayList<>(devices.size());
+        for (DeviceDO d : devices) {
+            IotDeviceRespVO r = new IotDeviceRespVO();
+            r.setId(d.getId());
+            r.setDeviceMac(d.getDeviceMac());
+            r.setDeviceName(d.getDeviceName());
+            r.setBusinessDeviceType(d.getDeviceType());
+            r.setSerialNumber(d.getDeviceSn());
+            r.setCreateTime(d.getCreateTime());
+            r.setState(Integer.valueOf(1).equals(d.getOnlineStatus())
+                    ? 1
+                    : (Integer.valueOf(1).equals(d.getActivationStatus()) ? 0 : 2));
+
+            IotProductDO product = productByModelId.get(d.getModelId());
+            if (product != null) {
+                r.setProductId(product.getId());
+                r.setProductName(product.getProductName());
+                r.setProductKey(product.getProductKey());
+                r.setProductStatus(product.getStatus());
+                r.setProductProtocolType(product.getProtocolType());
+                r.setDeviceType(product.getConnectType());
+            }
+
+            IotDeviceProfileDO profile = profileByDeviceId.get(d.getId());
+            if (profile != null) {
+                r.setNickname(profile.getNickname());
+                r.setLatitude(profile.getLatitude());
+                r.setLongitude(profile.getLongitude());
+                r.setAreaId(profile.getAreaId());
+                r.setArea(profile.getArea());
+                r.setAddress(profile.getAddress());
+                r.setConfig(parseJson(profile.getConfigJson()));
+            }
+
+            r.setGroupIds(groupIdsByDeviceId.getOrDefault(d.getId(), Collections.emptyList()));
+
+            IotDeviceAuthDO auth = authByDeviceId.get(d.getId());
+            if (auth != null) {
+                r.setMqttClientId(auth.getClientId());
+                r.setMqttUsername(auth.getUsername());
+            }
+
+            IotDeviceSessionDO session = sessionByDeviceId.get(d.getId());
+            if (session != null) {
+                r.setOnlineTime(session.getConnectedAt());
+                r.setOfflineTime(session.getDisconnectedAt());
+                r.setIp(session.getPeerHost());
+            }
+
+            applyRuntimeSnapshot(r, d, statusByDeviceId.get(d.getId()));
+
+            RoomDeviceBindDO bind = bindByDeviceId.get(d.getId());
+            if (bind != null) {
+                r.setBindId(bind.getId());
+                r.setStoreId(bind.getStoreId());
+                r.setRoomId(bind.getRoomId());
+                r.setBindRole(bind.getBindRole());
+                r.setPositionNo(bind.getPositionNo());
+                r.setGatewayId(bind.getGatewayDeviceId());
+                r.setGatewayMac(bind.getGatewayMac());
+
+                StoreDO store = storeById.get(bind.getStoreId());
+                if (store != null) {
+                    r.setStoreName(store.getName());
+                }
+
+                RoomDO room = roomById.get(bind.getRoomId());
+                if (room != null) {
+                    r.setRoomName(room.getName());
+                    r.setRoomNum(room.getNum());
+                    r.setRoomNickNum(room.getNickNum());
+                }
+            }
+
+            SelfIotGatewayTopologyDO topology = topologyByChildId.get(d.getId());
+            if (topology != null) {
+                r.setTopologyId(topology.getId());
+                r.setTopologyLinkMode(topology.getLinkMode());
+                r.setTopologySlotNo(topology.getSlotNo());
+                r.setTopologyConfiguredFlag(topology.getConfiguredFlag());
+                r.setTopologyOnlineStatus(topology.getOnlineStatus());
+                if (r.getGatewayId() == null) {
+                    r.setGatewayId(topology.getGatewayDeviceId());
+                    r.setGatewayMac(topology.getGatewayMac());
+                }
+            }
+
+            if (connectType(d) == 2) {
+                r.setSubDeviceCount(childCountByGatewayId.getOrDefault(d.getId(), 0));
+            }
+
+            result.add(r);
+        }
+
+        return result;
+    }
+
+    private IotDeviceRespVO resp(DeviceDO d) {
+        IotDeviceRespVO r = new IotDeviceRespVO();
+
+        r.setId(d.getId());
+        r.setDeviceMac(d.getDeviceMac());
+        r.setDeviceName(d.getDeviceName());
+        r.setBusinessDeviceType(d.getDeviceType());
+        r.setSerialNumber(d.getDeviceSn());
+        r.setCreateTime(d.getCreateTime());
+
+        r.setState(
+                Integer.valueOf(1).equals(d.getOnlineStatus())
+                        ? 1
+                        : (
+                        Integer.valueOf(1).equals(
+                                d.getActivationStatus()
+                        )
+                        ? 0
+                        : 2
+                )
+        );
+
+        IotProductDO product = d.getModelId() == null
+                ? null
+                : productMapper.selectByModelId(d.getModelId());
+
+        if (product != null) {
+            r.setProductId(product.getId());
+            r.setProductName(product.getProductName());
+            r.setProductKey(product.getProductKey());
+            r.setProductStatus(product.getStatus());
+            r.setProductProtocolType(product.getProtocolType());
+            r.setDeviceType(product.getConnectType());
+        }
+
+        IotDeviceProfileDO profile =
+                profileMapper.selectByDeviceId(d.getId());
+
+        if (profile != null) {
+            r.setNickname(profile.getNickname());
+            r.setLatitude(profile.getLatitude());
+            r.setLongitude(profile.getLongitude());
+            r.setAreaId(profile.getAreaId());
+            r.setArea(profile.getArea());
+            r.setAddress(profile.getAddress());
+            r.setConfig(parseJson(profile.getConfigJson()));
+        }
+
+        r.setGroupIds(
+                groupRelMapper.selectGroupIdsByDeviceId(d.getId())
+        );
+
+        IotDeviceAuthDO auth =
+                authMapper.selectByDeviceDbId(d.getId());
+
+        if (auth != null) {
+            r.setMqttClientId(auth.getClientId());
+            r.setMqttUsername(auth.getUsername());
+        }
+
+        if (product != null) {
+            IotDeviceSessionDO session =
+                    sessionMapper.selectByProductKeyAndDeviceMac(
+                            product.getProductKey(),
+                            d.getDeviceMac()
+                    );
+
+            if (session != null) {
+                r.setOnlineTime(session.getConnectedAt());
+                r.setOfflineTime(session.getDisconnectedAt());
+                r.setIp(session.getPeerHost());
+            }
+        }
+
+        applyRuntimeSnapshot(r, d, selfIotDeviceStatusMapper.selectByDeviceId(d.getId()));
+
+        RoomDeviceBindDO bind =
+                bindMapper.selectActiveByDeviceId(d.getId());
+
+        if (bind != null) {
+            r.setBindId(bind.getId());
+            r.setStoreId(bind.getStoreId());
+            if (bind.getStoreId() != null) {
+                StoreDO store = storeMapper.selectByIdAndDeletedFalse(bind.getStoreId());
+                if (store != null) {
+                    r.setStoreName(store.getName());
+                }
+            }
+            r.setRoomId(bind.getRoomId());
+            r.setBindRole(bind.getBindRole());
+            r.setPositionNo(bind.getPositionNo());
+            r.setGatewayId(bind.getGatewayDeviceId());
+            r.setGatewayMac(bind.getGatewayMac());
+
+            if (bind.getRoomId() != null) {
+                RoomDO room =
+                        roomMapper.selectById(bind.getRoomId());
+
+                if (room != null
+                        && !Boolean.TRUE.equals(room.getDeleted())) {
+
+                    r.setRoomName(room.getName());
+                    r.setRoomNum(room.getNum());
+                    r.setRoomNickNum(room.getNickNum());
+                }
+            }
+        }
+
+        SelfIotGatewayTopologyDO topology =
+                topologyService.getActiveByChildDeviceId(d.getId());
+
+        if (topology != null) {
+            r.setTopologyId(topology.getId());
+            r.setTopologyLinkMode(topology.getLinkMode());
+            r.setTopologySlotNo(topology.getSlotNo());
+            r.setTopologyConfiguredFlag(
+                    topology.getConfiguredFlag()
+            );
+            r.setTopologyOnlineStatus(
+                    topology.getOnlineStatus()
+            );
+
+            if (r.getGatewayId() == null) {
+                r.setGatewayId(
+                        topology.getGatewayDeviceId()
+                );
+                r.setGatewayMac(
+                        topology.getGatewayMac()
+                );
+            }
+        }
+
+        if (connectType(d) == 2) {
+            r.setSubDeviceCount(
+                    topologyService
+                            .listActiveChildrenByGatewayDeviceId(d.getId())
+                            .size()
+            );
+        }
+
+        return r;
+    }
+
+    /**
+     * 统一设备列表/详情页的电量与固件取值规则。
+     *
+     * <p>优先使用 h_self_iot_device_status 的最近一次上报快照；没有上报值时回退 h_device。
+     * 协议层 0xFF=255 代表未知电量，任何小于0或大于100的值均不对前端展示。</p>
+     */
+    private void applyRuntimeSnapshot(IotDeviceRespVO resp, DeviceDO device, SelfIotDeviceStatusDO status) {
+        Integer statusPower = status == null ? null : normalizePower(status.getPower());
+        Integer devicePower = device == null ? null : normalizePower(device.getPower());
+        resp.setPower(statusPower != null ? statusPower : devicePower);
+        if (status != null && statusPower != null) {
+            resp.setPowerReportTime(status.getLastReportTime() != null
+                    ? status.getLastReportTime()
+                    : status.getLastSeenTime());
+        }
+
+        String reportedFirmware = status == null ? null : StrUtil.trim(status.getFirmwareVersion());
+        String deviceFirmware = device == null ? null : StrUtil.trim(device.getFirmwareVersion());
+        resp.setFirmwareVersion(StrUtil.blankToDefault(reportedFirmware, deviceFirmware));
+    }
+
+    private Integer normalizePower(Integer power) {
+        return power != null && power >= 0 && power <= 100 ? power : null;
+    }
+
+    private String currentOperatorName() {
+        String displayName = SecurityFrameworkUtils.getLoginUserDisplayName();
+        if (StrUtil.isNotBlank(displayName)) {
+            return displayName;
+        }
+        String username = SecurityFrameworkUtils.getLoginUsername();
+        return StrUtil.blankToDefault(username, "system");
+    }
+
+    private void upsertProfile(
+            Long deviceId,
+            Long productId,
+            IotDeviceSaveReqVO r) {
+
+        IotDeviceProfileDO p =
+                profileMapper.selectByDeviceId(deviceId);
+
+        if (p == null) {
+            p = new IotDeviceProfileDO();
+
+            p.setDeviceId(deviceId);
+            p.setDeleted(false);
+        }
+
+        p.setProductId(productId);
+        p.setNickname(r.getNickname());
+        p.setPicUrl(r.getPicUrl());
+        p.setLatitude(r.getLatitude());
+        p.setLongitude(r.getLongitude());
+        p.setAreaId(r.getAreaId());
+        p.setArea(r.getArea());
+        p.setAddress(r.getAddress());
+
+        p.setConfigJson(
+                r.getConfig() == null
+                        ? null
+                        : JsonUtils.toJsonString(r.getConfig())
+        );
+
+        if (p.getId() == null) {
+            profileMapper.insert(p);
+        } else {
+            profileMapper.updateById(p);
+        }
+    }
+
+    private void replaceGroups(
+            List<Long> ids,
+            List<Long> groups) {
+
+        for (Long id : ids) {
+            groupRelMapper.deleteByDeviceId(id);
+
+            if (groups != null) {
+                for (Long gid : groups) {
+                    if (gid == null) {
+                        continue;
+                    }
+
+                    IotDeviceGroupRelDO rel =
+                            new IotDeviceGroupRelDO();
+
+                    rel.setDeviceId(id);
+                    rel.setGroupId(gid);
+                    rel.setCreateTime(LocalDateTime.now());
+
+                    groupRelMapper.insert(rel);
+                }
+            }
+        }
+    }
+
+    private int connectType(DeviceDO d) {
+        IotProductDO p = d.getModelId() == null
+                ? null
+                : productMapper.selectByModelId(d.getModelId());
+
+        return p == null || p.getConnectType() == null
+                ? 0
+                : p.getConnectType();
+    }
+
+    private Map<String, IotThingModelDO> thingDefinitions(
+            Long deviceId) {
+
+        DeviceDO d = check(deviceId);
+
+        IotProductDO p = d.getModelId() == null
+                ? null
+                : productMapper.selectByModelId(d.getModelId());
+
+        if (p == null) {
+            return Collections.emptyMap();
+        }
+
+        return thingModelMapper
+                .selectListByProductId(p.getId())
+                .stream()
+                .filter(
+                        x -> Integer.valueOf(1)
+                                .equals(x.getType())
+                )
+                .collect(
+                        Collectors.toMap(
+                                IotThingModelDO::getIdentifier,
+                                x -> x,
+                                (a, b) -> a,
+                                LinkedHashMap::new
+                        )
+                );
+    }
+
+    private IotDeviceMessageRespVO messageResp(
+            IotDeviceMessageLogDO d) {
+
+        IotDeviceMessageRespVO r =
+                new IotDeviceMessageRespVO();
+
+        r.setId(d.getId());
+        r.setDeviceId(d.getDeviceId());
+        r.setGatewayDeviceId(d.getGatewayDeviceId());
+        r.setRequestId(d.getRequestId());
+        r.setMethod(d.getMethod());
+        r.setUpstream(d.getUpstream());
+        r.setReply(d.getReply());
+        r.setParams(parseJson(d.getParamsJson()));
+        r.setCode(d.getCode());
+        r.setMsg(d.getMsg());
+        r.setData(parseJson(d.getDataJson()));
+        r.setRawHex(d.getRawHex());
+        r.setSource(d.getSource());
+        r.setReportTime(d.getReportTime());
+        r.setTs(d.getReportTime());
+        r.setCreateTime(d.getCreateTime());
+
+        return r;
+    }
+
+    private DeviceDO check(Long id) {
+        DeviceDO d = id == null
+                ? null
+                : deviceMapper.selectById(id);
+
+        if (d == null
+                || Boolean.TRUE.equals(d.getDeleted())) {
+            throw exception(IOT_DEVICE_NOT_IN_STOCK);
+        }
+
+        return d;
+    }
+
+    private IotProductDO checkProduct(Long id) {
+        IotProductDO p = id == null
+                ? null
+                : productMapper.selectById(id);
+
+        if (p == null
+                || Boolean.TRUE.equals(p.getDeleted())) {
+            throw exception(IOT_MANAGE_PRODUCT_NOT_FOUND);
+        }
+
+        return p;
+    }
+
+    private DeviceModelDO checkModel(Long id) {
+        DeviceModelDO m = id == null
+                ? null
+                : modelMapper.selectById(id);
+
+        if (m == null
+                || Boolean.TRUE.equals(m.getDeleted())) {
+            throw exception(IOT_DEVICE_MODEL_NOT_FOUND);
+        }
+
+        return m;
+    }
+
+    private Object parseJson(String json) {
+        if (StrUtil.isBlank(json)) {
+            return null;
+        }
+
+        try {
+            return JsonUtils.parseObject(
+                    json,
+                    Object.class
+            );
+        } catch (Exception e) {
+            return json;
+        }
+    }
+
+    private String normalizeMacLoose(String mac) {
+        return mac == null
+                ? null
+                : mac.trim()
+                  .replace(":", "")
+                  .replace("-", "")
+                  .replace(" ", "")
+                  .toUpperCase();
+    }
+
+}
+

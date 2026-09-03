@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,6 +42,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
     private final IotDeviceAuthMapper iotDeviceAuthMapper;
     private final IotDeviceSessionMapper iotDeviceSessionMapper;
     private final DeviceMapper deviceMapper;
+    private final IotDeviceProjectionService projectionService;
 
     /**
      * 平台自身 MQTT Client 白名单：这些 clientId 只用于 lkl-server 订阅平台管理 Topic，不能当成设备上下线。
@@ -103,6 +105,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             updateDeviceOnlineStatus(auth, ONLINE);
+            projectionService.reportOnline(auth.getDeviceDbId(), true, eventTime, "EMQX");
             log.info("[设备MQTT上线][完成] clientId={}, productKey={}, deviceMac={}, deviceDbId={}, connectedAt={}, eventTime={}",
                     clientId, auth.getProductKey(), auth.getDeviceMac(), auth.getDeviceDbId(), connectedAt, eventTime);
         } else {
@@ -163,6 +166,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             updateDeviceOnlineStatus(auth, OFFLINE);
+            projectionService.reportOnline(auth.getDeviceDbId(), false, eventTime, "EMQX");
             log.info("[设备MQTT离线][完成] clientId={}, productKey={}, deviceMac={}, deviceDbId={}, reason={}, connectedAt={}, disconnectedAt={}, eventTime={}",
                     clientId, auth.getProductKey(), auth.getDeviceMac(), auth.getDeviceDbId(), event.getReason(), connectedAt, disconnectedAt, eventTime);
         } else {

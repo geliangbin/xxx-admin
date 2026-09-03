@@ -1,0 +1,72 @@
+package com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Data
+public class IotDeviceRespVO {
+    private Long id;
+    private String deviceMac;
+    private String deviceName;
+    private Long productId;
+    private String productName;
+    private String productKey;
+    /** 产品状态，设备详情首屏复用，避免前端再次查询产品。 */
+    private Integer productStatus;
+    /** 产品协议类型，例如 mqtt / modbus_tcp_client。 */
+    private String productProtocolType;
+    /** 连接形态：0直连/独立、1网关子设备、2网关。 */
+    private Integer deviceType;
+    /** 业务硬件类型：1门锁、4取电、7网关等。 */
+    private Integer businessDeviceType;
+    private String nickname;
+    private String picUrl;
+    private Long gatewayId;
+    private String gatewayMac;
+    private Integer state;
+    private LocalDateTime onlineTime;
+    private LocalDateTime offlineTime;
+    private LocalDateTime activeTime;
+    private LocalDateTime createTime;
+    private String ip;
+    /** 最新有效电量百分比，0-100；255/异常值统一返回 null。 */
+    private Integer power;
+    /** 最近一次电量/状态上报时间。 */
+    private LocalDateTime powerReportTime;
+    private String firmwareVersion;
+    private String deviceSecret;
+    private String mqttClientId;
+    private String mqttUsername;
+    private String mqttPassword;
+    private BigDecimal latitude;
+    private BigDecimal longitude;
+    private Long areaId;
+    private String area;
+    private String address;
+    private String serialNumber;
+    private Object config;
+    private List<Long> groupIds;
+
+    /** 酒店房间绑定上下文（可为空，设备级网关拓扑不强依赖房间）。 */
+    private Long bindId;
+    private Long storeId;
+    private String storeName;
+    private Long roomId;
+    private String roomName;
+    private String roomNum;
+    private String roomNickNum;
+    private String bindRole;
+    private Integer positionNo;
+
+    /** 网关拓扑信息。 */
+    private Long topologyId;
+    private String topologyLinkMode;
+    private Integer topologySlotNo;
+    private Integer topologyConfiguredFlag;
+    private Integer topologyOnlineStatus;
+    /** 仅网关设备返回当前有效子设备数量。 */
+    private Integer subDeviceCount;
+}

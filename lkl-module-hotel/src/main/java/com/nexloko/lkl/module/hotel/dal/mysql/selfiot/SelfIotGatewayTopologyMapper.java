@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -12,129 +14,715 @@ import java.util.List;
 
 /**
  * 自有 IoT 网关拓扑 Mapper。
+ *
+ * 主要负责：
+ * 1. 查询网关与子设备之间的有效拓扑关系；
+ * 2. 根据房间、设备、绑定关系、MAC 等条件查询拓扑；
+ * 3. 维护拓扑逻辑删除状态；
+ * 4. 更新子设备配置状态；
+ * 5. 更新子设备运行状态、在线状态、信号强度等动态信息。
+ *
+ * 网关与子设备拓扑主要存储于 h_self_iot_gateway_topology。
  */
 @Mapper
-public interface SelfIotGatewayTopologyMapper extends BaseMapperX<SelfIotGatewayTopologyDO> {
+public interface SelfIotGatewayTopologyMapper
+        extends BaseMapperX<SelfIotGatewayTopologyDO> {
 
     /**
-     * 统计房间当前有效自有 IoT 网关拓扑数量。
+     * 查询指定网关的全部拓扑历史（包含已经逻辑删除的解绑记录）。
      *
-     * <p>正常情况下拓扑应由有效的 h_room_device_bind 派生；这里作为删除房间时的
-     * 防御性兜底，避免历史异常数据留下有效拓扑后把房间直接删除。</p>
+     * <p>MyBatis-Plus 的普通 selectList 会自动附加 deleted=0，无法读取历史解绑行，
+     * 因此这里使用显式 SQL 绕过逻辑删除过滤，仅用于只读审计查询。</p>
      */
-    default Long countActiveByRoomId(Long storeId, Long roomId) {
+    @Select("SELECT * FROM h_self_iot_gateway_topology " +
+            "WHERE gateway_device_id = #{gatewayDeviceId} ORDER BY id DESC")
+    List<SelfIotGatewayTopologyDO> selectHistoryByGatewayDeviceId(@Param("gatewayDeviceId") Long gatewayDeviceId);
+
+    /**
+     * 统计指定门店、房间当前有效的自有 IoT 网关拓扑数量。
+     *
+     * <p>
+     * 正常情况下，拓扑关系应由有效的 h_room_device_bind 派生。
+     * 此处主要作为删除房间时的防御性兜底，
+     * 防止历史异常数据仍残留有效拓扑时直接删除房间。
+     * </p>
+     *
+     * @param storeId 门店 ID
+     * @param roomId  房间 ID
+     * @return 有效拓扑数量
+     */
+    default Long countActiveByRoomId(
+            Long storeId,
+            Long roomId) {
+
         if (storeId == null || roomId == null) {
             return 0L;
         }
-        return selectCount(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getStoreId, storeId)
-                .eq(SelfIotGatewayTopologyDO::getRoomId, roomId)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+
+        return selectCount(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getStoreId,
+                                storeId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getRoomId,
+                                roomId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+        );
     }
 
-    default boolean existsActiveByRoomId(Long storeId, Long roomId) {
-        Long count = countActiveByRoomId(storeId, roomId);
+    /**
+     * 判断指定门店、房间是否存在有效 IoT 网关拓扑。
+     *
+     * @param storeId 门店 ID
+     * @param roomId  房间 ID
+     * @return true：存在有效拓扑；false：不存在
+     */
+    default boolean existsActiveByRoomId(
+            Long storeId,
+            Long roomId) {
+
+        Long count = countActiveByRoomId(
+                storeId,
+                roomId
+        );
+
         return count != null && count > 0;
     }
 
-    default SelfIotGatewayTopologyDO selectActiveByChildBindId(Long childBindId) {
+    /**
+     * 根据子设备绑定记录 ID 查询有效拓扑。
+     *
+     * 一个有效的 childBindId 正常情况下只应该对应一条有效拓扑记录。
+     *
+     * @param childBindId 子设备房间绑定 ID
+     * @return 有效拓扑；不存在时返回 null
+     */
+    default SelfIotGatewayTopologyDO selectActiveByChildBindId(
+            Long childBindId) {
+
         if (childBindId == null) {
             return null;
         }
-        return selectOne(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getChildBindId, childBindId)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false)
-                .last("LIMIT 1"));
+
+        return selectOne(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildBindId,
+                                childBindId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .last("LIMIT 1")
+        );
     }
 
-    default SelfIotGatewayTopologyDO selectActiveByGatewayAndDirectIndex(Long gatewayBindId, Integer directIndex) {
+    /**
+     * 根据子设备 ID 查询当前有效拓扑。
+     *
+     * 如果历史数据中存在多条记录，
+     * 优先返回 ID 最大、即较新的有效拓扑。
+     *
+     * @param childDeviceId 子设备 ID
+     * @return 当前有效拓扑；不存在时返回 null
+     */
+    default SelfIotGatewayTopologyDO selectActiveByChildDeviceId(
+            Long childDeviceId) {
+
+        if (childDeviceId == null) {
+            return null;
+        }
+
+        return selectOne(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildDeviceId,
+                                childDeviceId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .orderByDesc(
+                                SelfIotGatewayTopologyDO::getId
+                        )
+                        .last("LIMIT 1")
+        );
+    }
+
+    /**
+     * 查询指定网关设备下的全部有效子设备拓扑。
+     *
+     * 排序规则：
+     * 1. directIndex 升序；
+     * 2. ID 升序。
+     *
+     * 主要用于网关一对多绑定子设备场景。
+     *
+     * @param gatewayDeviceId 网关设备 ID
+     * @return 子设备拓扑列表
+     */
+    default List<SelfIotGatewayTopologyDO>
+    selectActiveChildrenByGatewayDeviceId(Long gatewayDeviceId) {
+
+        if (gatewayDeviceId == null) {
+            return Collections.emptyList();
+        }
+
+        return selectList(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayDeviceId,
+                                gatewayDeviceId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .orderByAsc(
+                                SelfIotGatewayTopologyDO::getDirectIndex
+                        )
+                        .orderByAsc(
+                                SelfIotGatewayTopologyDO::getId
+                        )
+        );
+    }
+
+    /**
+     * 统计指定设备参与的有效拓扑数量。
+     *
+     * 设备既可能作为：
+     * 1. 网关设备 gatewayDeviceId；
+     * 2. 子设备 childDeviceId。
+     *
+     * 该方法通常用于删除设备前检查设备是否仍存在拓扑绑定。
+     *
+     * @param deviceId 设备 ID
+     * @return 有效拓扑数量
+     */
+    default Long countActiveByDeviceId(Long deviceId) {
+        if (deviceId == null) {
+            return 0L;
+        }
+
+        return selectCount(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .and(
+                                wrapper -> wrapper
+                                        .eq(
+                                                SelfIotGatewayTopologyDO::getGatewayDeviceId,
+                                                deviceId
+                                        )
+                                        .or()
+                                        .eq(
+                                                SelfIotGatewayTopologyDO::getChildDeviceId,
+                                                deviceId
+                                        )
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+        );
+    }
+
+    /**
+     * 根据网关设备 ID + 直连索引查询有效拓扑。
+     *
+     * directIndex 用于标识网关下的子设备直连槽位/索引。
+     *
+     * @param gatewayDeviceId 网关设备 ID
+     * @param directIndex     直连索引
+     * @return 有效拓扑；不存在时返回 null
+     */
+    default SelfIotGatewayTopologyDO
+    selectActiveByGatewayDeviceAndDirectIndex(
+            Long gatewayDeviceId,
+            Integer directIndex) {
+
+        if (gatewayDeviceId == null || directIndex == null) {
+            return null;
+        }
+
+        return selectOne(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayDeviceId,
+                                gatewayDeviceId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDirectIndex,
+                                directIndex
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .last("LIMIT 1")
+        );
+    }
+
+    /**
+     * 根据网关绑定 ID + 直连索引查询有效拓扑。
+     *
+     * 与 selectActiveByGatewayDeviceAndDirectIndex 的区别：
+     * 此方法使用 gatewayBindId 查询，
+     * 主要兼容基于房间设备绑定记录建立的拓扑关系。
+     *
+     * @param gatewayBindId 网关房间绑定 ID
+     * @param directIndex   直连索引
+     * @return 有效拓扑；不存在时返回 null
+     */
+    default SelfIotGatewayTopologyDO
+    selectActiveByGatewayAndDirectIndex(
+            Long gatewayBindId,
+            Integer directIndex) {
+
         if (gatewayBindId == null || directIndex == null) {
             return null;
         }
-        return selectOne(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getGatewayBindId, gatewayBindId)
-                .eq(SelfIotGatewayTopologyDO::getDirectIndex, directIndex)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false)
-                .last("LIMIT 1"));
+
+        return selectOne(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayBindId,
+                                gatewayBindId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDirectIndex,
+                                directIndex
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .last("LIMIT 1")
+        );
     }
 
-    default SelfIotGatewayTopologyDO selectActiveByGatewayChildMac(String gatewayMac, String childMac) {
+    /**
+     * 根据网关 MAC + 子设备 MAC 查询有效拓扑。
+     *
+     * 查询前统一对 MAC 地址执行标准化：
+     * - 去除冒号 ":"
+     * - 去除横线 "-"
+     * - 去除空格
+     * - 转换为大写
+     *
+     * @param gatewayMac 网关 MAC
+     * @param childMac   子设备 MAC
+     * @return 有效拓扑；不存在时返回 null
+     */
+    default SelfIotGatewayTopologyDO selectActiveByGatewayChildMac(
+            String gatewayMac,
+            String childMac) {
+
         String gateway = normalizeMac(gatewayMac);
         String child = normalizeMac(childMac);
+
         if (gateway == null || child == null) {
             return null;
         }
-        return selectOne(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getGatewayMac, gateway)
-                .eq(SelfIotGatewayTopologyDO::getChildMac, child)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false)
-                .last("LIMIT 1"));
+
+        return selectOne(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayMac,
+                                gateway
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildMac,
+                                child
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .last("LIMIT 1")
+        );
     }
 
-    default List<SelfIotGatewayTopologyDO> selectActiveChildrenByGatewayBindId(Long gatewayBindId) {
+    /**
+     * 根据网关绑定 ID 查询全部有效子设备拓扑。
+     *
+     * 按 directIndex 升序排列。
+     *
+     * @param gatewayBindId 网关房间绑定 ID
+     * @return 子设备拓扑列表
+     */
+    default List<SelfIotGatewayTopologyDO>
+    selectActiveChildrenByGatewayBindId(Long gatewayBindId) {
+
         if (gatewayBindId == null) {
             return Collections.emptyList();
         }
-        return selectList(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getGatewayBindId, gatewayBindId)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false)
-                .orderByAsc(SelfIotGatewayTopologyDO::getDirectIndex));
+
+        return selectList(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayBindId,
+                                gatewayBindId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .orderByAsc(
+                                SelfIotGatewayTopologyDO::getDirectIndex
+                        )
+        );
     }
 
-    default List<SelfIotGatewayTopologyDO> selectActiveChildrenByGatewayMac(String gatewayMac) {
+    /**
+     * 根据网关 MAC 查询全部有效子设备拓扑。
+     *
+     * 该方法适用于只有网关 MAC、
+     * 暂时无法确定 gatewayDeviceId / gatewayBindId 的协议处理场景。
+     *
+     * @param gatewayMac 网关 MAC
+     * @return 子设备拓扑列表
+     */
+    default List<SelfIotGatewayTopologyDO>
+    selectActiveChildrenByGatewayMac(String gatewayMac) {
+
         String gateway = normalizeMac(gatewayMac);
+
         if (gateway == null) {
             return Collections.emptyList();
         }
-        return selectList(new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
-                .eq(SelfIotGatewayTopologyDO::getGatewayMac, gateway)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false)
-                .orderByAsc(SelfIotGatewayTopologyDO::getDirectIndex));
+
+        return selectList(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(
+                                SelfIotGatewayTopologyDO::getGatewayMac,
+                                gateway
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+                        .orderByAsc(
+                                SelfIotGatewayTopologyDO::getDirectIndex
+                        )
+        );
     }
 
-    default int logicDeleteByChildBindId(Long childBindId, String updater) {
+    /**
+     * 根据子设备绑定 ID 逻辑删除有效拓扑。
+     *
+     * 删除时同步记录：
+     * - deleted = true
+     * - updater
+     * - updateTime
+     *
+     * @param childBindId 子设备绑定 ID
+     * @param updater     更新人/来源
+     * @return 受影响记录数
+     */
+    default int logicDeleteByChildBindId(
+            Long childBindId,
+            String updater) {
+
         if (childBindId == null) {
             return 0;
         }
-        return update(null, new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
-                .set(SelfIotGatewayTopologyDO::getDeleted, true)
-                .set(SelfIotGatewayTopologyDO::getUpdater, updater)
-                .set(SelfIotGatewayTopologyDO::getUpdateTime, LocalDateTime.now())
-                .eq(SelfIotGatewayTopologyDO::getChildBindId, childBindId)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+
+        return update(
+                null,
+                new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                        .set(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                true
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getUpdater,
+                                updater
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getUpdateTime,
+                                LocalDateTime.now()
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildBindId,
+                                childBindId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+        );
     }
 
-    default int updateRuntimeStatus(Long id, Integer onlineStatus, Integer directConnectStatus,
-                                    Integer signalStrength, String lastBroadcastHex,
-                                    String lastEventType, String lastEventName, String rawJson,
-                                    LocalDateTime reportTime) {
+    /**
+     * 根据子设备 ID 逻辑删除有效拓扑。
+     *
+     * 主要用于设备管理层解除网关与子设备之间的逻辑拓扑关系。
+     *
+     * @param childDeviceId 子设备 ID
+     * @param updater       更新人/来源
+     * @return 受影响记录数
+     */
+    default int logicDeleteByChildDeviceId(
+            Long childDeviceId,
+            String updater) {
+
+        if (childDeviceId == null) {
+            return 0;
+        }
+
+        return update(
+                null,
+                new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                        .set(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                true
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getUpdater,
+                                updater
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getUpdateTime,
+                                LocalDateTime.now()
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildDeviceId,
+                                childDeviceId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+        );
+    }
+
+    /**
+     * 更新指定子设备的配置状态。
+     *
+     * 可同时记录最近一次设备事件类型、事件名称和最后活跃时间。
+     *
+     * configuredFlag 通常用于表示：
+     * - 是否已经完成网关侧配置；
+     * - 是否已经完成 F004 / BLE_DIRECT 等实际物理配置。
+     *
+     * 具体状态值以业务枚举定义为准。
+     *
+     * @param childDeviceId 子设备 ID
+     * @param configuredFlag 配置状态
+     * @param eventType      最近事件类型，可为空
+     * @param eventName      最近事件名称，可为空
+     * @return 受影响记录数
+     */
+    default int updateConfiguredFlagByChildDeviceId(
+            Long childDeviceId,
+            Integer configuredFlag,
+            String eventType,
+            String eventName) {
+
+        if (childDeviceId == null || configuredFlag == null) {
+            return 0;
+        }
+
+        return update(
+                null,
+                new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                        .set(
+                                SelfIotGatewayTopologyDO::getConfiguredFlag,
+                                configuredFlag
+                        )
+                        .set(
+                                eventType != null,
+                                SelfIotGatewayTopologyDO::getLastEventType,
+                                eventType
+                        )
+                        .set(
+                                eventName != null,
+                                SelfIotGatewayTopologyDO::getLastEventName,
+                                eventName
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getLastSeenTime,
+                                LocalDateTime.now()
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getChildDeviceId,
+                                childDeviceId
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        )
+        );
+    }
+
+    /**
+     * 更新网关子设备拓扑运行时状态。
+     *
+     * 可更新内容包括：
+     * 1. 子设备在线状态；
+     * 2. 直连状态；
+     * 3. 信号强度；
+     * 4. 最近广播原始 HEX；
+     * 5. 最近事件类型；
+     * 6. 最近事件名称；
+     * 7. 原始 JSON；
+     * 8. 最后上报时间；
+     * 9. 最后活跃时间。
+     *
+     * <p>
+     * 当 reportTime 不为空时，
+     * 仅允许 reportTime 大于等于数据库 lastReportTime 的数据更新，
+     * 避免 MQTT 延迟消息或乱序消息使用旧状态覆盖新状态。
+     * </p>
+     *
+     * @param id                  拓扑记录 ID
+     * @param onlineStatus        在线状态
+     * @param directConnectStatus 直连状态
+     * @param signalStrength      信号强度
+     * @param lastBroadcastHex    最近广播 HEX
+     * @param lastEventType       最近事件类型
+     * @param lastEventName       最近事件名称
+     * @param rawJson             原始 JSON
+     * @param reportTime          设备实际上报时间
+     * @return 受影响记录数
+     */
+    default int updateRuntimeStatus(
+            Long id,
+            Integer onlineStatus,
+            Integer directConnectStatus,
+            Integer signalStrength,
+            String lastBroadcastHex,
+            String lastEventType,
+            String lastEventName,
+            String rawJson,
+            LocalDateTime reportTime) {
+
         if (id == null) {
             return 0;
         }
-        LambdaUpdateWrapper<SelfIotGatewayTopologyDO> wrapper = new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
-                .set(onlineStatus != null, SelfIotGatewayTopologyDO::getOnlineStatus, onlineStatus)
-                .set(directConnectStatus != null, SelfIotGatewayTopologyDO::getDirectConnectStatus, directConnectStatus)
-                .set(signalStrength != null, SelfIotGatewayTopologyDO::getSignalStrength, signalStrength)
-                .set(lastBroadcastHex != null, SelfIotGatewayTopologyDO::getLastBroadcastHex, lastBroadcastHex)
-                .set(lastEventType != null, SelfIotGatewayTopologyDO::getLastEventType, lastEventType)
-                .set(lastEventName != null, SelfIotGatewayTopologyDO::getLastEventName, lastEventName)
-                .set(rawJson != null, SelfIotGatewayTopologyDO::getRawJson, rawJson)
-                .set(SelfIotGatewayTopologyDO::getLastReportTime, reportTime == null ? LocalDateTime.now() : reportTime)
-                .set(SelfIotGatewayTopologyDO::getLastSeenTime, LocalDateTime.now())
-                .eq(SelfIotGatewayTopologyDO::getId, id)
-                .eq(SelfIotGatewayTopologyDO::getDeleted, false);
+
+        LambdaUpdateWrapper<SelfIotGatewayTopologyDO> wrapper =
+                new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                        .set(
+                                onlineStatus != null,
+                                SelfIotGatewayTopologyDO::getOnlineStatus,
+                                onlineStatus
+                        )
+                        .set(
+                                directConnectStatus != null,
+                                SelfIotGatewayTopologyDO::getDirectConnectStatus,
+                                directConnectStatus
+                        )
+                        .set(
+                                signalStrength != null,
+                                SelfIotGatewayTopologyDO::getSignalStrength,
+                                signalStrength
+                        )
+                        .set(
+                                lastBroadcastHex != null,
+                                SelfIotGatewayTopologyDO::getLastBroadcastHex,
+                                lastBroadcastHex
+                        )
+                        .set(
+                                lastEventType != null,
+                                SelfIotGatewayTopologyDO::getLastEventType,
+                                lastEventType
+                        )
+                        .set(
+                                lastEventName != null,
+                                SelfIotGatewayTopologyDO::getLastEventName,
+                                lastEventName
+                        )
+                        .set(
+                                rawJson != null,
+                                SelfIotGatewayTopologyDO::getRawJson,
+                                rawJson
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getLastReportTime,
+                                reportTime == null
+                                        ? LocalDateTime.now()
+                                        : reportTime
+                        )
+                        .set(
+                                SelfIotGatewayTopologyDO::getLastSeenTime,
+                                LocalDateTime.now()
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getId,
+                                id
+                        )
+                        .eq(
+                                SelfIotGatewayTopologyDO::getDeleted,
+                                false
+                        );
+
+        /*
+         * 如果设备明确携带 reportTime：
+         *
+         * 只允许：
+         * 1. 数据库还没有 lastReportTime；
+         * 2. 数据库 lastReportTime <= 当前 reportTime。
+         *
+         * 从而避免旧 MQTT 消息覆盖较新的设备运行状态。
+         */
         if (reportTime != null) {
-            wrapper.and(w -> w.isNull(SelfIotGatewayTopologyDO::getLastReportTime)
-                    .or().le(SelfIotGatewayTopologyDO::getLastReportTime, reportTime));
+            wrapper.and(
+                    w -> w
+                            .isNull(
+                                    SelfIotGatewayTopologyDO::getLastReportTime
+                            )
+                            .or()
+                            .le(
+                                    SelfIotGatewayTopologyDO::getLastReportTime,
+                                    reportTime
+                            )
+            );
         }
+
         return update(null, wrapper);
     }
 
+    /**
+     * 标准化 MAC 地址。
+     *
+     * 统一规则：
+     * 1. 去除首尾空白；
+     * 2. 去除 ":"；
+     * 3. 去除 "-"；
+     * 4. 去除空格；
+     * 5. 转换为大写。
+     *
+     * 示例：
+     *
+     * aa:bb:cc:dd:ee:ff
+     * ->
+     * AABBCCDDEEFF
+     *
+     * @param mac 原始 MAC 地址
+     * @return 标准化 MAC；空值返回 null
+     */
     static String normalizeMac(String mac) {
         if (mac == null) {
             return null;
         }
-        String value = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
-        return value.isEmpty() ? null : value;
+
+        String value = mac.trim()
+                .replace(":", "")
+                .replace("-", "")
+                .replace(" ", "")
+                .toUpperCase();
+
+        return value.isEmpty()
+                ? null
+                : value;
     }
+
 }

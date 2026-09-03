@@ -27,8 +27,9 @@ public final class LklGatewayBleProtocol {
     public static final int LOG_SUB_TYPE_DIRECT_CONNECTED = 0x01;
     public static final int LOG_SUB_TYPE_DIRECT_DISCONNECTED = 0x02;
 
-    /** F00401 + MAC：配置网关 BLE 直连门锁。 */
-    public static final byte[] F004_LOCK_CONFIG_PREFIX = new byte[]{(byte) 0xF0, 0x04, 0x01};
+    /** F004 + 槽位(01/02/03) + MAC：配置网关 BLE 直连门锁。 */
+    public static final byte[] F004_LOCK_CONFIG_PREFIX = new byte[]{(byte) 0xF0, 0x04};
+    public static final int MAX_F004_DIRECT_LOCK_SLOTS = 3;
 
     private LklGatewayBleProtocol() {
     }
@@ -109,25 +110,16 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * F004 的 01 在当前上传协议中明确出现，但“01是否就是多槽位slot”仍有歧义。
-     * 默认只允许文档明确的 01。固件确认多槽位按位置编号编码后，调用方可以显式传
-     * f004SlotEncodingConfirmed=true + positionNo(1~6) 开启 02~06，避免后台静默发明协议。
+     * 当前协议表已明确“配置第1/第2/第3个直连设备：门锁”，内容分别为 01/02/03 + 6B MAC。
+     * 因此这里只开放 1~3；协议中的 01~06 另一组是“定向搜索从机广播”槽位，不能混成 F004 直连门锁槽位。
      */
     private static int resolveF004Marker(Map<String, Object> payloadMap) {
         Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
         if (positionNo == null) {
             positionNo = 1;
         }
-        if (positionNo < 1 || positionNo > 6) {
-            throw new IllegalArgumentException("F004直连门锁位置必须为1~6，实际=" + positionNo);
-        }
-        if (positionNo == 1) {
-            return 0x01;
-        }
-        boolean confirmed = booleanValue(payloadMap == null ? null : payloadMap.get("f004SlotEncodingConfirmed"));
-        if (!confirmed) {
-            throw new UnsupportedOperationException("当前协议仅明确F00401+MAC，positionNo=" + positionNo
-                    + " 的槽位字节尚未由固件文档确认；确认后请显式传f004SlotEncodingConfirmed=true");
+        if (positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
+            throw new IllegalArgumentException("F004直连门锁位置必须为1~" + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
         }
         return positionNo;
     }
@@ -190,10 +182,12 @@ public final class LklGatewayBleProtocol {
             return null;
         }
         byte[] bytes = Arrays.copyOf(content, content.length);
-        if (bytes.length >= 9 && startsWith(bytes, F004_LOCK_CONFIG_PREFIX)) {
+        if (bytes.length >= 9 && startsWith(bytes, F004_LOCK_CONFIG_PREFIX)
+                && unsigned(bytes[2]) >= 1 && unsigned(bytes[2]) <= MAX_F004_DIRECT_LOCK_SLOTS) {
             ParsedChildContent parsed = new ParsedChildContent();
+            int slot = unsigned(bytes[2]);
             parsed.childMac = macToHex(bytes, 3);
-            parsed.protocol = "F00401+MAC";
+            parsed.protocol = String.format("F004%02X+MAC", slot);
             if (bytes.length >= 10) {
                 int next = unsigned(bytes[9]);
                 if (next == 0xFF) {

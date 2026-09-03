@@ -35,8 +35,10 @@ import java.util.Objects;
 @Service
 public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopologyService {
 
+    private static final int DEVICE_TYPE_LOCK = 1;
     private static final int DEVICE_TYPE_GATEWAY = 7;
-    private static final int MAX_DIRECT_LOCK_SIZE = 6;
+    /** 协议表明确配置第1/2/3个直连门锁，F004直连槽位按3个执行。 */
+    private static final int MAX_DIRECT_LOCK_SIZE = 3;
 
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
@@ -50,29 +52,87 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
         if (childBind == null || gatewayBind == null || Objects.equals(childBind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             return;
         }
-        int directIndex = resolveDirectIndex(childBind.getPositionNo());
-        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildBindId(childBind.getId());
-        if (topology == null) {
+        DeviceDO childDevice = childBind.getDeviceId() == null ? null : deviceMapper.selectById(childBind.getDeviceId());
+        DeviceDO gatewayDevice = gatewayBind.getDeviceId() == null ? null : deviceMapper.selectById(gatewayBind.getDeviceId());
+        if (childDevice == null || gatewayDevice == null) {
+            return;
+        }
+        boolean bleDirectLock = Objects.equals(childBind.getDeviceType(), DEVICE_TYPE_LOCK);
+        Integer directIndex = bleDirectLock ? resolveDirectIndex(gatewayDevice.getId(), childDevice.getId()) : null;
+        upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
+                bleDirectLock ? "BLE_DIRECT" : "LOGICAL",
+                directIndex == null ? null : directIndex + 1,
+                directIndex,
+                "bind", "后台房间绑定建立网关子设备拓扑");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void ensureLogicalTopology(DeviceDO childDevice, DeviceDO gatewayDevice,
+                                      RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind) {
+        if (childDevice == null || gatewayDevice == null
+                || Objects.equals(childDevice.getId(), gatewayDevice.getId())
+                || Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            return;
+        }
+
+        // h_self_iot_gateway_topology.room_id 为酒店业务必填字段。
+        // 禁止把“未绑定房间”的库存设备错误归到网关安装房间，也禁止继续触发数据库
+        // Field 'room_id' doesn't have a default value 这类完整性异常。
+        if (childBind == null || childBind.getRoomId() == null
+                || childBind.getStoreId() == null || gatewayBind == null
+                || gatewayBind.getStoreId() == null || gatewayBind.getRoomId() == null) {
+            throw new IllegalArgumentException("建立酒店网关拓扑前，网关和子设备都必须先绑定明确房间");
+        }
+
+        upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
+                "LOGICAL", null, null, "management_bind", "设备管理建立网关子设备逻辑拓扑");
+    }
+
+    private void upsertTopology(DeviceDO childDevice, DeviceDO gatewayDevice,
+                                RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind,
+                                String linkMode, Integer slotNo, Integer directIndex,
+                                String eventType, String eventName) {
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(childDevice.getId());
+        boolean newRelation = topology == null;
+        if (newRelation) {
             topology = new SelfIotGatewayTopologyDO();
-            topology.setConfiguredFlag(1);
+            topology.setConfiguredFlag(0);
             topology.setDirectConnectStatus(0);
             topology.setOnlineStatus(0);
             topology.setDeleted(false);
         }
-        topology.setStoreId(childBind.getStoreId());
-        topology.setRoomId(childBind.getRoomId());
-        topology.setGatewayBindId(gatewayBind.getId());
-        topology.setGatewayDeviceId(gatewayBind.getDeviceId());
-        topology.setGatewayMac(normalizeMac(gatewayBind.getDeviceMac()));
-        topology.setChildBindId(childBind.getId());
-        topology.setChildDeviceId(childBind.getDeviceId());
-        topology.setChildMac(normalizeMac(childBind.getDeviceMac()));
-        topology.setChildDeviceType(childBind.getDeviceType());
-        topology.setBindRole(childBind.getBindRole());
-        topology.setPositionNo(childBind.getPositionNo());
-        topology.setDirectIndex(directIndex);
-        topology.setLastEventType("bind");
-        topology.setLastEventName("后台绑定子设备到网关");
+        topology.setStoreId(childBind == null ? (gatewayBind == null ? null : gatewayBind.getStoreId()) : childBind.getStoreId());
+        topology.setRoomId(childBind == null ? null : childBind.getRoomId());
+        topology.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
+        topology.setGatewayDeviceId(gatewayDevice.getId());
+        topology.setGatewayMac(normalizeMac(gatewayDevice.getDeviceMac()));
+        topology.setChildBindId(childBind == null ? null : childBind.getId());
+        topology.setChildDeviceId(childDevice.getId());
+        topology.setChildMac(normalizeMac(childDevice.getDeviceMac()));
+        topology.setChildDeviceType(childDevice.getDeviceType());
+        topology.setBindRole(childBind == null ? null : childBind.getBindRole());
+        topology.setPositionNo(childBind == null ? null : childBind.getPositionNo());
+        boolean preservePhysicalLink = !newRelation && "LOGICAL".equals(linkMode)
+                && StrUtil.isNotBlank(topology.getLinkMode()) && !"LOGICAL".equals(topology.getLinkMode());
+        if (!preservePhysicalLink) {
+            topology.setLinkMode(linkMode);
+            // LOGICAL 只是“网关 -> 子设备”的管理关系，不代表占用了 F004/BLE 物理槽位。
+            // direct_index 参与网关槽位唯一约束，因此绝不能用数据库默认值 0 代替 NULL。
+            if ("LOGICAL".equals(linkMode)) {
+                topology.setSlotNo(null);
+                topology.setDirectIndex(null);
+            } else {
+                topology.setSlotNo(slotNo);
+                topology.setDirectIndex(directIndex);
+            }
+        }
+        // 建库关系不等于设备侧已经配置成功。configuredFlag 只能由已确认的配置结果/上报置为1。
+        if (newRelation) {
+            topology.setConfiguredFlag(0);
+        }
+        topology.setLastEventType(eventType);
+        topology.setLastEventName(eventName);
         topology.setLastReportTime(LocalDateTime.now());
         topology.setLastSeenTime(LocalDateTime.now());
         if (topology.getId() == null) {
@@ -90,24 +150,77 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void deleteTopologyByChildDeviceId(Long childDeviceId, String updater) {
+        topologyMapper.logicDeleteByChildDeviceId(childDeviceId, StrUtil.blankToDefault(updater, "system"));
+    }
+
+    @Override
+    public SelfIotGatewayTopologyDO getActiveByChildDeviceId(Long childDeviceId) {
+        return topologyMapper.selectActiveByChildDeviceId(childDeviceId);
+    }
+
+
+    @Override
+    public List<SelfIotGatewayTopologyDO> listActiveByDeviceIds(List<Long> deviceIds) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return topologyMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(SelfIotGatewayTopologyDO::getDeleted, false)
+                        .and(w -> w.in(SelfIotGatewayTopologyDO::getGatewayDeviceId, deviceIds)
+                                .or()
+                                .in(SelfIotGatewayTopologyDO::getChildDeviceId, deviceIds))
+                        .orderByDesc(SelfIotGatewayTopologyDO::getId)
+        );
+    }
+
+    @Override
+    public List<SelfIotGatewayTopologyDO> listActiveChildrenByGatewayDeviceId(Long gatewayDeviceId) {
+        return topologyMapper.selectActiveChildrenByGatewayDeviceId(gatewayDeviceId);
+    }
+
+    @Override
+    public List<SelfIotGatewayTopologyDO> listHistoryByGatewayDeviceId(Long gatewayDeviceId) {
+        if (gatewayDeviceId == null) {
+            return Collections.emptyList();
+        }
+        return topologyMapper.selectHistoryByGatewayDeviceId(gatewayDeviceId);
+    }
+
+    @Override
+    public boolean hasActiveTopologyForDevice(Long deviceId) {
+        Long count = topologyMapper.countActiveByDeviceId(deviceId);
+        return count != null && count > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void reportGatewaySnapshot(String gatewayMac, Map<String, Object> payload, LocalDateTime reportTime) {
         String gateway = normalizeMac(gatewayMac);
         if (StrUtil.isBlank(gateway)) {
             return;
         }
         RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gateway);
-        if (gatewayBind == null) {
-            log.warn("[SelfIotTopology][网关快照忽略][未绑定网关] gatewayMac={}, payload={}", gateway, JsonUtils.toJsonString(payload));
-            return;
+        DeviceDO gatewayDevice = deviceMapper.selectByDeviceMac(gateway);
+        if (gatewayBind != null) {
+            upsertBindStatus(gatewayBind, gateway, 1, "online", null, payload, payload, reportTime);
+            insertEvent(gatewayBind, gateway, "gateway_snapshot", "网关5分钟事件包", payload, reportTime);
+        } else {
+            log.debug("[SelfIotTopology][网关快照][无房间绑定，按设备拓扑继续处理] gatewayMac={}", gateway);
         }
-        upsertBindStatus(gatewayBind, gateway, 1, "online", null, payload, payload, reportTime);
-        insertEvent(gatewayBind, gateway, "gateway_snapshot", "网关5分钟事件包", payload, reportTime);
+        if (gatewayDevice != null) {
+            gatewayDevice.setOnlineStatus(1);
+            deviceMapper.updateById(gatewayDevice);
+        }
 
         Integer mask = firstInteger(payload == null ? null : payload.get("bleDirectStateMask"), payload == null ? null : payload.get("bleDirectStateMaskDecimal"));
         if (mask == null) {
             return;
         }
-        List<SelfIotGatewayTopologyDO> children = topologyMapper.selectActiveChildrenByGatewayBindId(gatewayBind.getId());
+        List<SelfIotGatewayTopologyDO> children = gatewayDevice == null
+                ? topologyMapper.selectActiveChildrenByGatewayMac(gateway)
+                : topologyMapper.selectActiveChildrenByGatewayDeviceId(gatewayDevice.getId());
         for (SelfIotGatewayTopologyDO child : children) {
             Integer directIndex = child.getDirectIndex();
             if (directIndex == null || directIndex < 0 || directIndex > 7) {
@@ -140,9 +253,15 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
             topology = topologyMapper.selectActiveByGatewayChildMac(gateway, child);
         }
         if (topology == null && StrUtil.isNotBlank(gateway) && directIndex != null) {
-            RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gateway);
-            if (gatewayBind != null) {
-                topology = topologyMapper.selectActiveByGatewayAndDirectIndex(gatewayBind.getId(), directIndex);
+            DeviceDO gatewayDevice = deviceMapper.selectByDeviceMac(gateway);
+            if (gatewayDevice != null) {
+                topology = topologyMapper.selectActiveByGatewayDeviceAndDirectIndex(gatewayDevice.getId(), directIndex);
+            }
+            if (topology == null) {
+                RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gateway);
+                if (gatewayBind != null) {
+                    topology = topologyMapper.selectActiveByGatewayAndDirectIndex(gatewayBind.getId(), directIndex);
+                }
             }
         }
         if (topology == null) {
@@ -153,18 +272,18 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
         topologyMapper.updateRuntimeStatus(topology.getId(), onlineStatus, directConnectStatus, signalStrength,
                 normalizeHex(lastBroadcastHex), eventType, eventName, JsonUtils.toJsonString(payload), reportTime);
 
-        RoomDeviceBindDO childBind = roomDeviceBindMapper.selectById(topology.getChildBindId());
+        RoomDeviceBindDO childBind = topology.getChildBindId() == null ? null : roomDeviceBindMapper.selectById(topology.getChildBindId());
         if (childBind != null && !Boolean.TRUE.equals(childBind.getDeleted())) {
             upsertBindStatus(childBind, gateway, onlineStatus, directConnectStatus == null ? null : directConnectStatus == 1 ? "direct_connected" : "direct_disconnected",
                     signalStrength, payload, payload, reportTime);
             insertEvent(childBind, gateway, StrUtil.blankToDefault(eventType, "gateway_child"),
                     StrUtil.blankToDefault(eventName, "网关子设备状态"), payload, reportTime);
-            if (onlineStatus != null) {
-                DeviceDO device = deviceMapper.selectById(childBind.getDeviceId());
-                if (device != null) {
-                    device.setOnlineStatus(onlineStatus);
-                    deviceMapper.updateById(device);
-                }
+        }
+        if (onlineStatus != null && topology.getChildDeviceId() != null) {
+            DeviceDO device = deviceMapper.selectById(topology.getChildDeviceId());
+            if (device != null && !Boolean.TRUE.equals(device.getDeleted())) {
+                device.setOnlineStatus(onlineStatus);
+                deviceMapper.updateById(device);
             }
         }
     }
@@ -230,12 +349,36 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
         eventMapper.insert(event);
     }
 
-    private int resolveDirectIndex(Integer positionNo) {
-        int position = positionNo == null ? 1 : positionNo;
-        if (position < 1 || position > MAX_DIRECT_LOCK_SIZE) {
-            throw new IllegalArgumentException("网关直连门锁槽位必须在1~" + MAX_DIRECT_LOCK_SIZE + "之间，当前=" + position);
+    /**
+     * 分配网关范围内的 BLE_DIRECT 槽位。
+     *
+     * 房间 positionNo 是“房间内业务槽位”，不同房间都可能是 1，不能直接拿来做网关 F004 槽位。
+     * F004 槽位必须在同一个 gatewayDeviceId 下全局唯一，因此优先保留当前子设备原槽位，
+     * 否则从 0~2 中取第一个空闲 directIndex。
+     */
+    private int resolveDirectIndex(Long gatewayDeviceId, Long childDeviceId) {
+        SelfIotGatewayTopologyDO current = topologyMapper.selectActiveByChildDeviceId(childDeviceId);
+        if (current != null && Objects.equals(current.getGatewayDeviceId(), gatewayDeviceId)
+                && "BLE_DIRECT".equals(current.getLinkMode()) && current.getDirectIndex() != null
+                && current.getDirectIndex() >= 0 && current.getDirectIndex() < MAX_DIRECT_LOCK_SIZE) {
+            return current.getDirectIndex();
         }
-        return position - 1;
+        boolean[] used = new boolean[MAX_DIRECT_LOCK_SIZE];
+        for (SelfIotGatewayTopologyDO row : topologyMapper.selectActiveChildrenByGatewayDeviceId(gatewayDeviceId)) {
+            if (Objects.equals(row.getChildDeviceId(), childDeviceId) || !"BLE_DIRECT".equals(row.getLinkMode())) {
+                continue;
+            }
+            Integer index = row.getDirectIndex();
+            if (index != null && index >= 0 && index < MAX_DIRECT_LOCK_SIZE) {
+                used[index] = true;
+            }
+        }
+        for (int i = 0; i < used.length; i++) {
+            if (!used[i]) {
+                return i;
+            }
+        }
+        throw new IllegalStateException("当前网关F004直连门锁槽位已满，协议明确仅支持1~" + MAX_DIRECT_LOCK_SIZE + "号直连槽位");
     }
 
     private Integer firstInteger(Object... values) {

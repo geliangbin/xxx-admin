@@ -4,6 +4,7 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,7 @@ public class SelfIotCommandRecordService {
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private SelfIotCommandDeliveryService deliveryService;
     @Resource private CommandAckPolicyResolver ackPolicyResolver;
+    @Resource private IotDeviceProjectionService projectionService;
 
     @Transactional(rollbackFor = Exception.class)
     public SelfIotCommandDO createAndDispatch(SelfIotCommandDO command) {
@@ -61,6 +63,7 @@ public class SelfIotCommandRecordService {
         if (StrUtil.isBlank(command.getResultMsg())) command.setResultMsg("命令已持久化，事务提交后投递到消息通道");
 
         commandMapper.insert(command);
+        projectionService.recordCommand(command);
         dispatchAfterCommit(command.getId());
         return command;
     }

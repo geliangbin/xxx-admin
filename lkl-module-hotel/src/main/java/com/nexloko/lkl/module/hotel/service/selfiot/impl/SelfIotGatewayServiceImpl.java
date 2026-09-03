@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotOtaTaskMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -41,6 +42,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
     @Resource private SelfIotDeviceEventMapper eventMapper;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
+    @Resource private SelfIotGatewayTopologyMapper topologyMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -105,6 +107,11 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             log.warn("[SelfIotGateway][ack][迟到ACK或命令已进入终态，不覆盖][commandNo={}, currentStatus={}]",
                     command.getCommandNo(), command.getStatus());
             return true;
+        }
+        if ("bind_child".equals(command.getAction()) && command.getDeviceId() != null) {
+            topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), success ? 1 : 0,
+                    success ? "config_ack" : "config_ack_failed",
+                    success ? "网关确认子设备配置成功" : "网关确认子设备配置失败");
         }
         insertEvent(null, buildVirtualBind(command), reqDTO.getGatewayMac(), "ack", "命令回执",
                 JsonUtils.toJsonString(reqDTO), ackTime);
