@@ -9,6 +9,7 @@ import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotConfigApplyReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
@@ -491,14 +492,35 @@ public class IotDeviceManagementService {
 
             bindMapper.updateById(childBind);
 
-            // 设备管理只建立通用逻辑拓扑，不擅自把门锁之外的子设备编码成 F004。
-            // 物理 BLE_DIRECT/F004 配置由自有IoT房间绑定/配置流程负责。
-            topologyService.ensureLogicalTopology(
-                    sub,
-                    gateway,
-                    childBind,
-                    gatewayBind
-            );
+            // 网关绑定不能只停留在“平台逻辑关系”：门锁是已确认的 F004 BLE_DIRECT 设备，
+            // 必须由统一拓扑服务分配网关级 1~3 号物理槽位；其它子设备仍保持 LOGICAL，
+            // 不能把任意子设备 MAC 擅自编码成 F004。
+            topologyService.ensureTopologyForBind(childBind, gatewayBind);
+
+            SelfIotGatewayTopologyDO newTopology = topologyService.getActiveByChildDeviceId(subId);
+            boolean bleDirectLock = newTopology != null
+                    && "BLE_DIRECT".equals(newTopology.getLinkMode())
+                    && newTopology.getSlotNo() != null;
+
+            // 默认开启“绑定即配置”。一把门锁对应一条 F0/04 指令：
+            // content = slotNo(1B) + childMac(6B)。批量绑定 N 把门锁即创建 N 条正式命令，
+            // 命令先落 h_self_iot_command，事务提交后再投递 MQTT，避免事务未提交就发到设备。
+            if (bleDirectLock && !Boolean.FALSE.equals(req.getSendConfigCommand())) {
+                SelfIotConfigApplyReqVO configReq = new SelfIotConfigApplyReqVO();
+                configReq.setBindId(childBind.getId());
+                configReq.setConfigType("gateway_ble_direct");
+                Map<String, Object> config = new LinkedHashMap<>();
+                config.put("gatewayMac", gateway.getDeviceMac());
+                config.put("targetMac", sub.getDeviceMac());
+                config.put("childMac", sub.getDeviceMac());
+                config.put("deviceType", childBind.getDeviceType());
+                config.put("positionNo", newTopology.getSlotNo());
+                config.put("directIndex", newTopology.getDirectIndex());
+                config.put("configProtocol", "F004_SLOT+MAC");
+                configReq.setConfig(config);
+                configReq.setSendNow(true);
+                selfIotDeviceService.applyConfig(configReq);
+            }
 
             Map<String, Object> logPayload = new LinkedHashMap<>();
 
@@ -564,6 +586,15 @@ public class IotDeviceManagementService {
                     && gatewayBind != null
                     && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId())));
 
+            // 现有协议资料只明确 F004 + 槽位 + MAC 的“配置直连门锁”，没有定义删除/解绑字节。
+            // 仅当本次请求确实命中当前网关的 BLE_DIRECT 关系时才要求显式确认，避免其它网关关系被误拦截。
+            if (topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
+                    && !Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                throw new UnsupportedOperationException(
+                        "协议文档未定义F004门锁解绑指令，不能安全删除网关设备侧配置；"
+                                + "如已在设备侧人工/其它已确认协议完成清理，请传forcePlatformOnly=true仅解除平台关系");
+            }
+
             // 两张关系表都已经没有当前网关关系时按幂等处理，不制造“解除成功”假日志。
             if (!topologyMatched && !roomBindMatched) {
                 continue;
@@ -596,6 +627,9 @@ public class IotDeviceManagementService {
             logPayload.put("childId", sub.getId());
             logPayload.put("topologyCleared", topologyMatched);
             logPayload.put("roomGatewayRouteCleared", roomBindMatched);
+            logPayload.put("deviceSideUnbindProtocol", topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
+                    ? "UNSUPPORTED_F004_DELETE" : "NOT_REQUIRED");
+            logPayload.put("forcePlatformOnly", req.getForcePlatformOnly());
 
             projectionService.recordManagementMessage(
                     sub.getId(),
