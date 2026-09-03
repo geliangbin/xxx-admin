@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.dal.mysql.selfiot;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import org.apache.ibatis.annotations.Mapper;
@@ -37,6 +38,46 @@ public interface SelfIotGatewayTopologyMapper
     @Select("SELECT * FROM h_self_iot_gateway_topology " +
             "WHERE gateway_device_id = #{gatewayDeviceId} ORDER BY id DESC")
     List<SelfIotGatewayTopologyDO> selectHistoryByGatewayDeviceId(@Param("gatewayDeviceId") Long gatewayDeviceId);
+
+    /**
+     * 分页查询某门店下的网关绑定生命周期，包含已逻辑删除（已解绑）记录。
+     *
+     * <p>这里不能使用普通 selectPage，因为 MyBatis-Plus 会自动追加 deleted=0，
+     * 从而把已经解绑的审计记录过滤掉。SQL 显式按 store_id 做业务隔离，
+     * 并通过设备/房间 JOIN 实现“名称、MAC、房间、操作人”统一关键字搜索。</p>
+     */
+    @Select({
+            "<script>",
+            "SELECT t.* ",
+            "FROM h_self_iot_gateway_topology t ",
+            "LEFT JOIN h_device gateway_device ON gateway_device.id = t.gateway_device_id ",
+            "LEFT JOIN h_device child_device ON child_device.id = t.child_device_id ",
+            "LEFT JOIN h_room room ON room.id = t.room_id ",
+            "WHERE t.store_id = #{storeId} ",
+            "<if test='gatewayDeviceId != null'> AND t.gateway_device_id = #{gatewayDeviceId} </if>",
+            "<if test='deleted != null'> AND t.deleted = #{deleted} </if>",
+            "<if test='keyword != null and keyword != &quot;&quot;'>",
+            " AND (",
+            "      t.gateway_mac LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR gateway_device.device_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR t.child_mac LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR child_device.device_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR room.nickNum LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR t.creator LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR t.updater LIKE CONCAT('%', #{keyword}, '%')",
+            " )",
+            "</if>",
+            "ORDER BY CASE WHEN t.deleted = 1 THEN t.update_time ELSE t.create_time END DESC, t.id DESC",
+            "</script>"
+    })
+    IPage<SelfIotGatewayTopologyDO> selectHistoryPage(
+            IPage<SelfIotGatewayTopologyDO> page,
+            @Param("storeId") Long storeId,
+            @Param("gatewayDeviceId") Long gatewayDeviceId,
+            @Param("deleted") Boolean deleted,
+            @Param("keyword") String keyword);
 
     /**
      * 统计指定门店、房间当前有效的自有 IoT 网关拓扑数量。
