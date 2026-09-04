@@ -1,15 +1,22 @@
 package com.nexloko.lkl.module.hotel.dal.dataobject.version;
 
-import lombok.*;
-import java.util.*;
-import java.time.LocalDateTime;
-import com.baomidou.mybatisplus.annotation.*;
+import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 /**
- * 版本升级 DO
+ * 产品统一固件/版本仓库 DO。
  *
- * @author jack
+ * <p>关键原则：categoryId/productId/modelId 是主数据关联；protocol/deviceModel/productName/categoryName
+ * 是发布时快照。新增、修改时快照只能由后端根据主数据生成，不能相信前端自由输入。</p>
  */
 @TableName("version")
 @KeySequence("version_seq")
@@ -21,57 +28,54 @@ import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
 @AllArgsConstructor
 public class VersionDO extends BaseDO {
 
-    /**
-     * 序号
-     */
     @TableId
     private Long id;
 
-    /**
-     * 文件类型（1=智能门锁固件包，2=发卡器驱动包，3=固件升级包）
-     */
+    /** 1=产品固件包，2=设备驱动/配套包，3=升级工具/APP */
     @TableField("file_type")
     private Integer fileType;
 
-    /**
-     * 别名
-     */
+    /** iot_product_category.id */
+    private Long categoryId;
+    /** iot_product.id */
+    private Long productId;
+    /** h_device_model.id */
+    private Long modelId;
+    /** 设备类型快照：1门锁、7网关等 */
+    private Integer deviceType;
+    /** 产品名称快照 */
+    private String productName;
+    /** 产品分类名称快照 */
+    private String categoryName;
+
+    /** 版本包别名 */
     private String alias;
-    /**
-     * 协议版本
-     */
+    /** 协议版本快照，来源 h_device_model.protocol_version */
     private String protocol;
-    /**
-     * 硬件型号
-     */
+    /** 硬件型号快照，来源 h_device_model.hardware_version */
     @TableField("deviceModel")
     private String deviceModel;
-    /**
-     * 固件版本
-     */
+    /** 固件/软件版本 */
     private String version;
-    /**
-     * 文件大小
-     */
+    /** 版本标记：test=测试版本，release=正式版本 */
+    private String releaseType;
 
+    /** 人类可读文件大小，兼容旧数据 */
     @TableField("fileSize")
     private String fileSize;
-    /**
-     * url地址
-     */
+    /** 精确字节数，供 OTA payload 使用 */
+    private Long fileSizeBytes;
+    /** 文件摘要，当前约定 MD5，可为空 */
+    private String fileMd5;
+
+    /** 对外稳定下载 URL，网关/子设备 OTA 从这里获取 filepath */
     private String url;
-    /**
-     * 文件名
-     */
+    /** 原始文件名 */
     private String original;
-    /**
-     * 备注
-     */
+    /** OTA 模式，当前统一 gateway/mqtt */
+    private String upgradeMode;
+    /** 备注 */
     private String remark;
-    /**
-     * 状态（1=开启，0=关闭）
-     */
+    /** 1=启用，0=禁用 */
     private Integer status;
-
-
 }

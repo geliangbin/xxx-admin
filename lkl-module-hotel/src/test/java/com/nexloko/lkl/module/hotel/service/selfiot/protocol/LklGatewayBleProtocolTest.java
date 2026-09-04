@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -93,14 +94,49 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void otaShouldFollowCurrentProtocolExampleF1080105() {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("firmwareVersionByte", "05");
+    void gatewayOtaMustCarryFirmwareUrlInsideF108Content() {
+        Map<String, Object> payload = otaPayload(GATEWAY);
         LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
                 GATEWAY, ID, GATEWAY, "upgrade", payload));
         assertEquals("F1", frame.getCommandTypeHex());
         assertEquals("08", frame.getCommandSubTypeHex());
-        assertEquals("05", frame.getContentHex());
+        String json = new String(frame.getContent(), StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"filepath\":\"https://fw.example.com/gateway-v1.2.0.bin\""));
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"deviceId\":\"" + GATEWAY + "\""));
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"softwareversion\":\"1.2.0\""));
+    }
+
+    @Test
+    void childOtaMustUseGatewayF108AndCarryChildIdUrlAndPosition() {
+        Map<String, Object> payload = otaPayload(LOCK);
+        payload.put("positionNo", 3);
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "upgrade", payload));
+        assertEquals("F1", frame.getCommandTypeHex());
+        assertEquals("08", frame.getCommandSubTypeHex());
+        String json = new String(frame.getContent(), StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"deviceId\":\"" + LOCK + "\""));
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"filepath\":\"https://fw.example.com/gateway-v1.2.0.bin\""));
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"positionNo\":3"));
+    }
+
+    @Test
+    void otaWithoutUrlMustBeRejectedInsteadOfPublishingBrokenUpgrade() {
+        Map<String, Object> payload = otaPayload(GATEWAY);
+        payload.remove("fileUrl");
+        assertThrows(IllegalArgumentException.class, () ->
+                LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, GATEWAY, "upgrade", payload));
+    }
+
+    private Map<String, Object> otaPayload(String targetMac) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("productId", "e6cf1296");
+        payload.put("targetMac", targetMac);
+        payload.put("hardwareVersion", "1.0");
+        payload.put("fileUrl", "https://fw.example.com/gateway-v1.2.0.bin");
+        payload.put("firmwareVersion", "1.2.0");
+        payload.put("time", 1788460000000L);
+        return payload;
     }
 
     private LklGatewayMqttFrame parse(byte[] bytes) {

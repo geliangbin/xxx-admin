@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.*;
@@ -21,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordM
 import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.*;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
@@ -83,8 +85,9 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private SelfIotDeviceConfigMapper selfIotDeviceConfigMapper;
-    @Resource private SelfIotFirmwareMapper firmwareMapper;
+    @Resource private VersionMapper versionMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
+    @Resource private SelfIotOtaManager otaManager;
     @Resource private GatewayCommandIdGenerator commandIdGenerator;
     @Resource private SelfIotCommandRecordService commandRecordService;
     @Resource private SelfIotGatewayTopologyService topologyService;
@@ -750,7 +753,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
         assertSelfManaged(bind, "升级");
-        SelfIotFirmwareDO firmware = firmwareMapper.selectEnabledById(reqVO.getFirmwareId());
+        VersionDO firmware = versionMapper.selectEnabledById(reqVO.getFirmwareId());
         if (firmware == null) {
             throw exception(SELF_IOT_FIRMWARE_NOT_EXISTS);
         }
@@ -758,50 +761,97 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), bind.getDeviceType())) {
             throw exception(SELF_IOT_FIRMWARE_TYPE_NOT_MATCH);
         }
-        if (StrUtil.isNotBlank(firmware.getHardwareVersion()) && device != null
-                && StrUtil.isNotBlank(device.getHardwareVersion())
-                && !Objects.equals(normalizeVersion(firmware.getHardwareVersion()), normalizeVersion(device.getHardwareVersion()))) {
+        if (device != null && firmware.getModelId() != null && device.getModelId() != null
+                && !Objects.equals(firmware.getModelId(), device.getModelId())) {
             throw exception(SELF_IOT_FIRMWARE_HARDWARE_NOT_MATCH);
         }
+        if (StrUtil.isNotBlank(firmware.getProductName()) && StrUtil.isNotBlank(bind.getProductName())
+                && !firmware.getProductName().trim().equalsIgnoreCase(bind.getProductName().trim())) {
+            throw new IllegalArgumentException("固件产品与设备产品不匹配：firmware=" + firmware.getProductName()
+                    + ", device=" + bind.getProductName());
+        }
+        if (StrUtil.isNotBlank(firmware.getDeviceModel()) && device != null
+                && StrUtil.isNotBlank(device.getHardwareVersion())
+                && !Objects.equals(normalizeVersion(firmware.getDeviceModel()), normalizeVersion(device.getHardwareVersion()))) {
+            throw exception(SELF_IOT_FIRMWARE_HARDWARE_NOT_MATCH);
+        }
+        if (StrUtil.isNotBlank(firmware.getProtocol()) && device != null
+                && StrUtil.isNotBlank(device.getProtocolVersion())
+                && !Objects.equals(normalizeVersion(firmware.getProtocol()), normalizeVersion(device.getProtocolVersion()))) {
+            throw new IllegalArgumentException("固件协议版本与设备不匹配：firmware=" + firmware.getProtocol()
+                    + ", device=" + device.getProtocolVersion());
+        }
 
-        SelfIotOtaTaskDO task = new SelfIotOtaTaskDO();
-        task.setTaskNo("OTA" + IdUtil.getSnowflakeNextIdStr());
-        task.setFirmwareId(firmware.getId());
-        task.setDeviceId(bind.getDeviceId());
-        task.setDeviceMac(bind.getDeviceMac());
-        task.setStoreId(bind.getStoreId());
-        task.setRoomId(bind.getRoomId());
-        task.setBindId(bind.getId());
-        task.setUpgradeMode(firstNonBlank(reqVO.getUpgradeMode(), firmware.getUpgradeMode()));
-        task.setStatus(0);
-        task.setProgress(0);
-        task.setOldVersion(device == null ? null : device.getFirmwareVersion());
-        task.setTargetVersion(firmware.getFirmwareVersion());
-        task.setDeleted(false);
-        otaTaskMapper.insert(task);
+        SelfIotOtaTaskDO task = otaManager.createTask(bind, device, firmware, reqVO.getUpgradeMode());
+        return otaManager.toResp(task);
+    }
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("taskNo", task.getTaskNo());
-        payload.put("firmwareId", firmware.getId());
-        payload.put("firmwareVersion", firmware.getFirmwareVersion());
-        payload.put("fileUrl", firmware.getFileUrl());
-        payload.put("fileMd5", firmware.getFileMd5());
-        payload.put("fileSize", firmware.getFileSize());
-        payload.put("upgradeMode", task.getUpgradeMode());
+    @Override
+    public List<SelfIotFirmwareOptionRespVO> listCompatibleFirmwares(Long bindId) {
+        RoomDeviceBindDO bind = requireBind(bindId);
+        requireStorePermission(bind.getStoreId());
+        DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
+        List<SelfIotFirmwareOptionRespVO> result = new ArrayList<>();
+        Long modelId = device == null ? null : device.getModelId();
+        String protocolVersion = device == null ? null : device.getProtocolVersion();
+        String hardwareVersion = device == null ? null : device.getHardwareVersion();
+        for (VersionDO firmware : versionMapper.selectCompatibleEnabledList(modelId,
+                normalizeVersion(protocolVersion), normalizeVersion(hardwareVersion))) {
+            if (!firmwareCompatible(firmware, bind, device)) continue;
+            SelfIotFirmwareOptionRespVO vo = new SelfIotFirmwareOptionRespVO();
+            vo.setId(firmware.getId());
+            vo.setFirmwareName(firmware.getAlias());
+            vo.setCategoryId(firmware.getCategoryId());
+            vo.setCategoryName(firmware.getCategoryName());
+            vo.setProductId(firmware.getProductId());
+            vo.setModelId(firmware.getModelId());
+            vo.setDeviceType(firmware.getDeviceType());
+            vo.setProductName(firmware.getProductName());
+            vo.setHardwareVersion(firmware.getDeviceModel());
+            vo.setProtocolVersion(firmware.getProtocol());
+            vo.setFirmwareVersion(firmware.getVersion());
+            vo.setFileUrl(firmware.getUrl());
+            vo.setFileSize(firmware.getFileSizeBytes());
+            vo.setFileMd5(firmware.getFileMd5());
+            vo.setUpgradeMode(firmware.getUpgradeMode());
+            result.add(vo);
+        }
+        return result;
+    }
 
-        SelfIotCommandRespVO cmd = createAndDispatchCommand(bind, "ota", "设备OTA升级", "upgrade", payload, 300);
-        task.setCommandNo(cmd.getCommandNo());
-        task.setStatus(1);
-        task.setStartTime(LocalDateTime.now());
-        otaTaskMapper.updateById(task);
+    @Override
+    public SelfIotOtaTaskRespVO getOtaTask(String taskNo) {
+        SelfIotOtaTaskDO task = otaTaskMapper.selectByTaskNo(taskNo);
+        if (task == null) throw new IllegalArgumentException("OTA任务不存在: " + taskNo);
+        RoomDeviceBindDO bind = requireBind(task.getBindId());
+        requireStorePermission(bind.getStoreId());
+        return otaManager.toResp(task);
+    }
 
-        SelfIotOtaTaskRespVO resp = new SelfIotOtaTaskRespVO();
-        resp.setTaskNo(task.getTaskNo());
-        resp.setCommandNo(cmd.getCommandNo());
-        resp.setStatus(task.getStatus());
-        resp.setProgress(task.getProgress());
-        resp.setMessage("升级任务已创建并下发");
-        return resp;
+    @Override
+    public List<SelfIotOtaTaskRespVO> listOtaTasks(Long bindId, Integer limit) {
+        RoomDeviceBindDO bind = requireBind(bindId);
+        requireStorePermission(bind.getStoreId());
+        int safeLimit = limit == null ? 10 : Math.max(1, Math.min(limit, 100));
+        List<SelfIotOtaTaskRespVO> result = new ArrayList<>();
+        for (SelfIotOtaTaskDO task : otaTaskMapper.selectRecentByBindId(bindId, safeLimit)) {
+            result.add(otaManager.toResp(task));
+        }
+        return result;
+    }
+
+    private boolean firmwareCompatible(VersionDO firmware, RoomDeviceBindDO bind, DeviceDO device) {
+        if (firmware == null) return false;
+        if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), bind.getDeviceType())) return false;
+        if (device != null && firmware.getModelId() != null && device.getModelId() != null
+                && !Objects.equals(firmware.getModelId(), device.getModelId())) return false;
+        if (StrUtil.isNotBlank(firmware.getProductName()) && StrUtil.isNotBlank(bind.getProductName())
+                && !firmware.getProductName().trim().equalsIgnoreCase(bind.getProductName().trim())) return false;
+        if (device != null && StrUtil.isNotBlank(firmware.getDeviceModel()) && StrUtil.isNotBlank(device.getHardwareVersion())
+                && !normalizeVersion(firmware.getDeviceModel()).equals(normalizeVersion(device.getHardwareVersion()))) return false;
+        if (device != null && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
+                && !normalizeVersion(firmware.getProtocol()).equals(normalizeVersion(device.getProtocolVersion()))) return false;
+        return StrUtil.isNotBlank(firmware.getUrl()) && StrUtil.isNotBlank(firmware.getVersion());
     }
 
     /**

@@ -258,7 +258,12 @@ public interface ErrorCodeConstants {
 
     ErrorCode VERSION_IDS_REQUIRED = new ErrorCode(1_002_010_003, "版本升级ID列表不能为空");
 
-    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同文件类型、设备型号、协议版本、固件版本的版本记录已存在");
+    ErrorCode VERSION_DUPLICATE = new ErrorCode(1_002_010_004, "相同产品分类、产品、硬件型号、协议版本、固件版本的版本记录已存在");
+    ErrorCode VERSION_CATEGORY_INVALID = new ErrorCode(1_002_010_005, "产品分类不存在、已删除或已禁用");
+    ErrorCode VERSION_PRODUCT_INVALID = new ErrorCode(1_002_010_006, "产品不存在、已删除或已禁用");
+    ErrorCode VERSION_MODEL_INVALID = new ErrorCode(1_002_010_007, "硬件型号不存在、已删除或已禁用");
+    ErrorCode VERSION_PRODUCT_CATEGORY_NOT_MATCH = new ErrorCode(1_002_010_008, "所选产品不属于所选产品分类");
+    ErrorCode VERSION_PRODUCT_MODEL_NOT_MATCH = new ErrorCode(1_002_010_009, "所选硬件型号与产品绑定的硬件型号不一致");
 
 
 

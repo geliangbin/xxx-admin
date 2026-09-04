@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -282,8 +283,44 @@ public final class LklGatewayDownlinkContentParser {
                         "value", "参见指令定义");
                 break;
             case 0x08:
-                requireExactLength(content, 1, "F1/08", warnings);
-                if (content.length >= 1) fields.put("firmwareVersionHex", hexByte(content[0]));
+                if (content.length > 0 && content[0] == '{') {
+                    String otaJson = new String(content, StandardCharsets.UTF_8);
+                    fields.put("otaContentJson", otaJson);
+                    try {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> ota = JsonUtils.parseObject(otaJson, Map.class);
+                        if (ota != null) {
+                            fields.put("productId", ota.get("productId"));
+                            fields.put("deviceId", ota.get("deviceId"));
+                            fields.put("hardwareversion", ota.get("hardwareversion"));
+                            fields.put("filepath", ota.get("filepath"));
+                            fields.put("softwareversion", ota.get("softwareversion"));
+                            fields.put("time", ota.get("time"));
+                            if (ota.get("positionNo") != null) fields.put("positionNo", ota.get("positionNo"));
+                            fields.put("otaTargetType", ota.get("positionNo") == null ? "gateway" : "subdevice");
+                            if (ota.get("filepath") == null || String.valueOf(ota.get("filepath")).trim().isEmpty()) {
+                                warnings.add("F1/08 OTA JSON缺少filepath，硬件无法下载固件");
+                            }
+                        }
+                    } catch (Exception ex) {
+                        warnings.add("F1/08 OTA JSON解析失败: " + ex.getMessage());
+                    }
+                } else if (content.length == 1) {
+                    // 兼容历史 F1080105。新 OTA 下发不会再使用该格式，因为它无法携带固件URL。
+                    fields.put("otaTargetType", "gateway-legacy-no-url");
+                    fields.put("firmwareVersionHex", hexByte(content[0]));
+                    warnings.add("历史F1/08仅1B版本号，不包含filepath，不能用于需要URL下载的完整OTA");
+                } else if (content.length == 8) {
+                    // 兼容上一版子设备扩展，仍提示缺少URL。
+                    fields.put("otaTargetType", "subdevice-legacy-no-url");
+                    fields.put("positionNo", unsigned(content[0]));
+                    fields.put("targetMac", LklHexUtils.toHex(Arrays.copyOfRange(content, 1, 7)));
+                    fields.put("firmwareVersionHex", hexByte(content[7]));
+                    warnings.add("历史子设备F1/08扩展不包含filepath，不能用于需要URL下载的完整OTA");
+                } else {
+                    warnings.add("F1/08 OTA content应为UTF-8 JSON，实际长度=" + content.length);
+                    fields.put("otaContentHex", LklHexUtils.toHex(content));
+                }
                 break;
             case 0x09:
                 fields.put("unconfirmedContentHex", LklHexUtils.toHex(content));

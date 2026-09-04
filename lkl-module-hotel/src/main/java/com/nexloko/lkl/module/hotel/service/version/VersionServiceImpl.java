@@ -3,252 +3,90 @@ package com.nexloko.lkl.module.hotel.service.version;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionProductOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductCategoryDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductCategoryMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
 import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.VERSION_DUPLICATE;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.VERSION_ID_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.VERSION_IDS_REQUIRED;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.VERSION_NOT_EXISTS;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
 /**
- * 版本升级 Service 实现类
+ * 产品统一固件/版本仓库 Service。
  *
- * @author jack
+ * <p>分类、产品、硬件型号三层主数据决定 protocol/deviceModel/deviceType/productName/categoryName，
+ * 前端只负责选择 ID，后端负责最终校验和快照，杜绝“手输 20/A2 但实际选了网关型号”的脏数据。</p>
  */
 @Service
 @Validated
 public class VersionServiceImpl implements VersionService {
 
-    @Resource
-    private VersionMapper versionMapper;
+    @Resource private VersionMapper versionMapper;
+    @Resource private IotProductMapper productMapper;
+    @Resource private IotProductCategoryMapper categoryMapper;
+    @Resource private DeviceModelMapper modelMapper;
 
     @Override
-    public Long createVersion(VersionSaveReqVO createReqVO) {
-        // 1. 规范化入参：默认文件类型、去空格、文件名兜底、状态兜底
-        normalizeSaveReqVO(createReqVO, null);
+    @Transactional(rollbackFor = Exception.class)
+    public Long createVersion(VersionSaveReqVO reqVO) {
+        normalizeSaveReqVO(reqVO, null);
+        ProductContext context = resolveProductContext(reqVO);
+        validateVersionUnique(reqVO, context);
 
-        // 2. 校验版本唯一性：文件类型 + 硬件型号 + 协议版本 + 固件版本
-        validateVersionUnique(createReqVO);
-
-        // 3. 别名允许重复，不再单独校验别名唯一
-
-        // 4. 转换并插入
-        VersionDO version = BeanUtils.toBean(createReqVO, VersionDO.class);
+        VersionDO version = BeanUtils.toBean(reqVO, VersionDO.class);
+        fillContext(version, context);
         versionMapper.insert(version);
-
-        // 5. 返回主键
         return version.getId();
     }
 
     @Override
-    public void updateVersion(VersionSaveReqVO updateReqVO) {
-        // 1. 参数校验
-        if (updateReqVO.getId() == null) {
+    @Transactional(rollbackFor = Exception.class)
+    public void updateVersion(VersionSaveReqVO reqVO) {
+        if (reqVO.getId() == null) {
             throw exception(VERSION_ID_REQUIRED);
         }
+        VersionDO oldVersion = validateVersionExists(reqVO.getId());
+        normalizeSaveReqVO(reqVO, oldVersion);
+        ProductContext context = resolveProductContext(reqVO);
+        validateVersionUnique(reqVO, context);
 
-        // 2. 校验数据存在，并拿到旧数据用于固定外部下载地址
-        VersionDO oldVersion = validateVersionExists(updateReqVO.getId());
-
-        // 3. 规范化入参。重要：旧 url 一旦存在，修改版本时不允许替换成新 url，只允许覆盖旧 url 背后的文件内容。
-        normalizeSaveReqVO(updateReqVO, oldVersion);
-
-        // 4. 校验版本唯一性（排除自己）
-        validateVersionUnique(updateReqVO);
-
-        // 5. 别名允许重复，不再单独校验别名唯一
-
-        // 6. 更新。version.url 会保持为原下载地址，避免已经对外提供的下载地址失效。
-        VersionDO updateObj = BeanUtils.toBean(updateReqVO, VersionDO.class);
+        VersionDO updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
+        fillContext(updateObj, context);
         versionMapper.updateById(updateObj);
     }
 
     @Override
     public void deleteVersion(Long id) {
-        // 1. 参数校验
-        if (id == null) {
-            throw exception(VERSION_ID_REQUIRED);
-        }
-
-        // 2. 校验存在
+        if (id == null) throw exception(VERSION_ID_REQUIRED);
         validateVersionExists(id);
-
-        // 3. 删除
         versionMapper.deleteById(id);
     }
 
     @Override
     public void deleteVersionListByIds(List<Long> ids) {
-        // 1. 参数校验
-        if (CollUtil.isEmpty(ids)) {
-            throw exception(VERSION_IDS_REQUIRED);
-        }
-
-        // 2. 逐个校验存在（防止前端传不存在的ID）
-        for (Long id : ids) {
-            validateVersionExists(id);
-        }
-
-        // 3. 批量删除
+        if (CollUtil.isEmpty(ids)) throw exception(VERSION_IDS_REQUIRED);
+        for (Long id : ids) validateVersionExists(id);
         versionMapper.deleteByIds(ids);
-    }
-
-    /**
-     * 填充默认文件类型。
-     *
-     * <p>历史数据和旧前端可能没有 fileType 字段，为了兼容旧调用，统一默认成：
-     * 1=智能门锁固件包。</p>
-     */
-    private void fillDefaultFileType(VersionSaveReqVO reqVO) {
-        if (reqVO.getFileType() == null) {
-            reqVO.setFileType(VersionFileTypeEnum.DEFAULT_TYPE);
-        }
-    }
-
-    /**
-     * 规范化新增/修改参数。
-     *
-     * <p>这里不改变表结构，只做兼容增强：</p>
-     * <ul>
-     *     <li>文件类型为空时默认智能门锁固件包；</li>
-     *     <li>文本字段统一 trim，避免前后空格导致重复校验失真；</li>
-     *     <li>修改时旧 url 已存在，则 url 固定保持旧值；</li>
-     *     <li>修改时没有重新上传/替换文件，保留旧 original/fileSize；</li>
-     *     <li>修改时重新替换了文件，允许更新 original/fileSize 展示，但不改变 url；</li>
-     *     <li>新增时如果 original 没传，则从下载地址中提取文件名；</li>
-     *     <li>状态为空时默认开启。</li>
-     * </ul>
-     */
-    private void normalizeSaveReqVO(VersionSaveReqVO reqVO, VersionDO oldVersion) {
-        fillDefaultFileType(reqVO);
-
-        reqVO.setAlias(trimToNull(reqVO.getAlias()));
-        reqVO.setProtocol(trimToNull(reqVO.getProtocol()));
-        reqVO.setDeviceModel(trimToNull(reqVO.getDeviceModel()));
-        reqVO.setVersion(trimToNull(reqVO.getVersion()));
-        reqVO.setFileSize(trimToNull(reqVO.getFileSize()));
-        reqVO.setUrl(trimToNull(reqVO.getUrl()));
-        reqVO.setOriginal(trimToNull(reqVO.getOriginal()));
-        reqVO.setRemark(trimToNull(reqVO.getRemark()));
-
-        if (oldVersion != null) {
-            boolean oldUrlExists = StrUtil.isNotBlank(oldVersion.getUrl());
-            boolean requestUrlBlank = StrUtil.isBlank(reqVO.getUrl());
-            boolean requestUrlChanged = StrUtil.isNotBlank(reqVO.getUrl())
-                    && !ObjUtil.equal(reqVO.getUrl(), oldVersion.getUrl());
-
-            // 核心规则：旧下载地址一旦存在，修改/替换文件都不能改变 version.url。
-            if (oldUrlExists) {
-                reqVO.setUrl(oldVersion.getUrl());
-            } else if (requestUrlBlank) {
-                reqVO.setUrl(oldVersion.getUrl());
-            }
-
-            // 文件名：传了新文件名就更新展示；没传则保留旧值；旧值也没有时再从 url 兜底提取。
-            if (StrUtil.isBlank(reqVO.getOriginal())) {
-                reqVO.setOriginal(StrUtil.isNotBlank(oldVersion.getOriginal())
-                        ? oldVersion.getOriginal()
-                        : extractFileNameFromUrl(reqVO.getUrl()));
-            }
-
-            // 文件大小：替换文件时前端会传新大小；没传则保留旧大小。
-            if (StrUtil.isBlank(reqVO.getFileSize())) {
-                reqVO.setFileSize(oldVersion.getFileSize());
-            }
-
-            // 兼容旧前端误传新 url 的情况：这里不会改变 DB url，但保留 original/fileSize 的更新。
-            if (requestUrlChanged && oldUrlExists) {
-                reqVO.setUrl(oldVersion.getUrl());
-            }
-        }
-
-        if (StrUtil.isBlank(reqVO.getOriginal()) && StrUtil.isNotBlank(reqVO.getUrl())) {
-            reqVO.setOriginal(extractFileNameFromUrl(reqVO.getUrl()));
-        }
-        if (reqVO.getStatus() == null) {
-            reqVO.setStatus(1);
-        }
-    }
-
-    private String trimToNull(String value) {
-        if (StrUtil.isBlank(value)) {
-            return null;
-        }
-        return StrUtil.trim(value);
-    }
-
-
-
-    private String extractFileNameFromUrl(String url) {
-        if (StrUtil.isBlank(url)) {
-            return null;
-        }
-        String cleanUrl = url;
-        int queryIndex = cleanUrl.indexOf('?');
-        if (queryIndex >= 0) {
-            cleanUrl = cleanUrl.substring(0, queryIndex);
-        }
-        int slashIndex = cleanUrl.lastIndexOf('/');
-        if (slashIndex >= 0 && slashIndex + 1 < cleanUrl.length()) {
-            return cleanUrl.substring(slashIndex + 1);
-        }
-        return cleanUrl;
-    }
-
-    /**
-     * 校验版本是否存在
-     *
-     * @param id 主键ID
-     */
-    private VersionDO validateVersionExists(Long id) {
-        VersionDO version = versionMapper.selectById(id);
-        if (version == null) {
-            throw exception(VERSION_NOT_EXISTS);
-        }
-        return version;
-    }
-
-    /**
-     * 校验版本唯一性
-     *
-     * 唯一规则：
-     * 同一 fileType + deviceModel + protocol + version 不能重复
-     *
-     * @param reqVO 请求参数
-     */
-    private void validateVersionUnique(VersionSaveReqVO reqVO) {
-        VersionDO dbVersion = versionMapper.selectByUniqueCondition(
-                reqVO.getFileType(),
-                reqVO.getDeviceModel(),
-                reqVO.getProtocol(),
-                reqVO.getVersion()
-        );
-
-        if (dbVersion == null) {
-            return;
-        }
-
-        // 新增时：查到了就是重复
-        if (reqVO.getId() == null) {
-            throw exception(VERSION_DUPLICATE);
-        }
-
-        // 修改时：查到的不是自己，才算重复
-        if (!ObjUtil.equal(dbVersion.getId(), reqVO.getId())) {
-            throw exception(VERSION_DUPLICATE);
-        }
     }
 
     @Override
@@ -258,12 +96,211 @@ public class VersionServiceImpl implements VersionService {
 
     @Override
     public PageResult<VersionDO> getVersionPage(VersionPageReqVO pageReqVO) {
+        normalizePageReq(pageReqVO);
         return versionMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel) {
-        return versionMapper.selectEnabledListByDeviceModel(deviceModel);
+        return versionMapper.selectEnabledListByDeviceModel(normalizeVersion(deviceModel));
     }
 
+    @Override
+    public List<VersionProductOptionRespVO> getProductOptions() {
+        List<IotProductDO> products = productMapper.selectList(new LambdaQueryWrapper<IotProductDO>()
+                .eq(IotProductDO::getDeleted, false)
+                .eq(IotProductDO::getStatus, 1)
+                .orderByAsc(IotProductDO::getCategoryId)
+                .orderByAsc(IotProductDO::getProductName));
+        List<VersionProductOptionRespVO> result = new ArrayList<>();
+        for (IotProductDO product : products) {
+            if (product.getModelId() == null || product.getCategoryId() == null) continue;
+            DeviceModelDO model = modelMapper.selectById(product.getModelId());
+            IotProductCategoryDO category = categoryMapper.selectById(product.getCategoryId());
+            if (!isActiveModel(model) || !isActiveCategory(category)) continue;
+
+            VersionProductOptionRespVO option = new VersionProductOptionRespVO();
+            option.setCategoryId(category.getId());
+            option.setCategoryName(category.getName());
+            option.setProductId(product.getId());
+            option.setProductName(product.getProductName());
+            option.setProductKey(product.getProductKey());
+            option.setModelId(model.getId());
+            option.setModelProductName(model.getProductName());
+            option.setDeviceType(model.getDeviceType());
+            option.setConnectType(product.getConnectType());
+            option.setProtocolVersion(normalizeVersion(model.getProtocolVersion()));
+            option.setHardwareVersion(normalizeVersion(model.getHardwareVersion()));
+            result.add(option);
+        }
+        result.sort(Comparator.comparing(VersionProductOptionRespVO::getCategoryName, Comparator.nullsLast(String::compareTo))
+                .thenComparing(VersionProductOptionRespVO::getProductName, Comparator.nullsLast(String::compareTo))
+                .thenComparing(VersionProductOptionRespVO::getProtocolVersion, Comparator.nullsLast(String::compareTo))
+                .thenComparing(VersionProductOptionRespVO::getHardwareVersion, Comparator.nullsLast(String::compareTo)));
+        return result;
+    }
+
+    private ProductContext resolveProductContext(VersionSaveReqVO reqVO) {
+        IotProductCategoryDO category = reqVO.getCategoryId() == null ? null : categoryMapper.selectById(reqVO.getCategoryId());
+        if (!isActiveCategory(category)) {
+            throw exception(VERSION_CATEGORY_INVALID);
+        }
+
+        IotProductDO product = reqVO.getProductId() == null ? null : productMapper.selectById(reqVO.getProductId());
+        if (product == null || Boolean.TRUE.equals(product.getDeleted()) || Integer.valueOf(0).equals(product.getStatus())) {
+            throw exception(VERSION_PRODUCT_INVALID);
+        }
+        if (!ObjUtil.equal(product.getCategoryId(), category.getId())) {
+            throw exception(VERSION_PRODUCT_CATEGORY_NOT_MATCH);
+        }
+
+        DeviceModelDO model = reqVO.getModelId() == null ? null : modelMapper.selectById(reqVO.getModelId());
+        if (!isActiveModel(model)) {
+            throw exception(VERSION_MODEL_INVALID);
+        }
+        if (!ObjUtil.equal(product.getModelId(), model.getId())) {
+            throw exception(VERSION_PRODUCT_MODEL_NOT_MATCH);
+        }
+        if (product.getDeviceType() != null && model.getDeviceType() != null
+                && !ObjUtil.equal(product.getDeviceType(), model.getDeviceType())) {
+            throw exception(VERSION_PRODUCT_MODEL_NOT_MATCH);
+        }
+
+        ProductContext context = new ProductContext();
+        context.category = category;
+        context.product = product;
+        context.model = model;
+        context.protocol = normalizeVersion(model.getProtocolVersion());
+        context.hardwareVersion = normalizeVersion(model.getHardwareVersion());
+        return context;
+    }
+
+    private boolean isActiveCategory(IotProductCategoryDO category) {
+        return category != null && !Boolean.TRUE.equals(category.getDeleted()) && !Integer.valueOf(0).equals(category.getStatus());
+    }
+
+    private boolean isActiveModel(DeviceModelDO model) {
+        return model != null && !Boolean.TRUE.equals(model.getDeleted()) && !Integer.valueOf(0).equals(model.getStatus());
+    }
+
+    private void fillContext(VersionDO version, ProductContext context) {
+        version.setCategoryId(context.category.getId());
+        version.setCategoryName(StrUtil.trim(context.category.getName()));
+        version.setProductId(context.product.getId());
+        version.setProductName(StrUtil.trim(context.product.getProductName()));
+        version.setModelId(context.model.getId());
+        version.setDeviceType(context.model.getDeviceType());
+        version.setProtocol(context.protocol);
+        version.setDeviceModel(context.hardwareVersion);
+    }
+
+    private void validateVersionUnique(VersionSaveReqVO reqVO, ProductContext context) {
+        VersionDO dbVersion = versionMapper.selectByUniqueCondition(
+                reqVO.getFileType(), context.category.getId(), context.product.getId(), context.model.getId(),
+                context.protocol, context.hardwareVersion, reqVO.getVersion());
+        if (dbVersion == null) return;
+        if (reqVO.getId() == null || !ObjUtil.equal(dbVersion.getId(), reqVO.getId())) {
+            throw exception(VERSION_DUPLICATE);
+        }
+    }
+
+    private VersionDO validateVersionExists(Long id) {
+        VersionDO version = versionMapper.selectById(id);
+        if (version == null) throw exception(VERSION_NOT_EXISTS);
+        return version;
+    }
+
+    /**
+     * 保持版本下载 URL 稳定：修改时即使重新上传文件，也沿用旧 version.url。
+     * 这样已经下发给网关/门锁的 URL 不会因为后台编辑而失效。
+     */
+    private void normalizeSaveReqVO(VersionSaveReqVO reqVO, VersionDO oldVersion) {
+        if (reqVO.getFileType() == null) reqVO.setFileType(VersionFileTypeEnum.DEFAULT_TYPE);
+        reqVO.setAlias(trimToNull(reqVO.getAlias()));
+        reqVO.setProtocol(normalizeVersion(reqVO.getProtocol()));
+        reqVO.setDeviceModel(normalizeVersion(reqVO.getDeviceModel()));
+        reqVO.setVersion(trimToNull(reqVO.getVersion()));
+        reqVO.setReleaseType(normalizeReleaseType(reqVO.getReleaseType()));
+        reqVO.setFileSize(trimToNull(reqVO.getFileSize()));
+        reqVO.setFileMd5(normalizeMd5(reqVO.getFileMd5()));
+        reqVO.setUrl(trimToNull(reqVO.getUrl()));
+        reqVO.setOriginal(trimToNull(reqVO.getOriginal()));
+        reqVO.setUpgradeMode(StrUtil.blankToDefault(trimToNull(reqVO.getUpgradeMode()), "gateway"));
+        reqVO.setRemark(trimToNull(reqVO.getRemark()));
+
+        if (oldVersion != null) {
+            if (StrUtil.isNotBlank(oldVersion.getUrl())) {
+                reqVO.setUrl(oldVersion.getUrl());
+            }
+            if (StrUtil.isBlank(reqVO.getOriginal())) reqVO.setOriginal(oldVersion.getOriginal());
+            if (StrUtil.isBlank(reqVO.getFileSize())) reqVO.setFileSize(oldVersion.getFileSize());
+            if (reqVO.getFileSizeBytes() == null) reqVO.setFileSizeBytes(oldVersion.getFileSizeBytes());
+            if (StrUtil.isBlank(reqVO.getFileMd5())) reqVO.setFileMd5(oldVersion.getFileMd5());
+        }
+
+        if (StrUtil.isBlank(reqVO.getOriginal()) && StrUtil.isNotBlank(reqVO.getUrl())) {
+            reqVO.setOriginal(extractFileNameFromUrl(reqVO.getUrl()));
+        }
+        if (StrUtil.isBlank(reqVO.getFileSize()) && reqVO.getFileSizeBytes() != null) {
+            reqVO.setFileSize(formatFileSize(reqVO.getFileSizeBytes()));
+        }
+        if (reqVO.getStatus() == null) reqVO.setStatus(1);
+    }
+
+    private void normalizePageReq(VersionPageReqVO reqVO) {
+        reqVO.setProtocol(normalizeVersion(reqVO.getProtocol()));
+        reqVO.setDeviceModel(normalizeVersion(reqVO.getDeviceModel()));
+        reqVO.setVersion(trimToNull(reqVO.getVersion()));
+        reqVO.setReleaseType(normalizeReleaseTypeFilter(reqVO.getReleaseType()));
+        reqVO.setAlias(trimToNull(reqVO.getAlias()));
+        reqVO.setProductName(trimToNull(reqVO.getProductName()));
+    }
+
+    private String normalizeVersion(String value) {
+        if (StrUtil.isBlank(value)) return null;
+        String v = StrUtil.trim(value);
+        if (v.startsWith("0x") || v.startsWith("0X")) v = v.substring(2);
+        return v.toUpperCase(Locale.ROOT);
+    }
+
+    private String normalizeReleaseType(String value) {
+        String releaseType = trimToNull(value);
+        return releaseType == null ? "release" : releaseType.toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizeReleaseTypeFilter(String value) {
+        String releaseType = trimToNull(value);
+        return releaseType == null ? null : releaseType.toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizeMd5(String value) {
+        return StrUtil.isBlank(value) ? null : StrUtil.trim(value).toUpperCase(Locale.ROOT);
+    }
+
+    private String trimToNull(String value) {
+        return StrUtil.isBlank(value) ? null : StrUtil.trim(value);
+    }
+
+    private String extractFileNameFromUrl(String url) {
+        if (StrUtil.isBlank(url)) return null;
+        String cleanUrl = url;
+        int queryIndex = cleanUrl.indexOf('?');
+        if (queryIndex >= 0) cleanUrl = cleanUrl.substring(0, queryIndex);
+        int slashIndex = cleanUrl.lastIndexOf('/');
+        return slashIndex >= 0 && slashIndex + 1 < cleanUrl.length() ? cleanUrl.substring(slashIndex + 1) : cleanUrl;
+    }
+
+    private String formatFileSize(long bytes) {
+        if (bytes < 1024) return bytes + "B";
+        if (bytes < 1024L * 1024L) return String.format(Locale.ROOT, "%.2fKB", bytes / 1024D);
+        return String.format(Locale.ROOT, "%.2fMB", bytes / 1024D / 1024D);
+    }
+
+    private static class ProductContext {
+        private IotProductCategoryDO category;
+        private IotProductDO product;
+        private DeviceModelDO model;
+        private String protocol;
+        private String hardwareVersion;
+    }
 }

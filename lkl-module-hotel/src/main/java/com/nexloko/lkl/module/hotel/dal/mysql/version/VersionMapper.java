@@ -1,74 +1,101 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.version;
 
-import java.util.*;
-
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
+import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
 import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
-import com.nexloko.lkl.module.hotel.controller.admin.version.vo.*;
 
-/**
- * 版本升级 Mapper
- *
- * @author jack
- */
+import java.util.Collections;
+import java.util.List;
+
+/** 产品统一固件/版本仓库 Mapper。 */
 @Mapper
 public interface VersionMapper extends BaseMapperX<VersionDO> {
 
     default PageResult<VersionDO> selectPage(VersionPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<VersionDO>()
-                // 文件类型精确查询
                 .eqIfPresent(VersionDO::getFileType, reqVO.getFileType())
-
-                // 字符串字段改为模糊查询
+                .eqIfPresent(VersionDO::getCategoryId, reqVO.getCategoryId())
+                .eqIfPresent(VersionDO::getProductId, reqVO.getProductId())
+                .eqIfPresent(VersionDO::getModelId, reqVO.getModelId())
+                .eqIfPresent(VersionDO::getDeviceType, reqVO.getDeviceType())
+                .likeIfPresent(VersionDO::getProductName, reqVO.getProductName())
                 .likeIfPresent(VersionDO::getAlias, reqVO.getAlias())
-                .likeIfPresent(VersionDO::getProtocol, reqVO.getProtocol())
-                .likeIfPresent(VersionDO::getDeviceModel, reqVO.getDeviceModel())
+                .eqIfPresent(VersionDO::getProtocol, reqVO.getProtocol())
+                .eqIfPresent(VersionDO::getDeviceModel, reqVO.getDeviceModel())
                 .likeIfPresent(VersionDO::getVersion, reqVO.getVersion())
+                .eqIfPresent(VersionDO::getReleaseType, reqVO.getReleaseType())
                 .likeIfPresent(VersionDO::getFileSize, reqVO.getFileSize())
                 .likeIfPresent(VersionDO::getUrl, reqVO.getUrl())
                 .likeIfPresent(VersionDO::getOriginal, reqVO.getOriginal())
                 .likeIfPresent(VersionDO::getRemark, reqVO.getRemark())
-
-                // 时间范围查询
                 .betweenIfPresent(VersionDO::getCreateTime, reqVO.getCreateTime())
-
-                // 状态一般还是精确查询
                 .eqIfPresent(VersionDO::getStatus, reqVO.getStatus())
-
-                // 排序
                 .orderByDesc(VersionDO::getId));
     }
 
-
     /**
-     * 查询是否存在重复版本
-     * 规则：fileType + deviceModel + protocol + version 唯一
+     * 新模型唯一性：同一文件类型 + 产品分类 + 产品 + 硬件型号 + 协议 + 硬件版本 + 固件版本只允许一条。
      */
-    default VersionDO selectByUniqueCondition(Integer fileType, String deviceModel, String protocol, String version) {
-        return selectOne(new LambdaQueryWrapperX<VersionDO>()
+    default VersionDO selectByUniqueCondition(Integer fileType, Long categoryId, Long productId, Long modelId,
+                                               String protocol, String hardwareVersion, String version) {
+        return selectOne(new LambdaQueryWrapper<VersionDO>()
                 .eq(VersionDO::getFileType, fileType)
-                .eq(VersionDO::getDeviceModel, deviceModel)
+                .eq(VersionDO::getCategoryId, categoryId)
+                .eq(VersionDO::getProductId, productId)
+                .eq(VersionDO::getModelId, modelId)
                 .eq(VersionDO::getProtocol, protocol)
+                .eq(VersionDO::getDeviceModel, hardwareVersion)
                 .eq(VersionDO::getVersion, version)
                 .last("LIMIT 1"));
     }
 
+    /** 启用的产品固件。 */
+    default VersionDO selectEnabledById(Long id) {
+        if (id == null) return null;
+        return selectOne(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getId, id)
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                .eq(VersionDO::getStatus, 1)
+                .last("LIMIT 1"));
+    }
 
     /**
-     * 兼容旧固件接口：按硬件型号查询启用状态的版本列表。
-     *
-     * <p>旧接口查询条件：deviceModel = ? AND status = 1。</p>
+     * 设备 OTA 可选包。优先使用 modelId 精确匹配；如果历史数据尚未归类，则回退到协议+硬件型号匹配。
      */
+    default List<VersionDO> selectCompatibleEnabledList(Long modelId, String protocol, String hardwareVersion) {
+        if (modelId != null) {
+            List<VersionDO> exact = selectList(new LambdaQueryWrapper<VersionDO>()
+                    .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                    .eq(VersionDO::getStatus, 1)
+                    .eq(VersionDO::getModelId, modelId)
+                    .orderByDesc(VersionDO::getId));
+            if (exact != null && !exact.isEmpty()) {
+                return exact;
+            }
+        }
+        if (protocol == null || protocol.trim().isEmpty() || hardwareVersion == null || hardwareVersion.trim().isEmpty()) {
+            // 旧设备如果连协议/硬件版本都没有，不允许返回“所有固件”，避免误刷错误型号。
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                .eq(VersionDO::getStatus, 1)
+                .eq(VersionDO::getProtocol, protocol)
+                .eq(VersionDO::getDeviceModel, hardwareVersion)
+                .orderByDesc(VersionDO::getId));
+    }
+
+    /** 兼容历史 lockFirmware/list。 */
     default List<VersionDO> selectEnabledListByDeviceModel(String deviceModel) {
-        return selectList(new LambdaQueryWrapperX<VersionDO>()
-                .eq(VersionDO::getFileType, VersionFileTypeEnum.SMART_LOCK_FIRMWARE.getType())
+        return selectList(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
                 .eq(VersionDO::getDeviceModel, deviceModel)
                 .eq(VersionDO::getStatus, 1)
                 .orderByDesc(VersionDO::getId));
     }
-
 }

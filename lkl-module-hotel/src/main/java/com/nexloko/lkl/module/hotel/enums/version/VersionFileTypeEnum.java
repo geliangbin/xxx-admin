@@ -9,37 +9,35 @@ import java.util.Arrays;
 /**
  * 版本管理 - 文件类型枚举。
  *
- * <p>直接写在代码里，不依赖数据字典：</p>
+ * <p>版本管理已经升级为“产品统一固件仓库”，不再把 1 限定为门锁：</p>
  * <ul>
- *     <li>1：智能门锁固件包（默认）</li>
- *     <li>2：发卡器驱动包</li>
- *     <li>3：固件升级包</li>
+ *     <li>1：产品固件包（网关、门锁、取电、门禁等设备 OTA 主包）</li>
+ *     <li>2：设备驱动/配套包（例如 USB 发卡器驱动）</li>
+ *     <li>3：升级工具/APP（辅助升级工具，不直接作为设备 OTA 主包）</li>
  * </ul>
- *
- * @author jack
  */
 @Getter
 @RequiredArgsConstructor
 public enum VersionFileTypeEnum implements ArrayValuable<Integer> {
 
-    SMART_LOCK_FIRMWARE(1, "智能门锁固件包"),
-    CARD_READER_DRIVER(2, "发卡器驱动包"),
-    FIRMWARE_UPGRADE_PACKAGE(3, "固件升级包");
+    PRODUCT_FIRMWARE(1, "产品固件包"),
+    DEVICE_DRIVER(2, "设备驱动/配套包"),
+    UPGRADE_TOOL(3, "升级工具/APP");
 
-    public static final Integer DEFAULT_TYPE = SMART_LOCK_FIRMWARE.type;
+    /** 兼容旧代码常量。历史 1 原来叫 SMART_LOCK_FIRMWARE，现在语义扩展为所有产品固件。 */
+    public static final VersionFileTypeEnum SMART_LOCK_FIRMWARE = PRODUCT_FIRMWARE;
+    /** 兼容旧代码常量。 */
+    public static final VersionFileTypeEnum CARD_READER_DRIVER = DEVICE_DRIVER;
+    /** 兼容旧代码常量。 */
+    public static final VersionFileTypeEnum FIRMWARE_UPGRADE_PACKAGE = UPGRADE_TOOL;
+
+    public static final Integer DEFAULT_TYPE = PRODUCT_FIRMWARE.type;
 
     public static final Integer[] ARRAYS = Arrays.stream(values())
             .map(VersionFileTypeEnum::getType)
             .toArray(Integer[]::new);
 
-    /**
-     * 文件类型值。
-     */
     private final Integer type;
-
-    /**
-     * 文件类型名称。
-     */
     private final String name;
 
     @Override
@@ -49,7 +47,7 @@ public enum VersionFileTypeEnum implements ArrayValuable<Integer> {
 
     public static String getNameByType(Integer type) {
         if (type == null) {
-            return SMART_LOCK_FIRMWARE.name;
+            return PRODUCT_FIRMWARE.name;
         }
         for (VersionFileTypeEnum item : values()) {
             if (item.type.equals(type)) {

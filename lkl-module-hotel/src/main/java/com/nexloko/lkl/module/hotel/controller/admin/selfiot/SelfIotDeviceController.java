@@ -111,4 +111,28 @@ public class SelfIotDeviceController {
     public CommonResult<SelfIotOtaTaskRespVO> upgrade(@Valid @RequestBody SelfIotUpgradeReqVO reqVO) {
         return success(selfIotDeviceService.upgrade(reqVO));
     }
+
+
+    @GetMapping("/upgrade/firmwares")
+    @Operation(summary = "查询设备兼容OTA固件")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<List<SelfIotFirmwareOptionRespVO>> listCompatibleFirmwares(@RequestParam("bindId") Long bindId) {
+        return success(selfIotDeviceService.listCompatibleFirmwares(bindId));
+    }
+
+    @GetMapping("/upgrade/task")
+    @Operation(summary = "查询OTA任务状态")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<SelfIotOtaTaskRespVO> getOtaTask(@RequestParam("taskNo") String taskNo) {
+        return success(selfIotDeviceService.getOtaTask(taskNo));
+    }
+
+    @GetMapping("/upgrade/tasks")
+    @Operation(summary = "查询设备最近OTA任务")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
+    public CommonResult<List<SelfIotOtaTaskRespVO>> listOtaTasks(
+            @RequestParam("bindId") Long bindId,
+            @RequestParam(value = "limit", defaultValue = "10") Integer limit) {
+        return success(selfIotDeviceService.listOtaTasks(bindId, limit));
+    }
 }
