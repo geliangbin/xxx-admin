@@ -1,0 +1,426 @@
+package com.nexloko.lkl.module.hotel.service.selfiot.impl;
+
+import cn.hutool.core.util.IdUtil;
+import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotOtaTaskRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceProfileDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotOtaTaskDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceProfileMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotOtaTaskMapper;
+import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
+import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandRecordService;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 自有 IoT OTA 编排器（无定时任务版）。
+ *
+ * <p>设计约束：</p>
+ * <ul>
+ *   <li>OTA 不新增 MQTT Topic；下行固定复用 sys/{productKey}/{gatewayMac}/thing/service。</li>
+ *   <li>OTA 回执固定复用 sys/{productKey}/{gatewayMac}/thing/event。</li>
+ *   <li>不创建任何 OTA 后台调度任务，不扫描等待在线任务。</li>
+ *   <li>管理员点击升级时即时检查父网关在线状态；离线直接拒绝本次 OTA。</li>
+ *   <li>F1/08 content 必须携带 filepath，硬件才能通过 HTTP/HTTPS 下载固件。</li>
+ *   <li>OTA 过程由 C2/04~07 事件驱动；设备重新上报目标 firmwareVersion 时即时收敛为成功。</li>
+ * </ul>
+ */
+@Slf4j
+@Component
+public class SelfIotOtaManager {
+
+    public static final int STATUS_SENT = 1;
+    public static final int STATUS_DOWNLOADING = 2;
+    public static final int STATUS_UPGRADING = 3;
+    public static final int STATUS_SUCCESS = 4;
+    public static final int STATUS_FAILED = 5;
+    public static final int STATUS_TIMEOUT = 7;
+
+    private static final int DEVICE_TYPE_GATEWAY = 7;
+    private static final long OTA_COMMAND_EXPIRE_SECONDS = 30 * 60L;
+
+    @Resource private DeviceMapper deviceMapper;
+    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource private SelfIotOtaTaskMapper otaTaskMapper;
+    @Resource private SelfIotDeviceStatusMapper statusMapper;
+    @Resource private SelfIotCommandMapper commandMapper;
+    @Resource private IotDeviceProfileMapper deviceProfileMapper;
+    @Resource private IotProductMapper productMapper;
+    @Resource private IotDeviceSessionMapper sessionMapper;
+    @Resource private GatewayCommandIdGenerator commandIdGenerator;
+    @Resource private SelfIotCommandRecordService commandRecordService;
+    @Resource private SelfIotGatewayDispatchProperties dispatchProperties;
+
+    /**
+     * 创建并立即下发 OTA。
+     *
+     * <p>这里故意不提供“离线等待后自动补发”：OTA 是高风险运维动作，设备离线时直接报错，
+     * 由管理员在设备恢复在线后重新点击升级，避免设备在非预期时间突然执行 OTA。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SelfIotOtaTaskDO createTask(RoomDeviceBindDO bind, DeviceDO device,
+                                       VersionDO firmware, String requestedMode) {
+        if (bind == null || firmware == null) {
+            throw new IllegalArgumentException("OTA绑定和固件不能为空");
+        }
+        if (StrUtil.isBlank(firmware.getUrl())) {
+            throw new IllegalArgumentException("固件文件URL不能为空；没有filepath硬件无法下载固件");
+        }
+        if (StrUtil.isBlank(firmware.getVersion())) {
+            throw new IllegalArgumentException("目标固件版本不能为空");
+        }
+
+        String mode = normalizeMode(requestedMode, firmware.getUpgradeMode());
+        if (!"gateway".equals(mode) && !"mqtt".equals(mode)) {
+            throw new IllegalArgumentException("当前自有IoT OTA仅支持MQTT远程升级(gateway/mqtt)，不支持: " + mode);
+        }
+
+        RoomDeviceBindDO gateway = resolveGateway(bind);
+        if (gateway == null) {
+            throw new IllegalArgumentException("未找到OTA承载网关，请先建立网关拓扑关系");
+        }
+        String gatewayProductKey = resolveProductKey(gateway);
+        if (StrUtil.isBlank(gatewayProductKey)) {
+            throw new IllegalArgumentException("网关未配置MQTT ProductKey，无法执行OTA");
+        }
+        String gatewayMac = normalizeMac(gateway.getDeviceMac());
+        if (!isGatewayOnline(gateway, gatewayProductKey)) {
+            throw new IllegalArgumentException("父网关当前离线，无法执行OTA升级，请设备上线后重新操作：" + gatewayMac);
+        }
+        if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) && isExplicitlyOffline(bind, device)) {
+            throw new IllegalArgumentException("子设备当前明确为离线状态，无法执行OTA升级，请设备上线后重新操作："
+                    + normalizeMac(bind.getDeviceMac()));
+        }
+
+        String targetMac = normalizeMac(bind.getDeviceMac());
+        String publishProductKey = StrUtil.blankToDefault(dispatchProperties.getProductKey(), gatewayProductKey);
+        String targetProductKey = resolveProductKey(bind);
+        if (StrUtil.isBlank(targetProductKey)) {
+            targetProductKey = publishProductKey;
+        }
+        String topic = LklMqttTopicBuilder.service(publishProductKey, gatewayMac);
+        String taskNo = "OTA" + IdUtil.getSnowflakeNextIdStr();
+        String commandNo = "CMD" + IdUtil.getSnowflakeNextIdStr();
+        long protocolCommandId = commandIdGenerator.next(gatewayMac);
+        LocalDateTime now = LocalDateTime.now();
+
+        Map<String, Object> payload = buildOtaPayload(taskNo, firmware, bind, targetProductKey, targetMac);
+
+        SelfIotOtaTaskDO task = new SelfIotOtaTaskDO();
+        task.setTaskNo(taskNo);
+        task.setFirmwareId(firmware.getId());
+        task.setDeviceId(bind.getDeviceId());
+        task.setDeviceMac(targetMac);
+        task.setStoreId(bind.getStoreId());
+        task.setRoomId(bind.getRoomId());
+        task.setBindId(bind.getId());
+        task.setUpgradeMode("gateway");
+        task.setStatus(STATUS_SENT);
+        task.setProgress(0);
+        task.setOldVersion(device == null ? null : device.getFirmwareVersion());
+        task.setTargetVersion(firmware.getVersion());
+        task.setCommandNo(commandNo);
+        task.setStartTime(now);
+        task.setResultMsg("设备在线，OTA已进入MQTT下发链路；Topic=" + topic);
+        task.setDeleted(false);
+        otaTaskMapper.insert(task);
+
+        SelfIotCommandDO command = new SelfIotCommandDO();
+        command.setCommandNo(commandNo);
+        command.setProtocolCommandId(protocolCommandId);
+        command.setStoreId(bind.getStoreId());
+        command.setRoomId(bind.getRoomId());
+        command.setBindId(bind.getId());
+        command.setDeviceId(bind.getDeviceId());
+        command.setDeviceMac(targetMac);
+        command.setGatewayDeviceId(gateway.getDeviceId());
+        command.setGatewayMac(gatewayMac);
+        command.setCommandType("ota");
+        command.setCommandName(Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) ? "网关OTA升级" : "子设备OTA升级");
+        command.setAction("upgrade");
+        command.setAckMode(CommandAckPolicyResolver.ACK_MODE_PROGRESS);
+        command.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
+        command.setPayloadJson(JsonUtils.toJsonString(payload));
+        command.setStatus(0);
+        command.setRetryCount(0);
+        command.setMaxRetry(0);
+        command.setExpireTime(now.plusSeconds(OTA_COMMAND_EXPIRE_SECONDS));
+        command.setResultCode("CREATED");
+        command.setResultMsg("OTA命令已持久化，等待发布到既有thing/service主题");
+        command.setDeleted(false);
+
+        commandRecordService.createAndDispatch(command);
+        log.info("[SelfIotOTA][立即下发][taskNo={}, commandNo={}, targetType={}, topic={}, gatewayMac={}, targetMac={}, positionNo={}, filepath={}]",
+                taskNo, commandNo, payload.get("targetType"), topic, gatewayMac, targetMac,
+                bind.getPositionNo(), firmware.getUrl());
+        return otaTaskMapper.selectById(task.getId());
+    }
+
+    private Map<String, Object> buildOtaPayload(String taskNo, VersionDO firmware,
+                                                RoomDeviceBindDO bind, String targetProductKey, String targetMac) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskNo", taskNo);
+        payload.put("firmwareId", firmware.getId());
+        payload.put("firmwareVersion", firmware.getVersion());
+        payload.put("hardwareVersion", firmware.getDeviceModel());
+        payload.put("fileUrl", firmware.getUrl());
+        payload.put("fileMd5", firmware.getFileMd5());
+        payload.put("fileSize", firmware.getFileSizeBytes());
+
+        // mqtt-client-test OTA 核心字段；LklGatewayBleProtocol 会把这些字段编码进 F1/08 content。
+        payload.put("productId", targetProductKey);
+        payload.put("deviceId", targetMac);
+        payload.put("hardwareversion", firmware.getDeviceModel());
+        payload.put("filepath", firmware.getUrl());
+        payload.put("softwareversion", firmware.getVersion());
+        payload.put("time", System.currentTimeMillis());
+
+        payload.put("upgradeMode", "gateway");
+        payload.put("targetType", Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) ? "gateway" : "subdevice");
+        payload.put("targetMac", targetMac);
+        payload.put("positionNo", bind.getPositionNo());
+        return payload;
+    }
+
+    /**
+     * 处理既有 thing/event 上的 OTA C2/04~07 事件。
+     * UplinkEventLogService 已完成 logId -> commandNo 严格匹配，不按 MAC 猜测任务。
+     */
+    public void handleUplinkProgress(UplinkEventContext context) {
+        if (context == null || !"OTA".equals(context.getCategory()) || StrUtil.isBlank(context.getMatchedCommandNo())) {
+            return;
+        }
+        SelfIotOtaTaskDO task = otaTaskMapper.selectByCommandNo(context.getMatchedCommandNo());
+        if (task == null) {
+            log.warn("[SelfIotOTA][event回执未找到任务][commandNo={}, type={}/{}]",
+                    context.getMatchedCommandNo(), context.getLogTypeHex(), context.getLogSubTypeHex());
+            return;
+        }
+        Integer subType = context.getLogSubType();
+        if (subType == null) return;
+
+        if (subType == 0x04) {
+            otaTaskMapper.updateProgress(task.getId(), STATUS_DOWNLOADING,
+                    Math.max(valueOrZero(task.getProgress()), 10), "OTA准备成功，固件下载/准备中");
+            return;
+        }
+        if (subType == 0x05) {
+            otaTaskMapper.updateProgress(task.getId(), STATUS_UPGRADING,
+                    Math.max(valueOrZero(task.getProgress()), 60), "设备已进入OTA升级阶段，等待重启后版本上报");
+            return;
+        }
+        if (subType == 0x06) {
+            otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100, "版本一致，无需重复升级");
+            updateTargetFirmwareVersion(task);
+            markCommandVersionConfirmed(task, task.getTargetVersion(), "ota_event_c2_06");
+            return;
+        }
+        if (subType == 0x07) {
+            otaTaskMapper.markTerminal(task.getId(), STATUS_FAILED, task.getProgress(), "设备上报OTA升级失败");
+        }
+    }
+
+    /**
+     * 设备心跳/属性/C1网关状态重新上报固件版本时即时确认 OTA 成功。
+     * 不扫描数据库，不依赖任何后台定时任务。
+     */
+    public void handleFirmwareReported(Long deviceId, String reportedVersion) {
+        if (deviceId == null || StrUtil.isBlank(reportedVersion)) return;
+        SelfIotOtaTaskDO task = otaTaskMapper.selectLatestInFlightByDeviceId(deviceId);
+        if (task == null || !sameFirmwareVersion(reportedVersion, task.getTargetVersion())) return;
+
+        int rows = otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100,
+                "设备已重新上报目标固件版本：" + reportedVersion);
+        if (rows <= 0) return;
+        markCommandVersionConfirmed(task, reportedVersion, "firmware_report");
+        log.info("[SelfIotOTA][版本上报确认成功][taskNo={}, deviceId={}, reportedVersion={}, targetVersion={}]",
+                task.getTaskNo(), deviceId, reportedVersion, task.getTargetVersion());
+    }
+
+    /** MQTT C1/01 网关状态包可直接按 MAC 触发版本确认。 */
+    public void handleFirmwareReportedByMac(String deviceMac, String reportedVersion) {
+        if (StrUtil.isBlank(deviceMac) || StrUtil.isBlank(reportedVersion)) return;
+        DeviceDO device = deviceMapper.selectByDeviceMac(normalizeMac(deviceMac));
+        if (device != null) {
+            handleFirmwareReported(device.getId(), reportedVersion);
+        }
+    }
+
+    private void markCommandVersionConfirmed(SelfIotOtaTaskDO task, String reportedVersion, String source) {
+        if (task == null || StrUtil.isBlank(task.getCommandNo())) return;
+        SelfIotCommandDO command = commandMapper.selectByCommandNo(task.getCommandNo());
+        if (command == null) return;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("source", source);
+        result.put("reportedVersion", reportedVersion);
+        result.put("targetVersion", task.getTargetVersion());
+        commandMapper.markAckResult(command.getId(), true, LocalDateTime.now(),
+                "OTA_VERSION_CONFIRMED", "设备已上报目标固件版本", JsonUtils.toJsonString(result));
+    }
+
+    private int valueOrZero(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private void updateTargetFirmwareVersion(SelfIotOtaTaskDO task) {
+        if (task == null || task.getDeviceId() == null || StrUtil.isBlank(task.getTargetVersion())) return;
+        DeviceDO device = deviceMapper.selectById(task.getDeviceId());
+        if (device != null) {
+            device.setFirmwareVersion(task.getTargetVersion());
+            deviceMapper.updateById(device);
+        }
+        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(task.getDeviceId());
+        if (status != null) {
+            status.setFirmwareVersion(task.getTargetVersion());
+            status.setLastSeenTime(LocalDateTime.now());
+            statusMapper.updateById(status);
+        }
+    }
+
+    private boolean sameFirmwareVersion(String reported, String target) {
+        String left = normalizeVersionText(reported);
+        String right = normalizeVersionText(target);
+        if (left == null || right == null) return false;
+        if (left.equalsIgnoreCase(right)) return true;
+
+        Integer reportedByte = parseReportedVersionByte(left);
+        Integer targetByte = parseTargetVersionByte(right);
+        return reportedByte != null && targetByte != null && reportedByte.equals(targetByte);
+    }
+
+    private String normalizeVersionText(String value) {
+        if (StrUtil.isBlank(value)) return null;
+        String text = value.trim();
+        if ((text.startsWith("V") || text.startsWith("v")) && text.length() > 1) text = text.substring(1);
+        return text;
+    }
+
+    private Integer parseReportedVersionByte(String value) {
+        String text = value.trim();
+        if (text.matches("(?i)^0x[0-9a-f]{2}$")) return Integer.parseInt(text.substring(2), 16);
+        if (text.matches("(?i)^[0-9a-f]{2}$")) return Integer.parseInt(text, 16);
+        if (text.matches("^\\d{1,3}$")) {
+            int n = Integer.parseInt(text);
+            return n <= 255 ? n : null;
+        }
+        return null;
+    }
+
+    private Integer parseTargetVersionByte(String value) {
+        String text = value.trim();
+        if (text.matches("(?i)^0x[0-9a-f]{2}$")) return Integer.parseInt(text.substring(2), 16);
+        if (text.matches("(?i)^[0-9a-f]{2}$")) return Integer.parseInt(text, 16);
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d{1,3})$").matcher(text);
+        if (!matcher.find()) return null;
+        int n = Integer.parseInt(matcher.group(1));
+        return n <= 255 ? n : null;
+    }
+
+    public SelfIotOtaTaskRespVO toResp(SelfIotOtaTaskDO task) {
+        if (task == null) return null;
+        SelfIotOtaTaskRespVO resp = new SelfIotOtaTaskRespVO();
+        resp.setTaskNo(task.getTaskNo());
+        resp.setCommandNo(task.getCommandNo());
+        resp.setStatus(task.getStatus());
+        resp.setProgress(task.getProgress());
+        resp.setMessage(task.getResultMsg());
+        resp.setFirmwareId(task.getFirmwareId());
+        resp.setBindId(task.getBindId());
+        resp.setDeviceId(task.getDeviceId());
+        resp.setDeviceMac(task.getDeviceMac());
+        resp.setUpgradeMode(task.getUpgradeMode());
+        resp.setOldVersion(task.getOldVersion());
+        resp.setTargetVersion(task.getTargetVersion());
+        resp.setStartTime(task.getStartTime());
+        resp.setFinishTime(task.getFinishTime());
+        resp.setCreateTime(task.getCreateTime());
+        return resp;
+    }
+
+    private RoomDeviceBindDO resolveGateway(RoomDeviceBindDO bind) {
+        if (bind == null) return null;
+        if (Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)) return bind;
+        if (bind.getGatewayBindId() != null) {
+            RoomDeviceBindDO gateway = roomDeviceBindMapper.selectActiveGatewayByStoreAndBindId(
+                    bind.getStoreId(), bind.getGatewayBindId());
+            if (gateway != null) return gateway;
+        }
+        return roomDeviceBindMapper.selectActiveGatewayByRoom(bind.getStoreId(), bind.getRoomId());
+    }
+
+    private String resolveProductKey(RoomDeviceBindDO bind) {
+        if (bind == null) return null;
+        IotProductDO product = null;
+        IotDeviceProfileDO profile = deviceProfileMapper.selectByDeviceId(bind.getDeviceId());
+        if (profile != null && profile.getProductId() != null) {
+            product = productMapper.selectById(profile.getProductId());
+        }
+        if (product == null && bind.getModelId() != null) {
+            product = productMapper.selectByModelId(bind.getModelId());
+        }
+        if (product != null && Integer.valueOf(1).equals(product.getStatus()) && StrUtil.isNotBlank(product.getProductKey())) {
+            return product.getProductKey().trim();
+        }
+        String fallbackProductKey = dispatchProperties.getProductKey();
+        return StrUtil.isBlank(fallbackProductKey) ? null : fallbackProductKey.trim();
+    }
+
+    private boolean isGatewayOnline(RoomDeviceBindDO gateway, String productKey) {
+        String mac = normalizeMac(gateway.getDeviceMac());
+        if (StrUtil.isNotBlank(productKey)) {
+            IotDeviceSessionDO session = sessionMapper.selectByProductKeyAndDeviceMac(productKey, mac);
+            if (session != null) return Integer.valueOf(1).equals(session.getOnlineStatus());
+        }
+        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(gateway.getDeviceId());
+        if (status != null && status.getOnlineStatus() != null) return Integer.valueOf(1).equals(status.getOnlineStatus());
+        DeviceDO device = deviceMapper.selectById(gateway.getDeviceId());
+        return device != null && Integer.valueOf(1).equals(device.getOnlineStatus());
+    }
+
+    /** 子设备只有在后台明确记录为离线时阻止升级；未知状态交由在线父网关最终判断。 */
+    private boolean isExplicitlyOffline(RoomDeviceBindDO bind, DeviceDO device) {
+        SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(bind.getDeviceId());
+        if (status != null && Integer.valueOf(0).equals(status.getOnlineStatus())) return true;
+        return status == null && device != null && Integer.valueOf(0).equals(device.getOnlineStatus());
+    }
+
+    private String normalizeMode(String requestedMode, String firmwareMode) {
+        String mode = firstNonBlank(requestedMode, firmwareMode, "gateway");
+        if ("mqtt".equalsIgnoreCase(mode)) return "mqtt";
+        return mode == null ? "gateway" : mode.trim().toLowerCase();
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String value : values) if (StrUtil.isNotBlank(value)) return value.trim();
+        return null;
+    }
+
+    private String normalizeMac(String mac) {
+        return mac == null ? null : mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+    }
+}

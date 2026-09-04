@@ -43,6 +43,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
+    @Resource private SelfIotOtaManager otaManager;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -54,6 +55,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
                 reqDTO.getSignalStrength(), reqDTO.getFirmwareVersion(), reqDTO.getHardwareVersion(), reqDTO.getProtocolVersion(),
                 JsonUtils.toJsonString(reqDTO.getPayload()), reqDTO.getReportTime());
         insertEvent(device, bind, reqDTO.getGatewayMac(), "heartbeat", "心跳", JsonUtils.toJsonString(reqDTO), reqDTO.getReportTime());
+        otaManager.handleFirmwareReported(device.getId(), reqDTO.getFirmwareVersion());
         return true;
     }
 
@@ -67,6 +69,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
                 reqDTO.getSignalStrength(), reqDTO.getFirmwareVersion(), reqDTO.getHardwareVersion(), reqDTO.getProtocolVersion(),
                 JsonUtils.toJsonString(reqDTO.getProperties()), reqDTO.getReportTime());
         insertEvent(device, bind, reqDTO.getGatewayMac(), "property", "属性上报", JsonUtils.toJsonString(reqDTO), reqDTO.getReportTime());
+        otaManager.handleFirmwareReported(device.getId(), reqDTO.getFirmwareVersion());
         return true;
     }
 
@@ -129,10 +132,42 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
         task.setStatus(reqDTO.getStatus() == null ? task.getStatus() : reqDTO.getStatus());
         task.setProgress(reqDTO.getProgress() == null ? task.getProgress() : reqDTO.getProgress());
         task.setResultMsg(reqDTO.getResultMsg());
-        if (task.getStatus() != null && (task.getStatus() == 4 || task.getStatus() == 5 || task.getStatus() == 7)) {
+        boolean terminal = task.getStatus() != null && (task.getStatus() == 4 || task.getStatus() == 5 || task.getStatus() == 7);
+        if (terminal) {
             task.setFinishTime(LocalDateTime.now());
         }
         otaTaskMapper.updateById(task);
+
+        // 保留 HTTP 进度接口作为既有 thing/event(C2/04~07) 的辅助回执通道：任务、正式命令、设备版本三者必须同步收敛。
+        if (StrUtil.isNotBlank(task.getCommandNo())) {
+            SelfIotCommandDO command = commandMapper.selectByCommandNo(task.getCommandNo());
+            if (command != null) {
+                String resultJson = JsonUtils.toJsonString(reqDTO);
+                if (Integer.valueOf(4).equals(task.getStatus())) {
+                    commandMapper.markAckResult(command.getId(), true, LocalDateTime.now(), "OTA_SUCCESS",
+                            StrUtil.blankToDefault(reqDTO.getResultMsg(), "OTA升级成功"), resultJson);
+                } else if (Integer.valueOf(5).equals(task.getStatus()) || Integer.valueOf(7).equals(task.getStatus())) {
+                    commandMapper.markAckResult(command.getId(), false, LocalDateTime.now(), "OTA_FAILED",
+                            StrUtil.blankToDefault(reqDTO.getResultMsg(), "OTA升级失败/超时"), resultJson);
+                } else {
+                    commandMapper.markAckProgress(command.getId(), "OTA_PROGRESS",
+                            StrUtil.blankToDefault(reqDTO.getResultMsg(), "OTA升级进行中"), resultJson);
+                }
+            }
+        }
+        if (Integer.valueOf(4).equals(task.getStatus()) && task.getDeviceId() != null && StrUtil.isNotBlank(task.getTargetVersion())) {
+            DeviceDO device = deviceMapper.selectById(task.getDeviceId());
+            if (device != null) {
+                device.setFirmwareVersion(task.getTargetVersion());
+                deviceMapper.updateById(device);
+            }
+            SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(task.getDeviceId());
+            if (status != null) {
+                status.setFirmwareVersion(task.getTargetVersion());
+                status.setLastSeenTime(LocalDateTime.now());
+                statusMapper.updateById(status);
+            }
+        }
         insertEvent(null, buildVirtualBind(task), null, "ota", "升级进度", JsonUtils.toJsonString(reqDTO), reqDTO.getReportTime());
         return true;
     }

@@ -1,16 +1,20 @@
 package com.nexloko.lkl.module.hotel.service.iot.ota;
 
 import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.ota.vo.IotOtaFirmwarePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.ota.vo.IotOtaFirmwareRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.ota.vo.IotOtaFirmwareSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionSaveReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotFirmwareDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotFirmwareMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
+import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
+import com.nexloko.lkl.module.hotel.service.version.VersionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,44 +24,34 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.SELF_IOT_FIRMWARE_NOT_EXISTS;
 import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_MANAGE_PRODUCT_NOT_FOUND;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.VERSION_NOT_EXISTS;
 
 /**
  * OTA 固件兼容服务。
  *
- * <p>项目已经使用 lkl-module-hotel 中的自有 IoT 数据模型，不再依赖商业/独立的
- * lkl-module-iot。该服务把原前端 /iot/ota/firmware/* API 映射到
- * h_self_iot_firmware，从根源上消除 DefaultController 的“lkl-module-iot 已禁用”兜底。</p>
+ * <p>重要：/iot/ota/firmware/* 不再维护第二份 h_self_iot_firmware，统一读写 version 表。
+ * 因此“版本管理”页面、OTA 固件页、网关升级、门锁升级看到的是同一份固件 URL。</p>
  */
 @Service
 public class IotOtaFirmwareCompatService {
 
-    @Resource
-    private SelfIotFirmwareMapper firmwareMapper;
-
-    @Resource
-    private IotProductMapper productMapper;
+    @Resource private VersionMapper versionMapper;
+    @Resource private VersionService versionService;
+    @Resource private IotProductMapper productMapper;
+    @Resource private DeviceModelMapper modelMapper;
 
     public PageResult<IotOtaFirmwareRespVO> getPage(IotOtaFirmwarePageReqVO reqVO) {
-        String productName = null;
-        if (reqVO.getProductId() != null) {
-            productName = checkProduct(reqVO.getProductId()).getProductName();
-        }
-
-        PageResult<SelfIotFirmwareDO> page = firmwareMapper.selectPage(
+        PageResult<VersionDO> page = versionMapper.selectPage(
                 reqVO,
-                new LambdaQueryWrapperX<SelfIotFirmwareDO>()
-                        .likeIfPresent(SelfIotFirmwareDO::getFirmwareName, reqVO.getName())
-                        .eqIfPresent(SelfIotFirmwareDO::getProductName, productName)
-                        .betweenIfPresent(SelfIotFirmwareDO::getCreateTime, reqVO.getCreateTime())
-                        .eq(SelfIotFirmwareDO::getDeleted, false)
-                        .orderByDesc(SelfIotFirmwareDO::getId)
+                new LambdaQueryWrapperX<VersionDO>()
+                        .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                        .likeIfPresent(VersionDO::getAlias, reqVO.getName())
+                        .eqIfPresent(VersionDO::getProductId, reqVO.getProductId())
+                        .betweenIfPresent(VersionDO::getCreateTime, reqVO.getCreateTime())
+                        .orderByDesc(VersionDO::getId)
         );
-
-        List<IotOtaFirmwareRespVO> list = page.getList().stream()
-                .map(this::toResp)
-                .collect(Collectors.toList());
+        List<IotOtaFirmwareRespVO> list = page.getList().stream().map(this::toResp).collect(Collectors.toList());
         return new PageResult<>(list, page.getTotal());
     }
 
@@ -67,135 +61,93 @@ public class IotOtaFirmwareCompatService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(IotOtaFirmwareSaveReqVO reqVO) {
-        if (reqVO.getProductId() == null) {
-            throw new IllegalArgumentException("产品不能为空");
-        }
-        if (StrUtil.isBlank(reqVO.getVersion())) {
-            throw new IllegalArgumentException("版本号不能为空");
-        }
-        if (StrUtil.isBlank(reqVO.getFileUrl())) {
-            throw new IllegalArgumentException("固件文件不能为空");
-        }
+        if (reqVO.getProductId() == null) throw new IllegalArgumentException("产品不能为空");
+        if (StrUtil.isBlank(reqVO.getVersion())) throw new IllegalArgumentException("版本号不能为空");
+        if (StrUtil.isBlank(reqVO.getFileUrl())) throw new IllegalArgumentException("固件文件不能为空");
 
         IotProductDO product = checkProduct(reqVO.getProductId());
-        SelfIotFirmwareDO firmware = new SelfIotFirmwareDO();
-        firmware.setFirmwareName(StrUtil.trim(reqVO.getName()));
-        firmware.setProductName(product.getProductName());
-        firmware.setDeviceType(product.getDeviceType());
-        firmware.setFirmwareVersion(StrUtil.trim(reqVO.getVersion()));
-        firmware.setFileUrl(StrUtil.trim(reqVO.getFileUrl()));
-        firmware.setFileSize(reqVO.getFileSize());
-        firmware.setFileMd5(resolveMd5(reqVO));
-        firmware.setUpgradeMode("mqtt");
-        // SelfIotFirmwareMapper.selectEnabledById 约定 0 = 启用。
-        firmware.setStatus(0);
-        firmware.setRemark(StrUtil.trim(reqVO.getDescription()));
-        firmware.setDeleted(false);
-        firmwareMapper.insert(firmware);
-        return firmware.getId();
+        VersionSaveReqVO save = buildSaveReq(reqVO, product, null);
+        return versionService.createVersion(save);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void update(IotOtaFirmwareSaveReqVO reqVO) {
-        SelfIotFirmwareDO firmware = checkFirmware(reqVO.getId());
-        firmware.setFirmwareName(StrUtil.trim(reqVO.getName()));
-        firmware.setRemark(StrUtil.trim(reqVO.getDescription()));
-
-        // 当前前端编辑页只允许修改名称、描述；下面保留兼容能力，调用方显式传值时才更新。
-        if (reqVO.getProductId() != null) {
-            IotProductDO product = checkProduct(reqVO.getProductId());
-            firmware.setProductName(product.getProductName());
-            firmware.setDeviceType(product.getDeviceType());
-        }
-        if (StrUtil.isNotBlank(reqVO.getVersion())) {
-            firmware.setFirmwareVersion(StrUtil.trim(reqVO.getVersion()));
-        }
-        if (StrUtil.isNotBlank(reqVO.getFileUrl())) {
-            firmware.setFileUrl(StrUtil.trim(reqVO.getFileUrl()));
-        }
-        if (reqVO.getFileSize() != null) {
-            firmware.setFileSize(reqVO.getFileSize());
-        }
-        String md5 = resolveMd5(reqVO);
-        if (StrUtil.isNotBlank(md5)) {
-            firmware.setFileMd5(md5);
-        }
-        firmwareMapper.updateById(firmware);
+        VersionDO old = checkFirmware(reqVO.getId());
+        Long productId = reqVO.getProductId() != null ? reqVO.getProductId() : old.getProductId();
+        IotProductDO product = checkProduct(productId);
+        VersionSaveReqVO save = buildSaveReq(reqVO, product, old);
+        save.setId(old.getId());
+        versionService.updateVersion(save);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
-        checkFirmware(id);
-        firmwareMapper.deleteById(id);
+        versionService.deleteVersion(id);
     }
 
-    private SelfIotFirmwareDO checkFirmware(Long id) {
-        if (id == null) {
-            throw exception(SELF_IOT_FIRMWARE_NOT_EXISTS);
+    private VersionSaveReqVO buildSaveReq(IotOtaFirmwareSaveReqVO reqVO, IotProductDO product, VersionDO old) {
+        DeviceModelDO model = product.getModelId() == null ? null : modelMapper.selectById(product.getModelId());
+        if (model == null || product.getCategoryId() == null) {
+            throw new IllegalArgumentException("产品没有绑定有效的产品分类/硬件型号，不能创建OTA固件");
         }
-        SelfIotFirmwareDO firmware = firmwareMapper.selectOne(
-                new LambdaQueryWrapper<SelfIotFirmwareDO>()
-                        .eq(SelfIotFirmwareDO::getId, id)
-                        .eq(SelfIotFirmwareDO::getDeleted, false)
-                        .last("LIMIT 1")
-        );
-        if (firmware == null) {
-            throw exception(SELF_IOT_FIRMWARE_NOT_EXISTS);
+
+        VersionSaveReqVO save = new VersionSaveReqVO();
+        save.setFileType(VersionFileTypeEnum.PRODUCT_FIRMWARE.getType());
+        save.setCategoryId(product.getCategoryId());
+        save.setProductId(product.getId());
+        save.setModelId(model.getId());
+        save.setAlias(StrUtil.blankToDefault(StrUtil.trim(reqVO.getName()), old == null ? product.getProductName() : old.getAlias()));
+        save.setProtocol(model.getProtocolVersion());
+        save.setDeviceModel(model.getHardwareVersion());
+        save.setVersion(StrUtil.blankToDefault(StrUtil.trim(reqVO.getVersion()), old == null ? null : old.getVersion()));
+        save.setUrl(StrUtil.blankToDefault(StrUtil.trim(reqVO.getFileUrl()), old == null ? null : old.getUrl()));
+        save.setFileSizeBytes(reqVO.getFileSize() != null ? reqVO.getFileSize() : old == null ? null : old.getFileSizeBytes());
+        save.setFileMd5(resolveMd5(reqVO, old));
+        save.setOriginal(old == null ? null : old.getOriginal());
+        save.setUpgradeMode("gateway");
+        save.setRemark(StrUtil.blankToDefault(StrUtil.trim(reqVO.getDescription()), old == null ? null : old.getRemark()));
+        save.setStatus(old == null || old.getStatus() == null ? 1 : old.getStatus());
+        return save;
+    }
+
+    private VersionDO checkFirmware(Long id) {
+        VersionDO firmware = id == null ? null : versionMapper.selectById(id);
+        if (firmware == null || !Objects.equals(firmware.getFileType(), VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())) {
+            throw exception(VERSION_NOT_EXISTS);
         }
         return firmware;
     }
 
     private IotProductDO checkProduct(Long productId) {
         IotProductDO product = productId == null ? null : productMapper.selectById(productId);
-        if (product == null || Boolean.TRUE.equals(product.getDeleted())) {
+        if (product == null || Boolean.TRUE.equals(product.getDeleted()) || Integer.valueOf(0).equals(product.getStatus())) {
             throw exception(IOT_MANAGE_PRODUCT_NOT_FOUND);
         }
         return product;
     }
 
-    private IotOtaFirmwareRespVO toResp(SelfIotFirmwareDO firmware) {
+    private IotOtaFirmwareRespVO toResp(VersionDO firmware) {
         IotOtaFirmwareRespVO resp = new IotOtaFirmwareRespVO();
         resp.setId(firmware.getId());
-        resp.setName(firmware.getFirmwareName());
+        resp.setName(firmware.getAlias());
         resp.setDescription(firmware.getRemark());
-        resp.setVersion(firmware.getFirmwareVersion());
+        resp.setVersion(firmware.getVersion());
+        resp.setProductId(firmware.getProductId());
         resp.setProductName(firmware.getProductName());
-        resp.setProductId(resolveProductId(firmware.getProductName(), firmware.getDeviceType()));
-        resp.setFileUrl(firmware.getFileUrl());
-        resp.setFileSize(firmware.getFileSize());
+        resp.setFileUrl(firmware.getUrl());
+        resp.setFileSize(firmware.getFileSizeBytes());
         resp.setFileDigestAlgorithm(StrUtil.isBlank(firmware.getFileMd5()) ? null : "MD5");
         resp.setFileDigestValue(firmware.getFileMd5());
         resp.setCreateTime(firmware.getCreateTime());
         return resp;
     }
 
-    /**
-     * h_self_iot_firmware 历史表没有 product_id 字段，为避免数据库迁移风险，
-     * 通过 product_name + device_type 反查当前 iot_product。
-     */
-    private Long resolveProductId(String productName, Integer deviceType) {
-        if (StrUtil.isBlank(productName)) {
-            return null;
-        }
-        IotProductDO product = productMapper.selectOne(
-                new LambdaQueryWrapper<IotProductDO>()
-                        .eq(IotProductDO::getProductName, productName)
-                        .eq(deviceType != null, IotProductDO::getDeviceType, deviceType)
-                        .eq(IotProductDO::getDeleted, false)
-                        .orderByDesc(IotProductDO::getId)
-                        .last("LIMIT 1")
-        );
-        return product == null ? null : product.getId();
-    }
-
-    private String resolveMd5(IotOtaFirmwareSaveReqVO reqVO) {
-        if (StrUtil.isBlank(reqVO.getFileDigestValue())) {
-            return null;
-        }
+    private String resolveMd5(IotOtaFirmwareSaveReqVO reqVO, VersionDO old) {
+        if (StrUtil.isBlank(reqVO.getFileDigestValue())) return old == null ? null : old.getFileMd5();
         if (StrUtil.isBlank(reqVO.getFileDigestAlgorithm())
                 || Objects.equals("MD5", reqVO.getFileDigestAlgorithm().trim().toUpperCase())) {
             return reqVO.getFileDigestValue().trim();
         }
-        return null;
+        return old == null ? null : old.getFileMd5();
     }
 }

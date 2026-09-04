@@ -17,4 +17,7 @@ public interface SelfIotDeviceService {
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommands(Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsForDebug(String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO);
+    List<SelfIotFirmwareOptionRespVO> listCompatibleFirmwares(Long bindId);
+    SelfIotOtaTaskRespVO getOtaTask(String taskNo);
+    List<SelfIotOtaTaskRespVO> listOtaTasks(Long bindId, Integer limit);
 }

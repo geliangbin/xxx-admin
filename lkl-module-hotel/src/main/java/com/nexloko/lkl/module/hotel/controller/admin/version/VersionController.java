@@ -89,6 +89,13 @@ public class VersionController {
         return success(BeanUtils.toBean(pageResult, VersionRespVO.class));
     }
 
+    @GetMapping("/product-options")
+    @Operation(summary = "获得版本管理可选产品/型号组合")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:version:query','hotel:version:create','hotel:version:update')")
+    public CommonResult<List<VersionProductOptionRespVO>> getProductOptions() {
+        return success(versionService.getProductOptions());
+    }
+
     @GetMapping("/export-excel")
     @Operation(summary = "导出版本升级 Excel")
     @PreAuthorize("@ss.hasPermission('hotel:version:export')")

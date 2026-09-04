@@ -26,8 +26,8 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 /**
  * OTA 固件兼容 Controller。
  *
- * <p>前端仍沿用 /iot/ota/firmware/*，后端实际落到自有 h_self_iot_firmware，
- * 不需要启用 lkl-module-iot。</p>
+ * <p>前端仍沿用 /iot/ota/firmware/*，后端统一读写 version 产品固件仓库，
+ * 不再产生第二份 h_self_iot_firmware 业务数据，也不需要启用 lkl-module-iot。</p>
  */
 @Tag(name = "管理后台 - 自有IoT OTA固件兼容层")
 @RestController

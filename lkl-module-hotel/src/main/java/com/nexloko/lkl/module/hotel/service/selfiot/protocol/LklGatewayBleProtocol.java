@@ -1,10 +1,12 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.protocol;
 
 import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -100,11 +102,12 @@ public final class LklGatewayBleProtocol {
                     gatewayMac, commandId, 0xF2, 0x10, new byte[]{0x01});
         }
         if ("upgrade".equals(action)) {
-            // 当前上传的上行协议中 C2/04~07 的回显示例为 F1080105，因此按 F1/08 + 1B版本下发。
-            // 若固件最终协议改为其它子类型，可直接通过动态MQTT接口显式指定 cmdType/cmdSubType/content。
-            int version = resolveFirmwareVersionByte(payloadMap);
-            return LklGatewayMqttFrameCodec.buildDownlink(
-                    gatewayMac, commandId, 0xF1, 0x08, new byte[]{(byte) version});
+            // OTA 仍然只走既有 thing/service Topic。为了不丢 mqtt-client-test 中真正用于下载固件的 filepath，
+            // 将参考工程 OTA JSON 作为 F1/08 的 content 发送，外层仍然是统一 0x50 二进制帧。
+            // content(JSON UTF-8)：productId/deviceId/hardwareversion/filepath/softwareversion/time；
+            // 子设备额外带 positionNo，由父网关按 child MAC/槽位转发 BLE OTA。
+            byte[] content = buildOtaContent(gatewayMac, targetMac, payloadMap);
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId, 0xF1, 0x08, content);
         }
         throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
     }
@@ -127,26 +130,69 @@ public final class LklGatewayBleProtocol {
         return positionNo;
     }
 
-    private static int resolveFirmwareVersionByte(Map<String, Object> payloadMap) {
-        String value = firstText(payloadMap == null ? null : payloadMap.get("firmwareVersionByte"),
+    /**
+     * 构建 OTA 下行 content。字段名称直接沿用 mqtt-client-test，避免出现“后台保存了URL但硬件没收到URL”。
+     *
+     * <p>注意外层协议的 len 只有 1B，因此整个 JSON UTF-8 必须 <=255B；URL 过长时直接拒绝下发，
+     * 由业务侧使用更短的对象存储下载地址/短链，而不是截断 URL。</p>
+     */
+    private static byte[] buildOtaContent(String gatewayMac, String targetMac, Map<String, Object> payloadMap) {
+        String gateway = normalizeMac(gatewayMac);
+        String target = normalizeMac(firstText(
+                payloadMap == null ? null : payloadMap.get("targetMac"), targetMac));
+        if (StrUtil.isBlank(target)) {
+            target = gateway;
+        }
+
+        String fileUrl = firstText(
+                payloadMap == null ? null : payloadMap.get("filepath"),
+                payloadMap == null ? null : payloadMap.get("fileUrl"),
+                payloadMap == null ? null : payloadMap.get("url"));
+        if (StrUtil.isBlank(fileUrl)) {
+            throw new IllegalArgumentException("OTA缺少固件下载URL：filepath/fileUrl/url不能为空；没有URL硬件无法下载固件");
+        }
+        String softwareVersion = firstText(
+                payloadMap == null ? null : payloadMap.get("softwareversion"),
                 payloadMap == null ? null : payloadMap.get("firmwareVersion"),
                 payloadMap == null ? null : payloadMap.get("targetVersion"));
-        if (StrUtil.isBlank(value)) {
-            throw new IllegalArgumentException("OTA缺少1字节固件版本，请提供firmwareVersionByte或可解析的firmwareVersion");
+        if (StrUtil.isBlank(softwareVersion)) {
+            throw new IllegalArgumentException("OTA缺少目标软件版本：softwareversion/firmwareVersion/targetVersion不能为空");
         }
-        String text = value.trim();
-        if (text.matches("(?i)^(0x)?[0-9a-f]{2}$")) {
-            if (text.startsWith("0x") || text.startsWith("0X")) text = text.substring(2);
-            return Integer.parseInt(text, 16);
+        String productId = firstText(
+                payloadMap == null ? null : payloadMap.get("productId"),
+                payloadMap == null ? null : payloadMap.get("targetProductKey"),
+                payloadMap == null ? null : payloadMap.get("gatewayProductKey"));
+        if (StrUtil.isBlank(productId)) {
+            throw new IllegalArgumentException("OTA缺少productId/targetProductKey/gatewayProductKey");
         }
-        // 常见版本 1.5 / V05 / 05：取最后一个0~255数字；无法无歧义映射时拒绝。
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d{1,3})$").matcher(text);
-        if (matcher.find()) {
-            int parsed = Integer.parseInt(matcher.group(1));
-            if (parsed >= 0 && parsed <= 255) return parsed;
+        String hardwareVersion = firstText(
+                payloadMap == null ? null : payloadMap.get("hardwareversion"),
+                payloadMap == null ? null : payloadMap.get("hardwareVersion"));
+
+        Map<String, Object> ota = new LinkedHashMap<>();
+        ota.put("productId", productId);
+        ota.put("deviceId", target);
+        ota.put("hardwareversion", StrUtil.blankToDefault(hardwareVersion, ""));
+        ota.put("filepath", fileUrl);
+        ota.put("softwareversion", softwareVersion);
+        Object requestedAt = payloadMap == null ? null : payloadMap.get("time");
+        ota.put("time", requestedAt instanceof Number ? ((Number) requestedAt).longValue() : System.currentTimeMillis());
+
+        if (!gateway.equals(target)) {
+            Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
+            if (positionNo == null || positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
+                throw new IllegalArgumentException("子设备OTA必须提供positionNo=1~"
+                        + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
+            }
+            ota.put("positionNo", positionNo);
         }
-        throw new IllegalArgumentException("无法把firmwareVersion映射成1字节版本: " + value
-                + "；请显式传firmwareVersionByte，例如05");
+
+        byte[] bytes = JsonUtils.toJsonString(ota).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 0xFF) {
+            throw new IllegalArgumentException("OTA F1/08 content超过协议1B长度上限255字节，当前=" + bytes.length
+                    + "；请缩短固件下载URL，不允许截断filepath");
+        }
+        return bytes;
     }
 
     private static Integer integerValue(Object value) {
