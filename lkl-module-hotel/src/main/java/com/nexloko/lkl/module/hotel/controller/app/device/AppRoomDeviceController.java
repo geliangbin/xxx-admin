@@ -19,6 +19,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.service.version.VersionService;
+import java.util.Collections;
+import java.util.Map;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
@@ -43,6 +48,12 @@ public class AppRoomDeviceController {
 
     @Resource
     private DeviceService deviceService;
+
+    @Resource
+    private VersionService versionService;
+
+    @Resource
+    private DeviceMapper deviceMapper;
 
     @GetMapping("/lock/detail")
     @Operation(summary = "获取门锁详情")
@@ -124,6 +135,25 @@ public class AppRoomDeviceController {
     @Operation(summary = "获取设备门锁型号")
     public CommonResult<AppDeviceModelRespVO> getDeviceModel(@Valid AppDeviceModelReqVO reqVO) {
         return success(deviceService.getDeviceModelByMac(reqVO.getStoreId(), reqVO.getDeviceMac(), reqVO.getDeviceType()));
+    }
+
+    @GetMapping("/latest-firmware")
+    @Operation(summary = "根据设备MAC获取最新固件版本")
+    @Parameter(name = "deviceMac", description = "设备MAC", required = true, example = "C51EFC2C8902")
+    public CommonResult<Map<String, String>> getLatestFirmwareVersion(
+            @RequestParam("deviceMac") @NotBlank(message = "设备MAC不能为空") String deviceMac) {
+        // 1. 根据 mac 查 device，拿 hardwareVersion（硬件版本）
+        DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
+        if (device == null) {
+            return success(Collections.singletonMap("version", null));
+        }
+        String hardwareVersion = device.getHardwareVersion();
+        if (StrUtil.isBlank(hardwareVersion)) {
+            return success(Collections.singletonMap("version", null));
+        }
+        // 2. 到 version 表按 deviceModel=hardwareVersion 找最新 release 的 version
+        String latestVersion = versionService.getLatestReleaseVersionByDeviceModel(hardwareVersion);
+        return success(Collections.singletonMap("version", latestVersion));
     }
 
 }

@@ -4,10 +4,13 @@ package com.nexloko.lkl.module.hotel.controller.app.user;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.userstore.UserStoreSimpleRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.liveorder.vo.LiveOrderQrcodeRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeMultiReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserQrcodeReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddTokenReqVO;
 import com.nexloko.lkl.module.hotel.service.app.auth.AppAuthService;
 import com.nexloko.lkl.module.hotel.service.app.user.AppUserService;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
 import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
+import java.util.List;
 import java.util.Map;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
@@ -54,9 +58,8 @@ public class AppUserController {
 
     @GetMapping("/get")
     @Operation(summary = "获得用户详情")
-    public CommonResult<Map<String, Object>> getUserDetail(@RequestParam("id") Long id, 
-                                                            @RequestParam(value = "storeId", required = false) Long storeId) {
-        return success(userService.getAppUserDetail(id, storeId));
+    public CommonResult<Map<String, Object>> getUserDetail(@RequestParam("id") Long id) {
+        return success(appUserService.getUserDetail(id));
     }
 
     @PutMapping("/update-role")
@@ -89,5 +92,24 @@ public class AppUserController {
         //删除token
         appAuthService.kickOutUser(id);
         return success(true);
+    }
+
+    @GetMapping("/authorized-stores")
+    @Operation(summary = "获取当前登录用户可授权的门店列表")
+    public CommonResult<List<UserStoreSimpleRespVO>> getAuthorizedStoreList() {
+        return success(appUserService.getAuthorizedStoreList());
+    }
+
+    @PostMapping("/add-qrcode-multi")
+    @Operation(summary = "生成多门店添加用户二维码")
+    public CommonResult<LiveOrderQrcodeRespVO> generateMultiAddUserQrcode(@Valid @RequestBody UserQrcodeMultiReqVO reqVO) {
+        return success(appUserService.generateMultiAddUserQrcode(reqVO));
+    }
+
+    @PostMapping("/scan-add-token")
+    @Operation(summary = "扫码添加用户(Token方式)")
+    @PermitAll
+    public CommonResult<AppAuthLoginRespVO> scanAddUserByToken(@Valid @RequestBody UserScanAddTokenReqVO reqVO) {
+        return success(appUserService.scanAddUserByToken(reqVO));
     }
 }

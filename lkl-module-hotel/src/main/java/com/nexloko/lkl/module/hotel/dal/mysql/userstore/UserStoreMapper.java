@@ -86,6 +86,32 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
                 .collect(Collectors.toList());
     }
 
+        /**
+     * 根据多个门店 ID 查询已授权的用户 ID 列表
+     *
+     * 用于管理员查看员工列表时，按其授权的所有门店过滤用户。
+     */
+    default List<Long> selectUserIdsByStoreIds(Collection<Long> storeIds) {
+        if (storeIds == null || storeIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<UserStoreDO> list = selectList(new LambdaQueryWrapper<UserStoreDO>()
+                .in(UserStoreDO::getStoreId, storeIds)
+                .eq(UserStoreDO::getDeleted, false)
+                .orderByAsc(UserStoreDO::getId));
+
+        if (list == null || list.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        return list.stream()
+                .map(UserStoreDO::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
     /**
      * 判断用户是否拥有某个门店权限
      *
@@ -149,6 +175,7 @@ public interface UserStoreMapper extends BaseMapperX<UserStoreDO> {
         userStore.setUserId(userId);
         userStore.setStoreId(storeId);
         userStore.setTenantId(tenantId);
+        userStore.setDeleted(false);
         insert(userStore);
     }
 

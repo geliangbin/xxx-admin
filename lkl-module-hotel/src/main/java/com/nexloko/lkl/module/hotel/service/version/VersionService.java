@@ -21,4 +21,12 @@ public interface VersionService {
 
     /** 版本表单允许选择的合法产品/型号组合。 */
     List<VersionProductOptionRespVO> getProductOptions();
+
+        /**
+     * 根据硬件型号查询最新 release 固件版本号
+     *
+     * @param deviceModel 硬件型号
+     * @return 最新 release 版本的 version 值，没有则返回 null
+     */
+    String getLatestReleaseVersionByDeviceModel(String deviceModel);
 }

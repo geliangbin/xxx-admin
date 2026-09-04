@@ -303,4 +303,9 @@ public class VersionServiceImpl implements VersionService {
         private String protocol;
         private String hardwareVersion;
     }
+    @Override
+    public String getLatestReleaseVersionByDeviceModel(String deviceModel) {
+        VersionDO version = versionMapper.selectLatestReleaseByDeviceModel(normalizeVersion(deviceModel));
+        return version != null ? version.getVersion() : null;
+    }
 }

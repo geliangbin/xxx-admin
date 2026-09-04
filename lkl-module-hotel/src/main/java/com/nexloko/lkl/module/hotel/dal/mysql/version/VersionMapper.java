@@ -98,4 +98,24 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
                 .eq(VersionDO::getStatus, 1)
                 .orderByDesc(VersionDO::getId));
     }
+
+    /**
+     * 根据硬件型号查询最新 release 版本的固件版本号
+     *
+     * @param deviceModel 硬件型号（已标准化，大写）
+     * @return 最新 release 版本的 VersionDO，没有则返回 null
+     */
+    default VersionDO selectLatestReleaseByDeviceModel(String deviceModel) {
+        if (deviceModel == null || deviceModel.trim().isEmpty()) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                .eq(VersionDO::getStatus, 1)
+                .eq(VersionDO::getDeviceModel, deviceModel)
+                .eq(VersionDO::getReleaseType, "release")
+                .orderByDesc(VersionDO::getId)
+                .last("LIMIT 1"));
+    }
+
 }
