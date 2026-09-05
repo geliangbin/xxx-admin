@@ -106,4 +106,19 @@ class LklGatewayDownlinkContentParserTest {
         assertFalse(unknown.getFields().isEmpty());
         assertEquals("010203", unknown.getFields().get("contentHex"));
     }
+    @Test
+    void shouldDecodeDocumentedF108VoiceAndF109OtaVersion() {
+        LklGatewayDownlinkContentParser.DecodedContent voice =
+                LklGatewayDownlinkContentParser.parse(0xF1, 0x08, new byte[]{0x05});
+        assertEquals("播报语音内容", voice.getCommandName());
+        assertEquals(5, voice.getFields().get("voiceIndex"));
+
+        LklGatewayDownlinkContentParser.DecodedContent ota =
+                LklGatewayDownlinkContentParser.parse(0xF1, 0x09, new byte[]{0x06});
+        assertEquals("WIFI固件升级到指定版本", ota.getCommandName());
+        assertEquals(6, ota.getFields().get("otaVersionCode"));
+        assertEquals("06", ota.getFields().get("otaVersionCodeHex"));
+        assertTrue(ota.getWarnings().isEmpty());
+    }
+
 }

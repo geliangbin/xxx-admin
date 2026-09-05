@@ -1,6 +1,5 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
-import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -102,8 +101,8 @@ public final class LklGatewayDownlinkContentParser {
                 case 0x05: return "L1继电器控制";
                 case 0x06: return "L2继电器控制";
                 case 0x07: return "闪烁联网指示灯3秒";
-                case 0x08: return "WIFI固件升级（上行协议C2/04~07回显示例F108）";
-                case 0x09: return "F1/09（当前上传协议未确认用途）";
+                case 0x08: return "播报语音内容";
+                case 0x09: return "WIFI固件升级到指定版本";
                 case 0x0A: return "UTC对时";
                 default: return UNKNOWN_COMMAND;
             }
@@ -283,48 +282,19 @@ public final class LklGatewayDownlinkContentParser {
                         "value", "参见指令定义");
                 break;
             case 0x08:
-                if (content.length > 0 && content[0] == '{') {
-                    String otaJson = new String(content, StandardCharsets.UTF_8);
-                    fields.put("otaContentJson", otaJson);
-                    try {
-                        @SuppressWarnings("unchecked")
-                        Map<String, Object> ota = JsonUtils.parseObject(otaJson, Map.class);
-                        if (ota != null) {
-                            fields.put("productId", ota.get("productId"));
-                            fields.put("deviceId", ota.get("deviceId"));
-                            fields.put("hardwareversion", ota.get("hardwareversion"));
-                            fields.put("filepath", ota.get("filepath"));
-                            fields.put("softwareversion", ota.get("softwareversion"));
-                            fields.put("time", ota.get("time"));
-                            if (ota.get("positionNo") != null) fields.put("positionNo", ota.get("positionNo"));
-                            fields.put("otaTargetType", ota.get("positionNo") == null ? "gateway" : "subdevice");
-                            if (ota.get("filepath") == null || String.valueOf(ota.get("filepath")).trim().isEmpty()) {
-                                warnings.add("F1/08 OTA JSON缺少filepath，硬件无法下载固件");
-                            }
-                        }
-                    } catch (Exception ex) {
-                        warnings.add("F1/08 OTA JSON解析失败: " + ex.getMessage());
-                    }
-                } else if (content.length == 1) {
-                    // 兼容历史 F1080105。新 OTA 下发不会再使用该格式，因为它无法携带固件URL。
-                    fields.put("otaTargetType", "gateway-legacy-no-url");
-                    fields.put("firmwareVersionHex", hexByte(content[0]));
-                    warnings.add("历史F1/08仅1B版本号，不包含filepath，不能用于需要URL下载的完整OTA");
-                } else if (content.length == 8) {
-                    // 兼容上一版子设备扩展，仍提示缺少URL。
-                    fields.put("otaTargetType", "subdevice-legacy-no-url");
-                    fields.put("positionNo", unsigned(content[0]));
-                    fields.put("targetMac", LklHexUtils.toHex(Arrays.copyOfRange(content, 1, 7)));
-                    fields.put("firmwareVersionHex", hexByte(content[7]));
-                    warnings.add("历史子设备F1/08扩展不包含filepath，不能用于需要URL下载的完整OTA");
-                } else {
-                    warnings.add("F1/08 OTA content应为UTF-8 JSON，实际长度=" + content.length);
-                    fields.put("otaContentHex", LklHexUtils.toHex(content));
+                requireExactLength(content, 1, "F1/08", warnings);
+                if (content.length >= 1) {
+                    fields.put("voiceIndex", unsigned(content[0]));
+                    fields.put("voiceIndexHex", hexByte(content[0]));
                 }
                 break;
             case 0x09:
-                fields.put("unconfirmedContentHex", LklHexUtils.toHex(content));
-                warnings.add("当前上传协议未确认F1/09用途；历史代码曾把它解释为WIFI固件升级");
+                requireExactLength(content, 1, "F1/09", warnings);
+                if (content.length >= 1) {
+                    fields.put("otaVersionCode", unsigned(content[0]));
+                    fields.put("otaVersionCodeHex", hexByte(content[0]));
+                    fields.put("note", "协议PDF仅定义1B版本码；固件URL不在该帧中传输");
+                }
                 break;
             case 0x0A:
                 requireExactLength(content, 4, "F1/0A", warnings);

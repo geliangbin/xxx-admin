@@ -6,6 +6,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.NotBlank;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Pattern;
 
@@ -46,9 +48,14 @@ public class VersionSaveReqVO {
     @Schema(description = "硬件型号编码（服务端以硬件型号主数据为准）")
     private String deviceModel;
 
-    @Schema(description = "固件版本", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "固件展示版本", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank(message = "固件版本不能为空")
     private String version;
+
+    @Schema(description = "OTA协议版本码，F1/09 content 的1字节数值，范围0~255", example = "6")
+    @Min(value = 0, message = "OTA版本码不能小于0")
+    @Max(value = 255, message = "OTA版本码不能大于255")
+    private Integer otaVersionCode;
 
     @Schema(description = "版本标记：test测试版本、release正式版本", example = "release")
     @Pattern(regexp = "^(test|release)$", message = "版本标记只能是 test 或 release")

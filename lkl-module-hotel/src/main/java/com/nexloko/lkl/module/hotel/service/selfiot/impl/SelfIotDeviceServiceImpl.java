@@ -810,6 +810,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             vo.setHardwareVersion(firmware.getDeviceModel());
             vo.setProtocolVersion(firmware.getProtocol());
             vo.setFirmwareVersion(firmware.getVersion());
+            vo.setOtaVersionCode(firmware.getOtaVersionCode());
             vo.setFileUrl(firmware.getUrl());
             vo.setFileSize(firmware.getFileSizeBytes());
             vo.setFileMd5(firmware.getFileMd5());
@@ -851,7 +852,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 && !normalizeVersion(firmware.getDeviceModel()).equals(normalizeVersion(device.getHardwareVersion()))) return false;
         if (device != null && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
                 && !normalizeVersion(firmware.getProtocol()).equals(normalizeVersion(device.getProtocolVersion()))) return false;
-        return StrUtil.isNotBlank(firmware.getUrl()) && StrUtil.isNotBlank(firmware.getVersion());
+        return StrUtil.isNotBlank(firmware.getUrl())
+                && StrUtil.isNotBlank(firmware.getVersion())
+                && firmware.getOtaVersionCode() != null
+                && firmware.getOtaVersionCode() >= 0
+                && firmware.getOtaVersionCode() <= 255;
     }
 
     /**

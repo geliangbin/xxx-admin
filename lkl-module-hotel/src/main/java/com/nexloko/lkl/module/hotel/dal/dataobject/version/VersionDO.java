@@ -55,8 +55,16 @@ public class VersionDO extends BaseDO {
     /** 硬件型号快照，来源 h_device_model.hardware_version */
     @TableField("deviceModel")
     private String deviceModel;
-    /** 固件/软件版本 */
+    /** 固件/软件展示版本，例如 V1.2.3。 */
     private String version;
+
+    /**
+     * OTA 协议版本码（0~255）。
+     *
+     * <p>当前网关协议 PDF 的 F1/09 OTA content 长度固定为 1B，不能直接拿 V1.2.3 之类展示版本
+     * 去猜协议字节，因此在版本主数据中显式保存 OTA 版本码。</p>
+     */
+    private Integer otaVersionCode;
     /** 版本标记：test=测试版本，release=正式版本 */
     private String releaseType;
 
@@ -68,7 +76,7 @@ public class VersionDO extends BaseDO {
     /** 文件摘要，当前约定 MD5，可为空 */
     private String fileMd5;
 
-    /** 对外稳定下载 URL，网关/子设备 OTA 从这里获取 filepath */
+    /** OTA 固件元数据的唯一下载 URL 来源；是否随下行帧发送由具体设备协议决定，PDF F1/09 不携带 URL。 */
     private String url;
     /** 原始文件名 */
     private String original;

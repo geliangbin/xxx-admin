@@ -42,6 +42,8 @@ public class VersionRespVO {
     private String deviceModel;
     @ExcelProperty("固件版本")
     private String version;
+    @ExcelProperty("OTA版本码")
+    private Integer otaVersionCode;
     @ExcelProperty("版本标记")
     private String releaseType;
 
