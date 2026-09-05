@@ -38,15 +38,32 @@ import java.util.Objects;
 @Component
 public class UplinkEventLogService {
 
-    @Resource private CommandAckMatcher commandAckMatcher;
-    @Resource private IotDeviceAuthMapper deviceAuthMapper;
-    @Resource private SelfIotDeviceEventMapper eventMapper;
-    @Resource private SelfIotDeviceStatusMapper statusMapper;
-    @Resource private SelfIotGatewayTopologyMapper topologyMapper;
-    @Resource private DeviceMapper deviceMapper;
-    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
-    @Resource private RoomMapper roomMapper;
-    @Resource private IotDeviceProjectionService projectionService;
+    @Resource
+    private CommandAckMatcher commandAckMatcher;
+
+    @Resource
+    private IotDeviceAuthMapper deviceAuthMapper;
+
+    @Resource
+    private SelfIotDeviceEventMapper eventMapper;
+
+    @Resource
+    private SelfIotDeviceStatusMapper statusMapper;
+
+    @Resource
+    private SelfIotGatewayTopologyMapper topologyMapper;
+
+    @Resource
+    private DeviceMapper deviceMapper;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private RoomMapper roomMapper;
+
+    @Resource
+    private IotDeviceProjectionService projectionService;
 
     @Transactional(rollbackFor = Exception.class)
     public void write(UplinkEventContext context) {

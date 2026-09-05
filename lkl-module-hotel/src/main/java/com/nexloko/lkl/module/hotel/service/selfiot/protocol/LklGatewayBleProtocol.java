@@ -1,12 +1,10 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.protocol;
 
 import cn.hutool.core.util.StrUtil;
-import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -102,12 +100,20 @@ public final class LklGatewayBleProtocol {
                     gatewayMac, commandId, 0xF2, 0x10, new byte[]{0x01});
         }
         if ("upgrade".equals(action)) {
-            // OTA 仍然只走既有 thing/service Topic。为了不丢 mqtt-client-test 中真正用于下载固件的 filepath，
-            // 将参考工程 OTA JSON 作为 F1/08 的 content 发送，外层仍然是统一 0x50 二进制帧。
-            // content(JSON UTF-8)：productId/deviceId/hardwareversion/filepath/softwareversion/time；
-            // 子设备额外带 positionNo，由父网关按 child MAC/槽位转发 BLE OTA。
-            byte[] content = buildOtaContent(gatewayMac, targetMac, payloadMap);
-            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId, 0xF1, 0x08, content);
+            // 协议 PDF 明确定义：F1/08 是“播报语音”，F1/09 才是“wifi升级对应版本固件”，
+            // 且 F1/09 content 长度固定为 1B（版本号）。因此禁止继续发送 F1/08 + JSON 的混合帧。
+            String gateway = normalizeMac(gatewayMac);
+            String target = normalizeMac(firstText(
+                    payloadMap == null ? null : payloadMap.get("targetMac"), targetMac));
+            if (StrUtil.isBlank(target)) {
+                target = gateway;
+            }
+            if (!gateway.equals(target)) {
+                throw new UnsupportedOperationException(
+                        "当前协议PDF只定义网关/WIFI主控F1/09 OTA，未定义子设备OTA寻址/透传格式；已禁止误发升级指令");
+            }
+            byte[] content = buildOtaVersionContent(payloadMap);
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId, 0xF1, 0x09, content);
         }
         throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
     }
@@ -131,68 +137,20 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * 构建 OTA 下行 content。字段名称直接沿用 mqtt-client-test，避免出现“后台保存了URL但硬件没收到URL”。
+     * 构建协议 PDF 定义的 OTA content：F1/09 + 1B 版本码。
      *
-     * <p>注意外层协议的 len 只有 1B，因此整个 JSON UTF-8 必须 <=255B；URL 过长时直接拒绝下发，
-     * 由业务侧使用更短的对象存储下载地址/短链，而不是截断 URL。</p>
+     * <p>固件下载 URL 仍由服务端从 version.url 读取并记录在 OTA 任务/命令审计数据中，
+     * 但 PDF 的 F1/09 帧没有 URL 字段，绝不能把 JSON/URL 塞进这个 1B content。</p>
      */
-    private static byte[] buildOtaContent(String gatewayMac, String targetMac, Map<String, Object> payloadMap) {
-        String gateway = normalizeMac(gatewayMac);
-        String target = normalizeMac(firstText(
-                payloadMap == null ? null : payloadMap.get("targetMac"), targetMac));
-        if (StrUtil.isBlank(target)) {
-            target = gateway;
+    private static byte[] buildOtaVersionContent(Map<String, Object> payloadMap) {
+        Integer versionCode = integerValue(payloadMap == null ? null : payloadMap.get("otaVersionCode"));
+        if (versionCode == null) {
+            throw new IllegalArgumentException("OTA缺少otaVersionCode：请在version表为固件配置F1/09的一字节版本码");
         }
-
-        String fileUrl = firstText(
-                payloadMap == null ? null : payloadMap.get("filepath"),
-                payloadMap == null ? null : payloadMap.get("fileUrl"),
-                payloadMap == null ? null : payloadMap.get("url"));
-        if (StrUtil.isBlank(fileUrl)) {
-            throw new IllegalArgumentException("OTA缺少固件下载URL：filepath/fileUrl/url不能为空；没有URL硬件无法下载固件");
+        if (versionCode < 0 || versionCode > 0xFF) {
+            throw new IllegalArgumentException("OTA otaVersionCode必须在0~255之间，实际=" + versionCode);
         }
-        String softwareVersion = firstText(
-                payloadMap == null ? null : payloadMap.get("softwareversion"),
-                payloadMap == null ? null : payloadMap.get("firmwareVersion"),
-                payloadMap == null ? null : payloadMap.get("targetVersion"));
-        if (StrUtil.isBlank(softwareVersion)) {
-            throw new IllegalArgumentException("OTA缺少目标软件版本：softwareversion/firmwareVersion/targetVersion不能为空");
-        }
-        String productId = firstText(
-                payloadMap == null ? null : payloadMap.get("productId"),
-                payloadMap == null ? null : payloadMap.get("targetProductKey"),
-                payloadMap == null ? null : payloadMap.get("gatewayProductKey"));
-        if (StrUtil.isBlank(productId)) {
-            throw new IllegalArgumentException("OTA缺少productId/targetProductKey/gatewayProductKey");
-        }
-        String hardwareVersion = firstText(
-                payloadMap == null ? null : payloadMap.get("hardwareversion"),
-                payloadMap == null ? null : payloadMap.get("hardwareVersion"));
-
-        Map<String, Object> ota = new LinkedHashMap<>();
-        ota.put("productId", productId);
-        ota.put("deviceId", target);
-        ota.put("hardwareversion", StrUtil.blankToDefault(hardwareVersion, ""));
-        ota.put("filepath", fileUrl);
-        ota.put("softwareversion", softwareVersion);
-        Object requestedAt = payloadMap == null ? null : payloadMap.get("time");
-        ota.put("time", requestedAt instanceof Number ? ((Number) requestedAt).longValue() : System.currentTimeMillis());
-
-        if (!gateway.equals(target)) {
-            Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
-            if (positionNo == null || positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
-                throw new IllegalArgumentException("子设备OTA必须提供positionNo=1~"
-                        + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
-            }
-            ota.put("positionNo", positionNo);
-        }
-
-        byte[] bytes = JsonUtils.toJsonString(ota).getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > 0xFF) {
-            throw new IllegalArgumentException("OTA F1/08 content超过协议1B长度上限255字节，当前=" + bytes.length
-                    + "；请缩短固件下载URL，不允许截断filepath");
-        }
-        return bytes;
+        return new byte[]{(byte) (versionCode & 0xFF)};
     }
 
     private static Integer integerValue(Object value) {

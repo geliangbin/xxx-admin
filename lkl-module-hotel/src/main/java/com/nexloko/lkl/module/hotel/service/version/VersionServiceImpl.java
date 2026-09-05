@@ -212,7 +212,7 @@ public class VersionServiceImpl implements VersionService {
 
     /**
      * 保持版本下载 URL 稳定：修改时即使重新上传文件，也沿用旧 version.url。
-     * 这样已经下发给网关/门锁的 URL 不会因为后台编辑而失效。
+     * 这样历史 OTA 任务、审计数据及后续下载引用不会因为后台编辑而失效。
      */
     private void normalizeSaveReqVO(VersionSaveReqVO reqVO, VersionDO oldVersion) {
         if (reqVO.getFileType() == null) reqVO.setFileType(VersionFileTypeEnum.DEFAULT_TYPE);

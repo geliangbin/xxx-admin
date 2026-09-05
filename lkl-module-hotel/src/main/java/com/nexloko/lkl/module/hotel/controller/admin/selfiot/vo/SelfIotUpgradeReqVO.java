@@ -8,6 +8,6 @@ import javax.validation.constraints.NotNull;
 public class SelfIotUpgradeReqVO {
     @NotNull private Long bindId;
     @NotNull private Long firmwareId;
-    /** gateway=网关远程升级；mobile_ble=手机蓝牙辅助升级；manual=只记录人工升级 */
+    /** 当前自有IoT OTA仅支持 gateway/mqtt；字段保留用于兼容现有 API，默认 gateway。 */
     private String upgradeMode = "gateway";
 }

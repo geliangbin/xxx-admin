@@ -45,7 +45,8 @@ import java.util.Objects;
  *   <li>OTA 回执固定复用 sys/{productKey}/{gatewayMac}/thing/event。</li>
  *   <li>不创建任何 OTA 后台调度任务，不扫描等待在线任务。</li>
  *   <li>管理员点击升级时即时检查父网关在线状态；离线直接拒绝本次 OTA。</li>
- *   <li>F1/08 content 必须携带 filepath，硬件才能通过 HTTP/HTTPS 下载固件。</li>
+ *   <li>固件元数据（含下载URL）统一从 version 表读取，不接受前端直接传 URL。</li>
+ *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 版本码；F1/08 是语音播报，严禁复用。</li>
  *   <li>OTA 过程由 C2/04~07 事件驱动；设备重新上报目标 firmwareVersion 时即时收敛为成功。</li>
  * </ul>
  */
@@ -88,10 +89,13 @@ public class SelfIotOtaManager {
             throw new IllegalArgumentException("OTA绑定和固件不能为空");
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("固件文件URL不能为空；没有filepath硬件无法下载固件");
+            throw new IllegalArgumentException("version表中的固件URL不能为空；OTA固件必须有稳定下载地址");
         }
         if (StrUtil.isBlank(firmware.getVersion())) {
             throw new IllegalArgumentException("目标固件版本不能为空");
+        }
+        if (firmware.getOtaVersionCode() == null || firmware.getOtaVersionCode() < 0 || firmware.getOtaVersionCode() > 255) {
+            throw new IllegalArgumentException("当前固件未配置有效OTA版本码(0~255)，请先在版本管理中维护 otaVersionCode");
         }
 
         String mode = normalizeMode(requestedMode, firmware.getUpgradeMode());
@@ -111,9 +115,14 @@ public class SelfIotOtaManager {
         if (!isGatewayOnline(gateway, gatewayProductKey)) {
             throw new IllegalArgumentException("父网关当前离线，无法执行OTA升级，请设备上线后重新操作：" + gatewayMac);
         }
-        if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) && isExplicitlyOffline(bind, device)) {
-            throw new IllegalArgumentException("子设备当前明确为离线状态，无法执行OTA升级，请设备上线后重新操作："
-                    + normalizeMac(bind.getDeviceMac()));
+        ensureNoActiveTask(bind.getDeviceId());
+
+        if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            // 当前用户提供的协议 PDF 只定义 F1/09 WiFi 主控 OTA，没有给出门锁/其它子设备的 OTA
+            // 寻址或 BLE 透传格式。mqtt-client-test 的 topology/ota JSON 又是另一套 Topic 合约，
+            // 不能在既有 thing/service 二进制协议里凭空混用，因此这里 fail-closed。
+            throw new UnsupportedOperationException(
+                    "当前协议仅确认网关F1/09 OTA；子设备OTA协议/寻址未确认，已禁止下发，避免把F1/08语音等指令误当OTA");
         }
 
         String targetMac = normalizeMac(bind.getDeviceMac());
@@ -145,7 +154,7 @@ public class SelfIotOtaManager {
         task.setTargetVersion(firmware.getVersion());
         task.setCommandNo(commandNo);
         task.setStartTime(now);
-        task.setResultMsg("设备在线，OTA已进入MQTT下发链路；Topic=" + topic);
+        task.setResultMsg("设备在线，OTA已进入MQTT下发链路；协议=F1/09，Topic=" + topic);
         task.setDeleted(false);
         otaTaskMapper.insert(task);
 
@@ -170,7 +179,7 @@ public class SelfIotOtaManager {
         command.setMaxRetry(0);
         command.setExpireTime(now.plusSeconds(OTA_COMMAND_EXPIRE_SECONDS));
         command.setResultCode("CREATED");
-        command.setResultMsg("OTA命令已持久化，等待发布到既有thing/service主题");
+        command.setResultMsg("OTA命令已持久化，等待按协议F1/09发布到既有thing/service主题");
         command.setDeleted(false);
 
         commandRecordService.createAndDispatch(command);
@@ -186,12 +195,14 @@ public class SelfIotOtaManager {
         payload.put("taskNo", taskNo);
         payload.put("firmwareId", firmware.getId());
         payload.put("firmwareVersion", firmware.getVersion());
+        payload.put("otaVersionCode", firmware.getOtaVersionCode());
         payload.put("hardwareVersion", firmware.getDeviceModel());
         payload.put("fileUrl", firmware.getUrl());
         payload.put("fileMd5", firmware.getFileMd5());
         payload.put("fileSize", firmware.getFileSizeBytes());
 
-        // mqtt-client-test OTA 核心字段；LklGatewayBleProtocol 会把这些字段编码进 F1/08 content。
+        // 保留 mqtt-client-test 同名字段仅用于审计/问题对照；当前 PDF 模式的实际 MQTT 帧只发送 F1/09 + 1B otaVersionCode。
+        // URL 的唯一可信来源仍是 version.url，绝不接受前端在升级请求中直接指定 filepath。
         payload.put("productId", targetProductKey);
         payload.put("deviceId", targetMac);
         payload.put("hardwareversion", firmware.getDeviceModel());
@@ -359,6 +370,36 @@ public class SelfIotOtaManager {
         resp.setFinishTime(task.getFinishTime());
         resp.setCreateTime(task.getCreateTime());
         return resp;
+    }
+
+    /**
+     * 同一设备只允许一个进行中的 OTA。
+     *
+     * <p>不依赖 OTA 专用定时任务：如果上一次命令已经被通用命令超时机制标记为 TIMEOUT，
+     * 或者 expireTime 已经过期，则在新建任务前同步收敛旧 OTA，避免僵尸任务永久阻塞。</p>
+     */
+    private void ensureNoActiveTask(Long deviceId) {
+        SelfIotOtaTaskDO active = otaTaskMapper.selectLatestInFlightByDeviceId(deviceId);
+        if (active == null) return;
+
+        SelfIotCommandDO command = StrUtil.isBlank(active.getCommandNo())
+                ? null : commandMapper.selectByCommandNo(active.getCommandNo());
+        LocalDateTime now = LocalDateTime.now();
+        boolean commandTimedOut = command != null && Integer.valueOf(4).equals(command.getStatus());
+        boolean expiredButPending = command != null
+                && command.getExpireTime() != null
+                && !command.getExpireTime().isAfter(now)
+                && (Integer.valueOf(0).equals(command.getStatus()) || Integer.valueOf(1).equals(command.getStatus()));
+        if (expiredButPending) {
+            commandMapper.markTimeout(command.getId(), "OTA命令已过期；创建新OTA前同步收敛：commandNo=" + command.getCommandNo());
+            commandTimedOut = true;
+        }
+        if (commandTimedOut) {
+            otaTaskMapper.markTerminal(active.getId(), STATUS_TIMEOUT, active.getProgress(),
+                    "OTA命令等待设备版本/进度回执超时");
+            return;
+        }
+        throw new IllegalStateException("设备存在进行中的OTA任务，请等待结束后再升级：taskNo=" + active.getTaskNo());
     }
 
     private RoomDeviceBindDO resolveGateway(RoomDeviceBindDO bind) {
