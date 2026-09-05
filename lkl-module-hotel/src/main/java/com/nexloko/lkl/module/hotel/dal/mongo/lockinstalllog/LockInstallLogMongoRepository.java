@@ -12,7 +12,10 @@ import org.springframework.stereotype.Repository;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 @Slf4j
@@ -61,5 +64,40 @@ public class LockInstallLogMongoRepository {
         List<LockInstallLogDO> list = mongoTemplate.find(query, LockInstallLogDO.class);
 
         return new PageResult<>(list, total);
+    }
+
+    /**
+     * 按门店查询每个门锁 MAC 的最新一条安装日志。
+     *
+     * <p>实现方式：先按 createTime 倒序拉取该门店的日志，再在 Java 端按 MAC 分组保留首条（即最新）。
+     * 同一个 MAC 可能因为重新调试产生多条日志，汇总时只认最新一条。</p>
+     *
+     * @param storeId 门店ID
+     * @return key 为归一化后的大写 MAC，value 为该 MAC 最新一条安装日志
+     */
+    public Map<String, LockInstallLogDO> selectLatestByStoreIdGroupByMac(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyMap();
+        }
+
+        Query query = new Query();
+        query.addCriteria(Criteria.where("storeId").is(storeId));
+        query.with(Sort.by(Sort.Order.desc("createTime"), Sort.Order.desc("_id")));
+        query.limit(5000);
+
+        List<LockInstallLogDO> list = mongoTemplate.find(query, LockInstallLogDO.class);
+
+        Map<String, LockInstallLogDO> map = new LinkedHashMap<>();
+        for (LockInstallLogDO logDO : list) {
+            String mac = logDO.getDeviceMac();
+            if (StrUtil.isBlank(mac)) {
+                continue;
+            }
+            String key = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
+            if (!map.containsKey(key)) {
+                map.put(key, logDO);
+            }
+        }
+        return map;
     }
 }

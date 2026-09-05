@@ -14,9 +14,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
@@ -219,5 +221,15 @@ public class AppLockController {
             log.error("【上报门锁安装日志】写入日志异常: reqVO={}", reqVO, e);
             throw exception(LOCK_PARAM_ERROR, "写入安装日志失败: " + e.getMessage());
         }
+    }
+
+    @GetMapping("/lockInstallSummary")
+    @Operation(summary = "获取门锁安装调试汇总", description = "按安装绑定/物理安装检验/门锁蓝牙测试/综合信息验证四个维度统计已完成与未完成数量，并返回当前页房间的逐房间完成状态")
+    public CommonResult<LockInstallSummaryRespVO> getLockInstallSummary(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "pageNo", defaultValue = "1") Integer pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "5") Integer pageSize) {
+        return success(lockInstallLogService.getInstallSummary(storeId, keyword, pageNo, pageSize));
     }
 }
