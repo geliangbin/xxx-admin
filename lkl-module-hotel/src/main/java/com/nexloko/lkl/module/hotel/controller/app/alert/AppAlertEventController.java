@@ -3,10 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.app.alert;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventHandleReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryReqVO;
-import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.*;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -53,4 +50,11 @@ public class AppAlertEventController {
         return success(pageResult);
     }
 
+
+    @GetMapping("/stats")
+    @Operation(summary = "获取飞房预警统计（柱状图+类型明细）")
+    public CommonResult<AppAlertEventStatsRespVO> getEventStats(
+            @RequestParam("storeId") Long storeId) {
+        return success(alertEventService.getEventStats(storeId));
+    }
 }

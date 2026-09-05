@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventDetailR
 import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventStatsRespVO;
 
 import java.util.List;
 
@@ -21,4 +22,6 @@ public interface AlertEventService {
     
     List<AppAlertEventSummaryRespVO> getEventSummary(Long storeId);
     PageResult<AppAlertEventDetailRespVO> getEventDetailPage(AppAlertEventDetailReqVO reqVO);
+
+    AppAlertEventStatsRespVO getEventStats(Long storeId);
 }

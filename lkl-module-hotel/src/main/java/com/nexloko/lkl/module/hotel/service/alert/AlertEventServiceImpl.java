@@ -45,20 +45,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
+import com.nexloko.lkl.module.hotel.controller.app.alert.vo.AppAlertEventStatsRespVO;
 
 import javax.annotation.Resource;
 import java.math.BigInteger;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -2258,5 +2253,179 @@ public class AlertEventServiceImpl implements AlertEventService {
                 .collect(Collectors.toList());
         
         return new PageResult<>(detailList, pageResult.getTotal());
+    }
+
+        @Override
+    public AppAlertEventStatsRespVO getEventStats(Long storeId) {
+        AppAlertEventStatsRespVO resp = new AppAlertEventStatsRespVO();
+        if (storeId == null) {
+            resp.setChartData(Collections.emptyList());
+            resp.setTypeStats(Collections.emptyMap());
+            return resp;
+        }
+
+        // 一次性查出该门店全部未删除告警，后续按时间区间在 Java 端过滤
+        // deleted 字段有 @TableLogic 注解，MyBatis-Plus 会自动追加 deleted = 0 条件，无需手动添加
+        List<AlertEventDO> allEvents = alertEventMapper.selectList(new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getStoreId, storeId));
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = now.toLocalDate();
+        LocalDateTime todayStart = today.atStartOfDay();
+        LocalDateTime yesterdayStart = todayStart.minusDays(1);
+        // 各区间均不含今天，截止到昨天 23:59:59（end 为排除边界）
+        // 近7天 / 近30天：以昨天为最后一天，往前推 7 / 30 天
+        LocalDateTime last7Start = todayStart.minusDays(7);
+        LocalDateTime last30Start = todayStart.minusDays(30);
+        LocalDateTime thisMonthStart = now.withDayOfMonth(1).toLocalDate().atStartOfDay();
+        LocalDateTime lastMonthStart = thisMonthStart.minusMonths(1);
+        LocalDateTime lastMonthEnd = thisMonthStart;
+
+        // 5 个时间区间（end 均为排除边界，即截止到昨天 23:59:59；上月为上月 1 号至月底）
+        List<PeriodRange> ranges = new ArrayList<>();
+        ranges.add(new PeriodRange("yesterday", "昨天", yesterdayStart, todayStart));
+        ranges.add(new PeriodRange("last7days", "近7天", last7Start, todayStart));
+        ranges.add(new PeriodRange("last30days", "近30天", last30Start, todayStart));
+        ranges.add(new PeriodRange("thisMonth", "本月", thisMonthStart, todayStart));
+        ranges.add(new PeriodRange("lastMonth", "上月", lastMonthStart, lastMonthEnd));
+
+        List<AppAlertEventStatsRespVO.PeriodStat> chartData = new ArrayList<>();
+        Map<String, List<AppAlertEventStatsRespVO.TypeStat>> typeStats = new LinkedHashMap<>();
+        Map<String, List<AppAlertEventStatsRespVO.DailyStat>> dailyStats = new LinkedHashMap<>();
+
+        for (PeriodRange range : ranges) {
+            List<AlertEventDO> periodEvents = allEvents.stream()
+                    .filter(e -> {
+                        // eventTime 为空时回退到 createTime，避免旧数据被全部排除
+                        LocalDateTime t = e.getEventTime() != null ? e.getEventTime() : e.getCreateTime();
+                        return t != null
+                                && !t.isBefore(range.start)
+                                && t.isBefore(range.end);
+                    })
+                    .collect(Collectors.toList());
+
+            int total = periodEvents.size();
+            long handled = periodEvents.stream()
+                    .filter(e -> Integer.valueOf(1).equals(e.getStatus()))
+                    .count();
+
+            AppAlertEventStatsRespVO.PeriodStat stat = new AppAlertEventStatsRespVO.PeriodStat();
+            stat.setPeriodKey(range.key);
+            stat.setPeriodLabel(range.label);
+            stat.setTotalCount(total);
+            stat.setHandledCount((int) handled);
+            stat.setUnhandledCount(total - (int) handled);
+            chartData.add(stat);
+
+            // 该区间按事件类型分组
+            Map<String, List<AlertEventDO>> groupMap = periodEvents.stream()
+                    .collect(Collectors.groupingBy(AlertEventDO::getEventType));
+            List<AppAlertEventStatsRespVO.TypeStat> typeList = new ArrayList<>();
+            for (AlertEventTypeEnum fixedType : APP_FIXED_EVENT_TYPES) {
+                List<AlertEventDO> events = groupMap.getOrDefault(fixedType.getCode(), Collections.emptyList());
+                long typeHandled = events.stream()
+                        .filter(e -> Integer.valueOf(1).equals(e.getStatus()))
+                        .count();
+                AppAlertEventStatsRespVO.TypeStat ts = new AppAlertEventStatsRespVO.TypeStat();
+                ts.setEventType(fixedType.getCode());
+                ts.setEventTitle(fixedType.getName());
+                ts.setTotalCount(events.size());
+                ts.setHandledCount((int) typeHandled);
+                ts.setUnhandledCount(events.size() - (int) typeHandled);
+                typeList.add(ts);
+            }
+            typeStats.put(range.key, typeList);
+
+            // 该区间按日期分组，用于按天柱状图
+            dailyStats.put(range.key, buildDailyStats(periodEvents, range, today));
+        }
+
+        resp.setChartData(chartData);
+        resp.setTypeStats(typeStats);
+        resp.setDailyStats(dailyStats);
+        return resp;
+    }
+
+    private static final DateTimeFormatter DAILY_KEY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter DAILY_LABEL_FMT = DateTimeFormatter.ofPattern("MM-dd");
+
+    /**
+     * 构建按天的明细：遍历区间内的每一天，每天返回 7 个固定类型的小计。
+     * 每天的 typeList 与 APP_FIXED_EVENT_TYPES 顺序保持一致，便于前端分组柱状图对齐。
+     */
+    private List<AppAlertEventStatsRespVO.DailyStat> buildDailyStats(List<AlertEventDO> periodEvents,
+                                                                     PeriodRange range, LocalDate today) {
+        // 计算区间内涉及的日期（按天）
+        List<LocalDate> days = new ArrayList<>();
+        LocalDate startDay = range.start.toLocalDate();
+        LocalDate endDay = range.end.toLocalDate();
+        for (LocalDate d = startDay; !d.isAfter(endDay); d = d.plusDays(1)) {
+            LocalDateTime dayStart = d.atStartOfDay();
+            LocalDateTime dayEnd = d.plusDays(1).atStartOfDay();
+            // 仅保留与区间有交集的日期
+            if (dayStart.isBefore(range.end) && dayEnd.isAfter(range.start)) {
+                days.add(d);
+            }
+        }
+        // 倒序：最近一天在前
+        Collections.reverse(days);
+
+        // 按日期 + 类型预分组（eventTime 为空时回退到 createTime）
+        Map<LocalDate, Map<String, List<AlertEventDO>>> dayTypeMap = new HashMap<>();
+        for (AlertEventDO e : periodEvents) {
+            LocalDateTime et = e.getEventTime() != null ? e.getEventTime() : e.getCreateTime();
+            if (et == null) {
+                continue;
+            }
+            LocalDate d = et.toLocalDate();
+            dayTypeMap.computeIfAbsent(d, k -> new HashMap<>())
+                    .computeIfAbsent(e.getEventType(), k -> new ArrayList<>())
+                    .add(e);
+        }
+
+        List<AppAlertEventStatsRespVO.DailyStat> dailyList = new ArrayList<>();
+        for (LocalDate d : days) {
+            AppAlertEventStatsRespVO.DailyStat ds = new AppAlertEventStatsRespVO.DailyStat();
+            ds.setDateKey(d.format(DAILY_KEY_FMT));
+            ds.setDateLabel(buildDailyLabel(d, today));
+
+            Map<String, List<AlertEventDO>> typeMap = dayTypeMap.getOrDefault(d, Collections.emptyMap());
+            List<AppAlertEventStatsRespVO.TypeStat> dayTypeList = new ArrayList<>();
+            for (AlertEventTypeEnum fixedType : APP_FIXED_EVENT_TYPES) {
+                List<AlertEventDO> events = typeMap.getOrDefault(fixedType.getCode(), Collections.emptyList());
+                long typeHandled = events.stream()
+                        .filter(e -> Integer.valueOf(1).equals(e.getStatus()))
+                        .count();
+                AppAlertEventStatsRespVO.TypeStat ts = new AppAlertEventStatsRespVO.TypeStat();
+                ts.setEventType(fixedType.getCode());
+                ts.setEventTitle(fixedType.getName());
+                ts.setTotalCount(events.size());
+                ts.setHandledCount((int) typeHandled);
+                ts.setUnhandledCount(events.size() - (int) typeHandled);
+                dayTypeList.add(ts);
+            }
+            ds.setTypeList(dayTypeList);
+            dailyList.add(ds);
+        }
+        return dailyList;
+    }
+
+    private String buildDailyLabel(LocalDate d, LocalDate today) {
+        if (d.equals(today)) {
+            return "今天";
+        }
+        if (d.equals(today.minusDays(1))) {
+            return "昨天";
+        }
+        return d.format(DAILY_LABEL_FMT);
+    }
+
+    @AllArgsConstructor
+    @Data
+    private static class PeriodRange {
+        private String key;
+        private String label;
+        private LocalDateTime start;
+        private LocalDateTime end;
     }
 }
