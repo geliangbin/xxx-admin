@@ -94,10 +94,6 @@ public class SelfIotOtaManager {
         if (StrUtil.isBlank(firmware.getVersion())) {
             throw new IllegalArgumentException("目标固件版本不能为空");
         }
-        if (firmware.getOtaVersionCode() == null || firmware.getOtaVersionCode() < 0 || firmware.getOtaVersionCode() > 255) {
-            throw new IllegalArgumentException("当前固件未配置有效OTA版本码(0~255)，请先在版本管理中维护 otaVersionCode");
-        }
-
         String mode = normalizeMode(requestedMode, firmware.getUpgradeMode());
         if (!"gateway".equals(mode) && !"mqtt".equals(mode)) {
             throw new IllegalArgumentException("当前自有IoT OTA仅支持MQTT远程升级(gateway/mqtt)，不支持: " + mode);
@@ -123,6 +119,9 @@ public class SelfIotOtaManager {
             // 不能在既有 thing/service 二进制协议里凭空混用，因此这里 fail-closed。
             throw new UnsupportedOperationException(
                     "当前协议仅确认网关F1/09 OTA；子设备OTA协议/寻址未确认，已禁止下发，避免把F1/08语音等指令误当OTA");
+        }
+        if (firmware.getOtaVersionCode() == null || firmware.getOtaVersionCode() < 0 || firmware.getOtaVersionCode() > 255) {
+            throw new IllegalArgumentException("当前网关固件未配置有效OTA版本码(0~255)，请先在版本管理中维护 otaVersionCode");
         }
 
         String targetMac = normalizeMac(bind.getDeviceMac());
