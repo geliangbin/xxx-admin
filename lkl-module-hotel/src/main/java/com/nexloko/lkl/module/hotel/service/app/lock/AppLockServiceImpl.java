@@ -28,15 +28,18 @@ import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
-import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
+import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -1197,7 +1200,8 @@ public class AppLockServiceImpl implements AppLockService {
                         functionMode,
                         "OpenAPI下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             } else {
-                command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode);
+                int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 3;
+                command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode, validSec);
                 saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
                         functionMode,
                         "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
@@ -1215,7 +1219,8 @@ public class AppLockServiceImpl implements AppLockService {
                         functionMode,
                         "OpenAPI下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
             } else {
-                command = buildA2Command(storeCode, macValue, content, functionMode, messageId, null);
+                Integer validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 3;
+                command = buildA2Command(storeCode, macValue, content, functionMode, messageId, validSec);
                 saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
                         functionMode,
                         "B端小程序下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令=" + command);
@@ -1397,7 +1402,7 @@ public class AppLockServiceImpl implements AppLockService {
             }
             log.info("【AppLockService】A2-{}基准ID: 后端数据库读取 content={}", mode, cmdContent);
         } else if ("06".equalsIgnoreCase(mode)) {
-            // A2-06 楼栋楼层标识：解析 buildId-floorId 格式
+            // A2-06 楼栋楼层标识：使用 bit 掩码计算（与制卡逻辑一致）
             if (StrUtil.isBlank(content) || !content.contains("-")) {
                 throw new IllegalArgumentException("楼栋楼层标识需要 buildId-floorId 格式的参数");
             }
@@ -1405,21 +1410,34 @@ public class AppLockServiceImpl implements AppLockService {
             Long buildId = Long.parseLong(parts[0]);
             Long floorId = Long.parseLong(parts[1]);
 
+            // 查询门店信息获取 storeId
+            StoreDO store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
+                    .eq(StoreDO::getCode, storeCode)
+                    .eq(StoreDO::getDeleted, false)
+                    .last("LIMIT 1"));
+            if (store == null) {
+                throw new IllegalArgumentException("门店不存在: " + storeCode);
+            }
+
             // 查询楼栋和楼层信息
-            BuildDO build = buildMapper.selectById(buildId);
-            if (build == null || StrUtil.isBlank(build.getBitNumber())) {
-                throw new IllegalArgumentException("楼栋不存在或未配置协议角标: buildId=" + buildId);
+            BuildDO build = buildMapper.selectByIdAndStoreId(buildId, store.getId());
+            if (build == null) {
+                throw new IllegalArgumentException("楼栋不存在: buildId=" + buildId);
             }
 
-            FloorDO floor = floorMapper.selectById(floorId);
-            if (floor == null || StrUtil.isBlank(floor.getBitNumber())) {
-                throw new IllegalArgumentException("楼层不存在或未配置协议角标: floorId=" + floorId);
+            FloorDO floor = floorMapper.selectByIdAndStoreId(floorId, store.getId());
+            if (floor == null) {
+                throw new IllegalArgumentException("楼层不存在: floorId=" + floorId);
             }
 
-            // 使用ProtocolBitNumberUtils生成指令内容
-            cmdContent = ProtocolBitNumberUtils.buildA206Content(build.getBitNumber(), floor.getBitNumber());
-            log.info("【AppLockService】A2-06楼栋楼层标识: buildId={}, floorId={}, buildBitNumber={}, floorBitNumber={}, content={}",
-                    buildId, floorId, build.getBitNumber(), floor.getBitNumber(), cmdContent);
+            // 计算楼栋标识（bit掩码）
+            String buildingHex = calculateBuildingHex(store.getId(), buildId);
+
+            // 计算楼层标识（bit掩码）
+            String floorHex = calculateFloorHex(store.getId(), buildId, floorId);
+            cmdContent = buildingHex + floorHex;
+            log.info("【AppLockService】A2-06楼栋楼层标识(bit掩码): buildId={}, floorId={}, buildingHex={}, floorHex={}, content={}",
+                    buildId, floorId, buildingHex, floorHex, cmdContent);
         } else {
             // 其他情况（包括 0C 读取功能）：使用前端传入的 content，不够 12 位前面补 0
             if (StrUtil.isNotBlank(content)) {
@@ -1589,7 +1607,9 @@ public class AppLockServiceImpl implements AppLockService {
             BuildDO build = buildMapper.selectById(room.getBuildId());
             if (build != null) {
                 respVO.setBuildName(build.getName());
-                respVO.setBuildBitNumber(padLeftZeros(build.getBitNumber(), 6));
+                // 使用 bit 掩码计算楼栋标识（与制卡逻辑一致）
+                String buildingHex = calculateBuildingHex(store.getId(), room.getBuildId());
+                respVO.setBuildBitNumber(padLeftZeros(buildingHex, 6));
                 respVO.setBuildId(build.getId());
             }
         }
@@ -1599,7 +1619,9 @@ public class AppLockServiceImpl implements AppLockService {
             FloorDO floor = floorMapper.selectById(room.getFloorId());
             if (floor != null) {
                 respVO.setFloorNumber(floor.getFloorNumber() != null ? String.valueOf(floor.getFloorNumber()) : null);
-                respVO.setFloorBitNumber(padLeftZeros(floor.getBitNumber(), 6));
+                // 使用 bit 掩码计算楼层标识（与制卡逻辑一致）
+                String floorHex = calculateFloorHex(store.getId(), room.getBuildId(), room.getFloorId());
+                respVO.setFloorBitNumber(padLeftZeros(floorHex, 6));
                 respVO.setFloorId(floor.getId());
             }
         }
@@ -1626,6 +1648,74 @@ public class AppLockServiceImpl implements AppLockService {
             return value;
         }
         return String.format("%" + length + "s", value).replace(' ', '0');
+    }
+
+    /**
+     * 计算楼栋标识（bit掩码）
+     */
+    private String calculateBuildingHex(Long storeId, Long buildId) {
+        try {
+            List<Integer> allBuildCodeList = buildMapper.selectListByStoreId(storeId)
+                    .stream()
+                    .map(BuildDO::getCode)
+                    .filter(c -> StrUtil.isNotBlank(c))
+                    .map(c -> Integer.parseInt(c.trim()))
+                    .collect(Collectors.toList());
+
+            BuildDO build = buildMapper.selectByIdAndStoreId(buildId, storeId);
+            if (build == null || StrUtil.isBlank(build.getCode())) {
+                return "000000";
+            }
+
+            List<Integer> selectedBuildCodes = new ArrayList<>();
+            selectedBuildCodes.add(Integer.parseInt(build.getCode().trim()));
+
+            if (selectedBuildCodes.isEmpty()) {
+                return "000000";
+            }
+
+            Collections.sort(selectedBuildCodes);
+            Collections.sort(allBuildCodeList);
+            String result=LockUtil5.buildCalculate(allBuildCodeList, selectedBuildCodes);
+            return String.format("%6s", result).replace(' ', '0');
+        } catch (Exception e) {
+            log.warn("[A2指令] 计算楼栋标识异常 storeId={}, buildId={}", storeId, buildId, e);
+            return "000000";
+        }
+    }
+
+    /**
+     * 计算楼层标识（bit掩码）
+     */
+    private String calculateFloorHex(Long storeId, Long buildId, Long floorId) {
+        try {
+            // 查询该楼栋下所有楼层
+            List<FloorDO> allFloors = floorMapper.selectListByStoreIdAndBuildId(storeId, buildId);
+            List<Integer> allFloorNumbers = allFloors.stream()
+                    .filter(f -> f.getFloorNumber() != null)
+                    .map(f -> f.getFloorNumber())
+                    .collect(Collectors.toList());
+
+            FloorDO floor = floorMapper.selectByIdAndStoreId(floorId, storeId);
+            if (floor == null || floor.getFloorNumber() == null) {
+                return "00FFFF";
+            }
+
+            List<Integer> selectedFloorNumbers = new ArrayList<>();
+            selectedFloorNumbers.add(floor.getFloorNumber());
+
+            if (selectedFloorNumbers.isEmpty()) {
+                return "00FFFF";
+            }
+
+            Collections.sort(selectedFloorNumbers);
+            Collections.sort(allFloorNumbers);
+            String result = LockUtil5.floorCalculate(allFloorNumbers, selectedFloorNumbers);
+            return String.format("%6s", result).replace(' ', '0');
+        } catch (Exception e) {
+            log.warn("[A2指令] 计算楼层标识异常 storeId={}, buildId={}, floorId={}", storeId, buildId, floorId, e);
+            return "00FFFF";
+        }
     }
 
 }
