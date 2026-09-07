@@ -41,6 +41,11 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 @Validated
 public class VersionServiceImpl implements VersionService {
 
+    /** 业务设备类型：7=网关。 */
+    private static final int DEVICE_TYPE_GATEWAY = 7;
+    /** IoT 产品连接形态：2=网关设备。 */
+    private static final int CONNECT_TYPE_GATEWAY = 2;
+
     @Resource private VersionMapper versionMapper;
     @Resource private IotProductMapper productMapper;
     @Resource private IotProductCategoryMapper categoryMapper;
@@ -51,6 +56,7 @@ public class VersionServiceImpl implements VersionService {
     public Long createVersion(VersionSaveReqVO reqVO) {
         normalizeSaveReqVO(reqVO, null);
         ProductContext context = resolveProductContext(reqVO);
+        applyOtaVersionCodePolicy(reqVO, context);
         validateVersionUnique(reqVO, context);
 
         VersionDO version = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -68,6 +74,7 @@ public class VersionServiceImpl implements VersionService {
         VersionDO oldVersion = validateVersionExists(reqVO.getId());
         normalizeSaveReqVO(reqVO, oldVersion);
         ProductContext context = resolveProductContext(reqVO);
+        applyOtaVersionCodePolicy(reqVO, context);
         validateVersionUnique(reqVO, context);
 
         VersionDO updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -129,6 +136,7 @@ public class VersionServiceImpl implements VersionService {
             option.setModelProductName(model.getProductName());
             option.setDeviceType(model.getDeviceType());
             option.setConnectType(product.getConnectType());
+            option.setOtaVersionCodeRequired(requiresOtaVersionCode(model.getDeviceType(), product.getConnectType()));
             option.setProtocolVersion(normalizeVersion(model.getProtocolVersion()));
             option.setHardwareVersion(normalizeVersion(model.getHardwareVersion()));
             result.add(option);
@@ -173,6 +181,32 @@ public class VersionServiceImpl implements VersionService {
         context.protocol = normalizeVersion(model.getProtocolVersion());
         context.hardwareVersion = normalizeVersion(model.getHardwareVersion());
         return context;
+    }
+
+    /**
+     * OTA 版本码不是通用固件字段，只服务于当前网关二进制 OTA 协议。
+     *
+     * <p>当前协议约束为：业务设备类型 7=网关，且产品连接形态 2=网关设备。
+     * 门锁、取电、发卡器、门禁/梯禁等产品不使用该 1B 版本码，保存时统一清空，
+     * 避免历史脏值让前端误以为这些产品也走 F1/09 网关 OTA。</p>
+     */
+    private void applyOtaVersionCodePolicy(VersionSaveReqVO reqVO, ProductContext context) {
+        if (!requiresOtaVersionCode(context.model.getDeviceType(), context.product.getConnectType())) {
+            reqVO.setOtaVersionCode(null);
+            return;
+        }
+        Integer code = reqVO.getOtaVersionCode();
+        if (code == null) {
+            throw new IllegalArgumentException("当前产品为网关固件，OTA版本码不能为空，请填写0~255的协议版本码");
+        }
+        if (code < 0 || code > 255) {
+            throw new IllegalArgumentException("OTA版本码必须在0~255之间，实际=" + code);
+        }
+    }
+
+    private boolean requiresOtaVersionCode(Integer deviceType, Integer connectType) {
+        return Integer.valueOf(DEVICE_TYPE_GATEWAY).equals(deviceType)
+                && Integer.valueOf(CONNECT_TYPE_GATEWAY).equals(connectType);
     }
 
     private boolean isActiveCategory(IotProductCategoryDO category) {

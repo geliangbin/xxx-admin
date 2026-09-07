@@ -4,6 +4,6 @@ public interface LklMqttMessageHandler {
 
     boolean supports(LklMqttMessage message);
 
-
     void handle(LklMqttMessage message);
 }
+
