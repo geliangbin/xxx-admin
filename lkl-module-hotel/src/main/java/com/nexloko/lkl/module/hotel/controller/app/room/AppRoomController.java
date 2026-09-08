@@ -81,6 +81,18 @@ public class AppRoomController {
         return success(true);
     }
 
+    @GetMapping("/status-stats")
+    @Operation(summary = "获得房态统计")
+    @Parameters({
+            @Parameter(name = "storeId", description = "门店ID", required = true, example = "1"),
+            @Parameter(name = "period", description = "统计周期：today/yesterday/last7days/last30days/thisMonth/lastMonth", example = "today")
+    })
+    public CommonResult<RoomStatusStatsRespVO> getRoomStatusStats(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "period", defaultValue = "today") String period) {
+        return success(roomService.getRoomStatusStats(storeId, period));
+    }
+
 
     @PostMapping("/batchAdd")
     @Operation(summary = "批量创建房间")
