@@ -1,12 +1,12 @@
 package com.nexloko.lkl.module.hotel.service.writecard;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.exception.ErrorCode;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
@@ -34,12 +34,10 @@ import com.nexloko.lkl.module.hotel.dal.mysql.writecard.WriteCardMapper;
 import com.nexloko.lkl.module.hotel.enums.CardRecordStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OpenApiConstants;
-import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
-import com.nexloko.lkl.module.hotel.service.writecard.dto.BuildFloorIndexDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
-import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
+import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -47,7 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
-import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;

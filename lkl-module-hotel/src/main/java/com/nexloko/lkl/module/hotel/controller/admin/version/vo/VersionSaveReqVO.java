@@ -8,7 +8,6 @@ import lombok.Data;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.Max;
 import javax.validation.constraints.Min;
-import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Pattern;
 
 @Schema(description = "管理后台 - 产品统一固件版本新增/修改 Request VO")
@@ -22,16 +21,15 @@ public class VersionSaveReqVO {
     @InEnum(value = VersionFileTypeEnum.class, message = "文件类型必须是 {value}")
     private Integer fileType;
 
-    @Schema(description = "产品分类ID", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotNull(message = "产品分类不能为空")
+    // 兼容版本管理旧页面：这三个关联字段可不传。
+    // OTA 专用入口仍会完整传入 categoryId/productId/modelId，并继续走严格主数据校验。
+    @Schema(description = "产品分类ID")
     private Long categoryId;
 
-    @Schema(description = "产品ID", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotNull(message = "产品不能为空")
+    @Schema(description = "产品ID")
     private Long productId;
 
-    @Schema(description = "硬件型号ID（h_device_model.id）", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotNull(message = "硬件型号不能为空")
+    @Schema(description = "硬件型号ID（h_device_model.id）")
     private Long modelId;
 
     @Schema(description = "别名", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -39,13 +37,17 @@ public class VersionSaveReqVO {
     private String alias;
 
     /**
-     * 兼容字段。前端可以回显/提交，但服务端最终以 h_device_model 为准覆盖。
+     * 协议版本属于版本包自身属性，可以随固件版本变化，不要求与 h_device_model.protocol_version 一致。
      */
-    @Schema(description = "协议版本（服务端以硬件型号主数据为准）")
+    @Schema(description = "协议版本", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank(message = "协议版本不能为空")
     private String protocol;
 
-    /** 兼容字段，服务端以 h_device_model.hardware_version 为准覆盖。 */
-    @Schema(description = "硬件型号编码（服务端以硬件型号主数据为准）")
+    /**
+     * 硬件型号必须存在于 h_device_model.hardware_version；服务端会再次按该字段匹配并校验产品。
+     */
+    @Schema(description = "硬件型号编码", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank(message = "硬件型号不能为空")
     private String deviceModel;
 
     @Schema(description = "固件展示版本", requiredMode = Schema.RequiredMode.REQUIRED)

@@ -6,6 +6,10 @@ import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.devicemodel.vo.DeviceModelPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 /**
  * 设备型号 Mapper。
@@ -34,6 +38,34 @@ public interface DeviceModelMapper extends BaseMapperX<DeviceModelDO> {
                 .orderByAsc(DeviceModelDO::getHardwareVersion)
                 .orderByDesc(DeviceModelDO::getId));
     }
+
+    /**
+     * 版本管理按“硬件型号”匹配主数据。
+     *
+     * <p>协议版本不参与匹配：同一硬件型号可以发布多个协议版本，
+     * 但硬件型号本身必须先存在于 h_device_model 且处于启用状态。</p>
+     */
+    default List<DeviceModelDO> selectEnabledListByHardwareVersion(String hardwareVersion) {
+        if (hardwareVersion == null || hardwareVersion.trim().isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<DeviceModelDO>()
+                .eq(DeviceModelDO::getHardwareVersion, normalizeVersion(hardwareVersion))
+                .eq(DeviceModelDO::getStatus, 1)
+                .eq(DeviceModelDO::getDeleted, false)
+                .orderByDesc(DeviceModelDO::getId));
+    }
+
+    /**
+     * 发布 release 前锁定同一硬件型号的主数据行。
+     *
+     * <p>用于串行化“旧 release -> test、新版本 -> release”的切换过程，避免并发发布时
+     * 两个事务同时通过检查，最终产生多个 release。</p>
+     */
+    @Select("SELECT id FROM h_device_model " +
+            "WHERE hardware_version = #{hardwareVersion} AND deleted = 0 " +
+            "FOR UPDATE")
+    List<Long> selectIdsByHardwareVersionForUpdate(@Param("hardwareVersion") String hardwareVersion);
 
     /**
      * 绑定设备时使用的型号白名单查询。

@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.version;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionHardwareMatchRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionProductOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionSaveReqVO;
@@ -18,6 +19,9 @@ public interface VersionService {
     VersionDO getVersion(Long id);
     PageResult<VersionDO> getVersionPage(VersionPageReqVO pageReqVO);
     List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel);
+
+    /** 按硬件型号从 h_device_model 匹配产品。协议版本不参与匹配。 */
+    VersionHardwareMatchRespVO matchHardwareModel(String deviceModel);
 
     /** 版本表单允许选择的合法产品/型号组合。 */
     List<VersionProductOptionRespVO> getProductOptions();

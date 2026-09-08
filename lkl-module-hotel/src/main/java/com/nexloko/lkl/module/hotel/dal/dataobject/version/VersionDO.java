@@ -15,8 +15,8 @@ import lombok.ToString;
 /**
  * 产品统一固件/版本仓库 DO。
  *
- * <p>关键原则：categoryId/productId/modelId 是主数据关联；protocol/deviceModel/productName/categoryName
- * 是发布时快照。新增、修改时快照只能由后端根据主数据生成，不能相信前端自由输入。</p>
+ * <p>关键原则：硬件型号 deviceModel 必须能在 h_device_model.hardware_version 中匹配到启用型号；
+ * productName/modelId/deviceType 由后端根据型号主数据回填。protocol 是版本包自身协议版本，可以随固件变化。</p>
  */
 @TableName("version")
 @KeySequence("version_seq")
@@ -50,9 +50,9 @@ public class VersionDO extends BaseDO {
 
     /** 版本包别名 */
     private String alias;
-    /** 协议版本快照，来源 h_device_model.protocol_version */
+    /** 版本包协议版本；允许同一硬件型号存在多个不同协议版本。 */
     private String protocol;
-    /** 硬件型号快照，来源 h_device_model.hardware_version */
+    /** 固定硬件型号；必须来源 h_device_model.hardware_version。 */
     @TableField("deviceModel")
     private String deviceModel;
     /** 固件/软件展示版本，例如 V1.2.3。 */

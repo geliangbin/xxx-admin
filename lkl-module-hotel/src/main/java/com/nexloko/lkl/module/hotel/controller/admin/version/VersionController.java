@@ -89,6 +89,14 @@ public class VersionController {
         return success(BeanUtils.toBean(pageResult, VersionRespVO.class));
     }
 
+    @GetMapping("/match-hardware-model")
+    @Operation(summary = "按硬件型号匹配产品")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:version:query','hotel:version:create','hotel:version:update')")
+    public CommonResult<VersionHardwareMatchRespVO> matchHardwareModel(
+            @RequestParam("deviceModel") @NotBlank(message = "硬件型号不能为空") String deviceModel) {
+        return success(versionService.matchHardwareModel(deviceModel));
+    }
+
     @GetMapping("/product-options")
     @Operation(summary = "获得版本管理可选产品/型号组合")
     @PreAuthorize("@ss.hasAnyPermissions('hotel:version:query','hotel:version:create','hotel:version:update')")

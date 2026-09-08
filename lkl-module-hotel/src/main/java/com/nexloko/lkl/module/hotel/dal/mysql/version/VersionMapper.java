@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.version;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -52,6 +53,45 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
                 .eq(VersionDO::getDeviceModel, hardwareVersion)
                 .eq(VersionDO::getVersion, version)
                 .last("LIMIT 1"));
+    }
+
+    /**
+     * 兼容版本管理旧页面：未选择产品主数据时，继续使用原来的
+     * fileType + deviceModel + protocol + version 唯一规则。
+     */
+    default VersionDO selectByLegacyUniqueCondition(Integer fileType, String deviceModel,
+                                                     String protocol, String version) {
+        return selectOne(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, fileType)
+                .eq(VersionDO::getDeviceModel, deviceModel)
+                .eq(VersionDO::getProtocol, protocol)
+                .eq(VersionDO::getVersion, version)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 将同一硬件型号下除当前版本之外的 release 版本统一降级为 test。
+     *
+     * <p>切换正式版本时由 Service 在同一事务内调用，前端无需先手工取消旧 release。</p>
+     *
+     * @param deviceModel 硬件型号
+     * @param excludeId 当前正在发布的版本 ID；新增时可为 null
+     * @return 实际被降级的记录数
+     */
+    default int demoteOtherReleaseVersions(String deviceModel, Long excludeId) {
+        if (deviceModel == null || deviceModel.trim().isEmpty()) {
+            return 0;
+        }
+        LambdaUpdateWrapper<VersionDO> wrapper = new LambdaUpdateWrapper<VersionDO>()
+                .eq(VersionDO::getDeviceModel, deviceModel)
+                .eq(VersionDO::getReleaseType, "release")
+                .eq(VersionDO::getDeleted, false);
+        if (excludeId != null) {
+            wrapper.ne(VersionDO::getId, excludeId);
+        }
+        VersionDO updateObj = new VersionDO();
+        updateObj.setReleaseType("test");
+        return update(updateObj, wrapper);
     }
 
     /** 启用的产品固件。 */

@@ -6,6 +6,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionHardwareMatchRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionProductOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionSaveReqVO;
@@ -34,8 +35,8 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 /**
  * 产品统一固件/版本仓库 Service。
  *
- * <p>分类、产品、硬件型号三层主数据决定 protocol/deviceModel/deviceType/productName/categoryName，
- * 前端只负责选择 ID，后端负责最终校验和快照，杜绝“手输 20/A2 但实际选了网关型号”的脏数据。</p>
+ * <p>OTA 专用入口继续按分类/产品/型号主数据严格校验；普通版本管理允许协议版本独立填写，
+ * 但硬件型号必须命中 h_device_model，并由后端回填产品/型号快照，防止前端伪造产品归属。</p>
  */
 @Service
 @Validated
@@ -55,12 +56,26 @@ public class VersionServiceImpl implements VersionService {
     @Transactional(rollbackFor = Exception.class)
     public Long createVersion(VersionSaveReqVO reqVO) {
         normalizeSaveReqVO(reqVO, null);
-        ProductContext context = resolveProductContext(reqVO);
-        applyOtaVersionCodePolicy(reqVO, context);
-        validateVersionUnique(reqVO, context);
 
-        VersionDO version = BeanUtils.toBean(reqVO, VersionDO.class);
-        fillContext(version, context);
+        VersionDO version;
+        if (hasProductContext(reqVO)) {
+            // OTA 专用入口：保留原有产品/型号主数据严格校验。
+            ProductContext context = resolveProductContext(reqVO);
+            applyOtaVersionCodePolicy(reqVO, context);
+            validateVersionUnique(reqVO, context);
+            switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            version = BeanUtils.toBean(reqVO, VersionDO.class);
+            fillContext(version, context);
+        } else {
+            // 版本管理：协议可变，但硬件型号必须先在 h_device_model 中匹配到唯一产品。
+            HardwareContext context = resolveHardwareContext(reqVO.getDeviceModel());
+            reqVO.setDeviceModel(context.hardwareVersion);
+            validateLegacyVersionUnique(reqVO);
+            switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            version = BeanUtils.toBean(reqVO, VersionDO.class);
+            fillHardwareContext(version, context);
+        }
+
         versionMapper.insert(version);
         return version.getId();
     }
@@ -73,12 +88,24 @@ public class VersionServiceImpl implements VersionService {
         }
         VersionDO oldVersion = validateVersionExists(reqVO.getId());
         normalizeSaveReqVO(reqVO, oldVersion);
-        ProductContext context = resolveProductContext(reqVO);
-        applyOtaVersionCodePolicy(reqVO, context);
-        validateVersionUnique(reqVO, context);
 
-        VersionDO updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
-        fillContext(updateObj, context);
+        VersionDO updateObj;
+        if (hasProductContext(reqVO)) {
+            ProductContext context = resolveProductContext(reqVO);
+            applyOtaVersionCodePolicy(reqVO, context);
+            validateVersionUnique(reqVO, context);
+            switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
+            fillContext(updateObj, context);
+        } else {
+            HardwareContext context = resolveHardwareContext(reqVO.getDeviceModel());
+            reqVO.setDeviceModel(context.hardwareVersion);
+            validateLegacyVersionUnique(reqVO);
+            switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
+            fillHardwareContext(updateObj, context);
+        }
+
         versionMapper.updateById(updateObj);
     }
 
@@ -110,6 +137,38 @@ public class VersionServiceImpl implements VersionService {
     @Override
     public List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel) {
         return versionMapper.selectEnabledListByDeviceModel(normalizeVersion(deviceModel));
+    }
+
+    @Override
+    public VersionHardwareMatchRespVO matchHardwareModel(String deviceModel) {
+        String hardwareVersion = normalizeVersion(deviceModel);
+        List<DeviceModelDO> models = modelMapper.selectEnabledListByHardwareVersion(hardwareVersion);
+        VersionHardwareMatchRespVO resp = new VersionHardwareMatchRespVO();
+        resp.setHardwareVersion(hardwareVersion);
+
+        if (CollUtil.isEmpty(models)) {
+            resp.setMatched(false);
+            resp.setMessage("硬件型号 " + hardwareVersion + " 未在 h_device_model 中匹配到启用型号");
+            return resp;
+        }
+        if (isHardwareProductAmbiguous(models)) {
+            resp.setMatched(false);
+            resp.setMessage("硬件型号 " + hardwareVersion + " 匹配到多个不同产品，请先整理 h_device_model 主数据");
+            return resp;
+        }
+
+        HardwareContext context = buildHardwareContext(hardwareVersion, models);
+        if (StrUtil.isBlank(context.productName)) {
+            resp.setMatched(false);
+            resp.setMessage("硬件型号 " + hardwareVersion + " 未配置产品名称，不能创建版本");
+            return resp;
+        }
+
+        resp.setMatched(true);
+        resp.setModelId(context.model.getId());
+        resp.setProductName(context.productName);
+        resp.setDeviceType(context.deviceType);
+        return resp;
     }
 
     @Override
@@ -148,6 +207,19 @@ public class VersionServiceImpl implements VersionService {
         return result;
     }
 
+    /**
+     * OTA 专用入口会完整携带 categoryId/productId/modelId，继续走严格产品主数据校验。
+     * 普通版本管理不传这三个字段，只按输入的硬件型号到 h_device_model 反查产品。
+     */
+    private boolean hasProductContext(VersionSaveReqVO reqVO) {
+        boolean hasAny = reqVO.getCategoryId() != null || reqVO.getProductId() != null || reqVO.getModelId() != null;
+        boolean hasAll = reqVO.getCategoryId() != null && reqVO.getProductId() != null && reqVO.getModelId() != null;
+        if (hasAny && !hasAll) {
+            throw new IllegalArgumentException("产品分类、产品、硬件型号必须同时传入，或全部不传");
+        }
+        return hasAll;
+    }
+
     private ProductContext resolveProductContext(VersionSaveReqVO reqVO) {
         IotProductCategoryDO category = reqVO.getCategoryId() == null ? null : categoryMapper.selectById(reqVO.getCategoryId());
         if (!isActiveCategory(category)) {
@@ -181,6 +253,110 @@ public class VersionServiceImpl implements VersionService {
         context.protocol = normalizeVersion(model.getProtocolVersion());
         context.hardwareVersion = normalizeVersion(model.getHardwareVersion());
         return context;
+    }
+
+    /**
+     * 普通版本管理按硬件型号匹配 h_device_model。协议版本不参与匹配，允许同一硬件型号发布不同协议版本。
+     */
+    private HardwareContext resolveHardwareContext(String deviceModel) {
+        String hardwareVersion = normalizeVersion(deviceModel);
+        List<DeviceModelDO> models = modelMapper.selectEnabledListByHardwareVersion(hardwareVersion);
+        if (CollUtil.isEmpty(models)) {
+            throw exception(VERSION_HARDWARE_MODEL_NOT_FOUND, hardwareVersion);
+        }
+        if (isHardwareProductAmbiguous(models)) {
+            throw exception(VERSION_HARDWARE_MODEL_AMBIGUOUS, hardwareVersion);
+        }
+
+        HardwareContext context = buildHardwareContext(hardwareVersion, models);
+        if (StrUtil.isBlank(context.productName)) {
+            throw exception(VERSION_HARDWARE_MODEL_PRODUCT_EMPTY, hardwareVersion);
+        }
+        return context;
+    }
+
+    private boolean isHardwareProductAmbiguous(List<DeviceModelDO> models) {
+        String productName = null;
+        Integer deviceType = null;
+        boolean first = true;
+        for (DeviceModelDO model : models) {
+            String currentProductName = trimToNull(model.getProductName());
+            if (first) {
+                productName = currentProductName;
+                deviceType = model.getDeviceType();
+                first = false;
+            } else if (!ObjUtil.equal(productName, currentProductName) || !ObjUtil.equal(deviceType, model.getDeviceType())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private HardwareContext buildHardwareContext(String hardwareVersion, List<DeviceModelDO> models) {
+        DeviceModelDO selectedModel = models.get(0);
+        IotProductDO selectedProduct = null;
+        for (DeviceModelDO model : models) {
+            IotProductDO product = productMapper.selectByModelId(model.getId());
+            if (product != null && !Boolean.TRUE.equals(product.getDeleted()) && !Integer.valueOf(0).equals(product.getStatus())) {
+                selectedModel = model;
+                selectedProduct = product;
+                break;
+            }
+        }
+
+        HardwareContext context = new HardwareContext();
+        context.model = selectedModel;
+        context.product = selectedProduct;
+        context.hardwareVersion = hardwareVersion;
+        // 产品名称以 h_device_model.product_name 为唯一来源；iot_product 仅用于补充关联 ID。
+        context.productName = trimToNull(selectedModel.getProductName());
+        context.deviceType = selectedModel.getDeviceType();
+        if (selectedProduct != null && selectedProduct.getCategoryId() != null) {
+            IotProductCategoryDO category = categoryMapper.selectById(selectedProduct.getCategoryId());
+            if (isActiveCategory(category)) {
+                context.category = category;
+            }
+        }
+        return context;
+    }
+
+    private void fillHardwareContext(VersionDO version, HardwareContext context) {
+        version.setModelId(context.model.getId());
+        version.setDeviceType(context.deviceType);
+        version.setProductName(context.productName);
+        version.setDeviceModel(context.hardwareVersion);
+
+        if (context.product != null) {
+            version.setProductId(context.product.getId());
+            version.setCategoryId(context.product.getCategoryId());
+        }
+        if (context.category != null) {
+            version.setCategoryName(StrUtil.trim(context.category.getName()));
+        }
+    }
+
+    /**
+     * 切换同一硬件型号的唯一正式版本。
+     *
+     * <p>当当前版本被设置为 release 时：
+     * 1. 先锁定该硬件型号对应的 h_device_model 行，串行化同型号发布操作；
+     * 2. 自动把其它 release 版本统一改为 test；
+     * 3. 调用方随后在同一事务内新增/更新当前版本为 release。
+     *
+     * 这样前端只需要选择当前版本为 release，不需要先手工把旧正式版本改成 test。</p>
+     */
+    private void switchReleaseVersion(Long currentId, String hardwareVersion, String releaseType) {
+        if (!"release".equals(releaseType)) {
+            return;
+        }
+
+        // FOR UPDATE 锁必须位于 create/update 的事务内，保证同一硬件型号的 release 切换串行执行。
+        List<Long> lockedModelIds = modelMapper.selectIdsByHardwareVersionForUpdate(hardwareVersion);
+        if (CollUtil.isEmpty(lockedModelIds)) {
+            throw exception(VERSION_HARDWARE_MODEL_NOT_FOUND, hardwareVersion);
+        }
+
+        versionMapper.demoteOtherReleaseVersions(hardwareVersion, currentId);
     }
 
     /**
@@ -238,6 +414,15 @@ public class VersionServiceImpl implements VersionService {
         }
     }
 
+    private void validateLegacyVersionUnique(VersionSaveReqVO reqVO) {
+        VersionDO dbVersion = versionMapper.selectByLegacyUniqueCondition(
+                reqVO.getFileType(), reqVO.getDeviceModel(), reqVO.getProtocol(), reqVO.getVersion());
+        if (dbVersion == null) return;
+        if (reqVO.getId() == null || !ObjUtil.equal(dbVersion.getId(), reqVO.getId())) {
+            throw exception(VERSION_DUPLICATE);
+        }
+    }
+
     private VersionDO validateVersionExists(Long id) {
         VersionDO version = versionMapper.selectById(id);
         if (version == null) throw exception(VERSION_NOT_EXISTS);
@@ -254,7 +439,7 @@ public class VersionServiceImpl implements VersionService {
         reqVO.setProtocol(normalizeVersion(reqVO.getProtocol()));
         reqVO.setDeviceModel(normalizeVersion(reqVO.getDeviceModel()));
         reqVO.setVersion(trimToNull(reqVO.getVersion()));
-        reqVO.setReleaseType(normalizeReleaseType(reqVO.getReleaseType()));
+        reqVO.setReleaseType(normalizeReleaseType(reqVO.getReleaseType(), oldVersion));
         reqVO.setFileSize(trimToNull(reqVO.getFileSize()));
         reqVO.setFileMd5(normalizeMd5(reqVO.getFileMd5()));
         reqVO.setUrl(trimToNull(reqVO.getUrl()));
@@ -297,9 +482,20 @@ public class VersionServiceImpl implements VersionService {
         return v.toUpperCase(Locale.ROOT);
     }
 
-    private String normalizeReleaseType(String value) {
+    private String normalizeReleaseType(String value, VersionDO oldVersion) {
         String releaseType = trimToNull(value);
-        return releaseType == null ? "release" : releaseType.toLowerCase(Locale.ROOT);
+        if (releaseType != null) {
+            return releaseType.toLowerCase(Locale.ROOT);
+        }
+        if (oldVersion != null) {
+            String oldReleaseType = trimToNull(oldVersion.getReleaseType());
+            if (oldReleaseType != null) {
+                // 兼容其它入口更新版本时未显式传 releaseType：保留原标记。
+                return oldReleaseType.toLowerCase(Locale.ROOT);
+            }
+        }
+        // 保持历史接口兼容：没有显式传标记时仍按 release 处理；版本管理前端新增会明确提交 test。
+        return "release";
     }
 
     private String normalizeReleaseTypeFilter(String value) {
@@ -328,6 +524,15 @@ public class VersionServiceImpl implements VersionService {
         if (bytes < 1024) return bytes + "B";
         if (bytes < 1024L * 1024L) return String.format(Locale.ROOT, "%.2fKB", bytes / 1024D);
         return String.format(Locale.ROOT, "%.2fMB", bytes / 1024D / 1024D);
+    }
+
+    private static class HardwareContext {
+        private DeviceModelDO model;
+        private IotProductDO product;
+        private IotProductCategoryDO category;
+        private String productName;
+        private Integer deviceType;
+        private String hardwareVersion;
     }
 
     private static class ProductContext {

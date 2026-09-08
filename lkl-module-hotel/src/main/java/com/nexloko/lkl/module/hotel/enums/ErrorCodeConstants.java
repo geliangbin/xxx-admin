@@ -264,6 +264,10 @@ public interface ErrorCodeConstants {
     ErrorCode VERSION_MODEL_INVALID = new ErrorCode(1_002_010_007, "硬件型号不存在、已删除或已禁用");
     ErrorCode VERSION_PRODUCT_CATEGORY_NOT_MATCH = new ErrorCode(1_002_010_008, "所选产品不属于所选产品分类");
     ErrorCode VERSION_PRODUCT_MODEL_NOT_MATCH = new ErrorCode(1_002_010_009, "所选硬件型号与产品绑定的硬件型号不一致");
+    ErrorCode VERSION_HARDWARE_MODEL_NOT_FOUND = new ErrorCode(1_002_010_010, "硬件型号【{}】未在 h_device_model 中匹配到启用型号，不能创建版本");
+    ErrorCode VERSION_HARDWARE_MODEL_AMBIGUOUS = new ErrorCode(1_002_010_011, "硬件型号【{}】在 h_device_model 中匹配到多个不同产品，请先整理型号主数据");
+    ErrorCode VERSION_RELEASE_ALREADY_EXISTS = new ErrorCode(1_002_010_012, "硬件型号【{}】已存在 release 正式版本【{}】，同一硬件型号只能保留一个 release 版本");
+    ErrorCode VERSION_HARDWARE_MODEL_PRODUCT_EMPTY = new ErrorCode(1_002_010_013, "硬件型号【{}】在 h_device_model 中未配置产品名称，不能创建版本");
 
 
 
