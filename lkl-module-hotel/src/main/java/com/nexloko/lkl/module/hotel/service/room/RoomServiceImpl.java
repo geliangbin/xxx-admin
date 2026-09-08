@@ -2856,4 +2856,364 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         return number;
     }
 
+    @Override
+    public RoomStatusStatsRespVO getRoomStatusStats(Long storeId, String period) {
+        RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
+        
+        if (storeId == null) {
+            return result;
+        }
+
+        List<RoomStatusJoinRespVO> roomList = roomMapper.selectRoomStatusListByStoreId(storeId);
+
+        if (roomList == null || roomList.isEmpty()) {
+            return result;
+        }
+
+        boolean isHistoricalPeriod = isHistoricalPeriod(period);
+
+        if (isHistoricalPeriod) {
+            return calculateHistoricalStats(storeId, roomList, period);
+        } else {
+            return calculateRealtimeStats(roomList);
+        }
+    }
+
+    private RoomStatusStatsRespVO calculateRealtimeStats(List<RoomStatusJoinRespVO> roomList) {
+        RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
+        
+        long totalRooms = roomList.size();
+        long occupiedRooms = 0;
+        long vacantRooms = 0;
+        long dirtyRooms = 0;
+        long disabledRooms = 0;
+
+        Map<Long, RoomStatusStatsRespVO.BuildingStatsVO> buildingMap = new LinkedHashMap<>();
+
+        for (RoomStatusJoinRespVO room : roomList) {
+            boolean isOccupied = isRoomOccupiedJoin(room);
+            boolean isDisabled = isRoomDisabledJoin(room);
+            boolean isDirty = isRoomDirtyJoin(room);
+            boolean isVacant = isRoomVacantJoin(room);
+
+            if (isOccupied) occupiedRooms++;
+            if (isVacant) vacantRooms++;
+            if (isDirty) dirtyRooms++;
+            if (isDisabled) disabledRooms++;
+
+            Long buildId = room.getBuildId();
+            String buildName = StrUtil.isNotBlank(room.getBuildName()) ? room.getBuildName() : "未分组";
+
+            RoomStatusStatsRespVO.BuildingStatsVO building = buildingMap.computeIfAbsent(
+                    buildId != null ? buildId : 0L,
+                    k -> {
+                        RoomStatusStatsRespVO.BuildingStatsVO vo = new RoomStatusStatsRespVO.BuildingStatsVO();
+                        vo.setId(k);
+                        vo.setName(buildName);
+                        return vo;
+                    }
+            );
+
+            building.setTotal(building.getTotal() + 1);
+            if (isOccupied) building.setOccupied(building.getOccupied() + 1);
+            if (isVacant) building.setVacant(building.getVacant() + 1);
+            if (isDirty) building.setDirty(building.getDirty() + 1);
+            if (isDisabled) building.setDisabled(building.getDisabled() + 1);
+
+            Long floorId = room.getFloorId();
+            String floorName = StrUtil.isNotBlank(room.getFloorName()) ? room.getFloorName() : "未分组";
+
+            RoomStatusStatsRespVO.FloorStatsVO floor = building.getFloorList().stream()
+                    .filter(f -> f.getId().equals(floorId != null ? floorId : 0L))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        RoomStatusStatsRespVO.FloorStatsVO vo = new RoomStatusStatsRespVO.FloorStatsVO();
+                        vo.setId(floorId != null ? floorId : 0L);
+                        vo.setName(floorName);
+                        building.getFloorList().add(vo);
+                        return vo;
+                    });
+
+            floor.setTotal(floor.getTotal() + 1);
+            if (isOccupied) floor.setOccupied(floor.getOccupied() + 1);
+            if (isVacant) floor.setVacant(floor.getVacant() + 1);
+            if (isDirty) floor.setDirty(floor.getDirty() + 1);
+            if (isDisabled) floor.setDisabled(floor.getDisabled() + 1);
+        }
+
+        result.setTotalRooms(totalRooms);
+        result.setOccupiedRooms(occupiedRooms);
+        result.setVacantRooms(vacantRooms);
+        result.setDirtyRooms(dirtyRooms);
+        result.setDisabledRooms(disabledRooms);
+        result.setOccupancyRate(calculatePercentage(occupiedRooms, totalRooms));
+        result.setVacantRate(calculatePercentage(vacantRooms, totalRooms));
+        result.setDirtyRate(calculatePercentage(dirtyRooms, totalRooms));
+        result.setDisabledRate(calculatePercentage(disabledRooms, totalRooms));
+
+        List<RoomStatusStatsRespVO.BuildingStatsVO> buildingStats = new ArrayList<>(buildingMap.values());
+        for (RoomStatusStatsRespVO.BuildingStatsVO building : buildingStats) {
+            building.setOccupiedPercentage(calculatePercentage(building.getOccupied(), building.getTotal()));
+            building.setVacantPercentage(calculatePercentage(building.getVacant(), building.getTotal()));
+            building.setDirtyPercentage(calculatePercentage(building.getDirty(), building.getTotal()));
+            building.setDisabledPercentage(calculatePercentage(building.getDisabled(), building.getTotal()));
+
+            for (RoomStatusStatsRespVO.FloorStatsVO floor : building.getFloorList()) {
+                floor.setOccupiedPercentage(calculatePercentage(floor.getOccupied(), floor.getTotal()));
+                floor.setVacantPercentage(calculatePercentage(floor.getVacant(), floor.getTotal()));
+                floor.setDirtyPercentage(calculatePercentage(floor.getDirty(), floor.getTotal()));
+                floor.setDisabledPercentage(calculatePercentage(floor.getDisabled(), floor.getTotal()));
+            }
+        }
+
+        result.setBuildingStats(buildingStats);
+        return result;
+    }
+
+    private RoomStatusStatsRespVO calculateHistoricalStats(Long storeId, List<RoomStatusJoinRespVO> roomList, String period) {
+        RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
+        
+        long totalRooms = roomList.size();
+        
+        java.time.LocalDateTime startDate = getStartDateByPeriod(period);
+        java.time.LocalDateTime endDate = getEndDateByPeriod(period);
+        
+        if (startDate == null || endDate == null) {
+            result.setTotalRooms(totalRooms);
+            return result;
+        }
+
+        List<LiveOrderDO> orders = liveOrderMapper.selectList(
+                new LambdaQueryWrapper<LiveOrderDO>()
+                        .eq(LiveOrderDO::getStoreId, storeId)
+                        .ge(LiveOrderDO::getLiveInAt, startDate)
+                        .le(LiveOrderDO::getLiveInAt, endDate)
+                        .eq(LiveOrderDO::getDeleted, false)
+        );
+
+        Set<Long> occupiedRoomIds = new HashSet<>();
+        Map<Long, Long> roomOccupiedDays = new HashMap<>();
+        
+        for (LiveOrderDO order : orders) {
+            if (order.getRoomId() != null) {
+                occupiedRoomIds.add(order.getRoomId());
+                
+                long days = calculateDaysBetween(order.getLiveInAt(), order.getLiveOutAt());
+                roomOccupiedDays.merge(order.getRoomId(), days, Long::sum);
+            }
+        }
+
+        long occupiedRooms = occupiedRoomIds.size();
+        long vacantRooms = totalRooms - occupiedRooms;
+        
+        long totalRoomDays = totalRooms * calculateDaysBetween(startDate, endDate);
+        long totalOccupiedDays = roomOccupiedDays.values().stream().mapToLong(Long::longValue).sum();
+        
+        String avgOccupancyRate = totalRoomDays > 0 ? calculatePercentage(totalOccupiedDays, totalRoomDays) : "0.0";
+
+        List<RoomStatusStatsRespVO.DailyStatsVO> dailyStats = calculateDailyStats(
+                storeId, totalRooms, startDate, endDate, orders);
+
+        result.setTotalRooms(totalRooms);
+        result.setOccupiedRooms(occupiedRooms);
+        result.setVacantRooms(vacantRooms);
+        result.setDirtyRooms(0L);
+        result.setDisabledRooms(0L);
+        result.setOccupancyRate(avgOccupancyRate);
+        result.setVacantRate("0.0");
+        result.setDirtyRate("0.0");
+        result.setDisabledRate("0.0");
+        result.setDailyStats(dailyStats);
+
+        Map<Long, RoomStatusStatsRespVO.BuildingStatsVO> buildingMap = new LinkedHashMap<>();
+        for (RoomStatusJoinRespVO room : roomList) {
+            Long buildId = room.getBuildId();
+            String buildName = StrUtil.isNotBlank(room.getBuildName()) ? room.getBuildName() : "未分组";
+
+            RoomStatusStatsRespVO.BuildingStatsVO building = buildingMap.computeIfAbsent(
+                    buildId != null ? buildId : 0L,
+                    k -> {
+                        RoomStatusStatsRespVO.BuildingStatsVO vo = new RoomStatusStatsRespVO.BuildingStatsVO();
+                        vo.setId(k);
+                        vo.setName(buildName);
+                        return vo;
+                    }
+            );
+
+            building.setTotal(building.getTotal() + 1);
+            
+            boolean wasOccupied = occupiedRoomIds.contains(room.getRoomId());
+            if (wasOccupied) {
+                building.setOccupied(building.getOccupied() + 1);
+            } else {
+                building.setVacant(building.getVacant() + 1);
+            }
+
+            Long floorId = room.getFloorId();
+            String floorName = StrUtil.isNotBlank(room.getFloorName()) ? room.getFloorName() : "未分组";
+
+            RoomStatusStatsRespVO.FloorStatsVO floor = building.getFloorList().stream()
+                    .filter(f -> f.getId().equals(floorId != null ? floorId : 0L))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        RoomStatusStatsRespVO.FloorStatsVO vo = new RoomStatusStatsRespVO.FloorStatsVO();
+                        vo.setId(floorId != null ? floorId : 0L);
+                        vo.setName(floorName);
+                        building.getFloorList().add(vo);
+                        return vo;
+                    });
+
+            floor.setTotal(floor.getTotal() + 1);
+            if (wasOccupied) {
+                floor.setOccupied(floor.getOccupied() + 1);
+            } else {
+                floor.setVacant(floor.getVacant() + 1);
+            }
+        }
+
+        List<RoomStatusStatsRespVO.BuildingStatsVO> buildingStats = new ArrayList<>(buildingMap.values());
+        for (RoomStatusStatsRespVO.BuildingStatsVO building : buildingStats) {
+            building.setOccupiedPercentage(calculatePercentage(building.getOccupied(), building.getTotal()));
+            building.setVacantPercentage(calculatePercentage(building.getVacant(), building.getTotal()));
+            building.setDirtyPercentage("0.0");
+            building.setDisabledPercentage("0.0");
+
+            for (RoomStatusStatsRespVO.FloorStatsVO floor : building.getFloorList()) {
+                floor.setOccupiedPercentage(calculatePercentage(floor.getOccupied(), floor.getTotal()));
+                floor.setVacantPercentage(calculatePercentage(floor.getVacant(), floor.getTotal()));
+                floor.setDirtyPercentage("0.0");
+                floor.setDisabledPercentage("0.0");
+            }
+        }
+
+        result.setBuildingStats(buildingStats);
+        return result;
+    }
+
+    private boolean isHistoricalPeriod(String period) {
+        return "last7days".equals(period) || "last30days".equals(period) 
+                || "thisMonth".equals(period) || "lastMonth".equals(period);
+    }
+
+    private java.time.LocalDateTime getStartDateByPeriod(String period) {
+        java.time.LocalDate now = java.time.LocalDate.now();
+        
+        switch (period) {
+            case "today":
+                return now.atStartOfDay();
+            case "yesterday":
+                return now.minusDays(1).atStartOfDay();
+            case "last7days":
+                return now.minusDays(7).atStartOfDay();
+            case "last30days":
+                return now.minusDays(30).atStartOfDay();
+            case "thisMonth":
+                return now.withDayOfMonth(1).atStartOfDay();
+            case "lastMonth":
+                return now.minusMonths(1).withDayOfMonth(1).atStartOfDay();
+            default:
+                return now.atStartOfDay();
+        }
+    }
+
+    private java.time.LocalDateTime getEndDateByPeriod(String period) {
+        java.time.LocalDate now = java.time.LocalDate.now();
+        
+        switch (period) {
+            case "today":
+                return now.atTime(23, 59, 59);
+            case "yesterday":
+                return now.minusDays(1).atTime(23, 59, 59);
+            case "last7days":
+                return now.minusDays(1).atTime(23, 59, 59);
+            case "last30days":
+                return now.minusDays(1).atTime(23, 59, 59);
+            case "thisMonth":
+                return now.atTime(23, 59, 59);
+            case "lastMonth":
+                return now.minusMonths(1).withDayOfMonth(
+                        now.minusMonths(1).lengthOfMonth()
+                ).atTime(23, 59, 59);
+            default:
+                return now.atTime(23, 59, 59);
+        }
+    }
+
+    private long calculateDaysBetween(java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        if (start == null || end == null) {
+            return 1;
+        }
+        long days = java.time.temporal.ChronoUnit.DAYS.between(start, end);
+        return days > 0 ? days : 1;
+    }
+
+    private boolean isRoomOccupiedJoin(RoomStatusJoinRespVO room) {
+        return room.getLiveStatus() != null && room.getLiveStatus() == 1;
+    }
+
+    private boolean isRoomDisabledJoin(RoomStatusJoinRespVO room) {
+        if (room.getStatus() == null) {
+            return false;
+        }
+        return "0".equals(room.getStatus()) || "2".equals(room.getStatus());
+    }
+
+    private boolean isRoomDirtyJoin(RoomStatusJoinRespVO room) {
+        return "脏房".equals(room.getCleanState());
+    }
+
+    private boolean isRoomVacantJoin(RoomStatusJoinRespVO room) {
+        if (isRoomOccupiedJoin(room)) {
+            return false;
+        }
+        if (isRoomDisabledJoin(room)) {
+            return false;
+        }
+        return "干净房".equals(room.getCleanState());
+    }
+
+    private String calculatePercentage(long part, long total) {
+        if (total == 0) {
+            return "0.0";
+        }
+        double percentage = (double) part / total * 100;
+        return String.format("%.1f", percentage);
+    }
+
+    private List<RoomStatusStatsRespVO.DailyStatsVO> calculateDailyStats(
+            Long storeId, long totalRooms, 
+            java.time.LocalDateTime startDate, java.time.LocalDateTime endDate,
+            List<LiveOrderDO> orders) {
+        
+        List<RoomStatusStatsRespVO.DailyStatsVO> dailyStats = new ArrayList<>();
+        
+        java.time.LocalDate currentDate = startDate.toLocalDate();
+        java.time.LocalDate endLocalDate = endDate.toLocalDate();
+        
+        while (!currentDate.isAfter(endLocalDate)) {
+            java.time.LocalDateTime dayStart = currentDate.atStartOfDay();
+            java.time.LocalDateTime dayEnd = currentDate.atTime(23, 59, 59);
+            
+            long occupiedRooms = 0;
+            for (LiveOrderDO order : orders) {
+                if (order.getLiveInAt() != null && order.getLiveOutAt() != null) {
+                    if (!order.getLiveInAt().isAfter(dayEnd) && !order.getLiveOutAt().isBefore(dayStart)) {
+                        occupiedRooms++;
+                    }
+                }
+            }
+            
+            RoomStatusStatsRespVO.DailyStatsVO dayStat = new RoomStatusStatsRespVO.DailyStatsVO();
+            dayStat.setDate(currentDate.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+            dayStat.setOccupiedRooms(occupiedRooms);
+            dayStat.setTotalRooms(totalRooms);
+            dayStat.setOccupancyRate(calculatePercentage(occupiedRooms, totalRooms));
+            
+            dailyStats.add(dayStat);
+            currentDate = currentDate.plusDays(1);
+        }
+        
+        return dailyStats;
+    }
+
 }

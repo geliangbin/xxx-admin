@@ -188,5 +188,13 @@ public interface RoomService {
      */
     void cleaned(RoomCleanedReqVO reqVO);
 
+    /**
+     * 获得房态统计
+     *
+     * @param storeId 门店ID
+     * @param period 统计周期：today/yesterday/last7days/last30days/thisMonth/lastMonth
+     * @return 房态统计数据
+     */
+    RoomStatusStatsRespVO getRoomStatusStats(Long storeId, String period);
 
 }
