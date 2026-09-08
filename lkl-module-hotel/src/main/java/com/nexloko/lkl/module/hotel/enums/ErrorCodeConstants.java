@@ -1164,6 +1164,7 @@ public interface ErrorCodeConstants {
     ErrorCode CHAT_ROOM_NOT_MATCH = new ErrorCode(1_008_010_012, "当前房间ID与入住订单不匹配");
 
     ErrorCode DEVICE_MODEL_NOT_EXISTS = new ErrorCode(1_006_001_001, "设备型号不存在");
+    ErrorCode DEVICE_MODEL_PRODUCT_USED = new ErrorCode(1_006_001_002, "该设备型号已关联IoT产品，请先删除产品");
 
     ErrorCode ROOM_DEVICE_BIND_NOT_EXISTS = new ErrorCode(1_006_002_001, "房间设备绑定记录不存在");
 

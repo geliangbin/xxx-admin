@@ -2,109 +2,60 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo;
 
 import lombok.Data;
 
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Pattern;
+import javax.validation.constraints.Size;
 
 /**
- * IoT 产品保存请求 VO
+ * IoT 产品保存请求 VO。
  *
- * 用于新增或修改 IoT 产品信息。
+ * <p>产品管理是产品 + 硬件型号的统一维护入口：</p>
+ * <ul>
+ *     <li>创建产品时，由后端先创建 h_device_model，再创建 iot_product 并写入 model_id；</li>
+ *     <li>修改产品时，同步修改 iot_product 与其关联的 h_device_model；</li>
+ *     <li>产品页不再要求用户先到 h_device_model 中创建型号，也不再从型号表选择已有型号。</li>
+ * </ul>
  */
 @Data
 public class IotProductSaveReqVO {
 
-    /**
-     * 产品 ID
-     *
-     * 新增时为空，修改时必填。
-     */
+    /** 新增为空，修改必传。 */
     private Long id;
 
-    /**
-     * 产品名称
-     */
-    @NotBlank(message = "产品名称不能为空")
-    private String name;
-
-    /**
-     * 硬件型号 ID
-     */
-    @NotNull(message = "硬件型号不能为空")
-    private Long modelId;
-
-    /**
-     * 产品唯一标识 Key
-     */
-    private String productKey;
-
-    /**
-     * 产品分类 ID
-     */
+    /** 关联 iot_product_category.id。 */
+    @NotNull(message = "产品分类不能为空")
     private Long categoryId;
 
-    /**
-     * 是否启用设备注册
-     */
-    private Boolean registerEnabled;
+    /** 产品名称，同时写入 iot_product.product_name 与 h_device_model.product_name。 */
+    @NotBlank(message = "产品名称不能为空")
+    @Size(max = 64, message = "产品名称不能超过64个字符")
+    private String productName;
 
-    /**
-     * 通信协议 ID
-     */
-    private Long protocolId;
-
-    /**
-     * 联网类型
-     *
-     * 具体取值以项目中的枚举定义为准。
-     */
-    private Integer netType;
-
-    /**
-     * 协议类型
-     *
-     * 例如 MQTT、HTTP、TCP 等，
-     * 具体以项目实际定义为准。
-     */
-    private String protocolType;
-
-    /**
-     * 序列化类型
-     *
-     * 例如 JSON、HEX、二进制等，
-     * 具体以项目实际定义为准。
-     */
-    private String serializeType;
-
-    /**
-     * 产品图标
-     */
-    private String icon;
-
-    /**
-     * 产品图片地址
-     */
-    private String picUrl;
-
-    /**
-     * 产品描述
-     */
-    private String description;
-
-    /**
-     * 产品状态
-     *
-     * 具体取值以项目中的状态枚举定义为准。
-     */
-    private Integer status;
-
-    /**
-     * 设备类型
-     *
-     * 例如：
-     * 网关设备、直连设备、网关子设备等。
-     *
-     * 具体取值以项目中的设备类型枚举定义为准。
-     */
+    /** 业务设备类型：1门锁、2干接点、3门锁模块、4取电开关、5蓝牙485、6发卡器、7网关、8梯禁、9门禁。 */
+    @NotNull(message = "设备类型不能为空")
+    @Min(value = 1, message = "设备类型不正确")
+    @Max(value = 9, message = "设备类型不正确")
     private Integer deviceType;
 
+    /** 协议版本为 1Byte HEX，例如 20。 */
+    @NotBlank(message = "协议版本不能为空")
+    @Pattern(regexp = "(?i)^(?:0x)?[0-9a-f]{2}$", message = "协议版本必须是1Byte HEX，例如20")
+    private String protocolVersion;
+
+    /** 硬件版本为 1Byte HEX，例如 01、A1、10、51。 */
+    @NotBlank(message = "硬件版本不能为空")
+    @Pattern(regexp = "(?i)^(?:0x)?[0-9a-f]{2}$", message = "硬件版本必须是1Byte HEX，例如01、A1、10、51")
+    private String hardwareVersion;
+
+    /** ProductKey；新增可为空（后端自动生成），修改时不可变。 */
+    @Size(max = 64, message = "ProductKey不能超过64个字符")
+    private String productKey;
+
+    /** 状态：0 禁用，1 启用；同时同步到 h_device_model.status。 */
+    @Min(value = 0, message = "状态只能为0或1")
+    @Max(value = 1, message = "状态只能为0或1")
+    private Integer status;
 }

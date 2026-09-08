@@ -14,6 +14,8 @@ import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 
 import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.framework.common.util.collection.CollectionUtils.convertList;
@@ -32,6 +34,9 @@ public class DeviceModelServiceImpl implements DeviceModelService {
     @Resource
     private DeviceModelMapper deviceModelMapper;
 
+    @Resource
+    private IotProductMapper iotProductMapper;
+
     @Override
     public Long createDeviceModel(DeviceModelSaveReqVO createReqVO) {
         DeviceModelDO deviceModel = BeanUtils.toBean(createReqVO, DeviceModelDO.class);
@@ -41,27 +46,43 @@ public class DeviceModelServiceImpl implements DeviceModelService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateDeviceModel(DeviceModelSaveReqVO updateReqVO) {
         // 校验存在
         validateDeviceModelExists(updateReqVO.getId());
         DeviceModelDO updateObj = BeanUtils.toBean(updateReqVO, DeviceModelDO.class);
         normalizeAndFillModelDefaults(updateObj);
         deviceModelMapper.updateById(updateObj);
+
+        // h_device_model 是硬件身份真相源。型号被修改后，同步 iot_product 中的冗余字段，
+        // 防止出现“型号是网关，但产品名称/设备类型仍是门锁”的数据漂移。
+        DeviceModelDO currentModel = deviceModelMapper.selectById(updateReqVO.getId());
+        IotProductDO product = iotProductMapper.selectByModelId(updateReqVO.getId());
+        if (product != null && currentModel != null) {
+            product.setProductName(currentModel.getProductName());
+            product.setDeviceType(currentModel.getDeviceType());
+            product.setConnectType(toConnectType(currentModel.getDeviceLevel()));
+            iotProductMapper.updateById(product);
+        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteDeviceModel(Long id) {
-        // 校验存在
         validateDeviceModelExists(id);
-        // 删除
+        validateNoProductReference(Collections.singletonList(id));
         deviceModelMapper.deleteById(id);
     }
 
     @Override
-        public void deleteDeviceModelListByIds(List<Long> ids) {
-        // 删除
-        deviceModelMapper.deleteByIds(ids);
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteDeviceModelListByIds(List<Long> ids) {
+        if (CollUtil.isEmpty(ids)) {
+            return;
         }
+        validateNoProductReference(ids);
+        deviceModelMapper.deleteByIds(ids);
+    }
 
     /**
      * 规范化设备型号字段，并根据设备类型自动填充主从关系默认值。
@@ -147,6 +168,27 @@ public class DeviceModelServiceImpl implements DeviceModelService {
         return value.trim().replace("0x", "").replace("0X", "").toUpperCase(Locale.ROOT);
     }
 
+
+    /** h_device_model 被产品引用时禁止删除。 */
+    private void validateNoProductReference(List<Long> modelIds) {
+        Long count = iotProductMapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<IotProductDO>()
+                .in(IotProductDO::getModelId, modelIds)
+                .eq(IotProductDO::getDeleted, false));
+        if (count != null && count > 0) {
+            throw exception(DEVICE_MODEL_PRODUCT_USED);
+        }
+    }
+
+    /** deviceLevel -> iot_product.connect_type。 */
+    private int toConnectType(Integer deviceLevel) {
+        if (Integer.valueOf(1).equals(deviceLevel)) {
+            return 2;
+        }
+        if (Integer.valueOf(2).equals(deviceLevel)) {
+            return 1;
+        }
+        return 0;
+    }
 
     private void validateDeviceModelExists(Long id) {
         if (deviceModelMapper.selectById(id) == null) {

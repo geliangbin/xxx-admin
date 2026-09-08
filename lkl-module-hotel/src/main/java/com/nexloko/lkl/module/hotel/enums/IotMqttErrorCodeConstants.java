@@ -46,6 +46,17 @@ public interface IotMqttErrorCodeConstants {
     ErrorCode IOT_MANAGE_GATEWAY_LOCATION_REQUIRED = new ErrorCode(1_002_025_034, "网关尚未绑定安装房间，请先设置网关安装位置");
     ErrorCode IOT_MANAGE_SUBDEVICE_ROOM_REQUIRED = new ErrorCode(1_002_025_035, "子设备尚未绑定房间，请先完成房间设备绑定后再关联网关");
     ErrorCode IOT_MANAGE_STORE_PERMISSION_DENIED = new ErrorCode(1_002_025_036, "当前账号无此门店的设备操作权限");
+    ErrorCode IOT_MANAGE_PRODUCT_CATEGORY_NOT_FOUND = new ErrorCode(1_002_025_037, "产品分类不存在");
+    ErrorCode IOT_MANAGE_PRODUCT_CATEGORY_USED = new ErrorCode(1_002_025_038, "该产品分类已被产品使用，禁止删除");
+    ErrorCode IOT_MANAGE_PRODUCT_MODEL_CHANGE_FORBIDDEN = new ErrorCode(1_002_025_039, "产品创建后不允许更换硬件型号，请新建产品");
+    ErrorCode IOT_MANAGE_PRODUCT_KEY_CHANGE_FORBIDDEN = new ErrorCode(1_002_025_040, "产品创建后不允许修改ProductKey");
+    ErrorCode IOT_MANAGE_PRODUCT_DEVICE_USED = new ErrorCode(1_002_025_041, "该产品型号下已有{}台设备，禁止删除产品");
+    ErrorCode IOT_MANAGE_PRODUCT_BIND_USED = new ErrorCode(1_002_025_042, "该产品型号仍有{}条有效房间绑定，禁止删除产品");
+    ErrorCode IOT_MANAGE_PRODUCT_VERSION_USED = new ErrorCode(1_002_025_043, "该产品已有{}条固件/版本记录，禁止删除产品");
+    ErrorCode IOT_MANAGE_PRODUCT_AUTH_USED = new ErrorCode(1_002_025_044, "该产品已有{}条MQTT设备三元组，禁止删除产品");
+    ErrorCode IOT_MANAGE_PRODUCT_IDENTITY_IN_USE = new ErrorCode(1_002_025_045, "产品硬件身份已被业务数据引用，禁止修改");
+    ErrorCode IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID = new ErrorCode(1_002_025_046, "设备类型不正确，只允许1~9的已定义设备类型");
+    ErrorCode IOT_MANAGE_PRODUCT_NAME_EMPTY = new ErrorCode(1_002_025_047, "产品名称不能为空");
 
 }
 
