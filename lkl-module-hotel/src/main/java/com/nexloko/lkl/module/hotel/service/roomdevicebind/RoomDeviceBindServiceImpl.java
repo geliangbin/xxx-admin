@@ -214,6 +214,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         bind.setDeviceSn(device.getDeviceSn());
         bind.setDeviceType(device.getDeviceType());
         bind.setProductName(device.getProductName());
+        bind.setModelId(device.getModelId());
+        bind.setBindSource(1);
+        bind.setControlChannel("MANUAL");
         bind.setBindRole(bindRole);
         bind.setPositionNo(positionNo);
         bind.setPrimaryFlag(primaryFlag);
@@ -238,6 +241,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setDeviceType(device.getDeviceType());
         record.setProductName(device.getProductName());
         record.setActionType(existsDeviceBind == null ? 1 : 3);
+        record.setRelationType("ROOM");
+        record.setOldBindId(existsDeviceBind == null ? null : existsDeviceBind.getId());
+        record.setNewBindId(bind.getId());
 
         if (existsDeviceBind != null) {
             record.setOldStoreId(existsDeviceBind.getStoreId());
@@ -253,6 +259,11 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setBindRole(bindRole);
         record.setPositionNo(positionNo);
         record.setPrimaryFlag(primaryFlag);
+        record.setGatewayBindId(bind.getGatewayBindId());
+        record.setGatewayDeviceId(bind.getGatewayDeviceId());
+        record.setGatewayMac(bind.getGatewayMac());
+        record.setBindSource(bind.getBindSource());
+        record.setControlChannel(bind.getControlChannel());
         record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
         record.setOperatorName(operator);
         record.setOperatorPhone(null);
@@ -333,6 +344,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setDeviceType(bind.getDeviceType());
         record.setProductName(bind.getProductName());
         record.setActionType(2);
+        record.setRelationType("ROOM");
+        record.setOldBindId(bind.getId());
         record.setOldStoreId(bind.getStoreId());
         record.setOldRoomId(bind.getRoomId());
         record.setOldBuildId(bind.getBuildId());
@@ -340,6 +353,11 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setBindRole(bind.getBindRole());
         record.setPositionNo(bind.getPositionNo());
         record.setPrimaryFlag(bind.getPrimaryFlag());
+        record.setGatewayBindId(bind.getGatewayBindId());
+        record.setGatewayDeviceId(bind.getGatewayDeviceId());
+        record.setGatewayMac(bind.getGatewayMac());
+        record.setBindSource(bind.getBindSource());
+        record.setControlChannel(bind.getControlChannel());
         record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
         record.setOperatorName(operator);
         record.setOperatorPhone(null);

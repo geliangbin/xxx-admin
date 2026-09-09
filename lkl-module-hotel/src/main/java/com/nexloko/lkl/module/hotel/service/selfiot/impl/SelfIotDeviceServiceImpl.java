@@ -1215,6 +1215,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         record.setDeviceType(source.getDeviceType());
         record.setProductName(source.getProductName());
         record.setActionType(actionType);
+        record.setRelationType("ROOM");
         if (oldBind != null) {
             record.setOldBindId(oldBind.getId());
             record.setOldStoreId(oldBind.getStoreId());

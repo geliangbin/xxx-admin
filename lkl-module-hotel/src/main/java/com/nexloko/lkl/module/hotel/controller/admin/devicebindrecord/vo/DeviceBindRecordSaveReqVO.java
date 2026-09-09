@@ -30,6 +30,15 @@ public class DeviceBindRecordSaveReqVO {
     @NotNull(message = "操作类型：1绑定，2解绑，3换绑不能为空")
     private Integer actionType;
 
+    @Schema(description = "关系类型：ROOM 房间绑定，GATEWAY 上级网关绑定")
+    private String relationType;
+
+    @Schema(description = "原绑定ID")
+    private Long oldBindId;
+
+    @Schema(description = "新绑定ID")
+    private Long newBindId;
+
     @Schema(description = "原门店ID", example = "11634")
     private Long oldStoreId;
 
@@ -62,6 +71,21 @@ public class DeviceBindRecordSaveReqVO {
 
     @Schema(description = "是否主设备：0否，1是")
     private Integer primaryFlag;
+
+    @Schema(description = "上级网关绑定ID")
+    private Long gatewayBindId;
+
+    @Schema(description = "上级网关设备ID")
+    private Long gatewayDeviceId;
+
+    @Schema(description = "上级网关MAC")
+    private String gatewayMac;
+
+    @Schema(description = "绑定来源：1自有后台 2翼数同步 3工厂导入 4历史迁移")
+    private Integer bindSource;
+
+    @Schema(description = "控制通道：SELF_GATEWAY / BEANCOMM / MOBILE_BLE / MANUAL")
+    private String controlChannel;
 
     @Schema(description = "操作人ID", example = "706")
     private Long operatorId;

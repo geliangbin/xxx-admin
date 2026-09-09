@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotConfigApplyReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
@@ -22,6 +23,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.*;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
@@ -53,6 +55,9 @@ public class IotDeviceManagementService {
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private DeviceBindRecordMapper deviceBindRecordMapper;
 
     @Resource
     private DeviceModelMapper modelMapper;
@@ -489,6 +494,16 @@ public class IotDeviceManagementService {
             RoomDeviceBindDO childBind =
                     bindMapper.selectActiveByDeviceId(subId);
 
+            boolean alreadyBoundToGateway = oldTopology != null
+                    && (Objects.equals(oldTopology.getGatewayDeviceId(), gateway.getId())
+                    || (gatewayBind != null && Objects.equals(oldTopology.getGatewayBindId(), gatewayBind.getId())));
+            if (!alreadyBoundToGateway && childBind != null) {
+                alreadyBoundToGateway = Objects.equals(childBind.getGatewayDeviceId(), gateway.getId())
+                        || (childBind.getGatewayDeviceId() == null
+                        && gatewayBind != null
+                        && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId()));
+            }
+
             validateChildLocation(childBind);
             validateStoreScope(gatewayBind, childBind);
 
@@ -507,6 +522,13 @@ public class IotDeviceManagementService {
             boolean bleDirectLock = newTopology != null
                     && "BLE_DIRECT".equals(newTopology.getLinkMode())
                     && newTopology.getSlotNo() != null;
+
+            // 设备绑定记录是全设备统一审计流。仅首次建立该父子关系时写入，
+            // 幂等重试/拓扑修复不重复制造“绑定成功”记录。
+            if (!alreadyBoundToGateway) {
+                saveGatewayRelationRecord(sub, childBind, newTopology, gatewayBind, gateway, 1,
+                        "设备管理绑定上级网关");
+            }
 
             // 默认开启“绑定即配置”。一把门锁对应一条 F0/04 指令：
             // content = slotNo(1B) + childMac(6B)。批量绑定 N 把门锁即创建 N 条正式命令，
@@ -626,6 +648,10 @@ public class IotDeviceManagementService {
                     );
                 }
             }
+
+            // 使用解绑前快照写审计；即使 topology 已逻辑删除、room bind 已清路由，记录仍保留完整旧关系。
+            saveGatewayRelationRecord(sub, childBind, topology, gatewayBind, gateway, 2,
+                    "设备管理解除上级网关");
 
             Map<String, Object> logPayload = new LinkedHashMap<>();
             logPayload.put("gatewayId", gateway.getId());
@@ -1494,7 +1520,7 @@ public class IotDeviceManagementService {
                             "WHERE room_bind.deleted=0 " +
                             "AND room_bind.device_id=h_device.id " +
                             "AND (room.num LIKE CONCAT('%',{0},'%') " +
-                            "OR room.nick_num LIKE CONCAT('%',{0},'%') " +
+                            "OR room.nickNum LIKE CONCAT('%',{0},'%') " +
                             "OR room.name LIKE CONCAT('%',{0},'%'))" +
                             ")",
                     roomKeyword
@@ -2008,6 +2034,80 @@ public class IotDeviceManagementService {
 
     private Integer normalizePower(Integer power) {
         return power != null && power >= 0 && power <= 100 ? power : null;
+    }
+
+    /**
+     * 记录“子设备 - 上级网关”关系事件。
+     *
+     * <p>h_room_device_bind / h_self_iot_gateway_topology 保存当前状态；
+     * h_device_bind_record 只做 append-only 历史审计，不能反过来承担当前关系状态。</p>
+     */
+    private void saveGatewayRelationRecord(DeviceDO child,
+                                           RoomDeviceBindDO childBind,
+                                           SelfIotGatewayTopologyDO topology,
+                                           RoomDeviceBindDO gatewayBind,
+                                           DeviceDO gateway,
+                                           int actionType,
+                                           String remark) {
+        if (child == null || gateway == null) {
+            return;
+        }
+
+        Long storeId = childBind != null ? childBind.getStoreId()
+                : (topology == null ? null : topology.getStoreId());
+        Long roomId = childBind != null ? childBind.getRoomId()
+                : (topology == null ? null : topology.getRoomId());
+        Long buildId = childBind == null ? null : childBind.getBuildId();
+        Long floorId = childBind == null ? null : childBind.getFloorId();
+        Long childBindId = childBind != null ? childBind.getId()
+                : (topology == null ? null : topology.getChildBindId());
+
+        DeviceBindRecordDO record = new DeviceBindRecordDO();
+        record.setDeviceId(child.getId());
+        record.setDeviceMac(child.getDeviceMac());
+        record.setDeviceType(child.getDeviceType());
+        record.setProductName(child.getProductName());
+        record.setActionType(actionType);
+        record.setRelationType("GATEWAY");
+
+        if (actionType == 2) {
+            record.setOldBindId(childBindId);
+            record.setOldStoreId(storeId);
+            record.setOldRoomId(roomId);
+            record.setOldBuildId(buildId);
+            record.setOldFloorId(floorId);
+        } else {
+            record.setNewBindId(childBindId);
+            record.setNewStoreId(storeId);
+            record.setNewRoomId(roomId);
+            record.setNewBuildId(buildId);
+            record.setNewFloorId(floorId);
+        }
+
+        record.setBindRole(childBind != null ? childBind.getBindRole()
+                : (topology == null ? null : topology.getBindRole()));
+        record.setPositionNo(childBind != null ? childBind.getPositionNo()
+                : (topology == null ? null : topology.getPositionNo()));
+        record.setPrimaryFlag(childBind == null ? null : childBind.getPrimaryFlag());
+        record.setGatewayBindId(gatewayBind != null ? gatewayBind.getId()
+                : (topology == null ? null : topology.getGatewayBindId()));
+        record.setGatewayDeviceId(gateway.getId());
+        record.setGatewayMac(gateway.getDeviceMac());
+        record.setBindSource(childBind != null && childBind.getBindSource() != null
+                ? childBind.getBindSource() : 1);
+        record.setControlChannel(StrUtil.blankToDefault(
+                childBind == null ? null : childBind.getControlChannel(),
+                "SELF_GATEWAY"));
+        record.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        String operator = currentOperatorName();
+        record.setOperatorName(operator);
+        record.setRemark(remark);
+        record.setCreator(operator);
+        record.setUpdater(operator);
+        record.setCreateTime(LocalDateTime.now());
+        record.setUpdateTime(LocalDateTime.now());
+        record.setDeleted(false);
+        deviceBindRecordMapper.insert(record);
     }
 
     private String currentOperatorName() {

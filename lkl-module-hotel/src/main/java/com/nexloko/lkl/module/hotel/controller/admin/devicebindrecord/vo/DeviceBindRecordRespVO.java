@@ -1,103 +1,116 @@
 package com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo;
 
+import cn.idev.excel.annotation.ExcelIgnoreUnannotated;
+import cn.idev.excel.annotation.ExcelProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
-import lombok.*;
-import java.util.*;
-import org.springframework.format.annotation.DateTimeFormat;
-import java.time.LocalDateTime;
-import cn.idev.excel.annotation.*;
+import lombok.Data;
 
+import java.time.LocalDateTime;
+
+/**
+ * 设备绑定记录统一展示 VO。
+ *
+ * <p>一行代表一次设备关系变更事件：绑定 / 解绑 / 换绑。
+ * ROOM 表示设备与门店/房间的归属关系；GATEWAY 表示子设备与上级网关的父子关系。</p>
+ */
 @Schema(description = "管理后台 - 设备绑定历史记录 Response VO")
 @Data
 @ExcelIgnoreUnannotated
 public class DeviceBindRecordRespVO {
 
-    @Schema(description = "主键ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "1594")
-    @ExcelProperty("主键ID")
+    @ExcelProperty("记录ID")
     private Long id;
 
-    @Schema(description = "设备ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "1780")
     @ExcelProperty("设备ID")
     private Long deviceId;
 
-    @Schema(description = "设备MAC", requiredMode = Schema.RequiredMode.REQUIRED)
+    @ExcelProperty("设备名称")
+    private String deviceName;
+
     @ExcelProperty("设备MAC")
     private String deviceMac;
 
-    @Schema(description = "设备类型", example = "1")
     @ExcelProperty("设备类型")
     private Integer deviceType;
 
-    @Schema(description = "产品名称", example = "张三")
+    @ExcelProperty("设备类型名称")
+    private String deviceTypeName;
+
     @ExcelProperty("产品名称")
     private String productName;
 
-    @Schema(description = "操作类型：1绑定，2解绑，3换绑", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @ExcelProperty("操作类型：1绑定，2解绑，3换绑")
+    @ExcelProperty("操作类型")
     private Integer actionType;
 
-    @Schema(description = "原门店ID", example = "11634")
-    @ExcelProperty("原门店ID")
+    @ExcelProperty("操作类型名称")
+    private String actionTypeName;
+
+    @ExcelProperty("关系类型")
+    private String relationType;
+
+    @ExcelProperty("关系类型名称")
+    private String relationTypeName;
+
+    private Long oldBindId;
+    private Long newBindId;
+
     private Long oldStoreId;
+    @ExcelProperty("原门店")
+    private String oldStoreName;
 
-    @Schema(description = "原房间ID", example = "5647")
-    @ExcelProperty("原房间ID")
     private Long oldRoomId;
-
-    @Schema(description = "原楼栋ID", example = "22526")
-    @ExcelProperty("原楼栋ID")
     private Long oldBuildId;
-
-    @Schema(description = "原楼层ID", example = "28785")
-    @ExcelProperty("原楼层ID")
     private Long oldFloorId;
+    @ExcelProperty("原房间")
+    private String oldRoomLabel;
 
-    @Schema(description = "新门店ID", example = "22030")
-    @ExcelProperty("新门店ID")
     private Long newStoreId;
+    @ExcelProperty("新门店")
+    private String newStoreName;
 
-    @Schema(description = "新房间ID", example = "24430")
-    @ExcelProperty("新房间ID")
     private Long newRoomId;
-
-    @Schema(description = "新楼栋ID", example = "4413")
-    @ExcelProperty("新楼栋ID")
     private Long newBuildId;
-
-    @Schema(description = "新楼层ID", example = "9303")
-    @ExcelProperty("新楼层ID")
     private Long newFloorId;
+    @ExcelProperty("新房间")
+    private String newRoomLabel;
 
-    @Schema(description = "绑定角色，例如：ROOM_LOCK、GATEWAY、WATER_METER、ELECTRIC_METER")
-    @ExcelProperty("绑定角色，例如：ROOM_LOCK、GATEWAY、WATER_METER、ELECTRIC_METER")
+    @ExcelProperty("绑定角色")
     private String bindRole;
 
-    @Schema(description = "设备位置序号")
-    @ExcelProperty("设备位置序号")
     private Integer positionNo;
-
-    @Schema(description = "是否主设备：0否，1是")
-    @ExcelProperty("是否主设备：0否，1是")
     private Integer primaryFlag;
 
-    @Schema(description = "操作人ID", example = "706")
-    @ExcelProperty("操作人ID")
+    private Long gatewayBindId;
+    private Long gatewayDeviceId;
+
+    @ExcelProperty("上级网关")
+    private String gatewayName;
+
+    @ExcelProperty("上级网关MAC")
+    private String gatewayMac;
+
+    private Integer bindSource;
+    private String bindSourceName;
+
+    @ExcelProperty("控制通道")
+    private String controlChannel;
+
     private Long operatorId;
 
-    @Schema(description = "操作人名称", example = "耐客斯")
-    @ExcelProperty("操作人名称")
+    @ExcelProperty("操作人")
     private String operatorName;
 
-    @Schema(description = "操作人手机号")
-    @ExcelProperty("操作人手机号")
     private String operatorPhone;
 
-    @Schema(description = "备注", example = "你猜")
+    @ExcelProperty("绑定对象")
+    private String bindingObject;
+
+    @ExcelProperty("变更说明")
+    private String changeSummary;
+
     @ExcelProperty("备注")
     private String remark;
 
-    @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
-    @ExcelProperty("创建时间")
+    @ExcelProperty("操作时间")
     private LocalDateTime createTime;
-
-}
+}

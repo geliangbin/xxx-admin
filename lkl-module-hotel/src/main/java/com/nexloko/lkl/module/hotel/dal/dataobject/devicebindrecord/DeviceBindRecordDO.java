@@ -1,9 +1,6 @@
 package com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord;
 
 import lombok.*;
-import java.util.*;
-import java.time.LocalDateTime;
-import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.annotation.*;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
 
@@ -47,6 +44,10 @@ public class DeviceBindRecordDO extends BaseDO {
      * 操作类型：1绑定，2解绑，3换绑
      */
     private Integer actionType;
+    /**
+     * 关系类型：ROOM 房间归属绑定；GATEWAY 子设备与上级网关绑定。
+     */
+    private String relationType;
     /**
      * 原绑定ID，换绑/解绑时记录旧 h_room_device_bind.id。
      */
