@@ -104,7 +104,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
         }
 
         if (updated > 0) {
-            updateDeviceOnlineStatus(auth, ONLINE);
+            markDeviceConnectedAndActivated(auth, eventTime);
             projectionService.reportOnline(auth.getDeviceDbId(), true, eventTime, "EMQX");
             log.info("[设备MQTT上线][完成] clientId={}, productKey={}, deviceMac={}, deviceDbId={}, connectedAt={}, eventTime={}",
                     clientId, auth.getProductKey(), auth.getDeviceMac(), auth.getDeviceDbId(), connectedAt, eventTime);
@@ -273,6 +273,31 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
         session.setCleanStart(toTinyInt(event.getCleanStart()));
         session.setUpdater(SYSTEM_OPERATOR);
         return session;
+    }
+
+    /**
+     * 成功建立 MQTT 会话即视为设备已完成平台激活。
+     * 这里同时推进 h_device.activation_status 与 iot_device_auth.provision_status，
+     * 从源头避免“已经连过平台，离线后又显示未激活”的生命周期倒退。
+     */
+    private void markDeviceConnectedAndActivated(IotDeviceAuthDO auth, LocalDateTime eventTime) {
+        if (auth.getDeviceDbId() == null) {
+            log.warn("[设备MQTT状态][h_device跳过] deviceDbId为空 clientId={}, deviceMac={}",
+                    auth.getClientId(), auth.getDeviceMac());
+        } else {
+            int rows = deviceMapper.markMqttConnectedById(auth.getDeviceDbId(), SYSTEM_OPERATOR);
+            if (rows == 0) {
+                log.warn("[设备MQTT上线][h_device未更新] deviceDbId={}, deviceMac={}",
+                        auth.getDeviceDbId(), auth.getDeviceMac());
+            }
+        }
+
+        if (auth.getId() != null) {
+            int rows = iotDeviceAuthMapper.markProvisionActivated(auth.getId(), eventTime, SYSTEM_OPERATOR);
+            if (rows == 0) {
+                log.warn("[设备MQTT上线][认证激活状态未更新] authId={}, clientId={}", auth.getId(), auth.getClientId());
+            }
+        }
     }
 
     private void updateDeviceOnlineStatus(IotDeviceAuthDO auth, int onlineStatus) {

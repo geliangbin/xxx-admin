@@ -67,6 +67,19 @@ public class IotDeviceManagementController {
     }
 
     /**
+     * 设备管理专用全局分页。
+     *
+     * <p>与通用 /page 不同，本接口不跟随顶部 X-Store-Id：平台角色默认查看全部设备，
+     * 门店角色默认查看其授权门店内的设备；只有 reqVO.storeId 作为页面内显式门店筛选条件。</p>
+     */
+    @GetMapping("/management-page")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<IotDeviceRespVO>> managementPage(
+            @Valid IotDevicePageReqVO reqVO) {
+        return success(service.managementPage(reqVO));
+    }
+
+    /**
      * 导出设备。
      *
      * <p>前端已经固定调用 /iot/device/export-excel；原兼容 Controller 未实现该路由，
@@ -77,6 +90,19 @@ public class IotDeviceManagementController {
     public void exportExcel(@Valid IotDevicePageReqVO reqVO, HttpServletResponse response) throws IOException {
         reqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<IotDeviceExportExcelVO> list = service.page(reqVO).getList().stream()
+                .map(IotDeviceExportExcelVO::from)
+                .collect(Collectors.toList());
+        ExcelUtils.write(response, "物联网设备.xls", "设备列表", IotDeviceExportExcelVO.class, list);
+    }
+
+    /**
+     * 设备管理专用全局导出；作用域规则与 /management-page 完全一致，不跟随顶部门店。
+     */
+    @GetMapping("/management-export-excel")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:export','iot:device:query','hotel:device:query')")
+    public void managementExportExcel(@Valid IotDevicePageReqVO reqVO, HttpServletResponse response) throws IOException {
+        reqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        List<IotDeviceExportExcelVO> list = service.managementPage(reqVO).getList().stream()
                 .map(IotDeviceExportExcelVO::from)
                 .collect(Collectors.toList());
         ExcelUtils.write(response, "物联网设备.xls", "设备列表", IotDeviceExportExcelVO.class, list);
@@ -241,6 +267,7 @@ public class IotDeviceManagementController {
      * 获取指定网关下的子设备列表
      */
     @GetMapping("/sub-device-list")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     public CommonResult<List<IotDeviceRespVO>> subDeviceList(
             @RequestParam Long gatewayId) {
         return success(service.subDevices(gatewayId));
@@ -270,6 +297,7 @@ public class IotDeviceManagementController {
      * 分页查询尚未绑定网关的子设备
      */
     @GetMapping("/unbound-sub-device-page")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     public CommonResult<PageResult<IotDeviceRespVO>> unboundSubDevicePage(
             @Valid IotDevicePageReqVO reqVO) {
         return success(service.unboundSubDevices(reqVO));

@@ -26,6 +26,16 @@ public class IotDeviceRespVO {
     private String picUrl;
     private Long gatewayId;
     private String gatewayMac;
+    /**
+     * MQTT 实时在线状态：0 离线，1 在线。
+     *
+     * <p>该字段只表达连接态，不再与 activationStatus 混用。</p>
+     */
+    private Integer onlineStatus;
+    /**
+     * 兼容旧 IoT 页面状态字典：1 在线，2 离线。
+     * 设备管理场景不再返回 0（未激活）。
+     */
     private Integer state;
     private LocalDateTime onlineTime;
     private LocalDateTime offlineTime;

@@ -33,6 +33,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.iot.IotMacUtils;
 import com.nexloko.lkl.module.hotel.util.iot.IotMqttSecretKeyValidator;
 import com.nexloko.lkl.module.hotel.util.iot.IotSecretUtils;
@@ -95,6 +96,13 @@ public class IotDeviceManagementService {
     @Resource
     private StorePermissionHelper storePermissionHelper;
 
+    /**
+     * 设备管理全局列表使用“登录账号授权门店集合”作为数据权限边界，
+     * 不读取顶部门店 X-Store-Id。
+     */
+    @Resource
+    private UserStoreService userStoreService;
+
     @Resource
     private SelfIotGatewayTopologyService topologyService;
 
@@ -128,6 +136,28 @@ public class IotDeviceManagementService {
     public PageResult<IotDeviceRespVO> page(IotDevicePageReqVO req) {
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
         appendCurrentStoreScope(wrapper, req.getStoreId());
+        PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
+
+        return new PageResult<>(
+                respList(page.getList()),
+                page.getTotal()
+        );
+    }
+
+    /**
+     * “设备管理”菜单专用分页。
+     *
+     * <p>核心原则：设备库存是平台级主数据，不能被顶部“当前门店”绑死。
+     * 本方法完全不读取 X-Store-Id，只使用页面内 storeId 作为显式筛选条件：</p>
+     * <ul>
+     *     <li>平台角色：未选门店时查看全部 h_device（包含尚未绑定门店的库存设备）；</li>
+     *     <li>门店角色：未选门店时查看其全部授权门店设备；</li>
+     *     <li>选择门店：所有角色都只能筛选自己有权限的门店。</li>
+     * </ul>
+     */
+    public PageResult<IotDeviceRespVO> managementPage(IotDevicePageReqVO req) {
+        LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
+        appendManagementStoreScope(wrapper, req.getStoreId());
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
 
         return new PageResult<>(
@@ -583,6 +613,11 @@ public class IotDeviceManagementService {
         RoomDeviceBindDO gatewayBind =
                 bindMapper.selectActiveByDeviceId(gateway.getId());
 
+        // 全局设备管理不再依赖顶部门店，因此写操作必须按目标网关自身归属做权限校验。
+        if (gatewayBind != null && gatewayBind.getStoreId() != null) {
+            validateCurrentStorePermission(gatewayBind.getStoreId());
+        }
+
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
 
@@ -693,6 +728,11 @@ public class IotDeviceManagementService {
         // 兼容历史数据：旧版本只有 h_room_device_bind.gateway_bind_id 时也能继续显示。
         RoomDeviceBindDO gatewayBind =
                 bindMapper.selectActiveByDeviceId(gatewayId);
+
+        // 已归属门店的网关按目标门店做账号权限校验；不再要求顶部门店必须先切换到同一家。
+        if (gatewayBind != null && gatewayBind.getStoreId() != null) {
+            validateCurrentStorePermission(gatewayBind.getStoreId());
+        }
 
         if (gatewayBind != null) {
             bindMapper.selectActiveChildrenByGatewayBindId(gatewayBind.getId())
@@ -1434,6 +1474,8 @@ public class IotDeviceManagementService {
                             .like(DeviceDO::getDeviceSn, k)
                             .or()
                             .like(DeviceDO::getDeviceMac, mac)
+                            .or()
+                            .like(DeviceDO::getProductName, k)
             );
         }
 
@@ -1445,7 +1487,11 @@ public class IotDeviceManagementService {
                     DeviceDO::getModelId,
                     p.getModelId()
             );
-        } else if (req.getDeviceType() != null) {
+        }
+
+        // 连接形态允许与产品筛选组合；尤其网关绑定候选会强制 deviceType=1，
+        // 不能因为同时选择了 productId 就绕过“必须是网关子设备”的约束。
+        if (req.getDeviceType() != null) {
             List<Long> mids =
                     productMapper.selectList(
                                     new LambdaQueryWrapper<IotProductDO>()
@@ -1467,6 +1513,38 @@ public class IotDeviceManagementService {
                 w.eq(DeviceDO::getId, -1L);
             } else {
                 w.in(DeviceDO::getModelId, mids);
+            }
+        }
+
+        // 门锁/取电开关/网关等业务硬件类型来自 h_device.device_type，
+        // 与 iot_product.connect_type（直连/网关子设备/网关）严格分开。
+        if (req.getBusinessDeviceType() != null) {
+            if (Integer.valueOf(99).equals(req.getBusinessDeviceType())) {
+                // “未知”不仅包含显式 99，也兼容历史 NULL/超出当前枚举范围的数据。
+                w.and(x -> x.isNull(DeviceDO::getDeviceType)
+                        .or()
+                        .notIn(DeviceDO::getDeviceType, Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9)));
+            } else {
+                w.eq(DeviceDO::getDeviceType, req.getBusinessDeviceType());
+            }
+        }
+
+        // 当前是否已绑定任意门店，以实时 h_room_device_bind 为准，避免 h_device.bind_status 历史值不同步。
+        if (req.getBindStatus() != null) {
+            if (Integer.valueOf(1).equals(req.getBindStatus())) {
+                w.exists(
+                        "SELECT 1 FROM h_room_device_bind bind_scope " +
+                                "WHERE bind_scope.deleted=0 " +
+                                "AND (bind_scope.device_id=h_device.id " +
+                                "OR bind_scope.device_mac=h_device.device_mac)"
+                );
+            } else if (Integer.valueOf(0).equals(req.getBindStatus())) {
+                w.notExists(
+                        "SELECT 1 FROM h_room_device_bind bind_scope " +
+                                "WHERE bind_scope.deleted=0 " +
+                                "AND (bind_scope.device_id=h_device.id " +
+                                "OR bind_scope.device_mac=h_device.device_mac)"
+                );
             }
         }
 
@@ -1498,14 +1576,16 @@ public class IotDeviceManagementService {
         }
 
         if (StrUtil.isNotBlank(req.getNickname())) {
-            String nickname =
-                    req.getNickname().replace("'", "''");
+            String nickname = req.getNickname().trim();
 
-            w.exists(
-                    "SELECT 1 FROM iot_device_profile p " +
+            w.apply(
+                    "EXISTS (" +
+                            "SELECT 1 FROM iot_device_profile p " +
                             "WHERE p.deleted=0 " +
                             "AND p.device_id=h_device.id " +
-                            "AND p.nickname LIKE '%" + nickname + "%'"
+                            "AND p.nickname LIKE CONCAT('%',{0},'%')" +
+                            ")",
+                    nickname
             );
         }
 
@@ -1518,7 +1598,8 @@ public class IotDeviceManagementService {
                             "SELECT 1 FROM h_room_device_bind room_bind " +
                             "INNER JOIN h_room room ON room.id=room_bind.room_id AND room.deleted=0 " +
                             "WHERE room_bind.deleted=0 " +
-                            "AND room_bind.device_id=h_device.id " +
+                            "AND (room_bind.device_id=h_device.id " +
+                            "OR room_bind.device_mac=h_device.device_mac) " +
                             "AND (room.num LIKE CONCAT('%',{0},'%') " +
                             "OR room.nickNum LIKE CONCAT('%',{0},'%') " +
                             "OR room.name LIKE CONCAT('%',{0},'%'))" +
@@ -1528,14 +1609,86 @@ public class IotDeviceManagementService {
         }
 
         if (req.getGroupId() != null) {
-            w.exists(
-                    "SELECT 1 FROM iot_device_group_rel gr " +
+            w.apply(
+                    "EXISTS (" +
+                            "SELECT 1 FROM iot_device_group_rel gr " +
                             "WHERE gr.device_id=h_device.id " +
-                            "AND gr.group_id=" + req.getGroupId()
+                            "AND gr.group_id={0}" +
+                            ")",
+                    req.getGroupId()
             );
         }
 
         return w;
+    }
+
+    /**
+     * 设备管理菜单的数据权限与门店筛选。
+     *
+     * <p>这里故意不读取 {@link StoreRequestUtils#getRequestStoreId()}，否则顶部“当前门店”会再次
+     * 把全局设备管理锁死在单门店。页面显式 storeId 只做过滤，账号授权范围才是权限边界。</p>
+     */
+    private void appendManagementStoreScope(
+            LambdaQueryWrapperX<DeviceDO> wrapper,
+            Long requestStoreId) {
+
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId == null) {
+            wrapper.eq(DeviceDO::getId, -1L);
+            return;
+        }
+
+        // 页面明确选择了门店：只允许筛选当前账号有权限的门店。
+        if (requestStoreId != null) {
+            if (!userStoreService.hasStorePermission(requestStoreId)) {
+                wrapper.eq(DeviceDO::getId, -1L);
+                return;
+            }
+            appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
+            return;
+        }
+
+        // 平台角色的“全部”是真正平台级设备库存：包括未绑定任何门店的出厂设备。
+        if (userStoreService.isPlatformRoleUser(loginUserId)) {
+            return;
+        }
+
+        // 门店角色只能看到自己全部授权门店中的设备；未绑定门店的库存没有可证明的门店归属，不能下放。
+        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+        if (authorizedStoreIds == null || authorizedStoreIds.isEmpty()) {
+            wrapper.eq(DeviceDO::getId, -1L);
+            return;
+        }
+        appendStoreExists(wrapper, authorizedStoreIds);
+    }
+
+    /**
+     * 通过当前有效房间绑定将 h_device 映射到一个或多个授权门店。
+     * storeIds 来自服务端权限服务，不接收客户端原始字符串。
+     */
+    private void appendStoreExists(
+            LambdaQueryWrapperX<DeviceDO> wrapper,
+            Collection<Long> storeIds) {
+
+        String ids = storeIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(String::valueOf)
+                .collect(Collectors.joining(","));
+        if (ids.isEmpty()) {
+            wrapper.eq(DeviceDO::getId, -1L);
+            return;
+        }
+
+        wrapper.apply(
+                "EXISTS (" +
+                        "SELECT 1 FROM h_room_device_bind management_store_bind " +
+                        "WHERE management_store_bind.deleted=0 " +
+                        "AND (management_store_bind.device_id=h_device.id " +
+                        "OR management_store_bind.device_mac=h_device.device_mac) " +
+                        "AND management_store_bind.store_id IN (" + ids + ")" +
+                        ")"
+        );
     }
 
     /**
@@ -1628,24 +1781,43 @@ public class IotDeviceManagementService {
                                 LinkedHashMap::new
                         ));
 
-        Map<Long, RoomDeviceBindDO> bindByDeviceId = deviceIds.isEmpty()
-                ? Collections.emptyMap()
-                : bindMapper.selectList(
-                                new LambdaQueryWrapper<RoomDeviceBindDO>()
-                                        .in(RoomDeviceBindDO::getDeviceId, deviceIds)
-                                        .eq(RoomDeviceBindDO::getDeleted, false)
-                                        .orderByDesc(RoomDeviceBindDO::getId)
-                        )
-                        .stream()
-                        .filter(x -> x.getDeviceId() != null)
-                        .collect(Collectors.toMap(
-                                RoomDeviceBindDO::getDeviceId,
-                                x -> x,
-                                (left, right) -> left,
-                                LinkedHashMap::new
-                        ));
+        Set<String> deviceMacs = devices.stream()
+                .map(DeviceDO::getDeviceMac)
+                .filter(StrUtil::isNotBlank)
+                .map(this::normalizeMacLoose)
+                .filter(StrUtil::isNotBlank)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
 
-        Set<Long> storeIds = bindByDeviceId.values().stream()
+        List<RoomDeviceBindDO> activeBinds;
+        if (deviceIds.isEmpty()) {
+            activeBinds = Collections.emptyList();
+        } else {
+            LambdaQueryWrapper<RoomDeviceBindDO> bindQuery = new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .and(q -> {
+                        q.in(RoomDeviceBindDO::getDeviceId, deviceIds);
+                        if (!deviceMacs.isEmpty()) {
+                            q.or().in(RoomDeviceBindDO::getDeviceMac, deviceMacs);
+                        }
+                    })
+                    .orderByDesc(RoomDeviceBindDO::getId);
+            activeBinds = bindMapper.selectList(bindQuery);
+        }
+
+        // 正常数据优先通过 device_id 关联；兼容历史仅保存 device_mac 的绑定记录。
+        Map<Long, RoomDeviceBindDO> bindByDeviceId = new LinkedHashMap<>();
+        Map<String, RoomDeviceBindDO> bindByDeviceMac = new LinkedHashMap<>();
+        for (RoomDeviceBindDO bind : activeBinds) {
+            if (bind.getDeviceId() != null) {
+                bindByDeviceId.putIfAbsent(bind.getDeviceId(), bind);
+            }
+            String bindMac = normalizeMacLoose(bind.getDeviceMac());
+            if (StrUtil.isNotBlank(bindMac)) {
+                bindByDeviceMac.putIfAbsent(bindMac, bind);
+            }
+        }
+
+        Set<Long> storeIds = activeBinds.stream()
                 .map(RoomDeviceBindDO::getStoreId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
@@ -1656,7 +1828,7 @@ public class IotDeviceManagementService {
                         .filter(x -> !Boolean.TRUE.equals(x.getDeleted()))
                         .collect(Collectors.toMap(StoreDO::getId, x -> x, (a, b) -> a));
 
-        Set<Long> roomIds = bindByDeviceId.values().stream()
+        Set<Long> roomIds = activeBinds.stream()
                 .map(RoomDeviceBindDO::getRoomId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
@@ -1780,9 +1952,10 @@ public class IotDeviceManagementService {
             r.setBusinessDeviceType(d.getDeviceType());
             r.setSerialNumber(d.getDeviceSn());
             r.setCreateTime(d.getCreateTime());
-            r.setState(Integer.valueOf(1).equals(d.getOnlineStatus())
-                    ? 1
-                    : (Integer.valueOf(1).equals(d.getActivationStatus()) ? 0 : 2));
+            // “在线状态”只表达 MQTT 连接态：1 在线，0 离线；旧 state 字段仅保留 1/2 兼容字典。
+            // 不再把 activation_status=1 映射成“未激活”，避免一个连接态字段混入生命周期状态。
+            r.setOnlineStatus(normalizeOnlineStatus(d.getOnlineStatus()));
+            r.setState(toLegacyConnectionState(r.getOnlineStatus()));
 
             IotProductDO product = productByModelId.get(d.getModelId());
             if (product != null) {
@@ -1818,11 +1991,18 @@ public class IotDeviceManagementService {
                 r.setOnlineTime(session.getConnectedAt());
                 r.setOfflineTime(session.getDisconnectedAt());
                 r.setIp(session.getPeerHost());
+                if (session.getOnlineStatus() != null) {
+                    r.setOnlineStatus(normalizeOnlineStatus(session.getOnlineStatus()));
+                    r.setState(toLegacyConnectionState(r.getOnlineStatus()));
+                }
             }
 
             applyRuntimeSnapshot(r, d, statusByDeviceId.get(d.getId()));
 
             RoomDeviceBindDO bind = bindByDeviceId.get(d.getId());
+            if (bind == null) {
+                bind = bindByDeviceMac.get(normalizeMacLoose(d.getDeviceMac()));
+            }
             if (bind != null) {
                 r.setBindId(bind.getId());
                 r.setStoreId(bind.getStoreId());
@@ -1878,17 +2058,8 @@ public class IotDeviceManagementService {
         r.setSerialNumber(d.getDeviceSn());
         r.setCreateTime(d.getCreateTime());
 
-        r.setState(
-                Integer.valueOf(1).equals(d.getOnlineStatus())
-                        ? 1
-                        : (
-                        Integer.valueOf(1).equals(
-                                d.getActivationStatus()
-                        )
-                        ? 0
-                        : 2
-                )
-        );
+        r.setOnlineStatus(normalizeOnlineStatus(d.getOnlineStatus()));
+        r.setState(toLegacyConnectionState(r.getOnlineStatus()));
 
         IotProductDO product = d.getModelId() == null
                 ? null
@@ -1939,6 +2110,10 @@ public class IotDeviceManagementService {
                 r.setOnlineTime(session.getConnectedAt());
                 r.setOfflineTime(session.getDisconnectedAt());
                 r.setIp(session.getPeerHost());
+                if (session.getOnlineStatus() != null) {
+                    r.setOnlineStatus(normalizeOnlineStatus(session.getOnlineStatus()));
+                    r.setState(toLegacyConnectionState(r.getOnlineStatus()));
+                }
             }
         }
 
@@ -2009,6 +2184,19 @@ public class IotDeviceManagementService {
         }
 
         return r;
+    }
+
+    /** MQTT 在线值收敛成二态：只有 1 是在线，其余（NULL/0/历史异常值）统一离线。 */
+    private int normalizeOnlineStatus(Integer onlineStatus) {
+        return Integer.valueOf(1).equals(onlineStatus) ? 1 : 0;
+    }
+
+    /**
+     * 兼容既有 IOT_DEVICE_STATE 字典：1=在线，2=离线。
+     * 设备管理不再返回 0=未激活；激活状态应由独立生命周期字段表达。
+     */
+    private int toLegacyConnectionState(Integer onlineStatus) {
+        return Integer.valueOf(1).equals(onlineStatus) ? 1 : 2;
     }
 
     /**

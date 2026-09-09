@@ -163,6 +163,31 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .eq(DeviceDO::getDeleted, false));
     }
 
+    /**
+     * MQTT 首次/再次成功连接：同步在线状态，并把库存设备标记为“已激活”。
+     *
+     * <p>h_device.activation_status 的既有语义是：0未知、1未激活、2已激活、3测试模式。
+     * 成功通过三元组认证并建立 EMQX 会话，已经足以证明设备完成平台激活；后续离线只更新
+     * online_status，不应重新退回“未激活”。</p>
+     */
+    default int markMqttConnectedById(Long deviceId, String updater) {
+        if (deviceId == null) {
+            return 0;
+        }
+
+        // 在线状态必须无条件推进；测试模式(activation_status=3)属于独立生命周期，不能被覆盖。
+        int rows = updateOnlineStatusById(deviceId, 1, updater);
+        update(null, new LambdaUpdateWrapper<DeviceDO>()
+                .set(DeviceDO::getActivationStatus, 2)
+                .set(DeviceDO::getUpdater, updater)
+                .eq(DeviceDO::getId, deviceId)
+                .eq(DeviceDO::getDeleted, false)
+                .and(x -> x.isNull(DeviceDO::getActivationStatus)
+                        .or()
+                        .ne(DeviceDO::getActivationStatus, 3)));
+        return rows;
+    }
+
     static String normalizeMac(String mac) {
         if (mac == null) {
             return null;

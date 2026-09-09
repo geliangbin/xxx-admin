@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo;
 
 import cn.idev.excel.annotation.ExcelIgnoreUnannotated;
 import cn.idev.excel.annotation.ExcelProperty;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -23,8 +24,13 @@ public class IotDeviceExportExcelVO {
     @ExcelProperty("产品")
     private String productName;
 
+    /** 门锁/取电开关/网关等真实业务设备类型。 */
     @ExcelProperty("设备类型")
     private String deviceType;
+
+    /** 直连/网关子设备/网关，属于连接拓扑形态，不再混叫“设备类型”。 */
+    @ExcelProperty("连接形态")
+    private String connectType;
 
     @ExcelProperty("所属门店")
     private String storeName;
@@ -53,35 +59,30 @@ public class IotDeviceExportExcelVO {
         target.setDeviceMac(source.getDeviceMac());
         target.setProductKey(source.getProductKey());
         target.setProductName(source.getProductName());
-        target.setDeviceType(deviceTypeName(source.getDeviceType()));
+        target.setDeviceType(DeviceTypeEnum.ofType(source.getBusinessDeviceType()).getName());
+        target.setConnectType(connectTypeName(source.getDeviceType()));
         target.setStoreName(source.getStoreName());
         target.setRoom(firstNotBlank(source.getRoomNickNum(), source.getRoomNum(), source.getRoomName()));
         target.setGatewayMac(source.getGatewayMac());
         target.setSubDeviceCount(source.getSubDeviceCount());
-        target.setState(stateName(source.getState()));
+        target.setState(onlineStatusName(source.getOnlineStatus()));
         target.setOnlineTime(source.getOnlineTime());
         target.setNickname(source.getNickname());
         return target;
     }
 
-    private static String deviceTypeName(Integer value) {
+    private static String connectTypeName(Integer value) {
         if (value == null) return "";
         switch (value) {
-            case 0: return "直连设备";
+            case 0: return "直连/独立";
             case 1: return "网关子设备";
-            case 2: return "网关设备";
+            case 2: return "网关";
             default: return String.valueOf(value);
         }
     }
 
-    private static String stateName(Integer value) {
-        if (value == null) return "";
-        switch (value) {
-            case 0: return "离线";
-            case 1: return "在线";
-            case 2: return "未激活";
-            default: return String.valueOf(value);
-        }
+    private static String onlineStatusName(Integer value) {
+        return Integer.valueOf(1).equals(value) ? "在线" : "离线";
     }
 
     private static String firstNotBlank(String... values) {

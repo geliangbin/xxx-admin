@@ -7,17 +7,32 @@ import lombok.Data;
 public class IotDevicePageReqVO extends PageParam {
 
     /**
-     * 当前门店 ID。
+     * 门店筛选 ID。
      *
-     * <p>设备管理页面通常由顶部“切换门店”驱动；前端会显式传入该值。
-     * 后端同时兼容从 X-Store-Id 请求头读取，保证分页、选择器等复用接口也能按当前门店隔离。</p>
+     * <p>该字段有两种使用语义：</p>
+     * <ul>
+     *     <li>/iot/device/page：兼容旧页面，仍可与 X-Store-Id 顶部门店共同限定当前门店；</li>
+     *     <li>/iot/device/management-page：设备管理专用显式筛选条件，只认页面传入值，完全忽略 X-Store-Id。</li>
+     * </ul>
      */
     private Long storeId;
 
     private String deviceName;
     private String deviceMac;
     private Long productId;
+
+    /**
+     * 产品连接形态：0 直连/独立，1 网关子设备，2 网关。
+     * 注意：这不是门锁/取电开关/网关等业务硬件类型。
+     */
     private Integer deviceType;
+
+    /**
+     * 业务硬件类型：1 门锁、2 干接点、3 门锁模块、4 取电开关、5 蓝牙485、
+     * 6 发卡器、7 网关、8 梯禁、9 门禁、99 未知。
+     */
+    private Integer businessDeviceType;
+
     private Integer state;
     /** 兼容旧设备状态筛选参数。 */
     private Integer status;
@@ -28,5 +43,15 @@ public class IotDevicePageReqVO extends PageParam {
     /** 房间关键字：匹配房间号、房间别名或房间名称。 */
     private String roomKeyword;
     private Long gatewayId;
+
+    /**
+     * 统一关键字：设备名称、MAC、SN、产品名称。
+     */
     private String keyword;
+
+    /**
+     * 当前门店归属状态：0 未绑定任何门店，1 已存在有效房间/门店绑定。
+     * 以 h_room_device_bind.deleted=0 为实时事实，不依赖 h_device.bind_status 历史冗余值。
+     */
+    private Integer bindStatus;
 }
