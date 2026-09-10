@@ -6,9 +6,11 @@ import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordHistoryPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.service.devicebindrecord.DeviceBindRecordService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -78,12 +80,48 @@ public class DeviceBindRecordController {
         return success(BeanUtils.toBean(record, DeviceBindRecordRespVO.class));
     }
 
+    /**
+     * 原始动作级分页。保留兼容能力，不再作为“绑定记录”菜单外层列表的数据源。
+     */
     @GetMapping("/page")
-    @Operation(summary = "获得全部设备绑定记录分页（不跟随顶部门店）")
+    @Operation(summary = "获得设备绑定动作分页（动作级，兼容接口）")
     @PreAuthorize("@ss.hasAnyPermissions('hotel:device-bind-record:query','iot:device:query','hotel:device:query')")
     public CommonResult<PageResult<DeviceBindRecordRespVO>> getDeviceBindRecordPage(
             @Valid DeviceBindRecordPageReqVO pageReqVO) {
         return success(deviceBindRecordService.getDeviceBindRecordPage(pageReqVO));
+    }
+
+    /**
+     * 绑定记录菜单外层接口：一个设备 MAC 一行，只汇总 ROOM 设备流转。
+     */
+    @GetMapping("/device-summary-page")
+    @Operation(summary = "获得设备流转汇总分页（一个 MAC 一行，仅 ROOM）")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device-bind-record:query','iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<DeviceBindRecordSummaryRespVO>> getDeviceBindRecordSummaryPage(
+            @Valid DeviceBindRecordPageReqVO pageReqVO) {
+        return success(deviceBindRecordService.getDeviceBindRecordSummaryPage(pageReqVO));
+    }
+
+    /**
+     * 当前设备 MAC 的门店/房间流转详情，仅 ROOM。
+     */
+    @GetMapping("/device-history-page")
+    @Operation(summary = "获得单设备流转详情分页（仅 ROOM）")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device-bind-record:query','iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<DeviceBindRecordRespVO>> getDeviceBindRecordHistoryPage(
+            @Valid DeviceBindRecordHistoryPageReqVO pageReqVO) {
+        return success(deviceBindRecordService.getDeviceBindRecordHistoryPage(pageReqVO));
+    }
+
+    /**
+     * 选中网关作为父节点时，独立查询其绑定/解绑门锁或其它子设备的 GATEWAY 拓扑动作。
+     */
+    @GetMapping("/gateway-topology-history-page")
+    @Operation(summary = "获得网关-子设备独立绑定记录分页（仅 GATEWAY）")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device-bind-record:query','iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<DeviceBindRecordRespVO>> getGatewayTopologyHistoryPage(
+            @Valid DeviceBindRecordHistoryPageReqVO pageReqVO) {
+        return success(deviceBindRecordService.getGatewayTopologyHistoryPage(pageReqVO));
     }
 
     @GetMapping("/export-excel")

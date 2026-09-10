@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -18,13 +19,7 @@ import java.util.List;
 public interface DeviceBindRecordMapper extends BaseMapperX<DeviceBindRecordDO> {
 
     /**
-     * 统一设备绑定记录分页。
-     *
-     * <p>注意：这里故意不读取 X-Store-Id。storeIds 由业务层根据当前登录用户授权门店计算，
-     * 因此“绑定记录”页面不会因为顶部门店切换而丢失其它有权限门店的数据。</p>
-     *
-     * <p>关键字通过 JOIN 同时搜索设备、网关、门店、房间和操作人；SELECT 仍只返回 r.*，
-     * 展示字段由 Service 单页批量补齐，避免分页 count/结果集因为一对多 JOIN 被放大。</p>
+     * 统一设备绑定动作分页（原始动作级接口，保留给兼容/导出使用）。
      */
     @Select({
             "<script>",
@@ -109,4 +104,198 @@ public interface DeviceBindRecordMapper extends BaseMapperX<DeviceBindRecordDO> 
             @Param("keyword") String keyword,
             @Param("beginTime") LocalDateTime beginTime,
             @Param("endTime") LocalDateTime endTime);
+
+    /**
+     * 统计设备级汇总数量：同一个标准化 MAC 只算一台设备。
+     * 无 MAC 的极端历史数据使用 device_id 兜底，避免被错误合并。
+     */
+    @Select({
+            "<script>",
+            "SELECT COUNT(DISTINCT ",
+            "  CASE WHEN r.device_mac IS NOT NULL AND TRIM(r.device_mac) != '' ",
+            "       THEN r.device_mac ",
+            "       ELSE CONCAT('ID:', r.device_id) END", 
+            ") ",
+            "FROM h_device_bind_record r ",
+            "LEFT JOIN h_device d ON d.id = r.device_id ",
+            "LEFT JOIN h_store old_store ON old_store.id = r.old_store_id ",
+            "LEFT JOIN h_store new_store ON new_store.id = r.new_store_id ",
+            "LEFT JOIN h_room old_room ON old_room.id = r.old_room_id ",
+            "LEFT JOIN h_room new_room ON new_room.id = r.new_room_id ",
+            "WHERE r.deleted = 0 ",
+            "AND UPPER(COALESCE(r.relation_type, 'ROOM')) = 'ROOM' ",
+            "AND (",
+            "  <choose>",
+            "    <when test='storeId != null'> r.old_store_id = #{storeId} OR r.new_store_id = #{storeId} </when>",
+            "    <otherwise>",
+            "      r.old_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "      OR r.new_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "    </otherwise>",
+            "  </choose>",
+            ") ",
+            "<if test='req.deviceType != null'> AND r.device_type = #{req.deviceType} </if>",
+            "<if test='req.actionType != null'> AND r.action_type = #{req.actionType} </if>",
+            "<if test='beginTime != null'> AND r.create_time &gt;= #{beginTime} </if>",
+            "<if test='endTime != null'> AND r.create_time &lt;= #{endTime} </if>",
+            "<if test='keyword != null and keyword != &quot;&quot;'>",
+            " AND (",
+            "      r.device_mac LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR d.device_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.product_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR (r.old_store_id IN ",
+            "       <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "       AND (old_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.nickNum LIKE CONCAT('%', #{keyword}, '%')))",
+            "   OR (r.new_store_id IN ",
+            "       <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "       AND (new_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.nickNum LIKE CONCAT('%', #{keyword}, '%')))",
+            "   OR r.operator_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.operator_phone LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.remark LIKE CONCAT('%', #{keyword}, '%')",
+            " )",
+            "</if>",
+            "</script>"
+    })
+    Long countDeviceSummary(
+            @Param("req") DeviceBindRecordPageReqVO req,
+            @Param("storeId") Long storeId,
+            @Param("storeIds") List<Long> storeIds,
+            @Param("keyword") String keyword,
+            @Param("beginTime") LocalDateTime beginTime,
+            @Param("endTime") LocalDateTime endTime);
+
+    /**
+     * 设备流转汇总分页。只聚合 ROOM 归属变更，再按标准化 MAC 聚合；外层永远一台设备一行。
+     */
+    @Select({
+            "<script>",
+            "SELECT ",
+            "  MAX(r.id) AS latestRecordId, ",
+            "  CASE WHEN r.device_mac IS NOT NULL AND TRIM(r.device_mac) != '' ",
+            "       THEN r.device_mac ",
+            "       ELSE CONCAT('ID:', r.device_id) END AS deviceKey, ",
+            "  COUNT(1) AS actionCount, ",
+            "  COUNT(1) AS roomActionCount, ",
+            "  0 AS gatewayActionCount, ",
+            "  MIN(r.create_time) AS firstActionTime, ",
+            "  MAX(r.create_time) AS lastActionTime ",
+            "FROM h_device_bind_record r ",
+            "LEFT JOIN h_device d ON d.id = r.device_id ",
+            "LEFT JOIN h_store old_store ON old_store.id = r.old_store_id ",
+            "LEFT JOIN h_store new_store ON new_store.id = r.new_store_id ",
+            "LEFT JOIN h_room old_room ON old_room.id = r.old_room_id ",
+            "LEFT JOIN h_room new_room ON new_room.id = r.new_room_id ",
+            "WHERE r.deleted = 0 ",
+            "AND UPPER(COALESCE(r.relation_type, 'ROOM')) = 'ROOM' ",
+            "AND (",
+            "  <choose>",
+            "    <when test='storeId != null'> r.old_store_id = #{storeId} OR r.new_store_id = #{storeId} </when>",
+            "    <otherwise>",
+            "      r.old_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "      OR r.new_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "    </otherwise>",
+            "  </choose>",
+            ") ",
+            "<if test='req.deviceType != null'> AND r.device_type = #{req.deviceType} </if>",
+            "<if test='req.actionType != null'> AND r.action_type = #{req.actionType} </if>",
+            "<if test='beginTime != null'> AND r.create_time &gt;= #{beginTime} </if>",
+            "<if test='endTime != null'> AND r.create_time &lt;= #{endTime} </if>",
+            "<if test='keyword != null and keyword != &quot;&quot;'>",
+            " AND (",
+            "      r.device_mac LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR d.device_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.product_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR (r.old_store_id IN ",
+            "       <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "       AND (old_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR old_room.nickNum LIKE CONCAT('%', #{keyword}, '%')))",
+            "   OR (r.new_store_id IN ",
+            "       <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "       AND (new_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "         OR new_room.nickNum LIKE CONCAT('%', #{keyword}, '%')))",
+            "   OR r.operator_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.operator_phone LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.remark LIKE CONCAT('%', #{keyword}, '%')",
+            " )",
+            "</if>",
+            "GROUP BY CASE WHEN r.device_mac IS NOT NULL AND TRIM(r.device_mac) != '' ",
+            "         THEN r.device_mac ",
+            "         ELSE CONCAT('ID:', r.device_id) END ",
+            "ORDER BY MAX(r.create_time) DESC, MAX(r.id) DESC ",
+            "LIMIT #{offset}, #{pageSize}",
+            "</script>"
+    })
+    List<DeviceBindRecordSummaryRespVO> selectDeviceSummaryPage(
+            @Param("req") DeviceBindRecordPageReqVO req,
+            @Param("storeId") Long storeId,
+            @Param("storeIds") List<Long> storeIds,
+            @Param("keyword") String keyword,
+            @Param("beginTime") LocalDateTime beginTime,
+            @Param("endTime") LocalDateTime endTime,
+            @Param("offset") long offset,
+            @Param("pageSize") int pageSize);
+
+    /** 单个设备（按 MAC 硬身份）的门店/房间流转动作，仅查询 ROOM，仍按授权门店做数据隔离。 */
+    @Select({
+            "<script>",
+            "SELECT r.* FROM h_device_bind_record r ",
+            "WHERE r.deleted = 0 ",
+            "AND UPPER(COALESCE(r.relation_type, 'ROOM')) = 'ROOM' ",
+            "AND (",
+            "  r.old_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "  OR r.new_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            ") ",
+            "AND (",
+            "  <choose>",
+            "    <when test='deviceMac != null and deviceMac != &quot;&quot;'>",
+            "      r.device_mac = #{deviceMac}",
+            "    </when>",
+            "    <otherwise> r.device_id = #{deviceId} </otherwise>",
+            "  </choose>",
+            ") ",
+            "ORDER BY r.create_time DESC, r.id DESC",
+            "</script>"
+    })
+    IPage<DeviceBindRecordDO> selectDeviceHistoryPage(
+            IPage<DeviceBindRecordDO> page,
+            @Param("deviceId") Long deviceId,
+            @Param("deviceMac") String deviceMac,
+            @Param("storeIds") List<Long> storeIds);
+
+    /**
+     * 网关作为父节点时的拓扑动作：返回该网关下各子设备的绑定/解绑/换绑历史。
+     */
+    @Select({
+            "<script>",
+            "SELECT r.* FROM h_device_bind_record r ",
+            "WHERE r.deleted = 0 AND UPPER(COALESCE(r.relation_type, 'ROOM')) = 'GATEWAY' ",
+            "AND (",
+            "  r.old_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            "  OR r.new_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
+            ") ",
+            "AND (",
+            "  <choose>",
+            "    <when test='gatewayMac != null and gatewayMac != &quot;&quot;'>",
+            "      r.gateway_mac = #{gatewayMac}",
+            "    </when>",
+            "    <otherwise> r.gateway_device_id = #{gatewayDeviceId} </otherwise>",
+            "  </choose>",
+            ") ",
+            "ORDER BY r.create_time DESC, r.id DESC",
+            "</script>"
+    })
+    IPage<DeviceBindRecordDO> selectGatewayTopologyHistoryPage(
+            IPage<DeviceBindRecordDO> page,
+            @Param("gatewayDeviceId") Long gatewayDeviceId,
+            @Param("gatewayMac") String gatewayMac,
+            @Param("storeIds") List<Long> storeIds);
 }

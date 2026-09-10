@@ -6,9 +6,11 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.mybatis.core.util.MyBatisUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordHistoryPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
@@ -33,12 +35,11 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.DEVICE_BIND_
 /**
  * 设备绑定历史记录 Service 实现。
  *
- * <p>核心原则：</p>
+ * <p>绑定历史分成两条完全独立的业务轨迹：</p>
  * <ul>
- *     <li>不依赖顶部门店；</li>
- *     <li>只查询当前账号有权限的门店；</li>
- *     <li>一行代表一次绑定关系变更事件，而不是某一类设备的“当前关系”；</li>
- *     <li>维度名称按一页数据批量查询，避免 N+1。</li>
+ *     <li>设备流转轨迹（ROOM）：设备本身从哪个门店/房间流转到哪个门店/房间；</li>
+ *     <li>网关拓扑轨迹（GATEWAY）：某个网关绑定/解绑了哪些门锁或其它子设备；</li>
+ *     <li>外层设备列表只聚合 ROOM，绝不把 GATEWAY 拓扑动作混入设备自身流转。</li>
  * </ul>
  */
 @Service
@@ -94,28 +95,22 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
         return deviceBindRecordMapper.selectById(id);
     }
 
+    /**
+     * 原始动作级分页，保留给历史调用方与 Excel 导出。
+     */
     @Override
     public PageResult<DeviceBindRecordRespVO> getDeviceBindRecordPage(DeviceBindRecordPageReqVO req) {
         List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
         if (CollUtil.isEmpty(authorizedStoreIds)) {
-            return new PageResult<>(Collections.emptyList(), 0L);
+            return emptyPage();
         }
 
-        Long filterStoreId = req.getStoreId();
-        if (filterStoreId != null && !authorizedStoreIds.contains(filterStoreId)) {
-            // 页面门店筛选只能在当前账号授权范围内，越权条件按空结果处理，不泄露门店是否存在。
-            return new PageResult<>(Collections.emptyList(), 0L);
+        Long filterStoreId = validateFilterStore(req.getStoreId(), authorizedStoreIds);
+        if (req.getStoreId() != null && filterStoreId == null) {
+            return emptyPage();
         }
 
-        LocalDateTime beginTime = null;
-        LocalDateTime endTime = null;
-        if (req.getCreateTime() != null && req.getCreateTime().length > 0) {
-            beginTime = req.getCreateTime()[0];
-            if (req.getCreateTime().length > 1) {
-                endTime = req.getCreateTime()[1];
-            }
-        }
-
+        LocalDateTime[] timeRange = resolveTimeRange(req.getCreateTime());
         IPage<DeviceBindRecordDO> mpPage = MyBatisUtils.buildPage(req);
         deviceBindRecordMapper.selectAuditPage(
                 mpPage,
@@ -123,21 +118,141 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
                 filterStoreId,
                 authorizedStoreIds,
                 StrUtil.trim(req.getKeyword()),
-                beginTime,
-                endTime
+                timeRange[0],
+                timeRange[1]
         );
 
         if (CollUtil.isEmpty(mpPage.getRecords())) {
             return new PageResult<>(Collections.emptyList(), mpPage.getTotal());
         }
+        List<DeviceBindRecordRespVO> rows = buildRespList(mpPage.getRecords(), new HashSet<>(authorizedStoreIds));
+        return new PageResult<>(rows, mpPage.getTotal());
+    }
+
+    /**
+     * 外层设备流转分页。
+     *
+     * <p>只聚合 ROOM 设备归属变更，再按标准化 MAC 聚合。
+     * 同一 MAC 无论发生多少次绑定、解绑、换绑，外层始终只出现一行；
+     * GATEWAY 拓扑动作不会参与外层最近动作、动作数、搜索和排序。</p>
+     */
+    @Override
+    public PageResult<DeviceBindRecordSummaryRespVO> getDeviceBindRecordSummaryPage(DeviceBindRecordPageReqVO req) {
+        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+        if (CollUtil.isEmpty(authorizedStoreIds)) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+
+        Long filterStoreId = validateFilterStore(req.getStoreId(), authorizedStoreIds);
+        if (req.getStoreId() != null && filterStoreId == null) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+
+        LocalDateTime[] timeRange = resolveTimeRange(req.getCreateTime());
+        String keyword = StrUtil.trim(req.getKeyword());
+        Long total = deviceBindRecordMapper.countDeviceSummary(
+                req, filterStoreId, authorizedStoreIds, keyword, timeRange[0], timeRange[1]);
+        if (total == null || total <= 0) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+
+        int pageSize = req.getPageSize();
+        long offset = (long) (req.getPageNo() - 1) * pageSize;
+        List<DeviceBindRecordSummaryRespVO> aggregates = deviceBindRecordMapper.selectDeviceSummaryPage(
+                req, filterStoreId, authorizedStoreIds, keyword, timeRange[0], timeRange[1], offset, pageSize);
+        if (CollUtil.isEmpty(aggregates)) {
+            return new PageResult<>(Collections.emptyList(), total);
+        }
+
+        List<Long> latestRecordIds = aggregates.stream()
+                .map(DeviceBindRecordSummaryRespVO::getLatestRecordId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        List<DeviceBindRecordDO> latestRecords = CollUtil.isEmpty(latestRecordIds)
+                ? Collections.emptyList()
+                : deviceBindRecordMapper.selectBatchIds(latestRecordIds);
 
         Set<Long> authorizedStoreSet = new HashSet<>(authorizedStoreIds);
-        List<DeviceBindRecordRespVO> rows = buildRespList(mpPage.getRecords(), authorizedStoreSet);
+        Map<Long, DeviceBindRecordRespVO> latestRespMap = buildRespList(latestRecords, authorizedStoreSet).stream()
+                .filter(item -> item.getId() != null)
+                .collect(Collectors.toMap(DeviceBindRecordRespVO::getId, item -> item, (a, b) -> a));
+
+        List<DeviceBindRecordSummaryRespVO> result = new ArrayList<>(aggregates.size());
+        for (DeviceBindRecordSummaryRespVO aggregate : aggregates) {
+            DeviceBindRecordRespVO latest = latestRespMap.get(aggregate.getLatestRecordId());
+            DeviceBindRecordSummaryRespVO row = latest == null
+                    ? new DeviceBindRecordSummaryRespVO()
+                    : BeanUtils.toBean(latest, DeviceBindRecordSummaryRespVO.class);
+            row.setDeviceKey(aggregate.getDeviceKey());
+            row.setLatestRecordId(aggregate.getLatestRecordId());
+            row.setActionCount(aggregate.getActionCount());
+            row.setRoomActionCount(aggregate.getRoomActionCount());
+            row.setGatewayActionCount(aggregate.getGatewayActionCount());
+            row.setFirstActionTime(aggregate.getFirstActionTime());
+            row.setLastActionTime(aggregate.getLastActionTime());
+            sanitizeDeviceFlowResp(row);
+            result.add(row);
+        }
+        return new PageResult<>(result, total);
+    }
+
+    /**
+     * 某个设备 MAC 的门店/房间流转轨迹。
+     * 这里只返回 ROOM：门锁、网关和其它设备都只体现“设备自身位置怎么流转”，
+     * 不展示该设备作为子设备时与上级网关的拓扑关系。
+     */
+    @Override
+    public PageResult<DeviceBindRecordRespVO> getDeviceBindRecordHistoryPage(DeviceBindRecordHistoryPageReqVO req) {
+        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+        if (CollUtil.isEmpty(authorizedStoreIds) || !hasDeviceIdentity(req)) {
+            return emptyPage();
+        }
+
+        IPage<DeviceBindRecordDO> mpPage = MyBatisUtils.buildPage(req);
+        deviceBindRecordMapper.selectDeviceHistoryPage(
+                mpPage,
+                req.getDeviceId(),
+                normalizeMac(req.getDeviceMac()),
+                authorizedStoreIds
+        );
+        if (CollUtil.isEmpty(mpPage.getRecords())) {
+            return new PageResult<>(Collections.emptyList(), mpPage.getTotal());
+        }
+        List<DeviceBindRecordRespVO> rows = buildRespList(mpPage.getRecords(), new HashSet<>(authorizedStoreIds));
+        rows.forEach(DeviceBindRecordServiceImpl::sanitizeDeviceFlowResp);
         return new PageResult<>(rows, mpPage.getTotal());
+    }
+
+    /**
+     * 网关-子设备独立绑定记录：当前选中设备作为“上级网关”，
+     * 查询它绑定/解绑门锁及其它子设备的 GATEWAY 动作。
+     */
+    @Override
+    public PageResult<DeviceBindRecordRespVO> getGatewayTopologyHistoryPage(DeviceBindRecordHistoryPageReqVO req) {
+        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+        if (CollUtil.isEmpty(authorizedStoreIds) || !hasDeviceIdentity(req)) {
+            return emptyPage();
+        }
+
+        IPage<DeviceBindRecordDO> mpPage = MyBatisUtils.buildPage(req);
+        deviceBindRecordMapper.selectGatewayTopologyHistoryPage(
+                mpPage,
+                req.getDeviceId(),
+                normalizeMac(req.getDeviceMac()),
+                authorizedStoreIds
+        );
+        if (CollUtil.isEmpty(mpPage.getRecords())) {
+            return new PageResult<>(Collections.emptyList(), mpPage.getTotal());
+        }
+        return new PageResult<>(buildRespList(mpPage.getRecords(), new HashSet<>(authorizedStoreIds)), mpPage.getTotal());
     }
 
     private List<DeviceBindRecordRespVO> buildRespList(List<DeviceBindRecordDO> records,
                                                         Set<Long> authorizedStoreIds) {
+        if (CollUtil.isEmpty(records)) {
+            return Collections.emptyList();
+        }
+
         Set<Long> deviceIds = new HashSet<>();
         Set<Long> storeIds = new HashSet<>();
         Set<Long> roomIds = new HashSet<>();
@@ -177,7 +292,12 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             if (StrUtil.isBlank(resp.getDeviceName())) {
                 resp.setDeviceName(StrUtil.blankToDefault(record.getDeviceMac(), "历史设备"));
             }
-            resp.setDeviceTypeName(DeviceTypeEnum.ofType(record.getDeviceType()).getName());
+            if (device != null) {
+                resp.setDeviceMac(StrUtil.blankToDefault(device.getDeviceMac(), record.getDeviceMac()));
+                resp.setDeviceType(device.getDeviceType() == null ? record.getDeviceType() : device.getDeviceType());
+                resp.setProductName(StrUtil.blankToDefault(device.getProductName(), record.getProductName()));
+            }
+            resp.setDeviceTypeName(DeviceTypeEnum.ofType(resp.getDeviceType()).getName());
             resp.setActionTypeName(actionTypeName(record.getActionType()));
 
             String relationType = StrUtil.blankToDefault(record.getRelationType(), RELATION_ROOM).toUpperCase(Locale.ROOT);
@@ -204,7 +324,8 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             String gatewayName = gateway == null ? null : gateway.getDeviceName();
             resp.setGatewayName(StrUtil.blankToDefault(gatewayName,
                     StrUtil.isNotBlank(record.getGatewayMac()) ? "历史网关" : null));
-            // ROOM 换绑记录的网关快照来自新绑定侧；如果新门店无权限，连网关快照也一起隐藏。
+
+            // ROOM 换绑记录的网关快照来自新绑定侧；如果新门店无权限，网关快照也一起隐藏。
             if (RELATION_ROOM.equals(relationType)
                     && !Objects.equals(record.getActionType(), 2)
                     && record.getNewStoreId() != null
@@ -217,7 +338,7 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
 
             String oldLocation = locationText(resp.getOldStoreName(), resp.getOldRoomLabel());
             String newLocation = locationText(resp.getNewStoreName(), resp.getNewRoomLabel());
-            String gatewayText = gatewayText(resp.getGatewayName(), record.getGatewayMac());
+            String gatewayText = gatewayText(resp.getGatewayName(), resp.getGatewayMac());
             resp.setBindingObject(RELATION_GATEWAY.equals(relationType)
                     ? gatewayText
                     : (Objects.equals(record.getActionType(), 2) ? oldLocation : newLocation));
@@ -225,6 +346,61 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             result.add(resp);
         }
         return result;
+    }
+
+    /**
+     * ROOM 设备流转接口对外不暴露网关快照字段，避免 UI 或后续调用方再次把
+     * “设备自身位置流转”和“网关-子设备拓扑关系”混为一谈。
+     * 原始审计接口仍保留底层快照，不破坏兼容性。
+     */
+    private static void sanitizeDeviceFlowResp(DeviceBindRecordRespVO resp) {
+        if (resp == null) {
+            return;
+        }
+        resp.setRelationType(RELATION_ROOM);
+        resp.setRelationTypeName("设备流转");
+        resp.setGatewayBindId(null);
+        resp.setGatewayDeviceId(null);
+        resp.setGatewayName(null);
+        resp.setGatewayMac(null);
+        resp.setBindingObject(Objects.equals(resp.getActionType(), 2)
+                ? locationText(resp.getOldStoreName(), resp.getOldRoomLabel())
+                : locationText(resp.getNewStoreName(), resp.getNewRoomLabel()));
+    }
+
+    private Long validateFilterStore(Long storeId, List<Long> authorizedStoreIds) {
+        if (storeId == null) {
+            return null;
+        }
+        return authorizedStoreIds.contains(storeId) ? storeId : null;
+    }
+
+    private static LocalDateTime[] resolveTimeRange(LocalDateTime[] source) {
+        LocalDateTime begin = null;
+        LocalDateTime end = null;
+        if (source != null && source.length > 0) {
+            begin = source[0];
+            if (source.length > 1) {
+                end = source[1];
+            }
+        }
+        return new LocalDateTime[]{begin, end};
+    }
+
+    private static boolean hasDeviceIdentity(DeviceBindRecordHistoryPageReqVO req) {
+        return req != null && (req.getDeviceId() != null || StrUtil.isNotBlank(req.getDeviceMac()));
+    }
+
+    private static String normalizeMac(String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return null;
+        }
+        String value = mac.replace(":", "").replace("-", "").replace(" ", "").trim();
+        return StrUtil.isBlank(value) ? null : value.toUpperCase(Locale.ROOT);
+    }
+
+    private static <T> PageResult<T> emptyPage() {
+        return new PageResult<>(Collections.emptyList(), 0L);
     }
 
     private static String actionTypeName(Integer actionType) {
