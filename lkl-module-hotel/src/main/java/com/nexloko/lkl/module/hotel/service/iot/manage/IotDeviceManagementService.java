@@ -31,6 +31,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMappe
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -2206,15 +2207,27 @@ public class IotDeviceManagementService {
      * 协议层 0xFF=255 代表未知电量，任何小于0或大于100的值均不对前端展示。</p>
      */
     private void applyRuntimeSnapshot(IotDeviceRespVO resp, DeviceDO device, SelfIotDeviceStatusDO status) {
-        Integer statusPower = status == null ? null : normalizePower(status.getPower());
-        Integer devicePower = device == null ? null : normalizePower(device.getPower());
-        resp.setPower(statusPower != null ? statusPower : devicePower);
-        if (status != null && statusPower != null) {
-            resp.setPowerReportTime(status.getLastReportTime() != null
-                    ? status.getLastReportTime()
-                    : status.getLastSeenTime());
+        // 网关通常是外接供电，设备管理中的“电池/电量”没有业务含义。
+        // 历史数据或协议兼容代码可能曾给网关写入 100，此处在 API 语义层统一清空，
+        // 避免前端、导出或其它管理端把伪电量继续当成真实电池数据。
+        boolean gateway = DeviceTypeEnum.GATEWAY.getType().equals(resp.getBusinessDeviceType())
+                || Integer.valueOf(2).equals(resp.getDeviceType());
+        if (gateway) {
+            resp.setPower(null);
+            resp.setPowerReportTime(null);
+        } else {
+            Integer statusPower = status == null ? null : normalizePower(status.getPower());
+            Integer devicePower = device == null ? null : normalizePower(device.getPower());
+            resp.setPower(statusPower != null ? statusPower : devicePower);
+            if (status != null && statusPower != null) {
+                resp.setPowerReportTime(status.getLastReportTime() != null
+                        ? status.getLastReportTime()
+                        : status.getLastSeenTime());
+            }
         }
 
+        // 固件版本仍保持一个统一运行态字段：网关/门锁的差异属于设备类型语义，
+        // 前端分别标识为“WiFi固件”和“蓝牙固件”，无需为同一个值重复建库字段。
         String reportedFirmware = status == null ? null : StrUtil.trim(status.getFirmwareVersion());
         String deviceFirmware = device == null ? null : StrUtil.trim(device.getFirmwareVersion());
         resp.setFirmwareVersion(StrUtil.blankToDefault(reportedFirmware, deviceFirmware));
