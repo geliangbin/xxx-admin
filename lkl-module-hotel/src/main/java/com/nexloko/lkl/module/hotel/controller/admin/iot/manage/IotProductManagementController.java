@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceTypeRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductExportExcelVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
@@ -94,6 +95,18 @@ public class IotProductManagementController {
     public CommonResult<List<IotProductRespVO>> simpleList(
             @RequestParam(required = false) Integer deviceType) {
         return success(service.getSimpleList(deviceType));
+    }
+
+    /**
+     * 获取启用的设备类型主数据。
+     *
+     * <p>产品表单使用该接口展示已有类型；如果用户输入的新类型不存在，
+     * 会在真正保存产品时由后端事务性写入 h_device_type。</p>
+     */
+    @GetMapping("/device-type/simple-list")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:product:query','iot:product:create','iot:product:update','hotel:device-model:query','hotel:device-model:create','hotel:device-model:update')")
+    public CommonResult<List<IotDeviceTypeRespVO>> deviceTypeSimpleList() {
+        return success(service.getDeviceTypeSimpleList());
     }
 
     /**

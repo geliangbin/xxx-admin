@@ -24,7 +24,7 @@ public class IotProductExportExcelVO {
     private String modelName;
 
     @ExcelProperty("设备类型")
-    private Integer deviceType;
+    private String deviceType;
 
     @ExcelProperty("设备数量")
     private Long deviceCount;
@@ -41,7 +41,7 @@ public class IotProductExportExcelVO {
         target.setProductKey(source.getProductKey());
         target.setCategoryName(source.getCategoryName());
         target.setModelName(source.getModelName());
-        target.setDeviceType(source.getDeviceType());
+        target.setDeviceType(source.getDeviceTypeName());
         target.setDeviceCount(source.getDeviceCount());
         target.setStatus(Integer.valueOf(1).equals(source.getStatus()) ? "启用" : "禁用");
         target.setCreateTime(source.getCreateTime());

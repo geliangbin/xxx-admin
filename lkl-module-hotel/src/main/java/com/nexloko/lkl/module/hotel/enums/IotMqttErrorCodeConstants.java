@@ -55,8 +55,9 @@ public interface IotMqttErrorCodeConstants {
     ErrorCode IOT_MANAGE_PRODUCT_VERSION_USED = new ErrorCode(1_002_025_043, "该产品已有{}条固件/版本记录，禁止删除产品");
     ErrorCode IOT_MANAGE_PRODUCT_AUTH_USED = new ErrorCode(1_002_025_044, "该产品已有{}条MQTT设备三元组，禁止删除产品");
     ErrorCode IOT_MANAGE_PRODUCT_IDENTITY_IN_USE = new ErrorCode(1_002_025_045, "产品硬件身份已被业务数据引用，禁止修改");
-    ErrorCode IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID = new ErrorCode(1_002_025_046, "设备类型不正确，只允许1~9的已定义设备类型");
+    ErrorCode IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID = new ErrorCode(1_002_025_046, "设备类型不能为空、不存在或已停用");
     ErrorCode IOT_MANAGE_PRODUCT_NAME_EMPTY = new ErrorCode(1_002_025_047, "产品名称不能为空");
+    ErrorCode IOT_MANAGE_PRODUCT_DEVICE_LEVEL_INVALID = new ErrorCode(1_002_025_048, "新增设备类型时必须选择设备层级：1主设备、2子设备、3独立设备");
 
 }
 

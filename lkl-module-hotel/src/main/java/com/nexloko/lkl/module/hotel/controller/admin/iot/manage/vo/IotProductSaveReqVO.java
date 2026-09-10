@@ -16,7 +16,8 @@ import javax.validation.constraints.Size;
  * <ul>
  *     <li>创建产品时，由后端先创建 h_device_model，再创建 iot_product 并写入 model_id；</li>
  *     <li>修改产品时，同步修改 iot_product 与其关联的 h_device_model；</li>
- *     <li>产品页不再要求用户先到 h_device_model 中创建型号，也不再从型号表选择已有型号。</li>
+ *     <li>设备类型由 h_device_type 统一维护；选择已有类型时传 deviceType，手工输入新类型时
+ *         传 deviceTypeName + deviceLevel，后端在同一事务中自动创建类型编码。</li>
  * </ul>
  */
 @Data
@@ -34,11 +35,27 @@ public class IotProductSaveReqVO {
     @Size(max = 64, message = "产品名称不能超过64个字符")
     private String productName;
 
-    /** 业务设备类型：1门锁、2干接点、3门锁模块、4取电开关、5蓝牙485、6发卡器、7网关、8梯禁、9门禁。 */
-    @NotNull(message = "设备类型不能为空")
-    @Min(value = 1, message = "设备类型不正确")
-    @Max(value = 9, message = "设备类型不正确")
+    /**
+     * 业务设备类型编码。既有类型沿用 1~9；自定义类型由 h_device_type 从 100 起自动生成。
+     * 老版本前端只传该字段时仍兼容。
+     */
+    @Min(value = 1, message = "设备类型编码必须大于0")
     private Integer deviceType;
+
+    /**
+     * 设备类型名称。新类型允许手工输入，例如“摄像头”“智能门铃”。
+     * 当 deviceType 为空且名称不存在时，后端自动写入 h_device_type。
+     */
+    @Size(max = 64, message = "设备类型名称不能超过64个字符")
+    private String deviceTypeName;
+
+    /**
+     * 设备层级：1主设备/网关，2子设备，3独立设备。
+     * 仅首次创建自定义设备类型时必需；已有类型以后端主数据为准。
+     */
+    @Min(value = 1, message = "设备层级只能为1、2、3")
+    @Max(value = 3, message = "设备层级只能为1、2、3")
+    private Integer deviceLevel;
 
     /** 协议版本为 1Byte HEX，例如 20。 */
     @NotBlank(message = "协议版本不能为空")

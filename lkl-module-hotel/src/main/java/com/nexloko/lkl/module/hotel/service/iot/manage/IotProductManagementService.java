@@ -5,12 +5,14 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotDeviceTypeRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductCategoryDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotProductDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -18,18 +20,23 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.version.VersionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductCategoryMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -64,6 +71,8 @@ public class IotProductManagementService {
     private VersionMapper versionMapper;
     @Resource
     private IotDeviceAuthMapper deviceAuthMapper;
+    @Resource
+    private IotDeviceTypeMapper deviceTypeMapper;
 
     /** 分页查询 IoT 产品。主表永远是 iot_product，型号字段按 model_id 关联 h_device_model 回显。 */
     public PageResult<IotProductRespVO> getPage(IotProductPageReqVO reqVO) {
@@ -80,14 +89,19 @@ public class IotProductManagementService {
                         .orderByDesc(IotProductDO::getId)
         );
 
-        return new PageResult<>(
-                page.getList().stream().map(this::toResp).collect(Collectors.toList()),
-                page.getTotal()
-        );
+        List<IotProductRespVO> list = page.getList().stream()
+                .map(this::toResp)
+                .collect(Collectors.toList());
+        fillDeviceTypeNames(list);
+        fillDeviceCounts(list);
+        return new PageResult<>(list, page.getTotal());
     }
 
     public IotProductRespVO get(Long id) {
-        return toResp(check(id));
+        IotProductRespVO respVO = toResp(check(id));
+        fillDeviceTypeNames(Collections.singletonList(respVO));
+        fillDeviceCounts(Collections.singletonList(respVO));
+        return respVO;
     }
 
     public IotProductRespVO getByKey(String productKey) {
@@ -95,14 +109,27 @@ public class IotProductManagementService {
         if (product == null) {
             throw exception(IOT_MANAGE_PRODUCT_NOT_FOUND);
         }
-        return toResp(product);
+        IotProductRespVO respVO = toResp(product);
+        fillDeviceTypeNames(Collections.singletonList(respVO));
+        fillDeviceCounts(Collections.singletonList(respVO));
+        return respVO;
     }
 
     /** 获取启用产品简单列表；connectType 参数为兼容现有接口保留。 */
     public List<IotProductRespVO> getSimpleList(Integer connectType) {
-        return productMapper.selectEnabledList(connectType)
+        List<IotProductRespVO> list = productMapper.selectEnabledList(connectType)
                 .stream()
                 .map(this::toResp)
+                .collect(Collectors.toList());
+        fillDeviceTypeNames(list);
+        fillDeviceCounts(list);
+        return list;
+    }
+
+    /** 产品管理设备类型下拉项，来自 h_device_type，不再由前端写死。 */
+    public List<IotDeviceTypeRespVO> getDeviceTypeSimpleList() {
+        return deviceTypeMapper.selectEnabledList().stream()
+                .map(this::toDeviceTypeResp)
                 .collect(Collectors.toList());
     }
 
@@ -116,7 +143,8 @@ public class IotProductManagementService {
         String productName = normalizeName(reqVO.getProductName());
         String protocolVersion = normalizeVersion(reqVO.getProtocolVersion());
         String hardwareVersion = normalizeVersion(reqVO.getHardwareVersion());
-        Integer deviceType = validateDeviceType(reqVO.getDeviceType());
+        IotDeviceTypeDO deviceTypeDef = resolveDeviceType(reqVO);
+        Integer deviceType = deviceTypeDef.getTypeCode();
         Integer status = reqVO.getStatus() == null ? 1 : reqVO.getStatus();
 
         // 版本管理当前按 hardware_version 单字段匹配产品，因此硬件版本必须在有效主数据中保持唯一。
@@ -131,7 +159,7 @@ public class IotProductManagementService {
         }
 
         DeviceModelDO model = new DeviceModelDO();
-        fillModel(model, productName, deviceType, protocolVersion, hardwareVersion, status);
+        fillModel(model, productName, deviceTypeDef, protocolVersion, hardwareVersion, status);
         modelMapper.insert(model);
 
         IotProductDO product = new IotProductDO();
@@ -162,7 +190,8 @@ public class IotProductManagementService {
         String productName = normalizeName(reqVO.getProductName());
         String protocolVersion = normalizeVersion(reqVO.getProtocolVersion());
         String hardwareVersion = normalizeVersion(reqVO.getHardwareVersion());
-        Integer deviceType = validateDeviceType(reqVO.getDeviceType());
+        IotDeviceTypeDO deviceTypeDef = resolveDeviceType(reqVO);
+        Integer deviceType = deviceTypeDef.getTypeCode();
         Integer status = reqVO.getStatus() == null ? product.getStatus() : reqVO.getStatus();
 
         boolean identityChanged = !Objects.equals(model.getDeviceType(), deviceType)
@@ -173,7 +202,7 @@ public class IotProductManagementService {
             validateHardwareVersionUnique(hardwareVersion, model.getId());
         }
 
-        fillModel(model, productName, deviceType, protocolVersion, hardwareVersion, status);
+        fillModel(model, productName, deviceTypeDef, protocolVersion, hardwareVersion, status);
         modelMapper.updateById(model);
 
         fillCore(product, model, reqVO.getCategoryId(), product.getProductKey(), status);
@@ -293,48 +322,103 @@ public class IotProductManagementService {
     }
 
     /**
-     * 产品页面只选择业务设备类型；设备层级和父子关系由后端固定规则生成，前端不能伪造。
-     * 取电开关(deviceType=4)属于子设备，不属于网关类型。
+     * 根据设备类型主数据填充 h_device_model。
+     *
+     * <p>设备层级不再通过“7=网关、6=发卡器、其它=子设备”的 if/else 写死，
+     * 而是由 h_device_type 保存的拓扑属性决定，这样新增设备类型不需要再次发版改枚举。</p>
      */
     private void fillModel(DeviceModelDO model,
                            String productName,
-                           Integer deviceType,
+                           IotDeviceTypeDO deviceTypeDef,
                            String protocolVersion,
                            String hardwareVersion,
                            Integer status) {
         model.setProductName(productName);
-        model.setDeviceType(deviceType);
+        model.setDeviceType(deviceTypeDef.getTypeCode());
         model.setProtocolVersion(protocolVersion);
         model.setHardwareVersion(hardwareVersion);
         model.setStatus(status == null ? 1 : status);
+        model.setDeviceLevel(deviceTypeDef.getDeviceLevel());
+        model.setParentRequired(deviceTypeDef.getParentRequired());
+        model.setParentDeviceType(deviceTypeDef.getParentDeviceType());
+        model.setRoomBindable(deviceTypeDef.getRoomBindable());
+        model.setControlChannelDefault(deviceTypeDef.getControlChannelDefault());
+    }
 
-        if (Integer.valueOf(7).equals(deviceType)) {
-            model.setDeviceLevel(1);
-            model.setParentRequired(0);
-            model.setParentDeviceType(null);
-            model.setRoomBindable(1);
-            model.setControlChannelDefault("SELF_GATEWAY");
-        } else if (Integer.valueOf(6).equals(deviceType)) {
-            model.setDeviceLevel(3);
-            model.setParentRequired(0);
-            model.setParentDeviceType(null);
-            model.setRoomBindable(0);
-            model.setControlChannelDefault("MANUAL");
-        } else {
-            model.setDeviceLevel(2);
-            model.setParentRequired(1);
-            model.setParentDeviceType(7);
-            model.setRoomBindable(1);
-            model.setControlChannelDefault("SELF_GATEWAY");
+    /**
+     * 解析设备类型。已有类型按 type_code/name 复用；手工输入的新类型在当前产品事务中自动落库。
+     */
+    private IotDeviceTypeDO resolveDeviceType(IotProductSaveReqVO reqVO) {
+        if (reqVO.getDeviceType() != null) {
+            IotDeviceTypeDO exists = deviceTypeMapper.selectByTypeCode(reqVO.getDeviceType());
+            if (exists == null || !Integer.valueOf(1).equals(exists.getStatus())) {
+                throw exception(IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID);
+            }
+            return exists;
+        }
+
+        String typeName = normalizeDeviceTypeName(reqVO.getDeviceTypeName());
+        IotDeviceTypeDO exists = deviceTypeMapper.selectByTypeName(typeName);
+        if (exists != null) {
+            if (!Integer.valueOf(1).equals(exists.getStatus())) {
+                throw exception(IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID);
+            }
+            return exists;
+        }
+
+        Integer deviceLevel = reqVO.getDeviceLevel();
+        if (deviceLevel == null || deviceLevel < 1 || deviceLevel > 3) {
+            throw exception(IOT_MANAGE_PRODUCT_DEVICE_LEVEL_INVALID);
+        }
+
+        IotDeviceTypeDO created = new IotDeviceTypeDO();
+        created.setTypeName(typeName);
+        created.setDeviceLevel(deviceLevel);
+        fillDeviceTypeTopology(created, deviceLevel);
+        created.setBuiltIn(0);
+        created.setStatus(1);
+        created.setSort(1000);
+        try {
+            deviceTypeMapper.insert(created);
+            return created;
+        } catch (DuplicateKeyException ex) {
+            // 并发创建同名类型时复用先落库的那一条，避免产生重复类型。
+            IotDeviceTypeDO concurrent = deviceTypeMapper.selectByTypeName(typeName);
+            if (concurrent != null && Integer.valueOf(1).equals(concurrent.getStatus())) {
+                return concurrent;
+            }
+            throw ex;
         }
     }
 
-    private Integer validateDeviceType(Integer deviceType) {
-        DeviceTypeEnum type = DeviceTypeEnum.ofType(deviceType);
-        if (type == DeviceTypeEnum.UNKNOWN) {
+    private void fillDeviceTypeTopology(IotDeviceTypeDO type, Integer deviceLevel) {
+        if (Integer.valueOf(1).equals(deviceLevel)) {
+            type.setParentRequired(0);
+            type.setParentDeviceType(null);
+            type.setRoomBindable(1);
+            type.setControlChannelDefault("SELF_GATEWAY");
+        } else if (Integer.valueOf(3).equals(deviceLevel)) {
+            type.setParentRequired(0);
+            type.setParentDeviceType(null);
+            type.setRoomBindable(0);
+            type.setControlChannelDefault("MANUAL");
+        } else {
+            type.setParentRequired(1);
+            type.setParentDeviceType(7);
+            type.setRoomBindable(1);
+            type.setControlChannelDefault("SELF_GATEWAY");
+        }
+    }
+
+    private String normalizeDeviceTypeName(String value) {
+        String result = StrUtil.trim(value);
+        if (StrUtil.isBlank(result)) {
             throw exception(IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID);
         }
-        return deviceType;
+        if (result.length() > 64) {
+            throw exception0(IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID.getCode(), "设备类型名称不能超过64个字符");
+        }
+        return result;
     }
 
     private String normalizeName(String value) {
@@ -411,6 +495,62 @@ public class IotProductManagementService {
             throw exception(IOT_MANAGE_PRODUCT_CATEGORY_NOT_FOUND);
         }
         return category;
+    }
+
+    /** 一次 GROUP BY 查询回填当前列表中每个产品的设备数量。 */
+    private void fillDeviceCounts(List<IotProductRespVO> list) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        Set<Long> modelIds = list.stream()
+                .map(IotProductRespVO::getModelId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Long> countMap = deviceMapper.selectCountMapByModelIds(modelIds);
+        list.forEach(item -> item.setDeviceCount(
+                item.getModelId() == null ? 0L : countMap.getOrDefault(item.getModelId(), 0L)));
+    }
+
+    /**
+     * 一次查询回填动态设备类型名称，避免自定义类型在产品列表形成逐行查询。
+     * 数据库主数据优先；仅当历史数据没有对应主数据时，才回退到旧枚举/“类型N”。
+     */
+    private void fillDeviceTypeNames(List<IotProductRespVO> list) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        Set<Integer> typeCodes = list.stream()
+                .map(IotProductRespVO::getBusinessDeviceType)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Integer, String> nameMap = deviceTypeMapper.selectByTypeCodes(typeCodes).stream()
+                .collect(Collectors.toMap(IotDeviceTypeDO::getTypeCode, IotDeviceTypeDO::getTypeName, (a, b) -> a));
+        list.forEach(item -> {
+            Integer typeCode = item.getBusinessDeviceType();
+            if (typeCode == null) {
+                item.setDeviceTypeName(null);
+                return;
+            }
+            String typeName = nameMap.get(typeCode);
+            if (StrUtil.isBlank(typeName)) {
+                DeviceTypeEnum builtIn = DeviceTypeEnum.ofType(typeCode);
+                typeName = builtIn == DeviceTypeEnum.UNKNOWN ? "类型" + typeCode : builtIn.getName();
+            }
+            item.setDeviceTypeName(typeName);
+        });
+    }
+
+    private IotDeviceTypeRespVO toDeviceTypeResp(IotDeviceTypeDO source) {
+        IotDeviceTypeRespVO target = new IotDeviceTypeRespVO();
+        target.setTypeCode(source.getTypeCode());
+        target.setTypeName(source.getTypeName());
+        target.setDeviceLevel(source.getDeviceLevel());
+        target.setParentRequired(source.getParentRequired());
+        target.setParentDeviceType(source.getParentDeviceType());
+        target.setRoomBindable(source.getRoomBindable());
+        target.setControlChannelDefault(source.getControlChannelDefault());
+        target.setBuiltIn(Integer.valueOf(1).equals(source.getBuiltIn()));
+        return target;
     }
 
     private IotProductRespVO toResp(IotProductDO product) {

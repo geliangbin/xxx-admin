@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.device;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
@@ -11,7 +12,11 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Mapper
 public interface DeviceMapper extends BaseMapperX<DeviceDO> {
@@ -124,6 +129,40 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
         return wrapper;
     }
 
+
+
+    /**
+     * 按型号批量统计当前设备数量。
+     *
+     * <p>产品分页不能逐条 count，否则一页 20 个产品就会产生 20 次额外 SQL。
+     * 这里直接在 h_device 上按 model_id GROUP BY，一次拿回本页所有产品的设备数。</p>
+     */
+    default Map<Long, Long> selectCountMapByModelIds(Collection<Long> modelIds) {
+        if (modelIds == null || modelIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Map<String, Object>> rows = selectMaps(new QueryWrapper<DeviceDO>()
+                .select("model_id", "COUNT(1) AS device_count")
+                .in("model_id", modelIds)
+                .eq("deleted", false)
+                .groupBy("model_id"));
+        Map<Long, Long> result = new HashMap<>();
+        for (Map<String, Object> row : rows) {
+            // 不同 JDBC 驱动对 selectMaps 的列别名大小写处理可能不同，兼容 MySQL 常见的两种返回。
+            Object modelId = row.get("model_id");
+            if (modelId == null) {
+                modelId = row.get("MODEL_ID");
+            }
+            Object count = row.get("device_count");
+            if (count == null) {
+                count = row.get("DEVICE_COUNT");
+            }
+            if (modelId instanceof Number && count instanceof Number) {
+                result.put(((Number) modelId).longValue(), ((Number) count).longValue());
+            }
+        }
+        return result;
+    }
 
     default DeviceDO selectByDeviceMac(String deviceMac) {
         if (deviceMac == null || deviceMac.trim().isEmpty()) {

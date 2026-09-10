@@ -13,8 +13,10 @@ public class IotProductRespVO {
     private Long modelId;
     /** 型号展示名称，例如：蓝牙网关 / P20-H51 */
     private String modelName;
-    /** h_device_model.device_type：1门锁、4取电、7网关等 */
+    /** h_device_model.device_type：业务设备类型编码 */
     private Integer businessDeviceType;
+    /** h_device_type.type_name：动态设备类型名称 */
+    private String deviceTypeName;
     /** h_device_model.protocol_version */
     private String protocolVersion;
     /** h_device_model.hardware_version */
@@ -38,7 +40,7 @@ public class IotProductRespVO {
     private Integer netType;
     private String protocolType;
     private String serializeType;
-    /** 兼容旧接口保留，不再在产品管理页统计设备数量。 */
+    /** 当前产品型号下的设备总数，实时从 h_device 按 model_id 统计。 */
     private Long deviceCount;
     private LocalDateTime createTime;
 }
