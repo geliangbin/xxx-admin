@@ -535,19 +535,21 @@ public class IotDeviceManagementService {
                         && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId()));
             }
 
-            validateChildLocation(childBind);
-            validateStoreScope(gatewayBind, childBind);
+            // 子设备“房间归属”和“网关拓扑”是两条独立关系：
+            // 1. 已绑定房间：继续校验与网关同门店，并同步 room bind 中的网关路由字段；
+            // 2. 未绑定房间：允许直接建立网关拓扑，不为了绑定网关而伪造 room_id/child_bind_id。
+            //    此时拓扑 store_id 继承网关所属门店，room_id/child_bind_id 保持 NULL。
+            if (childBind != null) {
+                validateStoreScope(gatewayBind, childBind);
+                childBind.setGatewayBindId(gatewayBind.getId());
+                childBind.setGatewayDeviceId(gateway.getId());
+                childBind.setGatewayMac(gateway.getDeviceMac());
+                bindMapper.updateById(childBind);
+            }
 
-            childBind.setGatewayBindId(gatewayBind.getId());
-            childBind.setGatewayDeviceId(gateway.getId());
-            childBind.setGatewayMac(gateway.getDeviceMac());
-
-            bindMapper.updateById(childBind);
-
-            // 网关绑定不能只停留在“平台逻辑关系”：门锁是已确认的 F004 BLE_DIRECT 设备，
-            // 必须由统一拓扑服务分配网关级 1~20 号物理槽位；其它子设备仍保持 LOGICAL，
-            // 不能把任意子设备 MAC 擅自编码成 F004。
-            topologyService.ensureTopologyForBind(childBind, gatewayBind);
+            // 设备管理网关绑定统一由拓扑服务建关系。即使子设备尚未绑定房间，也可以建拓扑；
+            // 门锁仍按 BLE_DIRECT 分配 F004 槽位，其它子设备保持 LOGICAL。
+            topologyService.ensureTopologyForManagementBind(sub, gateway, childBind, gatewayBind);
 
             SelfIotGatewayTopologyDO newTopology = topologyService.getActiveByChildDeviceId(subId);
             boolean bleDirectLock = newTopology != null
@@ -564,7 +566,9 @@ public class IotDeviceManagementService {
             // 默认开启“绑定即配置”。一把门锁对应一条 F0/04 指令：
             // content = slotNo(1B) + childMac(6B)。批量绑定 N 把门锁即创建 N 条正式命令，
             // 命令先落 h_self_iot_command，事务提交后再投递 MQTT，避免事务未提交就发到设备。
-            if (bleDirectLock && !Boolean.FALSE.equals(req.getSendConfigCommand())) {
+            // 现有 applyConfig() 以 room bind 为命令上下文。未绑定房间的门锁先完成
+            // “网关拓扑绑定”，不强制伪造房间绑定；待后续绑定房间时由既有房间绑定流程补发 F004。
+            if (bleDirectLock && childBind != null && !Boolean.FALSE.equals(req.getSendConfigCommand())) {
                 SelfIotConfigApplyReqVO configReq = new SelfIotConfigApplyReqVO();
                 configReq.setBindId(childBind.getId());
                 configReq.setConfigType("gateway_ble_direct");
@@ -587,8 +591,8 @@ public class IotDeviceManagementService {
             logPayload.put("gatewayMac", gateway.getDeviceMac());
             logPayload.put("childId", sub.getId());
             logPayload.put("childType", sub.getDeviceType());
-            logPayload.put("storeId", childBind.getStoreId());
-            logPayload.put("roomId", childBind.getRoomId());
+            logPayload.put("storeId", childBind == null ? gatewayBind.getStoreId() : childBind.getStoreId());
+            logPayload.put("roomId", childBind == null ? null : childBind.getRoomId());
 
             projectionService.recordManagementMessage(
                     subId,
@@ -1075,20 +1079,30 @@ public class IotDeviceManagementService {
 
         req.setDeviceType(1);
 
+        // 候选设备改为“搜索驱动”，防止打开弹窗就扫描/返回整个库存。
+        // 前端要求至少 2 个字符；后端再次兜底，避免其它调用方绕过前端造成大查询。
+        String keyword = StrUtil.trim(req.getKeyword());
+        if (StrUtil.length(keyword) < 2) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+        req.setKeyword(keyword);
+
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
 
+        // 当前已经存在任何有效父网关拓扑的设备一律不再作为候选。
+        // 这是“一个子设备同一时刻只能属于一个网关”的最终过滤条件。
         wrapper.notExists(
                 "SELECT 1 FROM h_self_iot_gateway_topology t " +
                         "WHERE t.deleted=0 " +
                         "AND t.child_device_id=h_device.id"
         );
 
-        // 兼容历史 room bind 关系，避免未迁移数据被重复绑定。
+        // 兼容历史 room bind 关系，避免尚未迁移到 topology 表的数据被重复绑定。
         wrapper.notExists(
                 "SELECT 1 FROM h_room_device_bind b " +
                         "WHERE b.deleted=0 " +
                         "AND b.device_id=h_device.id " +
-                        "AND b.gateway_device_id IS NOT NULL"
+                        "AND (b.gateway_device_id IS NOT NULL OR b.gateway_bind_id IS NOT NULL)"
         );
 
         if (req.getGatewayId() != null) {
@@ -1101,21 +1115,25 @@ public class IotDeviceManagementService {
             RoomDeviceBindDO gatewayBind =
                     bindMapper.selectActiveByDeviceId(gateway.getId());
 
+            // 仍要求网关本身已有明确门店/安装位置，用它确定权限和业务门店；
+            // 但不再要求候选子设备必须已经绑定房间。
             validateGatewayLocation(gatewayBind);
             validateCurrentStorePermission(gatewayBind.getStoreId());
 
             long storeId = gatewayBind.getStoreId();
 
-            // 网关绑定弹窗只展示“当前门店且已绑定房间”的子设备。
-            // 未绑定房间的库存设备没有 room_id，既不具备明确业务归属，也无法写入
-            // h_self_iot_gateway_topology(room_id NOT NULL)，因此必须在候选查询阶段排除。
-            wrapper.exists(
-                    "SELECT 1 FROM h_room_device_bind rb " +
+            // 房间已绑定设备：只允许当前网关所在门店。
+            // 未绑定任何房间/门店的库存设备：同样允许进入候选，绑定后拓扑 store_id 继承当前网关门店。
+            // 已经绑定到其它门店的设备不会进入候选。
+            wrapper.and(scope -> scope
+                    .exists("SELECT 1 FROM h_room_device_bind rb " +
                             "WHERE rb.deleted=0 " +
                             "AND rb.device_id=h_device.id " +
-                            "AND rb.store_id=" + storeId + " " +
-                            "AND rb.room_id IS NOT NULL"
-            );
+                            "AND rb.store_id=" + storeId)
+                    .or()
+                    .notExists("SELECT 1 FROM h_room_device_bind rb2 " +
+                            "WHERE rb2.deleted=0 " +
+                            "AND rb2.device_id=h_device.id"));
         }
 
         PageResult<DeviceDO> page =
@@ -1176,17 +1194,6 @@ public class IotDeviceManagementService {
                 || gatewayBind.getStoreId() == null
                 || gatewayBind.getRoomId() == null) {
             throw exception(IOT_MANAGE_GATEWAY_LOCATION_REQUIRED);
-        }
-    }
-
-    /**
-     * 子设备必须先绑定房间，未绑定房间的库存设备不进入网关候选列表。
-     */
-    private void validateChildLocation(RoomDeviceBindDO childBind) {
-        if (childBind == null
-                || childBind.getStoreId() == null
-                || childBind.getRoomId() == null) {
-            throw exception(IOT_MANAGE_SUBDEVICE_ROOM_REQUIRED);
         }
     }
 

@@ -68,6 +68,27 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void ensureTopologyForManagementBind(DeviceDO childDevice, DeviceDO gatewayDevice,
+                                                RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind) {
+        if (childDevice == null || gatewayDevice == null
+                || Objects.equals(childDevice.getId(), gatewayDevice.getId())
+                || Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                || gatewayBind == null || gatewayBind.getStoreId() == null) {
+            return;
+        }
+
+        boolean bleDirectLock = Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_LOCK);
+        Integer directIndex = bleDirectLock ? resolveDirectIndex(gatewayDevice.getId(), childDevice.getId()) : null;
+        upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
+                bleDirectLock ? "BLE_DIRECT" : "LOGICAL",
+                directIndex == null ? null : directIndex + 1,
+                directIndex,
+                "management_bind",
+                childBind == null ? "设备管理绑定未分房子设备" : "设备管理建立网关子设备拓扑");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void ensureLogicalTopology(DeviceDO childDevice, DeviceDO gatewayDevice,
                                       RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind) {
         if (childDevice == null || gatewayDevice == null
@@ -76,13 +97,8 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
             return;
         }
 
-        // h_self_iot_gateway_topology.room_id 为酒店业务必填字段。
-        // 禁止把“未绑定房间”的库存设备错误归到网关安装房间，也禁止继续触发数据库
-        // Field 'room_id' doesn't have a default value 这类完整性异常。
-        if (childBind == null || childBind.getRoomId() == null
-                || childBind.getStoreId() == null || gatewayBind == null
-                || gatewayBind.getStoreId() == null || gatewayBind.getRoomId() == null) {
-            throw new IllegalArgumentException("建立酒店网关拓扑前，网关和子设备都必须先绑定明确房间");
+        if (gatewayBind == null || gatewayBind.getStoreId() == null) {
+            throw new IllegalArgumentException("建立酒店网关拓扑前，网关必须有明确门店归属");
         }
 
         upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,

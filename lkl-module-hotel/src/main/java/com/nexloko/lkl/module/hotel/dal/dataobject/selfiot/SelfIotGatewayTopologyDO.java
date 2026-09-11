@@ -15,9 +15,9 @@ import java.time.LocalDateTime;
 /**
  * 自有 IoT 网关 - 子设备拓扑关系。
  *
- * <p>h_room_device_bind 保存“房间当前绑定”；该表保存网关内部 F004 直连槽位、
- * BLE 直连状态和最近一次广播/透传状态，避免只靠 room_id + device_type 无法表达
- * “一个网关挂多把门锁”的真实拓扑。</p>
+ * <p>h_room_device_bind 保存“房间当前绑定”；该表独立保存“网关 -> 子设备”拓扑、F004 直连槽位、
+ * BLE 直连状态和最近一次广播/透传状态。room_id/child_bind_id 允许为空，支持库存子设备先绑定网关、
+ * 后绑定房间，避免把房间归属错误地当成网关拓扑的前置条件。</p>
  */
 @TableName("h_self_iot_gateway_topology")
 @Data
