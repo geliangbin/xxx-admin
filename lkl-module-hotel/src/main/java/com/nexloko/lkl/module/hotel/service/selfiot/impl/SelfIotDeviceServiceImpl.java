@@ -626,6 +626,29 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public SelfIotCommandRespVO requestGatewayBind(Long childBindId, Long gatewayDeviceId,
+                                                    Map<String, Object> payload, Integer expireSeconds) {
+        RoomDeviceBindDO bind = requireBind(childBindId);
+        requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "绑定网关");
+        RoomDeviceBindDO gateway = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
+        if (gateway == null || !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
+        }
+        if (!Objects.equals(bind.getStoreId(), gateway.getStoreId())) {
+            throw new IllegalArgumentException("子设备与网关必须属于同一门店");
+        }
+        SelfIotDeviceStatusDO gatewayStatus = statusMapper.selectByDeviceId(gateway.getDeviceId());
+        if (gatewayStatus == null || !Integer.valueOf(1).equals(gatewayStatus.getOnlineStatus())) {
+            throw exception(SELF_IOT_COMMAND_GATEWAY_OFFLINE);
+        }
+        return createAndDispatchCommandWithGateway(bind, gateway, "config",
+                "请求网关搜索并绑定BLE子设备", "bind_child", payload,
+                expireSeconds == null ? 60 : expireSeconds);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public SelfIotCommandRespVO applyConfig(SelfIotConfigApplyReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
@@ -959,6 +982,55 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         bind.setUpdateTime(LocalDateTime.now());
         bind.setDeleted(false);
         return bind;
+    }
+
+    /**
+     * 使用显式网关创建命令。用于“关系尚未提交”阶段，避免为了下发命令而提前
+     * 把 child h_room_device_bind.gateway_* 写成已绑定。
+     */
+    private SelfIotCommandRespVO createAndDispatchCommandWithGateway(RoomDeviceBindDO bind,
+                                                                      RoomDeviceBindDO gateway,
+                                                                      String commandType,
+                                                                      String commandName,
+                                                                      String action,
+                                                                      Object payload,
+                                                                      Integer expireSeconds) {
+        Long protocolCommandId = resolveProtocolCommandId(gateway.getDeviceMac(), payload, null);
+        SelfIotCommandDO command = new SelfIotCommandDO();
+        command.setCommandNo("CMD" + IdUtil.getSnowflakeNextIdStr());
+        command.setProtocolCommandId(protocolCommandId);
+        command.setStoreId(bind.getStoreId());
+        command.setRoomId(bind.getRoomId());
+        command.setBindId(bind.getId());
+        command.setDeviceId(bind.getDeviceId());
+        command.setDeviceMac(bind.getDeviceMac());
+        command.setGatewayDeviceId(gateway.getDeviceId());
+        command.setGatewayMac(gateway.getDeviceMac());
+        command.setCommandType(commandType);
+        command.setCommandName(commandName);
+        command.setAction(action);
+        command.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
+        validateMqttCommandBeforePersist(bind, gateway, action, payload, protocolCommandId);
+        command.setPayloadJson(JsonUtils.toJsonString(payload == null ? Collections.emptyMap() : payload));
+        command.setStatus(0);
+        command.setRetryCount(0);
+        command.setMaxRetry(0);
+        command.setExpireTime(LocalDateTime.now().plusSeconds(expireSeconds == null ? 60 : expireSeconds));
+        command.setDeleted(false);
+        command.setResultCode("CREATED");
+        command.setResultMsg("绑定请求已持久化，事务提交后下发；平台关系等待网关业务回执后再提交");
+        commandRecordService.createAndDispatch(command);
+
+        SelfIotCommandRespVO resp = new SelfIotCommandRespVO();
+        resp.setCommandId(command.getId());
+        resp.setCommandNo(command.getCommandNo());
+        resp.setProtocolCommandId(command.getProtocolCommandId());
+        resp.setProtocolCommandIdHex(String.format("%08X", command.getProtocolCommandId() & 0xFFFFFFFFL));
+        resp.setStatus(command.getStatus());
+        resp.setAckMode(command.getAckMode());
+        resp.setSourceType(command.getSourceType());
+        resp.setMessage(command.getResultMsg());
+        return resp;
     }
 
     /**

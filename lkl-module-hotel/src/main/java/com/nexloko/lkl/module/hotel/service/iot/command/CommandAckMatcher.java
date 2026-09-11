@@ -4,6 +4,13 @@ import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -26,6 +33,9 @@ public class CommandAckMatcher {
 
     @Resource private SelfIotCommandMapper mapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
+    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource private DeviceMapper deviceMapper;
+    @Resource private DeviceBindRecordMapper deviceBindRecordMapper;
     @Resource private CommandAckPolicyResolver policyResolver;
 
     /** HTTP/显式 commandNo 之外的直接 protocolCommandId 回执兼容入口。 */
@@ -46,7 +56,7 @@ public class CommandAckMatcher {
     public String match(UplinkEventContext context, String resultJson) {
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
         int logType = context.getLogType();
-        if (logType != 0xC2 && logType != 0xC3 && logType != 0xC4) return null;
+        if (logType != 0xC2 && logType != 0xC3 && logType != 0xC4 && logType != 0xC5) return null;
 
         List<SelfIotCommandDO> candidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(
                 context.getGatewayMac(), context.getLogId());
@@ -102,8 +112,80 @@ public class CommandAckMatcher {
         if (command == null || command.getDeviceId() == null || !"bind_child".equals(command.getAction())) {
             return;
         }
-        topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), success ? 1 : 0,
-                success ? "mqtt_config_ack" : "mqtt_config_ack_failed",
-                success ? "MQTT回执确认子设备配置成功" : "MQTT回执确认子设备配置失败");
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
+        if (topology == null || command.getGatewayDeviceId() == null
+                || !command.getGatewayDeviceId().equals(topology.getGatewayDeviceId())) {
+            log.warn("[网关绑定ACK][忽略不匹配拓扑][commandNo={}, childId={}, gatewayId={}]",
+                    command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
+            return;
+        }
+
+        if (!success) {
+            // 失败时撤销仅用于slot预留的待确认拓扑；房间路由从未提前写入，因此无需补偿回滚。
+            topologyMapper.logicDeleteByChildDeviceId(command.getDeviceId(), "mqtt-bind-ack-failed");
+            return;
+        }
+
+        RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getGatewayDeviceId());
+        RoomDeviceBindDO childBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getDeviceId());
+        if (gatewayBind == null || childBind == null) {
+            log.error("[网关绑定ACK][设备侧成功但平台上下文缺失，保留待人工修复][commandNo={}, childBind={}, gatewayBind={}]",
+                    command.getCommandNo(), childBind == null ? null : childBind.getId(),
+                    gatewayBind == null ? null : gatewayBind.getId());
+            return;
+        }
+        if (childBind.getGatewayDeviceId() != null
+                && !command.getGatewayDeviceId().equals(childBind.getGatewayDeviceId())) {
+            log.error("[网关绑定ACK][并发关系冲突，拒绝覆盖][commandNo={}, currentGateway={}, ackGateway={}]",
+                    command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
+            return;
+        }
+
+        childBind.setGatewayBindId(gatewayBind.getId());
+        childBind.setGatewayDeviceId(command.getGatewayDeviceId());
+        childBind.setGatewayMac(command.getGatewayMac());
+        childBind.setUpdateTime(LocalDateTime.now());
+        roomDeviceBindMapper.updateById(childBind);
+        topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 1,
+                "mqtt_bind_ack", "网关业务回执确认BLE子设备绑定成功");
+        appendGatewayBindAudit(command, topology, childBind, gatewayBind);
+        log.info("[网关绑定ACK][平台关系提交完成][commandNo={}, childId={}, gatewayId={}]",
+                command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
+    }
+
+    private void appendGatewayBindAudit(SelfIotCommandDO command,
+                                        SelfIotGatewayTopologyDO topology,
+                                        RoomDeviceBindDO childBind,
+                                        RoomDeviceBindDO gatewayBind) {
+        DeviceDO child = deviceMapper.selectById(command.getDeviceId());
+        if (child == null) return;
+        DeviceBindRecordDO record = new DeviceBindRecordDO();
+        record.setDeviceId(child.getId());
+        record.setDeviceMac(child.getDeviceMac());
+        record.setDeviceType(child.getDeviceType());
+        record.setProductName(child.getProductName());
+        record.setActionType(1);
+        record.setRelationType("GATEWAY");
+        record.setNewBindId(childBind.getId());
+        record.setNewStoreId(childBind.getStoreId());
+        record.setNewRoomId(childBind.getRoomId());
+        record.setNewBuildId(childBind.getBuildId());
+        record.setNewFloorId(childBind.getFloorId());
+        record.setBindRole(childBind.getBindRole());
+        record.setPositionNo(childBind.getPositionNo());
+        record.setPrimaryFlag(childBind.getPrimaryFlag());
+        record.setGatewayBindId(gatewayBind.getId());
+        record.setGatewayDeviceId(command.getGatewayDeviceId());
+        record.setGatewayMac(command.getGatewayMac());
+        record.setBindSource(childBind.getBindSource() == null ? 1 : childBind.getBindSource());
+        record.setControlChannel(childBind.getControlChannel());
+        record.setOperatorName("mqtt-ack");
+        record.setRemark("网关业务回执确认绑定成功，commandNo=" + command.getCommandNo());
+        record.setCreator("mqtt-ack");
+        record.setUpdater("mqtt-ack");
+        record.setCreateTime(LocalDateTime.now());
+        record.setUpdateTime(LocalDateTime.now());
+        record.setDeleted(false);
+        deviceBindRecordMapper.insert(record);
     }
 }

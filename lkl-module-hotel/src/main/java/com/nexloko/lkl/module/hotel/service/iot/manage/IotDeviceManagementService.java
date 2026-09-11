@@ -11,7 +11,6 @@ import com.nexloko.lkl.framework.mybatis.core.util.MyBatisUtils;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
-import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotConfigApplyReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
@@ -535,20 +534,14 @@ public class IotDeviceManagementService {
                         && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId()));
             }
 
-            // 子设备“房间归属”和“网关拓扑”是两条独立关系：
-            // 1. 已绑定房间：继续校验与网关同门店，并同步 room bind 中的网关路由字段；
-            // 2. 未绑定房间：允许直接建立网关拓扑，不为了绑定网关而伪造 room_id/child_bind_id。
-            //    此时拓扑 store_id 继承网关所属门店，room_id/child_bind_id 保持 NULL。
+            // 关键时序：物理 BLE_DIRECT 关系不能在设备回执前写成“已绑定”。
+            // h_self_iot_gateway_topology 先作为 slot/command 的“待确认占位记录”(configured_flag=0)，
+            // h_room_device_bind.gateway_* 暂不修改；只有收到与 commandId + childMac 匹配的成功业务回执后，
+            // CommandAckMatcher 才原子提交 room gateway 路由 + configured_flag=1。
             if (childBind != null) {
                 validateStoreScope(gatewayBind, childBind);
-                childBind.setGatewayBindId(gatewayBind.getId());
-                childBind.setGatewayDeviceId(gateway.getId());
-                childBind.setGatewayMac(gateway.getDeviceMac());
-                bindMapper.updateById(childBind);
             }
 
-            // 设备管理网关绑定统一由拓扑服务建关系。即使子设备尚未绑定房间，也可以建拓扑；
-            // 门锁仍按 BLE_DIRECT 分配 F004 槽位，其它子设备保持 LOGICAL。
             topologyService.ensureTopologyForManagementBind(sub, gateway, childBind, gatewayBind);
 
             SelfIotGatewayTopologyDO newTopology = topologyService.getActiveByChildDeviceId(subId);
@@ -556,22 +549,15 @@ public class IotDeviceManagementService {
                     && "BLE_DIRECT".equals(newTopology.getLinkMode())
                     && newTopology.getSlotNo() != null;
 
-            // 设备绑定记录是全设备统一审计流。仅首次建立该父子关系时写入，
-            // 幂等重试/拓扑修复不重复制造“绑定成功”记录。
-            if (!alreadyBoundToGateway) {
-                saveGatewayRelationRecord(sub, childBind, newTopology, gatewayBind, gateway, 1,
-                        "设备管理绑定上级网关");
-            }
-
-            // 默认开启“绑定即配置”。一把门锁对应一条 F0/04 指令：
-            // content = slotNo(1B) + childMac(6B)。批量绑定 N 把门锁即创建 N 条正式命令，
-            // 命令先落 h_self_iot_command，事务提交后再投递 MQTT，避免事务未提交就发到设备。
-            // 现有 applyConfig() 以 room bind 为命令上下文。未绑定房间的门锁先完成
-            // “网关拓扑绑定”，不强制伪造房间绑定；待后续绑定房间时由既有房间绑定流程补发 F004。
-            if (bleDirectLock && childBind != null && !Boolean.FALSE.equals(req.getSendConfigCommand())) {
-                SelfIotConfigApplyReqVO configReq = new SelfIotConfigApplyReqVO();
-                configReq.setBindId(childBind.getId());
-                configReq.setConfigType("gateway_ble_direct");
+            if (bleDirectLock) {
+                if (childBind == null) {
+                    // 当前正式命令表/权限模型以房间绑定作为 child 上下文。为避免“只占 slot 永不下发”的假绑定，
+                    // BLE_DIRECT 在管理入口先要求存在有效 child bind；后续如需支持库存设备，可再扩展 device-only command context。
+                    throw new IllegalStateException("BLE直连子设备必须先有有效房间绑定，才能发起设备侧绑定");
+                }
+                if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
+                    throw new IllegalArgumentException("BLE直连绑定必须下发设备侧配置，sendConfigCommand 不能为 false");
+                }
                 Map<String, Object> config = new LinkedHashMap<>();
                 config.put("gatewayMac", gateway.getDeviceMac());
                 config.put("targetMac", sub.getDeviceMac());
@@ -580,9 +566,21 @@ public class IotDeviceManagementService {
                 config.put("positionNo", newTopology.getSlotNo());
                 config.put("directIndex", newTopology.getDirectIndex());
                 config.put("configProtocol", "F004_SLOT+MAC");
-                configReq.setConfig(config);
-                configReq.setSendNow(true);
-                selfIotDeviceService.applyConfig(configReq);
+                selfIotDeviceService.requestGatewayBind(childBind.getId(), gateway.getId(), config, 60);
+            } else {
+                // 没有已确认设备侧协议的 LOGICAL 关系维持纯平台语义；无需伪造 MQTT。
+                if (childBind != null) {
+                    childBind.setGatewayBindId(gatewayBind.getId());
+                    childBind.setGatewayDeviceId(gateway.getId());
+                    childBind.setGatewayMac(gateway.getDeviceMac());
+                    bindMapper.updateById(childBind);
+                }
+                topologyMapper.updateConfiguredFlagByChildDeviceId(subId, 1,
+                        "platform_logical_bind", "纯平台逻辑关系已建立");
+                if (!alreadyBoundToGateway) {
+                    saveGatewayRelationRecord(sub, childBind, newTopology, gatewayBind, gateway, 1,
+                            "设备管理绑定上级网关");
+                }
             }
 
             Map<String, Object> logPayload = new LinkedHashMap<>();
@@ -596,11 +594,11 @@ public class IotDeviceManagementService {
 
             projectionService.recordManagementMessage(
                     subId,
-                    "thing.topo.add",
+                    bleDirectLock ? "thing.topo.bind.requested" : "thing.topo.add",
                     logPayload,
                     true,
                     IdUtil.getSnowflakeNextIdStr(),
-                    "设备级网关拓扑已建立"
+                    bleDirectLock ? "设备侧绑定请求已下发，等待网关业务回执" : "设备级网关拓扑已建立"
             );
         }
     }
@@ -724,6 +722,7 @@ public class IotDeviceManagementService {
         LinkedHashSet<Long> childIds =
                 topologyService.listActiveChildrenByGatewayDeviceId(gatewayId)
                         .stream()
+                        .filter(t -> Integer.valueOf(1).equals(t.getConfiguredFlag()))
                         .map(SelfIotGatewayTopologyDO::getChildDeviceId)
                         .filter(Objects::nonNull)
                         .collect(

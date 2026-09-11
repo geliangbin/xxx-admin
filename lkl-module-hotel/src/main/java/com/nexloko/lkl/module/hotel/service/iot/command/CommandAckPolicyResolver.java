@@ -47,7 +47,10 @@ public class CommandAckPolicyResolver {
                 || (signature.type == 0xF3 && signature.subType == 0x01)) {
             return ACK_MODE_STRICT;
         }
-        if (signature.type == 0xF0 && (signature.subType == 0x04 || signature.subType == 0x05)) return ACK_MODE_STATE;
+        // F0/04 不是“Broker接受即完成”：网关会搜索目标BLE设备，随后通过C3/05~06、C5/01上报业务结果。
+        // 因此把它定义为有过程事件的终态ACK命令，关系提交必须等设备业务回执。
+        if (signature.type == 0xF0 && signature.subType == 0x04) return ACK_MODE_PROGRESS;
+        if (signature.type == 0xF0 && signature.subType == 0x05) return ACK_MODE_STATE;
         if (signature.type == 0xF0) return ACK_MODE_READBACK;
         if (signature.type == 0xF1 && signature.subType >= 0x01 && signature.subType <= 0x07) return ACK_MODE_STATE;
         if (signature.type == 0xF2 && signature.subType == 0x03) return ACK_MODE_TRIGGER;
@@ -87,18 +90,31 @@ public class CommandAckPolicyResolver {
         if (expected.type == 0xF3 && expected.subType == 0x01) {
             return type == 0xC4 && subType == 0x01 && matchesLockMac(expected, context);
         }
+        if (expected.type == 0xF0 && expected.subType == 0x04) {
+            // C3/05=搜索到目标广播(过程)，C3/06=未搜索到(失败终态)，C5/01=BLE直连成功(成功终态)。
+            // 除 gatewayMac + protocolCommandId/logId 外，再校验 childMac，避免同一网关并发多把门锁时串ACK。
+            return ((type == 0xC3 && (subType == 0x05 || subType == 0x06))
+                    || (type == 0xC5 && subType == 0x01))
+                    && matchesF004ChildMac(expected, context);
+        }
         return false;
     }
 
     public boolean isProgressEvent(UplinkEventContext context) {
-        return context != null && Integer.valueOf(0xC2).equals(context.getLogType())
+        if (context == null) return false;
+        if (Integer.valueOf(0xC2).equals(context.getLogType())
                 && (Integer.valueOf(0x04).equals(context.getLogSubType())
-                || Integer.valueOf(0x05).equals(context.getLogSubType()));
+                || Integer.valueOf(0x05).equals(context.getLogSubType()))) return true;
+        return Integer.valueOf(0xC3).equals(context.getLogType())
+                && Integer.valueOf(0x05).equals(context.getLogSubType());
     }
 
     public boolean isFailureEvent(UplinkEventContext context) {
-        return context != null && Integer.valueOf(0xC2).equals(context.getLogType())
-                && Integer.valueOf(0x07).equals(context.getLogSubType());
+        if (context == null) return false;
+        if (Integer.valueOf(0xC2).equals(context.getLogType())
+                && Integer.valueOf(0x07).equals(context.getLogSubType())) return true;
+        return Integer.valueOf(0xC3).equals(context.getLogType())
+                && Integer.valueOf(0x06).equals(context.getLogSubType());
     }
 
     private boolean matchesEcho(ProtocolSignature expected, UplinkEventContext context) {
@@ -121,6 +137,16 @@ public class CommandAckPolicyResolver {
         Integer actualSubType = oneByte(config.get("configSubType"));
         return actualType != null && actualSubType != null
                 && actualType == requestedType && actualSubType == requestedSubType;
+    }
+
+    private boolean matchesF004ChildMac(ProtocolSignature expected, UplinkEventContext context) {
+        // F0/04 content = slot(1B) + childMac(6B)
+        if (expected.content == null || expected.content.length < 7) return false;
+        String expectedMac = LklHexUtils.toHex(Arrays.copyOfRange(expected.content, 1, 7));
+        Map<String, Object> payload = context.getPayload();
+        String actualMac = payload == null || payload.get("childMac") == null
+                ? null : normalizeMac(String.valueOf(payload.get("childMac")));
+        return expectedMac.equals(actualMac);
     }
 
     private boolean matchesLockMac(ProtocolSignature expected, UplinkEventContext context) {
