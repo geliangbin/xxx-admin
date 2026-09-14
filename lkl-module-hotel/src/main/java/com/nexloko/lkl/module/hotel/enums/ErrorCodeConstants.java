@@ -1216,7 +1216,7 @@ public interface ErrorCodeConstants {
     ErrorCode SELF_IOT_DEVICE_MODEL_NOT_MATCH = new ErrorCode(1_002_091_025, "设备主数据型号与本次选择不匹配");
     ErrorCode SELF_IOT_COMMAND_GATEWAY_REQUIRED = new ErrorCode(1_002_091_026, "当前设备没有关联房间网关，无法远程控制");
     ErrorCode SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS = new ErrorCode(1_002_091_027, "关联网关已解绑或不存在，无法远程控制");
-    ErrorCode SELF_IOT_COMMAND_GATEWAY_OFFLINE = new ErrorCode(1_002_091_028, "房间网关离线，无法下发指令");
+    ErrorCode SELF_IOT_COMMAND_GATEWAY_OFFLINE = new ErrorCode(1_002_091_028, "网关离线，无法下发指令");
     ErrorCode SELF_IOT_BIND_NOT_EXISTS = new ErrorCode(1_002_091_029, "设备绑定不存在或已解绑");
     ErrorCode SELF_IOT_MODEL_EMPTY = new ErrorCode(1_002_091_030, "设备型号不能为空");
     ErrorCode SELF_IOT_MODEL_NOT_ROOM_BINDABLE = new ErrorCode(1_002_091_031, "该设备型号不允许绑定到房间");

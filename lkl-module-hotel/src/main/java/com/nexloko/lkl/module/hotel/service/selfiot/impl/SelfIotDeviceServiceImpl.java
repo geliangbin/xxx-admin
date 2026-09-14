@@ -631,18 +631,37 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         RoomDeviceBindDO bind = requireBind(childBindId);
         requireStorePermission(bind.getStoreId());
         assertSelfManaged(bind, "绑定网关");
-        RoomDeviceBindDO gateway = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
-        if (gateway == null || !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+
+        DeviceDO gatewayDevice = deviceMapper.selectById(gatewayDeviceId);
+        if (gatewayDevice == null || Boolean.TRUE.equals(gatewayDevice.getDeleted())
+                || !Objects.equals(gatewayDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
         }
-        if (!Objects.equals(bind.getStoreId(), gateway.getStoreId())) {
-            throw new IllegalArgumentException("子设备与网关必须属于同一门店");
+
+        // 网关的酒店/房间归属不再是 F004 下发前置条件。若网关已有门店归属，仍必须与子设备同门店；
+        // 若网关尚未归属，则直接使用设备主表中的 gatewayDeviceId/deviceMac 作为 MQTT 路由上下文。
+        RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
+        if (gatewayBind != null && gatewayBind.getStoreId() != null
+                && !Objects.equals(bind.getStoreId(), gatewayBind.getStoreId())) {
+            throw new IllegalArgumentException("已归属门店的网关与子设备必须属于同一门店");
         }
-        SelfIotDeviceStatusDO gatewayStatus = statusMapper.selectByDeviceId(gateway.getDeviceId());
-        if (gatewayStatus == null || !Integer.valueOf(1).equals(gatewayStatus.getOnlineStatus())) {
-            throw exception(SELF_IOT_COMMAND_GATEWAY_OFFLINE);
+
+        // 网关指令最终通过 MQTT 下发，在线状态必须以设备主表 h_device.online_status 为准。
+        // h_self_iot_device_status 是属性/事件侧运行快照，只有收到业务上报时才会刷新，
+        // 不能用于判断网关与 EMQX 的实时 MQTT 会话，否则会出现“EMQX/设备列表在线，但绑定提示离线”。
+        assertGatewayMqttOnline(gatewayDevice);
+
+        RoomDeviceBindDO gatewayContext = gatewayBind;
+        if (gatewayContext == null) {
+            gatewayContext = new RoomDeviceBindDO();
+            gatewayContext.setDeviceId(gatewayDevice.getId());
+            gatewayContext.setDeviceMac(gatewayDevice.getDeviceMac());
+            gatewayContext.setDeviceType(DEVICE_TYPE_GATEWAY);
+            // 仅作为命令上下文，不落库；storeId 继承 child，便于命令记录保持业务可追踪性。
+            gatewayContext.setStoreId(bind.getStoreId());
         }
-        return createAndDispatchCommandWithGateway(bind, gateway, "config",
+
+        return createAndDispatchCommandWithGateway(bind, gatewayContext, "config",
                 "请求网关搜索并绑定BLE子设备", "bind_child", payload,
                 expireSeconds == null ? 60 : expireSeconds);
     }
@@ -1205,12 +1224,32 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
             }
         }
-        // ONLINE/OFFLINE/UNKNOWN 三态：没有状态记录也不能把控制命令盲目排队到未知网关。
-        SelfIotDeviceStatusDO gatewayStatus = statusMapper.selectByDeviceId(gateway.getDeviceId());
-        if (gatewayStatus == null || !Integer.valueOf(1).equals(gatewayStatus.getOnlineStatus())) {
+        // 远程控制、配置等 MQTT 指令与网关绑定指令保持同一在线判定口径：
+        // h_device.online_status 由 EMQX 上下线事件维护，不能再使用 h_self_iot_device_status 的业务快照。
+        DeviceDO gatewayDevice = deviceMapper.selectById(gateway.getDeviceId());
+        if (gatewayDevice == null || Boolean.TRUE.equals(gatewayDevice.getDeleted())
+                || !Objects.equals(gatewayDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
+        }
+        assertGatewayMqttOnline(gatewayDevice);
+        return gateway;
+    }
+
+    /**
+     * 校验网关 MQTT 在线状态。
+     *
+     * <p>唯一判定源为 h_device.online_status。该字段由 EmqxClientStatusServiceImpl
+     * 在 EMQX connected/disconnected 事件到达时实时维护；h_self_iot_device_status
+     * 仅作为设备属性/事件运行快照，可能长期没有业务上报，因此不能作为 MQTT 在线门禁。</p>
+     */
+    private void assertGatewayMqttOnline(DeviceDO gatewayDevice) {
+        if (gatewayDevice == null || !Integer.valueOf(1).equals(gatewayDevice.getOnlineStatus())) {
+            log.warn("[网关MQTT在线校验失败] gatewayDeviceId={}, gatewayMac={}, hDeviceOnlineStatus={}",
+                    gatewayDevice == null ? null : gatewayDevice.getId(),
+                    gatewayDevice == null ? null : gatewayDevice.getDeviceMac(),
+                    gatewayDevice == null ? null : gatewayDevice.getOnlineStatus());
             throw exception(SELF_IOT_COMMAND_GATEWAY_OFFLINE);
         }
-        return gateway;
     }
 
     private RoomDeviceBindDO requireBind(Long bindId) {

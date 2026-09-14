@@ -254,6 +254,24 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
     }
 
     /**
+     * 按稳定的 gateway_device_id 查询当前子设备关系。
+     *
+     * <p>网关允许不绑定门店/房间，此时网关没有 h_room_device_bind 记录，gateway_bind_id 也就为空；
+     * 因此设备管理弹窗不能只依赖 gateway_bind_id，否则会出现设备列表已经显示“上级网关”，
+     * 但进入网关绑定弹窗却看不到该子设备的情况。</p>
+     */
+    default List<RoomDeviceBindDO> selectActiveChildrenByGatewayDeviceId(Long gatewayDeviceId) {
+        if (gatewayDeviceId == null) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getGatewayDeviceId, gatewayDeviceId)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByAsc(RoomDeviceBindDO::getDeviceType)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo));
+    }
+
+    /**
      * 清空子设备的网关路由字段，但保留“设备仍绑定当前房间”的业务关系。
      *
      * <p>不能使用 {@link #updateById(Object)} 配合实体字段置 null 的方式完成解绑：

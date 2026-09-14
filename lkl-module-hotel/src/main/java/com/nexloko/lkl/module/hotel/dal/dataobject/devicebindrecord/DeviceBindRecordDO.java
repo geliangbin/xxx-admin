@@ -146,4 +146,8 @@ public class DeviceBindRecordDO extends BaseDO {
     private String remark;
 
 
+    /** 查询网关拓扑历史时由 SQL 计算，不落库。 */
+    @TableField(exist = false)
+    private Integer currentBindStatus;
+
 }

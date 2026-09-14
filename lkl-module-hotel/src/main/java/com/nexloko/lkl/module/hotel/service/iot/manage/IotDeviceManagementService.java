@@ -496,8 +496,7 @@ public class IotDeviceManagementService {
         RoomDeviceBindDO gatewayBind =
                 bindMapper.selectActiveByDeviceId(gateway.getId());
 
-        validateGatewayLocation(gatewayBind);
-        validateCurrentStorePermission(gatewayBind.getStoreId());
+        validateGatewayManagementPermission(gatewayBind);
 
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
@@ -538,9 +537,7 @@ public class IotDeviceManagementService {
             // h_self_iot_gateway_topology 先作为 slot/command 的“待确认占位记录”(configured_flag=0)，
             // h_room_device_bind.gateway_* 暂不修改；只有收到与 commandId + childMac 匹配的成功业务回执后，
             // CommandAckMatcher 才原子提交 room gateway 路由 + configured_flag=1。
-            if (childBind != null) {
-                validateStoreScope(gatewayBind, childBind);
-            }
+            validateTopologyBindingPermission(gatewayBind, childBind);
 
             topologyService.ensureTopologyForManagementBind(sub, gateway, childBind, gatewayBind);
 
@@ -551,9 +548,10 @@ public class IotDeviceManagementService {
 
             if (bleDirectLock) {
                 if (childBind == null) {
-                    // 当前正式命令表/权限模型以房间绑定作为 child 上下文。为避免“只占 slot 永不下发”的假绑定，
-                    // BLE_DIRECT 在管理入口先要求存在有效 child bind；后续如需支持库存设备，可再扩展 device-only command context。
-                    throw new IllegalStateException("BLE直连子设备必须先有有效房间绑定，才能发起设备侧绑定");
+                    // 当前 F004 业务命令仍需要 child 的有效业务绑定上下文。
+                    // 这里仅取消“网关必须先绑门店/房间”的限制；库存门锁若连 childBind 都没有，
+                    // 仍不能伪造酒店/房间上下文下发正式业务命令。
+                    throw new IllegalStateException("BLE直连门锁尚未建立子设备业务绑定，无法下发F004；请先完成门锁自身归属，或使用设备级调试指令");
                 }
                 if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
                     throw new IllegalArgumentException("BLE直连绑定必须下发设备侧配置，sendConfigCommand 不能为 false");
@@ -570,7 +568,7 @@ public class IotDeviceManagementService {
             } else {
                 // 没有已确认设备侧协议的 LOGICAL 关系维持纯平台语义；无需伪造 MQTT。
                 if (childBind != null) {
-                    childBind.setGatewayBindId(gatewayBind.getId());
+                    childBind.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
                     childBind.setGatewayDeviceId(gateway.getId());
                     childBind.setGatewayMac(gateway.getDeviceMac());
                     bindMapper.updateById(childBind);
@@ -589,7 +587,7 @@ public class IotDeviceManagementService {
             logPayload.put("gatewayMac", gateway.getDeviceMac());
             logPayload.put("childId", sub.getId());
             logPayload.put("childType", sub.getDeviceType());
-            logPayload.put("storeId", childBind == null ? gatewayBind.getStoreId() : childBind.getStoreId());
+            logPayload.put("storeId", childBind != null ? childBind.getStoreId() : (gatewayBind == null ? null : gatewayBind.getStoreId()));
             logPayload.put("roomId", childBind == null ? null : childBind.getRoomId());
 
             projectionService.recordManagementMessage(
@@ -719,24 +717,33 @@ public class IotDeviceManagementService {
             throw exception(IOT_MANAGE_GATEWAY_INVALID);
         }
 
+        // 绑定弹窗必须展示“待设备回执”的占位拓扑。
+        // configured_flag=0 不是“没有绑定关系”，而是“绑定请求已创建/已下发，设备侧尚未确认”。
+        // 旧实现把 configured_flag=0 从已绑定列表过滤掉，同时候选列表又会排除任何 active topology，
+        // 导致设备既不在“已绑定”里，也不在“可绑定”里，形成前端不可见的悬空状态。
         LinkedHashSet<Long> childIds =
                 topologyService.listActiveChildrenByGatewayDeviceId(gatewayId)
                         .stream()
-                        .filter(t -> Integer.valueOf(1).equals(t.getConfiguredFlag()))
                         .map(SelfIotGatewayTopologyDO::getChildDeviceId)
                         .filter(Objects::nonNull)
                         .collect(
                                 Collectors.toCollection(LinkedHashSet::new)
                         );
 
-        // 兼容历史数据：旧版本只有 h_room_device_bind.gateway_bind_id 时也能继续显示。
+        // 兼容历史数据：
+        // 1) 老数据可能只保存 gateway_bind_id；
+        // 2) 网关本身允许不绑定门店/房间，此时 gateway_bind_id 为空，但 child 仍可能已经保存 gateway_device_id。
         RoomDeviceBindDO gatewayBind =
                 bindMapper.selectActiveByDeviceId(gatewayId);
 
-        // 已归属门店的网关按目标门店做账号权限校验；不再要求顶部门店必须先切换到同一家。
-        if (gatewayBind != null && gatewayBind.getStoreId() != null) {
-            validateCurrentStorePermission(gatewayBind.getStoreId());
-        }
+        // 网关允许未归属门店/房间；已归属时按门店校验，未归属时仅平台角色可管理。
+        validateGatewayManagementPermission(gatewayBind);
+
+        bindMapper.selectActiveChildrenByGatewayDeviceId(gatewayId)
+                .stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .forEach(childIds::add);
 
         if (gatewayBind != null) {
             bindMapper.selectActiveChildrenByGatewayBindId(gatewayBind.getId())
@@ -778,13 +785,12 @@ public class IotDeviceManagementService {
         }
 
         RoomDeviceBindDO gatewayBind = bindMapper.selectActiveByDeviceId(gatewayId);
-        validateGatewayLocation(gatewayBind);
-        validateCurrentStorePermission(gatewayBind.getStoreId());
+        validateGatewayManagementPermission(gatewayBind);
 
-        Long currentStoreId = gatewayBind.getStoreId();
+        Long currentStoreId = gatewayBind == null ? null : gatewayBind.getStoreId();
         List<SelfIotGatewayTopologyDO> histories = topologyService.listHistoryByGatewayDeviceId(gatewayId)
                 .stream()
-                .filter(x -> Objects.equals(currentStoreId, x.getStoreId()))
+                .filter(x -> currentStoreId == null || Objects.equals(currentStoreId, x.getStoreId()))
                 .collect(Collectors.toList());
         if (histories.isEmpty()) {
             return Collections.emptyList();
@@ -1114,25 +1120,26 @@ public class IotDeviceManagementService {
             RoomDeviceBindDO gatewayBind =
                     bindMapper.selectActiveByDeviceId(gateway.getId());
 
-            // 仍要求网关本身已有明确门店/安装位置，用它确定权限和业务门店；
-            // 但不再要求候选子设备必须已经绑定房间。
-            validateGatewayLocation(gatewayBind);
-            validateCurrentStorePermission(gatewayBind.getStoreId());
+            // 网关安装位置不再作为搜索前置条件：
+            // 1) 已归属门店：候选限定为同门店设备 + 未分配库存；
+            // 2) 未归属门店/房间：平台角色可按全局库存搜索；门店角色只能搜索其授权门店设备。
+            validateGatewayManagementPermission(gatewayBind);
 
-            long storeId = gatewayBind.getStoreId();
-
-            // 房间已绑定设备：只允许当前网关所在门店。
-            // 未绑定任何房间/门店的库存设备：同样允许进入候选，绑定后拓扑 store_id 继承当前网关门店。
-            // 已经绑定到其它门店的设备不会进入候选。
-            wrapper.and(scope -> scope
-                    .exists("SELECT 1 FROM h_room_device_bind rb " +
-                            "WHERE rb.deleted=0 " +
-                            "AND rb.device_id=h_device.id " +
-                            "AND rb.store_id=" + storeId)
-                    .or()
-                    .notExists("SELECT 1 FROM h_room_device_bind rb2 " +
-                            "WHERE rb2.deleted=0 " +
-                            "AND rb2.device_id=h_device.id"));
+            if (gatewayBind != null && gatewayBind.getStoreId() != null) {
+                long storeId = gatewayBind.getStoreId();
+                wrapper.and(scope -> scope
+                        .exists("SELECT 1 FROM h_room_device_bind rb " +
+                                "WHERE rb.deleted=0 " +
+                                "AND rb.device_id=h_device.id " +
+                                "AND rb.store_id=" + storeId)
+                        .or()
+                        .notExists("SELECT 1 FROM h_room_device_bind rb2 " +
+                                "WHERE rb2.deleted=0 " +
+                                "AND rb2.device_id=h_device.id"));
+            } else if (!isPlatformRoleUser()) {
+                List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+                appendStoreExists(wrapper, authorizedStoreIds == null ? Collections.emptyList() : authorizedStoreIds);
+            }
         }
 
         PageResult<DeviceDO> page =
@@ -1168,32 +1175,49 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * 网关与子设备允许跨房间，但必须属于同一门店。
+     * 网关绑定权限：安装房间不是前置条件。
      *
-     * <p>网关安装房间用于表达网关自身的物理安装位置；子设备房间用于表达被控设备的业务位置。
-     * 两者不要求相同，避免“一个网关只能服务一个房间”的错误建模。</p>
+     * <p>已归属门店的网关按门店权限校验；完全未归属的网关属于平台库存，
+     * 仅平台角色允许直接建立网关拓扑，避免普通门店账号越权操作公共库存。</p>
      */
-    private void validateStoreScope(
-            RoomDeviceBindDO gatewayBind,
-            RoomDeviceBindDO childBind) {
-
-        if (!Objects.equals(
-                childBind.getStoreId(),
-                gatewayBind.getStoreId()
-        )) {
-            throw exception(IOT_MANAGE_TOPOLOGY_STORE_MISMATCH);
+    private void validateGatewayManagementPermission(RoomDeviceBindDO gatewayBind) {
+        if (gatewayBind != null && gatewayBind.getStoreId() != null) {
+            validateCurrentStorePermission(gatewayBind.getStoreId());
+            return;
+        }
+        if (!isPlatformRoleUser()) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
         }
     }
 
     /**
-     * 网关必须先有明确安装位置。
+     * 建立网关拓扑时的门店边界。
+     *
+     * <p>网关有门店时，已归属门店的子设备必须与网关同门店；子设备未归属时允许作为库存设备绑定。
+     * 网关未归属时，由平台角色直接操作；若子设备已有门店，则还必须拥有该门店权限。</p>
      */
-    private void validateGatewayLocation(RoomDeviceBindDO gatewayBind) {
-        if (gatewayBind == null
-                || gatewayBind.getStoreId() == null
-                || gatewayBind.getRoomId() == null) {
-            throw exception(IOT_MANAGE_GATEWAY_LOCATION_REQUIRED);
+    private void validateTopologyBindingPermission(RoomDeviceBindDO gatewayBind, RoomDeviceBindDO childBind) {
+        Long gatewayStoreId = gatewayBind == null ? null : gatewayBind.getStoreId();
+        Long childStoreId = childBind == null ? null : childBind.getStoreId();
+
+        if (gatewayStoreId != null) {
+            if (childStoreId != null && !Objects.equals(gatewayStoreId, childStoreId)) {
+                throw exception(IOT_MANAGE_TOPOLOGY_STORE_MISMATCH);
+            }
+            return;
         }
+
+        if (!isPlatformRoleUser()) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+        if (childStoreId != null && !storePermissionHelper.hasStorePermission(childStoreId)) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+    }
+
+    private boolean isPlatformRoleUser() {
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        return loginUserId != null && userStoreService.isPlatformRoleUser(loginUserId);
     }
 
     /**
@@ -2232,11 +2256,25 @@ public class IotDeviceManagementService {
             }
         }
 
-        // 固件版本仍保持一个统一运行态字段：网关/门锁的差异属于设备类型语义，
-        // 前端分别标识为“WiFi固件”和“蓝牙固件”，无需为同一个值重复建库字段。
+        // 通用固件字段继续保留，避免影响详情页、OTA 以及既有调用方。
         String reportedFirmware = status == null ? null : StrUtil.trim(status.getFirmwareVersion());
         String deviceFirmware = device == null ? null : StrUtil.trim(device.getFirmwareVersion());
-        resp.setFirmwareVersion(StrUtil.blankToDefault(reportedFirmware, deviceFirmware));
+        String genericFirmware = StrUtil.blankToDefault(reportedFirmware, deviceFirmware);
+        resp.setFirmwareVersion(genericFirmware);
+
+        // 设备管理列表拆成两列：网关同时展示 WiFi + 蓝牙/Mesh；门锁只展示蓝牙；无对应版本返回 null。
+        if (gateway) {
+            String wifiFirmware = status == null ? null : StrUtil.trim(status.getWifiFirmwareVersion());
+            String bluetoothFirmware = status == null ? null : StrUtil.trim(status.getBluetoothFirmwareVersion());
+            resp.setWifiFirmwareVersion(StrUtil.blankToDefault(wifiFirmware, genericFirmware));
+            resp.setBluetoothFirmwareVersion(StrUtil.blankToDefault(bluetoothFirmware, null));
+        } else if (DeviceTypeEnum.DOOR_LOCK.getType().equals(resp.getBusinessDeviceType())) {
+            resp.setWifiFirmwareVersion(null);
+            resp.setBluetoothFirmwareVersion(genericFirmware);
+        } else {
+            resp.setWifiFirmwareVersion(null);
+            resp.setBluetoothFirmwareVersion(null);
+        }
     }
 
     private Integer normalizePower(Integer power) {

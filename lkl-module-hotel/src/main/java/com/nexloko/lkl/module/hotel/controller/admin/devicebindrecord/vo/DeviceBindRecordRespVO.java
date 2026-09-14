@@ -113,4 +113,7 @@ public class DeviceBindRecordRespVO {
 
     @ExcelProperty("操作时间")
     private LocalDateTime createTime;
+
+    @Schema(description = "网关拓扑当前关系状态：1当前仍绑定，0历史已解绑；仅 GATEWAY 详情使用")
+    private Integer currentBindStatus;
 }

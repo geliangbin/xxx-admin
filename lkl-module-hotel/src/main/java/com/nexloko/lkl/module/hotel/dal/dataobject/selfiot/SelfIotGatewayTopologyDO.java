@@ -31,6 +31,15 @@ public class SelfIotGatewayTopologyDO extends BaseDO {
     private Long storeId;
     private Long roomId;
 
+    /**
+     * 网关在 h_room_device_bind 中的业务绑定 ID。
+     *
+     * <p>网关允许尚未绑定门店/房间，此时该字段必须允许为 NULL，
+     * 父子拓扑由 gateway_device_id + gateway_mac 作为稳定设备级关联。
+     * insert/update 均显式写入 NULL，避免网关从“有房间绑定”切换为
+     * “仅设备级拓扑”时残留历史 gateway_bind_id。</p>
+     */
+    @TableField(insertStrategy = FieldStrategy.ALWAYS, updateStrategy = FieldStrategy.ALWAYS)
     private Long gatewayBindId;
     private Long gatewayDeviceId;
     private String gatewayMac;

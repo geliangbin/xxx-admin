@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordHistoryPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.devicebindrecord.vo.DeviceBindRecordSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import org.apache.ibatis.annotations.Mapper;
@@ -273,10 +274,28 @@ public interface DeviceBindRecordMapper extends BaseMapperX<DeviceBindRecordDO> 
 
     /**
      * 网关作为父节点时的拓扑动作：返回该网关下各子设备的绑定/解绑/换绑历史。
+     *
+     * <p>current_bind_status 由当前有效拓扑表实时计算，不依赖历史动作本身：
+     * 同一子设备即使历史上发生过多次绑定/解绑，只要当前仍有有效拓扑，整组历史都归入“当前已绑定”；
+     * 当前无有效拓扑则归入“历史已解绑”。默认按当前已绑定优先、再按最新操作时间倒序。</p>
      */
     @Select({
             "<script>",
-            "SELECT r.* FROM h_device_bind_record r ",
+            "SELECT r.*, ",
+            "  CASE WHEN EXISTS (",
+            "    SELECT 1 FROM h_self_iot_gateway_topology t ",
+            "    WHERE t.deleted = 0 ",
+            "      AND ((r.gateway_device_id IS NOT NULL AND t.gateway_device_id = r.gateway_device_id) ",
+            "        OR (r.gateway_mac IS NOT NULL AND r.gateway_mac != '' AND t.gateway_mac = r.gateway_mac)) ",
+            "      AND ((r.device_id IS NOT NULL AND t.child_device_id = r.device_id) ",
+            "        OR (r.device_mac IS NOT NULL AND r.device_mac != '' AND t.child_mac = r.device_mac)) ",
+            "  ) THEN 1 ELSE 0 END AS current_bind_status ",
+            "FROM h_device_bind_record r ",
+            "LEFT JOIN h_device d ON d.id = r.device_id ",
+            "LEFT JOIN h_store old_store ON old_store.id = r.old_store_id ",
+            "LEFT JOIN h_store new_store ON new_store.id = r.new_store_id ",
+            "LEFT JOIN h_room old_room ON old_room.id = r.old_room_id ",
+            "LEFT JOIN h_room new_room ON new_room.id = r.new_room_id ",
             "WHERE r.deleted = 0 AND UPPER(COALESCE(r.relation_type, 'ROOM')) = 'GATEWAY' ",
             "AND (",
             "  r.old_store_id IN <foreach collection='storeIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>",
@@ -290,12 +309,44 @@ public interface DeviceBindRecordMapper extends BaseMapperX<DeviceBindRecordDO> 
             "    <otherwise> r.gateway_device_id = #{gatewayDeviceId} </otherwise>",
             "  </choose>",
             ") ",
-            "ORDER BY r.create_time DESC, r.id DESC",
+            "<if test='req.actionType != null'> AND r.action_type = #{req.actionType} </if>",
+            "<if test='req.deviceType != null'> AND r.device_type = #{req.deviceType} </if>",
+            "<if test='keyword != null and keyword != &quot;&quot;'>",
+            " AND (",
+            "      r.device_mac LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR d.device_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.product_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR old_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR new_store.name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR old_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR old_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR old_room.nickNum LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR new_room.name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR new_room.num LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR new_room.nickNum LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.operator_name LIKE CONCAT('%', #{keyword}, '%')",
+            "   OR r.remark LIKE CONCAT('%', #{keyword}, '%')",
+            " )",
+            "</if>",
+            "<if test='req.currentBindStatus != null'>",
+            " AND (CASE WHEN EXISTS (",
+            "    SELECT 1 FROM h_self_iot_gateway_topology t2 ",
+            "    WHERE t2.deleted = 0 ",
+            "      AND ((r.gateway_device_id IS NOT NULL AND t2.gateway_device_id = r.gateway_device_id) ",
+            "        OR (r.gateway_mac IS NOT NULL AND r.gateway_mac != '' AND t2.gateway_mac = r.gateway_mac)) ",
+            "      AND ((r.device_id IS NOT NULL AND t2.child_device_id = r.device_id) ",
+            "        OR (r.device_mac IS NOT NULL AND r.device_mac != '' AND t2.child_mac = r.device_mac)) ",
+            "  ) THEN 1 ELSE 0 END) = #{req.currentBindStatus}",
+            "</if>",
+            "ORDER BY current_bind_status DESC, r.create_time DESC, r.id DESC",
             "</script>"
     })
     IPage<DeviceBindRecordDO> selectGatewayTopologyHistoryPage(
             IPage<DeviceBindRecordDO> page,
+            @Param("req") DeviceBindRecordHistoryPageReqVO req,
             @Param("gatewayDeviceId") Long gatewayDeviceId,
             @Param("gatewayMac") String gatewayMac,
-            @Param("storeIds") List<Long> storeIds);
+            @Param("storeIds") List<Long> storeIds,
+            @Param("keyword") String keyword);
+
 }

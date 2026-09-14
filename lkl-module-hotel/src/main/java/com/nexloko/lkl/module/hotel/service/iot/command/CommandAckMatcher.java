@@ -128,10 +128,9 @@ public class CommandAckMatcher {
 
         RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getGatewayDeviceId());
         RoomDeviceBindDO childBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getDeviceId());
-        if (gatewayBind == null || childBind == null) {
-            log.error("[网关绑定ACK][设备侧成功但平台上下文缺失，保留待人工修复][commandNo={}, childBind={}, gatewayBind={}]",
-                    command.getCommandNo(), childBind == null ? null : childBind.getId(),
-                    gatewayBind == null ? null : gatewayBind.getId());
+        if (childBind == null) {
+            log.error("[网关绑定ACK][设备侧成功但子设备业务绑定缺失，保留拓扑待人工修复][commandNo={}, childId={}, gatewayId={}]",
+                    command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
             return;
         }
         if (childBind.getGatewayDeviceId() != null
@@ -141,7 +140,9 @@ public class CommandAckMatcher {
             return;
         }
 
-        childBind.setGatewayBindId(gatewayBind.getId());
+        // 网关允许没有酒店/房间绑定。此时 gateway_bind_id 保持 NULL，
+        // 以 gateway_device_id + gateway_mac 作为稳定父子关系；后续网关再分配房间也无需重建物理关系。
+        childBind.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
         childBind.setGatewayDeviceId(command.getGatewayDeviceId());
         childBind.setGatewayMac(command.getGatewayMac());
         childBind.setUpdateTime(LocalDateTime.now());
@@ -149,8 +150,9 @@ public class CommandAckMatcher {
         topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 1,
                 "mqtt_bind_ack", "网关业务回执确认BLE子设备绑定成功");
         appendGatewayBindAudit(command, topology, childBind, gatewayBind);
-        log.info("[网关绑定ACK][平台关系提交完成][commandNo={}, childId={}, gatewayId={}]",
-                command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
+        log.info("[网关绑定ACK][平台关系提交完成][commandNo={}, childId={}, gatewayId={}, gatewayBindId={}]",
+                command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId(),
+                gatewayBind == null ? null : gatewayBind.getId());
     }
 
     private void appendGatewayBindAudit(SelfIotCommandDO command,
@@ -174,7 +176,7 @@ public class CommandAckMatcher {
         record.setBindRole(childBind.getBindRole());
         record.setPositionNo(childBind.getPositionNo());
         record.setPrimaryFlag(childBind.getPrimaryFlag());
-        record.setGatewayBindId(gatewayBind.getId());
+        record.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
         record.setGatewayDeviceId(command.getGatewayDeviceId());
         record.setGatewayMac(command.getGatewayMac());
         record.setBindSource(childBind.getBindSource() == null ? 1 : childBind.getBindSource());

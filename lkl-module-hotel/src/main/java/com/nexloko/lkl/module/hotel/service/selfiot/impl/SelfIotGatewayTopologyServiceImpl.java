@@ -72,8 +72,7 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
                                                 RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind) {
         if (childDevice == null || gatewayDevice == null
                 || Objects.equals(childDevice.getId(), gatewayDevice.getId())
-                || Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)
-                || gatewayBind == null || gatewayBind.getStoreId() == null) {
+                || Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             return;
         }
 
@@ -97,10 +96,7 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
             return;
         }
 
-        if (gatewayBind == null || gatewayBind.getStoreId() == null) {
-            throw new IllegalArgumentException("建立酒店网关拓扑前，网关必须有明确门店归属");
-        }
-
+        // 网关门店/房间归属是业务位置属性，不是设备父子拓扑的技术前置条件。
         upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
                 "LOGICAL", null, null, "management_bind", "设备管理建立网关子设备逻辑拓扑");
     }

@@ -29,6 +29,10 @@ public class SelfIotDeviceStatusDO extends BaseDO {
     private Integer power;
     private Integer signalStrength;
     private String firmwareVersion;
+    /** 网关 WiFi MCU 固件版本，来自 C1/01 wifiFirmwareVersionHex。 */
+    private String wifiFirmwareVersion;
+    /** 网关蓝牙/Mesh MCU 固件版本，来自 C1/01 meshFirmwareVersionHex。 */
+    private String bluetoothFirmwareVersion;
     private String hardwareVersion;
     private String protocolVersion;
     private String lastPropertyJson;

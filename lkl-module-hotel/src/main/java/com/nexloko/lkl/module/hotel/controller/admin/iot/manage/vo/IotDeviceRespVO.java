@@ -46,7 +46,12 @@ public class IotDeviceRespVO {
     private Integer power;
     /** 最近一次电量/状态上报时间。 */
     private LocalDateTime powerReportTime;
+    /** 兼容旧页面的通用固件版本字段。 */
     private String firmwareVersion;
+    /** WiFi 固件版本：网关返回，非网关一般为空。 */
+    private String wifiFirmwareVersion;
+    /** 蓝牙固件版本：网关返回 Mesh/BLE MCU 版本；门锁返回自身 BLE 固件版本。 */
+    private String bluetoothFirmwareVersion;
     private String deviceSecret;
     private String mqttClientId;
     private String mqttUsername;

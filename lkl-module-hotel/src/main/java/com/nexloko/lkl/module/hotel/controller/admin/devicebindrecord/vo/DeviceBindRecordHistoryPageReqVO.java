@@ -16,4 +16,16 @@ public class DeviceBindRecordHistoryPageReqVO extends PageParam {
 
     @Schema(description = "设备 MAC；服务端会统一去除冒号/横线/空格并转大写")
     private String deviceMac;
+
+    @Schema(description = "关键字：子设备名称/MAC、产品、门店、房间、操作人、备注")
+    private String keyword;
+
+    @Schema(description = "动作类型：1绑定，2解绑，3换绑")
+    private Integer actionType;
+
+    @Schema(description = "子设备类型：1门锁、4取电等")
+    private Integer deviceType;
+
+    @Schema(description = "当前关系状态：1当前仍绑定，0历史已解绑；为空表示全部")
+    private Integer currentBindStatus;
 }

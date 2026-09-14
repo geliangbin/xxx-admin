@@ -237,9 +237,11 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
         IPage<DeviceBindRecordDO> mpPage = MyBatisUtils.buildPage(req);
         deviceBindRecordMapper.selectGatewayTopologyHistoryPage(
                 mpPage,
+                req,
                 req.getDeviceId(),
                 normalizeMac(req.getDeviceMac()),
-                authorizedStoreIds
+                authorizedStoreIds,
+                StrUtil.trim(req.getKeyword())
         );
         if (CollUtil.isEmpty(mpPage.getRecords())) {
             return new PageResult<>(Collections.emptyList(), mpPage.getTotal());
