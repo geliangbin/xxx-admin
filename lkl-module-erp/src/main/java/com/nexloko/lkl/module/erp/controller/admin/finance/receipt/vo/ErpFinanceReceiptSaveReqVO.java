@@ -1,0 +1,36 @@
+package com.nexloko.lkl.module.erp.controller.admin.finance.receipt.vo;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import javax.validation.constraints.NotNull;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+@Schema(description = "管理后台 - ERP 收款单创建/修改 Request VO")
+@Data
+public class ErpFinanceReceiptSaveReqVO {
+
+    @Schema(description = "收款单编号", example = "1")
+    private Long id;
+
+    @Schema(description = "客户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
+    @NotNull(message = "客户编号不能为空")
+    private Long customerId;
+
+    @Schema(description = "收款账户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
+    @NotNull(message = "收款账户编号不能为空")
+    private Long accountId;
+
+    @Schema(description = "收款日期", requiredMode = Schema.RequiredMode.REQUIRED, example = "2023-01-01")
+    @NotNull(message = "收款日期不能为空")
+    private LocalDate receiptDate;
+
+    @Schema(description = "收款金额", requiredMode = Schema.RequiredMode.REQUIRED, example = "100")
+    @NotNull(message = "收款金额不能为空")
+    private BigDecimal price;
+
+    @Schema(description = "备注", example = "备注信息")
+    private String remark;
+
+}

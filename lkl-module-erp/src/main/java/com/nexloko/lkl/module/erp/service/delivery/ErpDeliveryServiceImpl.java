@@ -1,0 +1,124 @@
+package com.nexloko.lkl.module.erp.service.delivery;
+
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.module.erp.controller.admin.delivery.vo.ErpDeliveryPageReqVO;
+import com.nexloko.lkl.module.erp.controller.admin.delivery.vo.ErpDeliverySaveReqVO;
+import com.nexloko.lkl.module.erp.dal.dataobject.delivery.ErpDeliveryDO;
+import com.nexloko.lkl.module.erp.dal.mysql.delivery.ErpDeliveryMapper;
+import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
+import com.nexloko.lkl.module.erp.service.outbound.ErpOutboundService;
+import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
+
+import javax.annotation.Resource;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.erp.enums.ErrorCodeConstants.DELIVERY_NOT_EXISTS;
+
+/**
+ * ERP 发货单 Service 实现类
+ *
+ * @author lkl
+ */
+@Service
+@Validated
+public class ErpDeliveryServiceImpl implements ErpDeliveryService {
+
+    @Resource
+    private ErpDeliveryMapper deliveryMapper;
+
+    @Resource
+    private ErpOrderService orderService;
+
+    @Resource
+    private ErpOutboundService outboundService;
+
+    @Override
+    public Long createDelivery(ErpDeliverySaveReqVO createReqVO) {
+        ErpDeliveryDO delivery = ErpDeliveryDO.builder()
+                .deliveryNo(generateDeliveryNo())
+                .outboundId(createReqVO.getOutboundId())
+                .outboundNo(createReqVO.getOutboundNo())
+                .orderId(createReqVO.getOrderId())
+                .orderNo(createReqVO.getOrderNo())
+                .logisticsCompany(createReqVO.getLogisticsCompany())
+                .logisticsNo(createReqVO.getLogisticsNo())
+                .deliveryDate(createReqVO.getDeliveryDate())
+                .status(createReqVO.getStatus())
+                .remark(createReqVO.getRemark())
+                .attachments(createReqVO.getAttachments())
+                .build();
+        deliveryMapper.insert(delivery);
+
+        if (createReqVO.getOrderId() != null) {
+            orderService.updateOrderStatus(createReqVO.getOrderId(), 4);
+        }
+
+        return delivery.getId();
+    }
+
+    @Override
+    public void updateDelivery(ErpDeliverySaveReqVO updateReqVO) {
+        validateDeliveryExists(updateReqVO.getId());
+        ErpDeliveryDO updateObj = ErpDeliveryDO.builder()
+                .id(updateReqVO.getId())
+                .outboundId(updateReqVO.getOutboundId())
+                .outboundNo(updateReqVO.getOutboundNo())
+                .orderId(updateReqVO.getOrderId())
+                .orderNo(updateReqVO.getOrderNo())
+                .logisticsCompany(updateReqVO.getLogisticsCompany())
+                .logisticsNo(updateReqVO.getLogisticsNo())
+                .deliveryDate(updateReqVO.getDeliveryDate())
+                .status(updateReqVO.getStatus())
+                .remark(updateReqVO.getRemark())
+                .attachments(updateReqVO.getAttachments())
+                .build();
+        deliveryMapper.updateById(updateObj);
+    }
+
+    @Override
+    public void deleteDelivery(Long id) {
+        validateDeliveryExists(id);
+        deliveryMapper.deleteById(id);
+    }
+
+    private void validateDeliveryExists(Long id) {
+        if (deliveryMapper.selectById(id) == null) {
+            throw exception(DELIVERY_NOT_EXISTS);
+        }
+    }
+
+    private String generateDeliveryNo() {
+        String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String seq = String.valueOf(System.currentTimeMillis() % 1000000);
+        return "DL" + dateStr + seq;
+    }
+
+    @Override
+    public ErpDeliveryDO getDelivery(Long id) {
+        return deliveryMapper.selectById(id);
+    }
+
+    @Override
+    public PageResult<ErpDeliveryDO> getDeliveryPage(ErpDeliveryPageReqVO pageReqVO) {
+        return deliveryMapper.selectPage(pageReqVO);
+    }
+
+    @Override
+    public List<ErpDeliveryDO> getDeliveryList() {
+        return deliveryMapper.selectList();
+    }
+
+    @Override
+    public void updateDeliveryStatus(Long deliveryId, Integer status) {
+        ErpDeliveryDO delivery = deliveryMapper.selectById(deliveryId);
+        if (delivery != null) {
+            delivery.setStatus(status);
+            deliveryMapper.updateById(delivery);
+        }
+    }
+
+}

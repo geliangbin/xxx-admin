@@ -39,6 +39,12 @@
             <version>${revision}</version>
         </dependency>
 
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-module-erp</artifactId>
+            <version>${revision}</version>
+        </dependency>
+
         <!-- 第三方API开放模块 -->
         <dependency>
             <groupId>com.nexloko</groupId>
