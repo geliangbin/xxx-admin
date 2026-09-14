@@ -92,8 +92,13 @@ public class CommandAckPolicyResolver {
         }
         if (expected.type == 0xF0 && expected.subType == 0x04) {
             if ("unbind_child".equals(command.getAction())) {
-                // 项目固件约定：解绑下行仍是 F0/04 + 原slot + FFFFFFFFFFFF；
-                // 终态成功只认 C5/02。C5 回执中的 childMac 可能是原真实MAC，也可能回显FF，
+                // 项目固件约定：解绑下行仍是 F0/04 + 原slot + FFFFFFFFFFFF。
+                // C3/02 只表示网关已经回读到“该槽位已写FF”，作为过程确认，不能据此删除平台关系；
+                // 终态成功仍只认 C5/02（BLE直连断开事件）。
+                if (type == 0xC3 && subType == 0x02) {
+                    return matchesF004ClearReadback(expected, context);
+                }
+                // C5 回执中的 childMac 可能是原真实MAC，也可能回显FF，
                 // 因而使用“真实 command.deviceMac + slot”联合校验，FF 仅允许在 slot 精确命中时兜底。
                 return type == 0xC5 && subType == 0x02
                         && matchesF004Unbind(command, expected, context);
@@ -106,6 +111,17 @@ public class CommandAckPolicyResolver {
                     && matchesF004ChildMacAndSlot(expected, context);
         }
         return false;
+    }
+
+    public boolean isProgressEvent(SelfIotCommandDO command, UplinkEventContext context) {
+        if (context == null) return false;
+        // 解绑的 C3/02 清槽回读属于“已到网关/已写FF”的过程态，不能当成物理断开终态。
+        if (command != null && "unbind_child".equals(command.getAction())
+                && Integer.valueOf(0xC3).equals(context.getLogType())
+                && Integer.valueOf(0x02).equals(context.getLogSubType())) {
+            return true;
+        }
+        return isProgressEvent(context);
     }
 
     public boolean isProgressEvent(UplinkEventContext context) {
@@ -145,6 +161,28 @@ public class CommandAckPolicyResolver {
         Integer actualSubType = oneByte(config.get("configSubType"));
         return actualType != null && actualSubType != null
                 && actualType == requestedType && actualSubType == requestedSubType;
+    }
+
+
+    @SuppressWarnings("unchecked")
+    private boolean matchesF004ClearReadback(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length < 7 || context == null) return false;
+        Map<String, Object> payload = context.getPayload();
+        Object value = payload == null ? null : payload.get("configuration");
+        if (!(value instanceof Map)) return false;
+        Map<String, Object> config = (Map<String, Object>) value;
+
+        Integer actualType = oneByte(config.get("configType"));
+        Integer actualSubType = oneByte(config.get("configSubType"));
+        Integer actualSlot = integerValue(config.get("slotIndex"));
+        String actualMac = config.get("childMac") == null ? null
+                : normalizeMac(String.valueOf(config.get("childMac")));
+        int expectedSlot = expected.content[0] & 0xFF;
+
+        return actualType != null && actualType == 0xF0
+                && actualSubType != null && actualSubType == 0x04
+                && actualSlot != null && actualSlot == expectedSlot
+                && "FFFFFFFFFFFF".equals(actualMac);
     }
 
     private boolean matchesF004ChildMacAndSlot(ProtocolSignature expected, UplinkEventContext context) {

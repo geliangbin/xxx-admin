@@ -4,7 +4,9 @@ import com.nexloko.lkl.framework.iot.core.LklMqttTopicParser;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -287,10 +289,69 @@ public final class LklGatewayMqttFrameCodec {
      * 当载荷是完整 ASCII HEX 文本时，先解码成真实 byte[] 再执行严格帧校验。</p>
      */
     public static LklGatewayMqttFrame parseUplinkPayload(byte[] mqttPayload) {
+        List<LklGatewayMqttFrame> frames = parseUplinkPayloads(mqttPayload);
+        if (frames.size() != 1) {
+            throw new IllegalArgumentException("MQTT payload包含" + frames.size()
+                    + "个连续上行帧；单帧接口不允许吞掉后续业务回执，请改用parseUplinkPayloads");
+        }
+        return frames.get(0);
+    }
+
+    /**
+     * 解析 MQTT 实际收到的一个或多个连续上行帧。
+     *
+     * <p>实机存在一次 publish 中连续携带 C3/02 + C5/02 的情况。MQTT 本身只保证
+     * payload 边界，不保证业务协议一定“一条 MQTT 消息 = 一帧”。因此必须按每帧自身
+     * len 字段切分，不能用第一帧的期望长度与整个 MQTT payload 做相等校验。</p>
+     *
+     * <p>每一帧仍然复用 {@link #parseUplink(byte[])} 做严格校验；如果中间出现残帧、
+     * 非 0x51 帧头或长度越界，会带 offset 抛错，避免静默丢帧或错误关联 ACK。</p>
+     */
+    public static List<LklGatewayMqttFrame> parseUplinkPayloads(byte[] mqttPayload) {
         byte[] normalized = normalizeUplinkPayload(mqttPayload);
         boolean decodedFromHexText = !Arrays.equals(mqttPayload, normalized);
         try {
-            return parseUplink(normalized);
+            List<LklGatewayMqttFrame> frames = new ArrayList<>();
+            int offset = 0;
+            while (offset < normalized.length) {
+                int remaining = normalized.length - offset;
+                if (remaining < UPLINK_FIXED_BYTES) {
+                    throw new IllegalArgumentException("上行多帧payload存在残帧，offset=" + offset
+                            + ", 剩余=" + remaining + ", 至少需要=" + UPLINK_FIXED_BYTES
+                            + ", payloadHex=" + LklHexUtils.abbreviateHex(normalized, 200));
+                }
+                int head = unsigned(normalized[offset]);
+                if (head != UPLINK_HEAD) {
+                    throw new IllegalArgumentException("上行多帧payload帧头错误，offset=" + offset
+                            + ", 期望51，实际=" + String.format("%02X", head)
+                            + ", payloadHex=" + LklHexUtils.abbreviateHex(normalized, 200));
+                }
+                int contentLength = unsigned(normalized[offset + UPLINK_LENGTH_OFFSET]);
+                int frameLength = UPLINK_FIXED_BYTES + contentLength;
+                if (frameLength > remaining) {
+                    // 第一帧自身就不完整时，复用旧单帧解析器保留历史错误布局诊断
+                    // （例如旧 compact frame 会提示缺少 utc/logId 4B 等），避免升级后错误信息退化。
+                    if (offset == 0) {
+                        return java.util.Collections.singletonList(parseUplink(normalized));
+                    }
+                    throw new IllegalArgumentException("上行多帧payload长度不足，offset=" + offset
+                            + ", 固定头=" + UPLINK_FIXED_BYTES + ", len=" + contentLength
+                            + ", 当前帧期望=" + frameLength + ", 剩余=" + remaining
+                            + ", payloadHex=" + LklHexUtils.abbreviateHex(normalized, 200));
+                }
+                byte[] framePayload = Arrays.copyOfRange(normalized, offset, offset + frameLength);
+                try {
+                    frames.add(parseUplink(framePayload));
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException("上行多帧payload第" + (frames.size() + 1)
+                            + "帧解析失败，offset=" + offset + "：" + ex.getMessage(), ex);
+                }
+                offset += frameLength;
+            }
+            if (frames.isEmpty()) {
+                throw new IllegalArgumentException("MQTT上行payload未解析出任何协议帧");
+            }
+            return frames;
         } catch (IllegalArgumentException ex) {
             if (decodedFromHexText) {
                 throw new IllegalArgumentException("MQTT payload检测为ASCII HEX文本，已兼容解码，"

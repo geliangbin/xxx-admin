@@ -78,7 +78,7 @@ public class CommandAckMatcher {
         }
 
         String code = context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
-        if (policyResolver.isProgressEvent(context)) {
+        if (policyResolver.isProgressEvent(command, context)) {
             int rows = mapper.markAckProgress(command.getId(), code, context.getEventName(), resultJson);
             if (rows > 0) {
                 log.info("[LKL网关MQTT回执][过程事件匹配完成][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",

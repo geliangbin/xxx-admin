@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
 import java.util.Arrays;
+import java.util.List;
 
 @Slf4j
 @Component
@@ -36,15 +37,45 @@ public class LklGatewayMqttUpstreamMessageHandler
         byte[] receivedPayload = message.getPayload();
         byte[] protocolPayload = LklGatewayMqttFrameCodec.normalizeUplinkPayload(receivedPayload);
         boolean asciiHexCompatibility = !Arrays.equals(receivedPayload, protocolPayload);
+        List<LklGatewayMqttFrame> frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(receivedPayload);
 
-        LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplinkPayload(receivedPayload);
-        UplinkEventContext context = UplinkEventContext.from(message, frame, categoryResolver);
-        if (asciiHexCompatibility) {
-            context.getWarnings().add("MQTT payload以ASCII HEX文本发送，后台已兼容解码；正式设备和mqtt.fx应发送原始二进制");
-            log.warn("[LKL网关MQTT上行][ASCII HEX兼容解码] topic={}, receivedBytes={}, protocolBytes={}, protocolPayloadHex={}",
-                    message.getTopic(), receivedPayload.length, protocolPayload.length, LklMqttPayloadLogSanitizer.safeHex(protocolPayload, 120));
+        if (frames.size() > 1) {
+            log.info("[LKL网关MQTT上行][检测到连续多帧] topic={}, frameCount={}, receivedBytes={}, protocolPayloadHex={}",
+                    message.getTopic(), frames.size(), protocolPayload.length,
+                    LklMqttPayloadLogSanitizer.safeHex(protocolPayload, 200));
         }
-        dispatchWithTransientRetry(context);
+
+        RuntimeException firstFailure = null;
+        for (int i = 0; i < frames.size(); i++) {
+            LklGatewayMqttFrame frame = frames.get(i);
+            UplinkEventContext context = UplinkEventContext.from(message, frame, categoryResolver);
+            if (asciiHexCompatibility) {
+                context.getWarnings().add("MQTT payload以ASCII HEX文本发送，后台已兼容解码；正式设备和mqtt.fx应发送原始二进制");
+            }
+            if (frames.size() > 1) {
+                context.getWarnings().add("同一MQTT payload包含连续协议帧，当前为第"
+                        + (i + 1) + "/" + frames.size() + "帧，后台已按len拆包处理");
+            }
+            try {
+                // 单个业务帧失败时仍继续处理同一 MQTT payload 中的后续帧。
+                // 典型场景为 C3/02 + C5/02 连包：不能因为前一帧落库异常而吞掉终态解绑回执。
+                dispatchWithTransientRetry(context);
+            } catch (RuntimeException ex) {
+                if (firstFailure == null) firstFailure = ex;
+                log.error("[LKL网关MQTT上行][多帧中的单帧处理失败][frameIndex={}/{}, type={}/{}, logId={}]",
+                        i + 1, frames.size(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                        context.getLogId(), ex);
+            }
+        }
+
+        if (asciiHexCompatibility) {
+            log.warn("[LKL网关MQTT上行][ASCII HEX兼容解码] topic={}, receivedBytes={}, protocolBytes={}, protocolPayloadHex={}",
+                    message.getTopic(), receivedPayload.length, protocolPayload.length,
+                    LklMqttPayloadLogSanitizer.safeHex(protocolPayload, 120));
+        }
+        if (firstFailure != null) {
+            throw firstFailure;
+        }
     }
 
     /**

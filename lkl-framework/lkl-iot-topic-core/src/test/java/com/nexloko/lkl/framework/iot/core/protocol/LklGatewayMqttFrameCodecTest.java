@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,6 +80,77 @@ class LklGatewayMqttFrameCodecTest {
         assertEquals(1L, frame.getLogId());
         assertEquals("C3", frame.getCommandTypeHex());
         assertEquals("02", frame.getCommandSubTypeHex());
+    }
+
+
+    @Test
+    void shouldSplitRealC302AndC502ConcatenatedPayloadFromGatewayLog() {
+        byte[] payload = LklHexUtils.fromHex(
+                "51789F3800000D6AA91D4400000006C3020AF0040701FFFFFFFFFFFF"
+                        + "51789F3800000D6AA91D4400000006C5020AF00401CDC4D63D55E000");
+
+        List<LklGatewayMqttFrame> frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(payload);
+
+        assertEquals(2, frames.size());
+        assertEquals(6L, frames.get(0).getLogId());
+        assertEquals("C3", frames.get(0).getCommandTypeHex());
+        assertEquals("02", frames.get(0).getCommandSubTypeHex());
+        assertEquals(6L, frames.get(1).getLogId());
+        assertEquals("C5", frames.get(1).getCommandTypeHex());
+        assertEquals("02", frames.get(1).getCommandSubTypeHex());
+        assertEquals("F00401CDC4D63D55E000", LklHexUtils.toHex(frames.get(1).getContent()));
+    }
+
+    @Test
+    void shouldSplitTwoBinaryUplinkFramesFromOneMqttPayload() {
+        byte[] c302 = LklGatewayMqttFrameCodec.buildUplink(
+                MAC, COMMAND_ID, 7L, 0xC3, 0x02,
+                LklHexUtils.fromHex("F0040701FFFFFFFFFFFF"));
+        byte[] c502 = LklGatewayMqttFrameCodec.buildUplink(
+                MAC, COMMAND_ID, 7L, 0xC5, 0x02,
+                LklHexUtils.fromHex("F00401EE13BCE1772700"));
+        byte[] mqttPayload = new byte[c302.length + c502.length];
+        System.arraycopy(c302, 0, mqttPayload, 0, c302.length);
+        System.arraycopy(c502, 0, mqttPayload, c302.length, c502.length);
+
+        List<LklGatewayMqttFrame> frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(mqttPayload);
+
+        assertEquals(2, frames.size());
+        assertEquals("C3", frames.get(0).getCommandTypeHex());
+        assertEquals("02", frames.get(0).getCommandSubTypeHex());
+        assertEquals("C5", frames.get(1).getCommandTypeHex());
+        assertEquals("02", frames.get(1).getCommandSubTypeHex());
+        assertEquals(7L, frames.get(1).getLogId());
+    }
+
+    @Test
+    void shouldSplitTwoAsciiHexUplinkFramesFromOneMqttPayload() {
+        String c302 = LklHexUtils.toHex(LklGatewayMqttFrameCodec.buildUplink(
+                MAC, COMMAND_ID, 8L, 0xC3, 0x02,
+                LklHexUtils.fromHex("F0040701FFFFFFFFFFFF")));
+        String c502 = LklHexUtils.toHex(LklGatewayMqttFrameCodec.buildUplink(
+                MAC, COMMAND_ID, 8L, 0xC5, 0x02,
+                LklHexUtils.fromHex("F00401FFFFFFFFFFFF00")));
+
+        List<LklGatewayMqttFrame> frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(
+                (c302 + c502).getBytes(StandardCharsets.US_ASCII));
+
+        assertEquals(2, frames.size());
+        assertEquals("C3/02", frames.get(0).getCommandTypeHex() + "/" + frames.get(0).getCommandSubTypeHex());
+        assertEquals("C5/02", frames.get(1).getCommandTypeHex() + "/" + frames.get(1).getCommandSubTypeHex());
+    }
+
+    @Test
+    void singleFrameApiShouldRejectConcatenatedPayloadInsteadOfDroppingSecondFrame() {
+        byte[] first = LklGatewayMqttFrameCodec.buildUplink(MAC, COMMAND_ID, 9L, 0xC3, 0x02, new byte[0]);
+        byte[] second = LklGatewayMqttFrameCodec.buildUplink(MAC, COMMAND_ID, 9L, 0xC5, 0x02, new byte[0]);
+        byte[] payload = new byte[first.length + second.length];
+        System.arraycopy(first, 0, payload, 0, first.length);
+        System.arraycopy(second, 0, payload, first.length, second.length);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> LklGatewayMqttFrameCodec.parseUplinkPayload(payload));
+        assertTrue(ex.getMessage().contains("包含2个连续上行帧"));
     }
 
     @Test

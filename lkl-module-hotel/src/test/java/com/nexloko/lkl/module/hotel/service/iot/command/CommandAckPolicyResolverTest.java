@@ -63,10 +63,17 @@ class CommandAckPolicyResolverTest {
         command.setAction("unbind_child");
         command.setDeviceMac("EE13BCE17727");
 
-        assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403EE13BCE1772700")));
+        UplinkEventContext c302ClearReadback = context(0xC3, 0x02, "F0040703FFFFFFFFFFFF");
+        assertTrue(resolver.matchesExpectedAck(command, c302ClearReadback));
+        assertTrue(resolver.isProgressEvent(command, c302ClearReadback));
+
+        UplinkEventContext c502RealMac = context(0xC5, 0x02, "F00403EE13BCE1772700");
+        assertTrue(resolver.matchesExpectedAck(command, c502RealMac));
+        assertFalse(resolver.isProgressEvent(command, c502RealMac));
         assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403FFFFFFFFFFFF00")));
         assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00404EE13BCE1772700")));
         assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x01, "F00403EE13BCE1772701")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC3, 0x02, "F0040704FFFFFFFFFFFF")));
     }
 
     private SelfIotCommandDO command(int type, int subType, String contentHex) {
