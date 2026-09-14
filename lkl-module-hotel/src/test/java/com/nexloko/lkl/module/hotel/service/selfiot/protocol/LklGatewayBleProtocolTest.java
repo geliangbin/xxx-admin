@@ -55,8 +55,25 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void undocumentedF00400UnbindShouldNeverBeGenerated() {
-        assertThrows(UnsupportedOperationException.class, () ->
+    void unbindShouldKeepOriginalSlotAndReplaceSixMacBytesWithFF() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("positionNo", 1);
+        payload.put("childMac", LOCK);
+        LklGatewayMqttFrame slot1 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "unbind_child", payload));
+        assertEquals("F0", slot1.getCommandTypeHex());
+        assertEquals("04", slot1.getCommandSubTypeHex());
+        assertEquals("01FFFFFFFFFFFF", slot1.getContentHex());
+
+        payload.put("positionNo", 20);
+        LklGatewayMqttFrame slot20 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "unbind_child", payload));
+        assertEquals("14FFFFFFFFFFFF", slot20.getContentHex());
+    }
+
+    @Test
+    void unbindWithoutOriginalSlotMustFailClosed() {
+        assertThrows(IllegalArgumentException.class, () ->
                 LklGatewayBleProtocol.buildDefaultDownlink(
                         GATEWAY, ID, LOCK, "unbind_child", new LinkedHashMap<>()));
     }

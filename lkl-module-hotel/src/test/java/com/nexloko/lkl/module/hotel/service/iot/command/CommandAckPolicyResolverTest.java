@@ -45,6 +45,30 @@ class CommandAckPolicyResolverTest {
         assertFalse(resolver.matchesExpectedAck(command, context(0xC4, 0x01, "EE13BCE17727B001")));
     }
 
+    @Test
+    void bindF004ShouldMatchChildMacAndSlotNotEventLogId() {
+        SelfIotCommandDO command = command(0xF0, 0x04, "03EE13BCE17727");
+        command.setAction("bind_child");
+        command.setDeviceMac("EE13BCE17727");
+
+        UplinkEventContext ok = context(0xC5, 0x01, "F00403EE13BCE1772701");
+        ok.setLogId(12L); // 实机异步C5 logId可与下行commandId不同
+        assertTrue(resolver.matchesExpectedAck(command, ok));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x01, "F00404EE13BCE1772701")));
+    }
+
+    @Test
+    void unbindF004ShouldOnlyAcceptC502WithSameSlotAndRealMacOrFfEcho() {
+        SelfIotCommandDO command = command(0xF0, 0x04, "03FFFFFFFFFFFF");
+        command.setAction("unbind_child");
+        command.setDeviceMac("EE13BCE17727");
+
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403EE13BCE1772700")));
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403FFFFFFFFFFFF00")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00404EE13BCE1772700")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x01, "F00403EE13BCE1772701")));
+    }
+
     private SelfIotCommandDO command(int type, int subType, String contentHex) {
         byte[] frame = LklGatewayMqttFrameCodec.buildDownlink(GATEWAY, ID, type, subType, LklHexUtils.fromHex(contentHex));
         Map<String, Object> payload = new LinkedHashMap<>();

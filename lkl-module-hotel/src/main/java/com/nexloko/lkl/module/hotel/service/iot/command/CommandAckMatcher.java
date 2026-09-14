@@ -18,14 +18,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
  * 0x51 业务回执匹配器。
  *
- * <p>支持协议明确的严格关联：C2、C3/01、C3/02、C4/01。
- * 匹配必须同时满足 gatewayMac + logId + 下行/上行协议签名，不能只靠ID。</p>
+ * <p>普通同步回执优先按 gatewayMac + logId + 协议签名严格关联。
+ * F0/04 的 C3/05~06、C5/01~02 属于异步 BLE 业务事件：实机日志证明 C5 logId
+ * 不保证等于下行 commandId，因此这类事件在严格ID关联失败后，再按
+ * gatewayMac + action + childMac + slot + 有效时间窗做受控语义匹配。</p>
  */
 @Slf4j
 @Component
@@ -46,7 +50,7 @@ public class CommandAckMatcher {
         SelfIotCommandDO command = candidates.get(0);
         int rows = mapper.markAckResult(command.getId(), true, LocalDateTime.now(), resultCode, resultMsg, resultJson);
         if (rows > 0) {
-            markTopologyConfigured(command, true);
+            applyTopologyResult(command, true, null);
             return command.getCommandNo();
         }
         return null;
@@ -58,17 +62,8 @@ public class CommandAckMatcher {
         int logType = context.getLogType();
         if (logType != 0xC2 && logType != 0xC3 && logType != 0xC4 && logType != 0xC5) return null;
 
-        List<SelfIotCommandDO> candidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(
-                context.getGatewayMac(), context.getLogId());
-        if (candidates.isEmpty()) return null;
-        if (candidates.size() > 1) {
-            log.warn("[LKL网关MQTT回执][匹配歧义，拒绝误更新][gatewayMac={}, protocolCommandId={}, commandNos={}]",
-                    context.getGatewayMac(), context.getLogId(),
-                    candidates.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
-            return null;
-        }
-
-        SelfIotCommandDO command = candidates.get(0);
+        SelfIotCommandDO command = resolveCandidate(context);
+        if (command == null) return null;
         String ackMode = command.getAckMode();
         if (ackMode == null) ackMode = policyResolver.resolveAckMode(command);
         if (!policyResolver.waitsForTerminalAck(ackMode)) {
@@ -101,17 +96,89 @@ public class CommandAckMatcher {
                     command.getCommandNo(), context.getGatewayMac(), context.getLogId());
             return null;
         }
-        markTopologyConfigured(command, success);
-        log.info("[LKL网关MQTT回执][严格匹配完成][commandNo={}, gatewayMac={}, protocolCommandId={}, success={}, resultCode={}, detail={}]",
-                command.getCommandNo(), context.getGatewayMac(), context.getLogId(), success, code,
+        applyTopologyResult(command, success, context);
+        log.info("[LKL网关MQTT回执][终态匹配完成][commandNo={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, success={}, resultCode={}, detail={}]",
+                command.getCommandNo(), context.getGatewayMac(), context.getLogId(), command.getProtocolCommandId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
     }
 
-    private void markTopologyConfigured(SelfIotCommandDO command, boolean success) {
-        if (command == null || command.getDeviceId() == null || !"bind_child".equals(command.getAction())) {
+    private SelfIotCommandDO resolveCandidate(UplinkEventContext context) {
+        List<SelfIotCommandDO> strictCandidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(
+                context.getGatewayMac(), context.getLogId());
+        List<SelfIotCommandDO> strictMatched = filterExpected(strictCandidates, context);
+        if (strictMatched.size() == 1) {
+            return strictMatched.get(0);
+        }
+        if (strictMatched.size() > 1) {
+            log.warn("[LKL网关MQTT回执][严格匹配歧义，拒绝误更新][gatewayMac={}, protocolCommandId={}, commandNos={}]",
+                    context.getGatewayMac(), context.getLogId(),
+                    strictMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+            return null;
+        }
+
+        String semanticAction = resolveF004SemanticAction(context);
+        if (semanticAction == null) {
+            return null;
+        }
+        List<SelfIotCommandDO> semanticCandidates = mapper.selectPendingByGatewayMacAndAction(
+                context.getGatewayMac(), semanticAction, LocalDateTime.now(), 50);
+        List<SelfIotCommandDO> semanticMatched = filterExpected(semanticCandidates, context);
+        if (semanticMatched.size() == 1) {
+            SelfIotCommandDO command = semanticMatched.get(0);
+            log.info("[LKL网关MQTT回执][F004异步语义匹配][commandNo={}, action={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, childMac={}, slot={}]",
+                    command.getCommandNo(), command.getAction(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), payloadText(context, "childMac"), payloadText(context, "slotIndex"));
+            return command;
+        }
+        if (semanticMatched.size() > 1) {
+            log.warn("[LKL网关MQTT回执][F004异步匹配歧义，拒绝误更新][gatewayMac={}, action={}, eventLogId={}, childMac={}, slot={}, commandNos={}]",
+                    context.getGatewayMac(), semanticAction, context.getLogId(), payloadText(context, "childMac"),
+                    payloadText(context, "slotIndex"),
+                    semanticMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+        }
+        return null;
+    }
+
+    private List<SelfIotCommandDO> filterExpected(List<SelfIotCommandDO> candidates, UplinkEventContext context) {
+        List<SelfIotCommandDO> matched = new ArrayList<>();
+        if (candidates == null) return matched;
+        for (SelfIotCommandDO candidate : candidates) {
+            String ackMode = candidate.getAckMode();
+            if (ackMode == null) ackMode = policyResolver.resolveAckMode(candidate);
+            if (!policyResolver.waitsForTerminalAck(ackMode)) continue;
+            if (policyResolver.matchesExpectedAck(candidate, context)) matched.add(candidate);
+        }
+        return matched;
+    }
+
+    private String resolveF004SemanticAction(UplinkEventContext context) {
+        if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
+        int type = context.getLogType();
+        int subType = context.getLogSubType();
+        if (type == 0xC5 && subType == 0x02) return "unbind_child";
+        if ((type == 0xC5 && subType == 0x01)
+                || (type == 0xC3 && (subType == 0x05 || subType == 0x06))) return "bind_child";
+        return null;
+    }
+
+    private String payloadText(UplinkEventContext context, String key) {
+        if (context == null || context.getPayload() == null || context.getPayload().get(key) == null) return null;
+        return String.valueOf(context.getPayload().get(key));
+    }
+
+    private void applyTopologyResult(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
+        if (command == null || command.getDeviceId() == null) {
             return;
         }
+        if ("bind_child".equals(command.getAction())) {
+            applyBindResult(command, success, context);
+        } else if ("unbind_child".equals(command.getAction())) {
+            applyUnbindResult(command, success, context);
+        }
+    }
+
+    private void applyBindResult(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
         if (topology == null || command.getGatewayDeviceId() == null
                 || !command.getGatewayDeviceId().equals(topology.getGatewayDeviceId())) {
@@ -121,8 +188,12 @@ public class CommandAckMatcher {
         }
 
         if (!success) {
-            // 失败时撤销仅用于slot预留的待确认拓扑；房间路由从未提前写入，因此无需补偿回滚。
-            topologyMapper.logicDeleteByChildDeviceId(command.getDeviceId(), "mqtt-bind-ack-failed");
+            // 失败后保留待确认拓扑和原槽位，前端仍可看到失败/待确认设备并直接“重新下发”。
+            // 这比立即删除拓扑更有利于问题定位，也避免候选列表/已绑定列表之间出现短暂悬空。
+            topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 0,
+                    "mqtt_bind_ack_failed", "网关业务回执确认BLE子设备绑定失败");
+            topologyMapper.updateRuntimeStatus(topology.getId(), null, 0, null, null,
+                    "mqtt_bind_ack_failed", "BLE直连绑定失败", null, LocalDateTime.now());
             return;
         }
 
@@ -149,16 +220,75 @@ public class CommandAckMatcher {
         roomDeviceBindMapper.updateById(childBind);
         topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 1,
                 "mqtt_bind_ack", "网关业务回执确认BLE子设备绑定成功");
-        appendGatewayBindAudit(command, topology, childBind, gatewayBind);
+        topologyMapper.updateRuntimeStatus(topology.getId(), 1, 1, null, null,
+                "mqtt_bind_ack", "BLE直连门锁连接成功", null, LocalDateTime.now());
+        appendGatewayRelationAudit(command, topology, childBind, gatewayBind, 1,
+                "网关业务回执确认绑定成功，commandNo=" + command.getCommandNo());
         log.info("[网关绑定ACK][平台关系提交完成][commandNo={}, childId={}, gatewayId={}, gatewayBindId={}]",
                 command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId(),
                 gatewayBind == null ? null : gatewayBind.getId());
     }
 
-    private void appendGatewayBindAudit(SelfIotCommandDO command,
-                                        SelfIotGatewayTopologyDO topology,
-                                        RoomDeviceBindDO childBind,
-                                        RoomDeviceBindDO gatewayBind) {
+    private void applyUnbindResult(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
+        if (!success) {
+            if (topology != null) {
+                topologyMapper.updateRuntimeStatus(topology.getId(), null, null, null, null,
+                        "mqtt_unbind_ack_failed", "BLE直连解绑失败", null, LocalDateTime.now());
+            }
+            return;
+        }
+
+        if (topology != null && command.getGatewayDeviceId() != null
+                && topology.getGatewayDeviceId() != null
+                && !Objects.equals(command.getGatewayDeviceId(), topology.getGatewayDeviceId())) {
+            throw new IllegalStateException("解绑ACK命中的拓扑已切换到其它网关，拒绝误删：commandNo="
+                    + command.getCommandNo() + ", currentGateway=" + topology.getGatewayDeviceId()
+                    + ", ackGateway=" + command.getGatewayDeviceId());
+        }
+
+        RoomDeviceBindDO gatewayBind = command.getGatewayDeviceId() == null
+                ? null : roomDeviceBindMapper.selectActiveByDeviceId(command.getGatewayDeviceId());
+        RoomDeviceBindDO childBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getDeviceId());
+        if (childBind != null && command.getGatewayDeviceId() != null) {
+            if (childBind.getGatewayDeviceId() != null
+                    && !Objects.equals(childBind.getGatewayDeviceId(), command.getGatewayDeviceId())) {
+                throw new IllegalStateException("解绑ACK到达时子设备已绑定其它网关，拒绝清除新关系：commandNo="
+                        + command.getCommandNo() + ", currentGateway=" + childBind.getGatewayDeviceId()
+                        + ", ackGateway=" + command.getGatewayDeviceId());
+            }
+            if (Objects.equals(childBind.getGatewayDeviceId(), command.getGatewayDeviceId())
+                    || (childBind.getGatewayDeviceId() == null && childBind.getGatewayBindId() != null
+                    && gatewayBind != null && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId()))) {
+                int affected = roomDeviceBindMapper.clearGatewayRelation(
+                        childBind.getId(), childBind.getGatewayDeviceId(), childBind.getGatewayBindId());
+                if (affected <= 0) {
+                    throw new IllegalStateException("解绑ACK清除房间网关关系失败，关系可能并发变化：commandNo="
+                            + command.getCommandNo() + ", childBindId=" + childBind.getId());
+                }
+            }
+        }
+
+        appendGatewayRelationAudit(command, topology, childBind, gatewayBind, 2,
+                "网关C5/02业务回执确认解绑成功，commandNo=" + command.getCommandNo());
+        if (topology != null) {
+            int deleted = topologyMapper.logicDeleteByChildDeviceId(command.getDeviceId(), "mqtt-unbind-ack");
+            if (deleted <= 0) {
+                throw new IllegalStateException("解绑ACK删除拓扑失败：commandNo=" + command.getCommandNo()
+                        + ", childId=" + command.getDeviceId());
+            }
+        }
+        log.info("[网关解绑ACK][平台关系解除完成][commandNo={}, childId={}, gatewayId={}, eventLogId={}]",
+                command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId(),
+                context == null ? null : context.getLogId());
+    }
+
+    private void appendGatewayRelationAudit(SelfIotCommandDO command,
+                                            SelfIotGatewayTopologyDO topology,
+                                            RoomDeviceBindDO childBind,
+                                            RoomDeviceBindDO gatewayBind,
+                                            int actionType,
+                                            String remark) {
         DeviceDO child = deviceMapper.selectById(command.getDeviceId());
         if (child == null) return;
         DeviceBindRecordDO record = new DeviceBindRecordDO();
@@ -166,23 +296,31 @@ public class CommandAckMatcher {
         record.setDeviceMac(child.getDeviceMac());
         record.setDeviceType(child.getDeviceType());
         record.setProductName(child.getProductName());
-        record.setActionType(1);
+        record.setActionType(actionType);
         record.setRelationType("GATEWAY");
-        record.setNewBindId(childBind.getId());
-        record.setNewStoreId(childBind.getStoreId());
-        record.setNewRoomId(childBind.getRoomId());
-        record.setNewBuildId(childBind.getBuildId());
-        record.setNewFloorId(childBind.getFloorId());
-        record.setBindRole(childBind.getBindRole());
-        record.setPositionNo(childBind.getPositionNo());
-        record.setPrimaryFlag(childBind.getPrimaryFlag());
+        if (actionType == 2) {
+            record.setOldBindId(childBind == null ? (topology == null ? null : topology.getChildBindId()) : childBind.getId());
+            record.setOldStoreId(childBind == null ? (topology == null ? null : topology.getStoreId()) : childBind.getStoreId());
+            record.setOldRoomId(childBind == null ? (topology == null ? null : topology.getRoomId()) : childBind.getRoomId());
+            record.setOldBuildId(childBind == null ? null : childBind.getBuildId());
+            record.setOldFloorId(childBind == null ? null : childBind.getFloorId());
+        } else {
+            record.setNewBindId(childBind == null ? (topology == null ? null : topology.getChildBindId()) : childBind.getId());
+            record.setNewStoreId(childBind == null ? (topology == null ? null : topology.getStoreId()) : childBind.getStoreId());
+            record.setNewRoomId(childBind == null ? (topology == null ? null : topology.getRoomId()) : childBind.getRoomId());
+            record.setNewBuildId(childBind == null ? null : childBind.getBuildId());
+            record.setNewFloorId(childBind == null ? null : childBind.getFloorId());
+        }
+        record.setBindRole(childBind == null ? (topology == null ? null : topology.getBindRole()) : childBind.getBindRole());
+        record.setPositionNo(childBind == null ? (topology == null ? null : topology.getPositionNo()) : childBind.getPositionNo());
+        record.setPrimaryFlag(childBind == null ? null : childBind.getPrimaryFlag());
         record.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
         record.setGatewayDeviceId(command.getGatewayDeviceId());
         record.setGatewayMac(command.getGatewayMac());
-        record.setBindSource(childBind.getBindSource() == null ? 1 : childBind.getBindSource());
-        record.setControlChannel(childBind.getControlChannel());
+        record.setBindSource(childBind == null || childBind.getBindSource() == null ? 1 : childBind.getBindSource());
+        record.setControlChannel(childBind == null ? null : childBind.getControlChannel());
         record.setOperatorName("mqtt-ack");
-        record.setRemark("网关业务回执确认绑定成功，commandNo=" + command.getCommandNo());
+        record.setRemark(remark);
         record.setCreator("mqtt-ack");
         record.setUpdater("mqtt-ack");
         record.setCreateTime(LocalDateTime.now());

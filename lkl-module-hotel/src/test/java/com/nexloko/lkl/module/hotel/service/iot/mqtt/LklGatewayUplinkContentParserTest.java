@@ -56,6 +56,22 @@ class LklGatewayUplinkContentParserTest {
 
 
     @Test
+    void shouldParseDynamicF004SlotForC5ConnectAndDisconnect() {
+        LklGatewayUplinkContentParser.DecodedContent connected = parse(
+                0xC5, 0x01, "F00414EE13BCE1772701");
+        assertEquals(20, connected.getFields().get("slotIndex"));
+        assertEquals("14", connected.getFields().get("slotHex"));
+        assertEquals("EE13BCE17727", connected.getFields().get("childMac"));
+        assertEquals(Boolean.TRUE, connected.getFields().get("connected"));
+
+        LklGatewayUplinkContentParser.DecodedContent disconnected = parse(
+                0xC5, 0x02, "F00403EE13BCE1772700");
+        assertEquals(3, disconnected.getFields().get("slotIndex"));
+        assertEquals("EE13BCE17727", disconnected.getFields().get("childMac"));
+        assertEquals(Boolean.FALSE, disconnected.getFields().get("connected"));
+    }
+
+    @Test
     void shouldTreatUndocumentedC208AsUnknown() {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(
                 0xC2, 0x08, "F1010101");

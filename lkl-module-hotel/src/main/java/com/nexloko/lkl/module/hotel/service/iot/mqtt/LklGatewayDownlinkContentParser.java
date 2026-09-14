@@ -163,12 +163,23 @@ public final class LklGatewayDownlinkContentParser {
                     fields.put("connectionPolicy", "直连并保持长连接，断开后主动重连");
                     if (slot == 0) {
                         fields.put("operation", "未定义");
-                        warnings.add("协议文档未定义F00400=解绑，禁止把00解释为正式解绑指令");
+                        warnings.add("F0/04 槽位必须使用原直连槽位，不能用00表示解绑");
                         commandName = "F004未知操作";
+                    } else if (slot > 20) {
+                        fields.put("operation", "未定义");
+                        warnings.add("当前后台只支持1~20号BLE直连槽位，实际=" + slot);
+                        commandName = String.format("F004未知槽位（%02X）", slot);
                     } else {
-                        fields.put("operation", "配置BLE直连设备");
                         fields.put("slotInterpretation", "网关级BLE直连槽位" + slot);
-                        commandName = String.format("配置BLE直连门锁（F004%02X）", slot);
+                        if (content.length >= 7 && allBytesAreFF(content, 1, 7)) {
+                            fields.put("operation", "清除BLE直连槽位");
+                            fields.put("clearSlot", true);
+                            commandName = String.format("清除BLE直连门锁槽位（F004%02X）", slot);
+                        } else {
+                            fields.put("operation", "配置BLE直连设备");
+                            fields.put("clearSlot", false);
+                            commandName = String.format("配置BLE直连门锁（F004%02X）", slot);
+                        }
                     }
                 }
                 if (content.length >= 7) fields.put("childMac", mac(content, 1));
@@ -410,6 +421,18 @@ public final class LklGatewayDownlinkContentParser {
 
     private static int unsigned(byte value) {
         return value & 0xFF;
+    }
+
+    private static boolean allBytesAreFF(byte[] bytes, int fromInclusive, int toExclusive) {
+        if (bytes == null || fromInclusive < 0 || toExclusive > bytes.length || fromInclusive >= toExclusive) {
+            return false;
+        }
+        for (int i = fromInclusive; i < toExclusive; i++) {
+            if (unsigned(bytes[i]) != 0xFF) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static long unsignedInt32(byte[] value, int offset) {

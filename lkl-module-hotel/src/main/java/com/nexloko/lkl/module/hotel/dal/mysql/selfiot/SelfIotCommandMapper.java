@@ -38,6 +38,34 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .last("LIMIT 2"));
     }
 
+    /**
+     * 查询同一网关某类仍在等待设备业务结果的命令。
+     *
+     * <p>F0/04 的最终 C5/01、C5/02 属于异步业务事件，实机日志已经证明其 0x51 logId
+     * 不保证等于下行 protocolCommandId。因此最终匹配不能只依赖 logId，而要在
+     * gatewayMac + action + childMac + slot + 有效时间窗内做二次语义过滤。</p>
+     *
+     * <p>这里只负责缩小候选集；childMac/slot 的严格校验仍由 CommandAckPolicyResolver 完成。</p>
+     */
+    default List<SelfIotCommandDO> selectPendingByGatewayMacAndAction(
+            String gatewayMac, String action, LocalDateTime now, int limit) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty()
+                || action == null || action.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        int safeLimit = limit <= 0 ? 20 : Math.min(limit, 100);
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .eq(SelfIotCommandDO::getAction, action.trim())
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, effectiveNow))
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT " + safeLimit));
+    }
+
 
     /** 批量查询同网关的协议ID，用于调试台区分“下发响应”和“网关主动上报”，避免逐事件 N+1 查询。 */
     default List<SelfIotCommandDO> selectByGatewayMacAndProtocolCommandIds(

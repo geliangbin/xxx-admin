@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -87,21 +88,17 @@ public class UplinkEventLogService {
             return;
         }
 
-        // 先抢占事件幂等键。QoS1重复投递在这里直接结束，后面的ACK/状态副作用不会重复执行。
+        // ACK/事务收敛必须先于事件去重。QoS1、网关重发或历史脏数据都可能让事件表命中唯一键；
+        // 如果先 return，会出现“设备实际成功，但 command/topology 永远卡在处理中”。
+        // CommandAckMatcher 自身按命令状态做幂等，因此重复调用是安全的。
+        String matchedCommandNo = commandAckMatcher.match(context, beforeAckJson);
+        context.setCommandAckMatched(matchedCommandNo != null);
+        context.setMatchedCommandNo(matchedCommandNo);
+
         SelfIotDeviceEventDO event = persistEvent(context, resolution, resolveEventType(context),
                 context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
         if (event == null) {
             return;
-        }
-
-        String matchedCommandNo = commandAckMatcher.match(context, beforeAckJson);
-        context.setCommandAckMatched(matchedCommandNo != null);
-        context.setMatchedCommandNo(matchedCommandNo);
-        if (matchedCommandNo != null) {
-            event.setCommandAckMatched(true);
-            event.setMatchedCommandNo(matchedCommandNo);
-            event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
-            eventMapper.updateById(event);
         }
 
         updateRuntimeState(context, resolution);
@@ -139,8 +136,8 @@ public class UplinkEventLogService {
         event.setLogSubType(context.getLogSubTypeHex());
         event.setContentHex(context.getContentHex());
         event.setRawPayloadHex(context.getRawPayloadHex());
-        event.setCommandAckMatched(false);
-        event.setMatchedCommandNo(null);
+        event.setCommandAckMatched(Boolean.TRUE.equals(context.getCommandAckMatched()));
+        event.setMatchedCommandNo(context.getMatchedCommandNo());
         event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now());
@@ -149,7 +146,7 @@ public class UplinkEventLogService {
             eventMapper.insert(event);
             return event;
         } catch (DuplicateKeyException ex) {
-            log.warn("[LKL网关MQTT上行][重复事件跳过全部副作用][gatewayMac={}, logId={}, type={}, subType={}]",
+            log.warn("[LKL网关MQTT上行][重复事件][ACK已先幂等收敛，仅跳过普通重复副作用][gatewayMac={}, logId={}, type={}, subType={}]",
                     context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex());
             return null;
         }
@@ -433,13 +430,22 @@ public class UplinkEventLogService {
     }
 
     private LocalDateTime resolveReportTime(UplinkEventContext context) {
+        LocalDateTime receiveTime = context.getReportTime() == null ? LocalDateTime.now() : context.getReportTime();
         if (context.getUtcSeconds() == null) {
-            return context.getReportTime() == null ? LocalDateTime.now() : context.getReportTime();
+            return receiveTime;
         }
         try {
-            return LocalDateTime.ofInstant(Instant.ofEpochSecond(context.getUtcSeconds()), ZoneId.systemDefault());
-        } catch (Exception ignored) {
-            return LocalDateTime.now();
+            LocalDateTime deviceTime = LocalDateTime.ofInstant(
+                    Instant.ofEpochSecond(context.getUtcSeconds()), ZoneId.systemDefault());
+            long driftSeconds = Math.abs(Duration.between(receiveTime, deviceTime).getSeconds());
+            if (driftSeconds > 300) {
+                context.getWarnings().add("设备UTC与服务端接收时间偏差超过5分钟，状态排序改用服务端时间，driftSeconds=" + driftSeconds);
+                return receiveTime;
+            }
+            return deviceTime;
+        } catch (Exception ex) {
+            context.getWarnings().add("设备UTC解析失败，状态排序改用服务端时间");
+            return receiveTime;
         }
     }
 

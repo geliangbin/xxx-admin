@@ -26,8 +26,9 @@ public class IotGatewayBindReqVO {
     /**
      * 解绑 BLE_DIRECT 门锁时，是否明确允许“仅解除平台关系”。
      *
-     * <p>现有协议资料没有定义 F004 的删除/解绑字节，因此后台不能发明 F00400。
-     * 对 BLE_DIRECT 关系，调用方必须显式置 true 才允许平台侧解绑。</p>
+     * <p>正常 BLE_DIRECT 解绑按项目/固件新增约定下发：F0/04 + 原 slot + FFFFFFFFFFFF，
+     * 并等待 C5/02 成功后再删除平台关系。该字段仅用于故障运维逃生：显式 true 时不发设备命令，
+     * 只解除平台关系；调用者必须自行确认设备侧槽位已经清理。</p>
      */
     private Boolean forcePlatformOnly;
 }

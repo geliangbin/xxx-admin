@@ -564,6 +564,11 @@ public class IotDeviceManagementService {
                 config.put("positionNo", newTopology.getSlotNo());
                 config.put("directIndex", newTopology.getDirectIndex());
                 config.put("configProtocol", "F004_SLOT+MAC");
+
+                // 每一次正式重发都重新进入 PENDING。不能沿用历史 configured=1/direct=1，
+                // 否则“命令尚未回执”和“平台显示已配置成功”会同时存在。
+                topologyMapper.markBindPendingByChildDeviceId(subId,
+                        "bind_child_pending", "F0/04绑定已下发，等待C3/C5业务回执");
                 selfIotDeviceService.requestGatewayBind(childBind.getId(), gateway.getId(), config, 60);
             } else {
                 // 没有已确认设备侧协议的 LOGICAL 关系维持纯平台语义；无需伪造 MQTT。
@@ -609,85 +614,105 @@ public class IotDeviceManagementService {
             throw exception(IOT_MANAGE_GATEWAY_INVALID);
         }
 
-        // 历史兼容关系可能只有 gateway_bind_id，没有 gateway_device_id；
-        // 因此解绑时同时拿到当前网关房间绑定 ID，用于识别这类旧关系。
-        RoomDeviceBindDO gatewayBind =
-                bindMapper.selectActiveByDeviceId(gateway.getId());
-
-        // 全局设备管理不再依赖顶部门店，因此写操作必须按目标网关自身归属做权限校验。
+        RoomDeviceBindDO gatewayBind = bindMapper.selectActiveByDeviceId(gateway.getId());
         if (gatewayBind != null && gatewayBind.getStoreId() != null) {
             validateCurrentStorePermission(gatewayBind.getStoreId());
         }
 
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
-
-            SelfIotGatewayTopologyDO topology =
-                    topologyService.getActiveByChildDeviceId(subId);
-            RoomDeviceBindDO childBind =
-                    bindMapper.selectActiveByDeviceId(subId);
+            SelfIotGatewayTopologyDO topology = topologyService.getActiveByChildDeviceId(subId);
+            RoomDeviceBindDO childBind = bindMapper.selectActiveByDeviceId(subId);
 
             // 明确属于其它网关时绝不误解绑。
-            if (topology != null
-                    && topology.getGatewayDeviceId() != null
+            if (topology != null && topology.getGatewayDeviceId() != null
                     && !Objects.equals(topology.getGatewayDeviceId(), gateway.getId())) {
                 continue;
             }
-            if (childBind != null
-                    && childBind.getGatewayDeviceId() != null
+            if (childBind != null && childBind.getGatewayDeviceId() != null
                     && !Objects.equals(childBind.getGatewayDeviceId(), gateway.getId())) {
                 continue;
             }
 
             boolean topologyMatched = topology != null
                     && (Objects.equals(topology.getGatewayDeviceId(), gateway.getId())
-                    || (gatewayBind != null
-                    && Objects.equals(topology.getGatewayBindId(), gatewayBind.getId())));
-
+                    || (gatewayBind != null && Objects.equals(topology.getGatewayBindId(), gatewayBind.getId())));
             boolean roomBindMatched = childBind != null
                     && (Objects.equals(childBind.getGatewayDeviceId(), gateway.getId())
-                    || (childBind.getGatewayDeviceId() == null
-                    && gatewayBind != null
+                    || (childBind.getGatewayDeviceId() == null && gatewayBind != null
                     && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId())));
 
-            // 现有协议资料只明确 F004 + 槽位 + MAC 的“配置直连门锁”，没有定义删除/解绑字节。
-            // 仅当本次请求确实命中当前网关的 BLE_DIRECT 关系时才要求显式确认，避免其它网关关系被误拦截。
-            if (topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
-                    && !Boolean.TRUE.equals(req.getForcePlatformOnly())) {
-                throw new UnsupportedOperationException(
-                        "协议文档未定义F004门锁解绑指令，不能安全删除网关设备侧配置；"
-                                + "如已在设备侧人工/其它已确认协议完成清理，请传forcePlatformOnly=true仅解除平台关系");
-            }
-
-            // 两张关系表都已经没有当前网关关系时按幂等处理，不制造“解除成功”假日志。
             if (!topologyMatched && !roomBindMatched) {
                 continue;
             }
 
-            if (topologyMatched) {
-                topologyService.deleteTopologyByChildDeviceId(
-                        subId,
-                        currentOperatorName()
+            boolean bleDirect = topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode());
+            boolean forcePlatformOnly = Boolean.TRUE.equals(req.getForcePlatformOnly());
+
+            if (bleDirect && !forcePlatformOnly) {
+                if (childBind == null) {
+                    throw new IllegalStateException("BLE直连解绑缺少子设备业务绑定，无法创建可追踪的unbind_child事务");
+                }
+                if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
+                    throw new IllegalArgumentException("BLE直连解绑必须先清理网关槽位，sendConfigCommand 不能为 false");
+                }
+                Integer slotNo = topology.getSlotNo();
+                if (slotNo == null || slotNo < 1 || slotNo > 20) {
+                    throw new IllegalStateException("BLE直连解绑缺少合法slot(1~20)，childDeviceId=" + subId);
+                }
+
+                // 新约定：F0/04 长度仍为 0x07；第1字节保留原slot，后6字节MAC位置全部写FF。
+                // 真实 childMac 仍放在 command.deviceMac/payload.childMac 中用于 C5/02 精确关联，
+                // 绝不能把数据库业务标识也改成 FFFFFFFFFFFF。
+                Map<String, Object> config = new LinkedHashMap<>();
+                config.put("gatewayMac", gateway.getDeviceMac());
+                config.put("targetMac", sub.getDeviceMac());
+                config.put("childMac", sub.getDeviceMac());
+                config.put("clearMac", "FFFFFFFFFFFF");
+                config.put("deviceType", childBind.getDeviceType());
+                config.put("positionNo", slotNo);
+                config.put("directIndex", topology.getDirectIndex());
+                config.put("topologyId", topology.getId());
+                config.put("configProtocol", "F004_SLOT+FFFFFFFFFFFF");
+
+                selfIotDeviceService.requestGatewayUnbind(childBind.getId(), gateway.getId(), config, 60);
+
+                Map<String, Object> logPayload = new LinkedHashMap<>();
+                logPayload.put("gatewayId", gateway.getId());
+                logPayload.put("gatewayMac", gateway.getDeviceMac());
+                logPayload.put("childId", sub.getId());
+                logPayload.put("childMac", sub.getDeviceMac());
+                logPayload.put("slotNo", slotNo);
+                logPayload.put("deviceSideUnbindProtocol", "F004_SLOT+FF6");
+                logPayload.put("platformRelationDeferred", true);
+                projectionService.recordManagementMessage(
+                        sub.getId(),
+                        "thing.topo.unbind.requested",
+                        logPayload,
+                        true,
+                        IdUtil.getSnowflakeNextIdStr(),
+                        "网关槽位清除命令已下发，等待C5/02后再解除平台关系"
                 );
+                // 正常物理解绑至此结束。正式关系由 CommandAckMatcher 在 C5/02 成功后原子清除。
+                continue;
             }
 
+            // LOGICAL 关系，或显式 forcePlatformOnly 运维逃生：只处理平台关系。
+            // forcePlatformOnly 不伪造设备成功，调用者必须确认设备侧已经人工清理。
+            if (topologyMatched) {
+                topologyService.deleteTopologyByChildDeviceId(subId, currentOperatorName());
+            }
             if (roomBindMatched) {
                 int affected = bindMapper.clearGatewayRelation(
-                        childBind.getId(),
-                        childBind.getGatewayDeviceId(),
-                        childBind.getGatewayBindId()
-                );
+                        childBind.getId(), childBind.getGatewayDeviceId(), childBind.getGatewayBindId());
                 if (affected <= 0) {
-                    // 关系在本事务读取后被改动时主动失败并回滚，避免 topology 已删而 room bind 未清。
                     throw new IllegalStateException(
-                            "解除网关关系失败：房间设备绑定已发生变化，childBindId=" + childBind.getId()
-                    );
+                            "解除网关关系失败：房间设备绑定已发生变化，childBindId=" + childBind.getId());
                 }
             }
 
-            // 使用解绑前快照写审计；即使 topology 已逻辑删除、room bind 已清路由，记录仍保留完整旧关系。
             saveGatewayRelationRecord(sub, childBind, topology, gatewayBind, gateway, 2,
-                    "设备管理解除上级网关");
+                    forcePlatformOnly ? "运维强制仅解除平台关系" : "设备管理解除逻辑上级网关");
 
             Map<String, Object> logPayload = new LinkedHashMap<>();
             logPayload.put("gatewayId", gateway.getId());
@@ -695,17 +720,12 @@ public class IotDeviceManagementService {
             logPayload.put("childId", sub.getId());
             logPayload.put("topologyCleared", topologyMatched);
             logPayload.put("roomGatewayRouteCleared", roomBindMatched);
-            logPayload.put("deviceSideUnbindProtocol", topology != null && "BLE_DIRECT".equals(topology.getLinkMode())
-                    ? "UNSUPPORTED_F004_DELETE" : "NOT_REQUIRED");
-            logPayload.put("forcePlatformOnly", req.getForcePlatformOnly());
+            logPayload.put("deviceSideUnbindProtocol", forcePlatformOnly ? "FORCE_PLATFORM_ONLY" : "NOT_REQUIRED");
+            logPayload.put("forcePlatformOnly", forcePlatformOnly);
 
             projectionService.recordManagementMessage(
-                    sub.getId(),
-                    "thing.topo.delete",
-                    logPayload,
-                    true,
-                    IdUtil.getSnowflakeNextIdStr(),
-                    "设备级网关拓扑已解除"
+                    sub.getId(), "thing.topo.delete", logPayload, true, IdUtil.getSnowflakeNextIdStr(),
+                    forcePlatformOnly ? "平台关系已强制解除（设备侧状态需人工确认）" : "设备级逻辑网关拓扑已解除"
             );
         }
     }

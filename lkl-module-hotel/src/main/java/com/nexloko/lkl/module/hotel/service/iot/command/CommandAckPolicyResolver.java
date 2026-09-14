@@ -91,11 +91,19 @@ public class CommandAckPolicyResolver {
             return type == 0xC4 && subType == 0x01 && matchesLockMac(expected, context);
         }
         if (expected.type == 0xF0 && expected.subType == 0x04) {
-            // C3/05=搜索到目标广播(过程)，C3/06=未搜索到(失败终态)，C5/01=BLE直连成功(成功终态)。
-            // 除 gatewayMac + protocolCommandId/logId 外，再校验 childMac，避免同一网关并发多把门锁时串ACK。
+            if ("unbind_child".equals(command.getAction())) {
+                // 项目固件约定：解绑下行仍是 F0/04 + 原slot + FFFFFFFFFFFF；
+                // 终态成功只认 C5/02。C5 回执中的 childMac 可能是原真实MAC，也可能回显FF，
+                // 因而使用“真实 command.deviceMac + slot”联合校验，FF 仅允许在 slot 精确命中时兜底。
+                return type == 0xC5 && subType == 0x02
+                        && matchesF004Unbind(command, expected, context);
+            }
+
+            // bind_child：C3/05=搜索到目标广播(过程)，C3/06=未搜索到(失败终态)，
+            // C5/01=BLE直连成功(成功终态)。childMac + slot 都必须匹配，避免一网关多锁串ACK。
             return ((type == 0xC3 && (subType == 0x05 || subType == 0x06))
                     || (type == 0xC5 && subType == 0x01))
-                    && matchesF004ChildMac(expected, context);
+                    && matchesF004ChildMacAndSlot(expected, context);
         }
         return false;
     }
@@ -139,14 +147,35 @@ public class CommandAckPolicyResolver {
                 && actualType == requestedType && actualSubType == requestedSubType;
     }
 
-    private boolean matchesF004ChildMac(ProtocolSignature expected, UplinkEventContext context) {
+    private boolean matchesF004ChildMacAndSlot(ProtocolSignature expected, UplinkEventContext context) {
         // F0/04 content = slot(1B) + childMac(6B)
         if (expected.content == null || expected.content.length < 7) return false;
         String expectedMac = LklHexUtils.toHex(Arrays.copyOfRange(expected.content, 1, 7));
         Map<String, Object> payload = context.getPayload();
         String actualMac = payload == null || payload.get("childMac") == null
                 ? null : normalizeMac(String.valueOf(payload.get("childMac")));
-        return expectedMac.equals(actualMac);
+        Integer actualSlot = integerValue(payload == null ? null : payload.get("slotIndex"));
+        int expectedSlot = expected.content[0] & 0xFF;
+        return expectedMac.equals(actualMac)
+                && actualSlot != null
+                && actualSlot == expectedSlot;
+    }
+
+    private boolean matchesF004Unbind(SelfIotCommandDO command,
+                                       ProtocolSignature expected,
+                                       UplinkEventContext context) {
+        if (expected.content == null || expected.content.length < 7 || command == null) return false;
+        Map<String, Object> payload = context.getPayload();
+        Integer actualSlot = integerValue(payload == null ? null : payload.get("slotIndex"));
+        int expectedSlot = expected.content[0] & 0xFF;
+        if (actualSlot == null || actualSlot != expectedSlot) return false;
+
+        String actualMac = payload == null || payload.get("childMac") == null
+                ? null : normalizeMac(String.valueOf(payload.get("childMac")));
+        String realChildMac = normalizeMac(command.getDeviceMac());
+        // 某些固件清槽后仍回原门锁MAC；另一些固件可能回显FFFFFFFFFFFF。
+        // 后者只能在 gateway + action + slot 已严格命中时接受。
+        return actualMac != null && (actualMac.equals(realChildMac) || "FFFFFFFFFFFF".equals(actualMac));
     }
 
     private boolean matchesLockMac(ProtocolSignature expected, UplinkEventContext context) {
@@ -210,6 +239,16 @@ public class CommandAckPolicyResolver {
         if (text.startsWith("0x") || text.startsWith("0X")) text = text.substring(2);
         if (!text.matches("(?i)^[0-9a-f]{1,2}$")) return null;
         return Integer.parseInt(text, 16);
+    }
+
+    private Integer integerValue(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number) return ((Number) value).intValue();
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private String firstText(Object... values) {

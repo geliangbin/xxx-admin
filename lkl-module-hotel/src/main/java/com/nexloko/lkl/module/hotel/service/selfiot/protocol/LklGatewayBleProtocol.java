@@ -29,6 +29,15 @@ public final class LklGatewayBleProtocol {
 
     /** F004 + 槽位(01~20) + MAC：配置网关 BLE 直连门锁。槽位字段本身为 1B。 */
     public static final byte[] F004_LOCK_CONFIG_PREFIX = new byte[]{(byte) 0xF0, 0x04};
+    /**
+     * 项目/固件新增约定：F0/04 解绑时保持原槽位不变，并把后续 6B MAC 全部写为 FF。
+     *
+     * <p>即：content = slot(1B) + FF FF FF FF FF FF。</p>
+     */
+    public static final byte[] F004_LOCK_CLEAR_MAC = new byte[]{
+            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF
+    };
     public static final int MAX_F004_DIRECT_LOCK_SLOTS = 20;
 
     private LklGatewayBleProtocol() {
@@ -61,9 +70,13 @@ public final class LklGatewayBleProtocol {
             throw new IllegalArgumentException("apply_config 未指定 F004 子设备配置，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex");
         }
         if ("unbind_child".equals(action)) {
-            // 上传协议只明确 F00401+MAC 是直连设备标识，没有定义 F00400=解绑。
-            // fail-closed：禁止后台自行发明解绑字节，避免设备误执行。
-            throw new UnsupportedOperationException("协议文档未定义F004解绑指令，已禁止自动发送F00400；请在固件协议确认后通过动态MQTT raw指令下发");
+            // 本项目与固件约定：解绑不是发送 F00400，而是复用原 F004 槽位，
+            // 把 6 字节目标 MAC 替换为 FFFFFFFFFFFF，表示清除该直连槽位。
+            // command.deviceMac / payload.childMac 仍保留真实门锁 MAC，仅协议帧写 FF，
+            // 这样后台仍可用真实 childMac + slot 完成事务关联、审计和最终平台解绑。
+            int marker = resolveRequiredF004Marker(payloadMap);
+            return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
+                    0xF0, 0x04, concat(new byte[]{(byte) marker}, F004_LOCK_CLEAR_MAC));
         }
         if ("open".equals(action) || "close".equals(action)) {
             String commandHex = firstText(payloadMap == null ? null : payloadMap.get("lockCommandHex"),
@@ -125,6 +138,17 @@ public final class LklGatewayBleProtocol {
      * 只能覆盖 directIndex 0~7。第 9~20 把锁的在线态不能依赖该 bitmask，需要依赖 C5 单锁事件
      * 或后续固件扩展状态字段。
      */
+    private static int resolveRequiredF004Marker(Map<String, Object> payloadMap) {
+        Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
+        if (positionNo == null) {
+            throw new IllegalArgumentException("F004解绑必须携带原positionNo/slot，禁止默认清除1号槽位");
+        }
+        if (positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
+            throw new IllegalArgumentException("F004直连门锁位置必须为1~" + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
+        }
+        return positionNo;
+    }
+
     private static int resolveF004Marker(Map<String, Object> payloadMap) {
         Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
         if (positionNo == null) {

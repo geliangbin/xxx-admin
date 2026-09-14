@@ -604,6 +604,30 @@ public interface SelfIotGatewayTopologyMapper
     }
 
     /**
+     * 将 BLE_DIRECT 绑定重新置为“待设备确认”。
+     *
+     * <p>用于重新下发 F0/04 绑定前清理历史成功态，避免 configured_flag=1、
+     * direct_connect_status=1 与本次新事务并存造成 UI/业务误判。在线状态不在这里强制修改，
+     * 因为“设备是否在线”和“本次绑定是否已确认”是两个独立维度。</p>
+     */
+    default int markBindPendingByChildDeviceId(Long childDeviceId, String eventType, String eventName) {
+        if (childDeviceId == null) {
+            return 0;
+        }
+        return update(
+                null,
+                new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                        .set(SelfIotGatewayTopologyDO::getConfiguredFlag, 0)
+                        .set(SelfIotGatewayTopologyDO::getDirectConnectStatus, 0)
+                        .set(eventType != null, SelfIotGatewayTopologyDO::getLastEventType, eventType)
+                        .set(eventName != null, SelfIotGatewayTopologyDO::getLastEventName, eventName)
+                        .set(SelfIotGatewayTopologyDO::getLastSeenTime, LocalDateTime.now())
+                        .eq(SelfIotGatewayTopologyDO::getChildDeviceId, childDeviceId)
+                        .eq(SelfIotGatewayTopologyDO::getDeleted, false)
+        );
+    }
+
+    /**
      * 更新网关子设备拓扑运行时状态。
      *
      * 可更新内容包括：

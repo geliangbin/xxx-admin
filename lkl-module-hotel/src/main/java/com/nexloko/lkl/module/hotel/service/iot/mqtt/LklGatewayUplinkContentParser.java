@@ -18,7 +18,9 @@ import java.util.Map;
  */
 public final class LklGatewayUplinkContentParser {
 
-    private static final byte[] F004_PREFIX = new byte[]{(byte) 0xF0, 0x04, 0x01};
+    /** F0/04 的前两字节固定，第三字节是 1~20 的动态直连槽位。 */
+    private static final byte[] F004_PREFIX = new byte[]{(byte) 0xF0, 0x04};
+    private static final int MAX_F004_SLOT = 20;
     private static final int MAX_BATCH_NESTING = 2;
 
     private LklGatewayUplinkContentParser() {
@@ -229,7 +231,10 @@ public final class LklGatewayUplinkContentParser {
             int marker = unsigned(value[0]);
             config.put("f004Marker", marker);
             config.put("f004MarkerHex", hexByte(value[0]));
-            config.put("markerInterpretation", marker == 0x01 ? "协议明确F00401设备标识" : "含义待固件确认");
+            config.put("slotIndex", marker);
+            config.put("slotHex", hexByte(value[0]));
+            config.put("markerInterpretation", marker >= 1 && marker <= MAX_F004_SLOT
+                    ? "网关级BLE直连槽位" + marker : "非法/未支持槽位");
             config.put("childMac", mac(value, 1));
             if (value.length > 7) config.put("trailingHex", hex(value, 7, value.length));
         }
@@ -259,13 +264,16 @@ public final class LklGatewayUplinkContentParser {
     private static void parseF004Broadcast(boolean expectedFound, byte[] content, Map<String, Object> fields,
                                            List<String> warnings) {
         if (content.length < 10) {
-            warnings.add("C3/05或C3/06至少需要F00401(3B)+MAC(6B)+RSSI/FF(1B)");
+            warnings.add("C3/05或C3/06至少需要F004+slot(3B)+MAC(6B)+RSSI/FF(1B)");
             return;
         }
-        boolean prefixMatched = startsWith(content, F004_PREFIX);
+        boolean prefixMatched = isValidF004Marker(content);
         fields.put("configMarker", hex(content, 0, Math.min(3, content.length)));
         fields.put("configMarkerMatched", prefixMatched);
-        if (!prefixMatched) warnings.add("F004广播内容未以F00401开头");
+        int slot = unsigned(content[2]);
+        fields.put("slotIndex", slot);
+        fields.put("slotHex", hexByte(content[2]));
+        if (!prefixMatched) warnings.add("F004广播内容必须为F004 + 1~20号槽位");
         fields.put("childMac", mac(content, 3));
         int marker = unsigned(content[9]);
         boolean found = expectedFound && marker != 0xFF;
@@ -298,13 +306,16 @@ public final class LklGatewayUplinkContentParser {
                                        List<String> warnings) {
         fields.put("recognized", true);
         if (content.length < 9) {
-            warnings.add("C5/01或C5/02至少需要F00401(3B)+MAC(6B)");
+            warnings.add("C5/01或C5/02至少需要F004+slot(3B)+MAC(6B)");
             return;
         }
-        boolean prefixMatched = startsWith(content, F004_PREFIX);
+        boolean prefixMatched = isValidF004Marker(content);
         fields.put("configMarker", hex(content, 0, 3));
         fields.put("configMarkerMatched", prefixMatched);
-        if (!prefixMatched) warnings.add("BLE直连事件内容未以F00401开头");
+        int slot = unsigned(content[2]);
+        fields.put("slotIndex", slot);
+        fields.put("slotHex", hexByte(content[2]));
+        if (!prefixMatched) warnings.add("BLE直连事件内容必须为F004 + 1~20号槽位");
         fields.put("childMac", mac(content, 3));
         boolean connectedBySubType = subType == 0x01;
         fields.put("connected", connectedBySubType);
@@ -320,6 +331,14 @@ public final class LklGatewayUplinkContentParser {
             fields.put("stateSource", "由C5子类型推导");
             warnings.add("兼容协议表内容9字节写法；建议固件使用10字节并附带状态字节");
         }
+    }
+
+    private static boolean isValidF004Marker(byte[] content) {
+        if (content == null || content.length < 3 || !startsWith(content, F004_PREFIX)) {
+            return false;
+        }
+        int slot = unsigned(content[2]);
+        return slot >= 1 && slot <= MAX_F004_SLOT;
     }
 
     private static void parseBatchLogs(byte[] content, Map<String, Object> fields, List<String> warnings, int depth) {

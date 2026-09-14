@@ -668,6 +668,52 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public SelfIotCommandRespVO requestGatewayUnbind(Long childBindId, Long gatewayDeviceId,
+                                                      Map<String, Object> payload, Integer expireSeconds) {
+        RoomDeviceBindDO bind = requireBind(childBindId);
+        requireStorePermission(bind.getStoreId());
+        assertSelfManaged(bind, "解绑网关");
+
+        DeviceDO gatewayDevice = deviceMapper.selectById(gatewayDeviceId);
+        if (gatewayDevice == null || Boolean.TRUE.equals(gatewayDevice.getDeleted())
+                || !Objects.equals(gatewayDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw exception(SELF_IOT_COMMAND_GATEWAY_NOT_EXISTS);
+        }
+
+        RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
+        if (gatewayBind != null && gatewayBind.getStoreId() != null
+                && !Objects.equals(bind.getStoreId(), gatewayBind.getStoreId())) {
+            throw new IllegalArgumentException("已归属门店的网关与子设备必须属于同一门店");
+        }
+        assertGatewayMqttOnline(gatewayDevice);
+
+        // 防止用户连续点击“解绑”产生两个同槽位清除命令。F0/04 清槽不是可并发事务，
+        // 同一网关 + 同一子设备只允许存在一个等待 C5/02 的 unbind_child。
+        List<SelfIotCommandDO> pending = commandMapper.selectPendingByGatewayMacAndAction(
+                gatewayDevice.getDeviceMac(), "unbind_child", LocalDateTime.now(), 50);
+        for (SelfIotCommandDO item : pending) {
+            if (Objects.equals(normalizeMac(item.getDeviceMac()), normalizeMac(bind.getDeviceMac()))) {
+                throw new IllegalStateException("该门锁已有解绑请求正在等待网关C5/02回执，请勿重复下发：commandNo="
+                        + item.getCommandNo());
+            }
+        }
+
+        RoomDeviceBindDO gatewayContext = gatewayBind;
+        if (gatewayContext == null) {
+            gatewayContext = new RoomDeviceBindDO();
+            gatewayContext.setDeviceId(gatewayDevice.getId());
+            gatewayContext.setDeviceMac(gatewayDevice.getDeviceMac());
+            gatewayContext.setDeviceType(DEVICE_TYPE_GATEWAY);
+            gatewayContext.setStoreId(bind.getStoreId());
+        }
+
+        return createAndDispatchCommandWithGateway(bind, gatewayContext, "config",
+                "请求网关清除BLE直连子设备槽位", "unbind_child", payload,
+                expireSeconds == null ? 60 : expireSeconds);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public SelfIotCommandRespVO applyConfig(SelfIotConfigApplyReqVO reqVO) {
         RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
         requireStorePermission(bind.getStoreId());
