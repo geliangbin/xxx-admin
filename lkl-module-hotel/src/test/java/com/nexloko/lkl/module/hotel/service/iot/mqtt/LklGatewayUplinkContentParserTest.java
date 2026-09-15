@@ -80,6 +80,19 @@ class LklGatewayUplinkContentParserTest {
     }
 
     @Test
+    void shouldParseF004ZeroMarkerConfigurationReadbackAsUnbindDiagnostic() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC3, 0x02, "F0040700EE13BCE17727");
+
+        Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
+        assertEquals(0, configuration.get("f004Marker"));
+        assertEquals("00", configuration.get("f004MarkerHex"));
+        assertEquals(Boolean.TRUE, configuration.get("unbind"));
+        assertEquals("EE13BCE17727", configuration.get("childMac"));
+        assertEquals("00=解绑/删除配置", configuration.get("markerInterpretation"));
+    }
+
+    @Test
     void shouldRedactSensitiveConfigurationEnvelope() {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(
                 0xC3, 0x02, "F002083132333435363738");

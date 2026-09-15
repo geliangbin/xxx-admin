@@ -690,7 +690,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
         assertGatewayMqttOnline(gatewayDevice);
 
-        // 防止用户连续点击“解绑”产生两个同槽位清除命令。F0/04 清槽不是可并发事务，
+        // 防止用户连续点击“解绑”产生重复 F0/04 解绑命令。
         // 同一网关 + 同一子设备只允许存在一个等待 C5/02 的 unbind_child。
         List<SelfIotCommandDO> pending = commandMapper.selectPendingByGatewayMacAndAction(
                 gatewayDevice.getDeviceMac(), "unbind_child", LocalDateTime.now(), 50);
@@ -711,7 +711,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
 
         return createAndDispatchCommandWithGateway(bind, gatewayContext, "config",
-                "请求网关清除BLE直连子设备槽位", "unbind_child", payload,
+                "请求网关解绑BLE直连子设备", "unbind_child", payload,
                 expireSeconds == null ? 60 : expireSeconds);
     }
 

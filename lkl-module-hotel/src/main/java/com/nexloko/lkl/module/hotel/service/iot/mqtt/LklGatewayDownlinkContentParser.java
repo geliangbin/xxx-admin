@@ -156,29 +156,35 @@ public final class LklGatewayDownlinkContentParser {
             case 0x04:
                 requireExactLength(content, 7, "F0/04", warnings);
                 if (content.length >= 1) {
-                    int slot = unsigned(content[0]);
-                    fields.put("slotIndex", slot);
-                    fields.put("slotHex", hexByte(content[0]));
+                    int marker = unsigned(content[0]);
+                    fields.put("operationMarker", marker);
+                    fields.put("operationMarkerHex", hexByte(content[0]));
                     fields.put("deviceKind", "BLE门锁");
                     fields.put("connectionPolicy", "直连并保持长连接，断开后主动重连");
-                    if (slot == 0) {
-                        fields.put("operation", "未定义");
-                        warnings.add("F0/04 槽位必须使用原直连槽位，不能用00表示解绑");
-                        commandName = "F004未知操作";
-                    } else if (slot > 20) {
-                        fields.put("operation", "未定义");
-                        warnings.add("当前后台只支持1~20号BLE直连槽位，实际=" + slot);
-                        commandName = String.format("F004未知槽位（%02X）", slot);
-                    } else {
-                        fields.put("slotInterpretation", "网关级BLE直连槽位" + slot);
+                    if (marker == 0) {
+                        fields.put("operation", "解绑/删除BLE直连门锁配置");
+                        fields.put("unbind", true);
+                        commandName = "解绑BLE直连门锁（F00400）";
                         if (content.length >= 7 && allBytesAreFF(content, 1, 7)) {
-                            fields.put("operation", "清除BLE直连槽位");
-                            fields.put("clearSlot", true);
-                            commandName = String.format("清除BLE直连门锁槽位（F004%02X）", slot);
+                            warnings.add("F0/04 解绑必须使用 00 + 真实门锁MAC，不能使用 00 + FFFFFFFFFFFF");
+                        }
+                    } else if (marker > 20) {
+                        fields.put("operation", "未定义");
+                        warnings.add("当前后台只支持1~20号BLE直连槽位，实际=" + marker);
+                        commandName = String.format("F004未知槽位（%02X）", marker);
+                    } else {
+                        fields.put("slotIndex", marker);
+                        fields.put("slotHex", hexByte(content[0]));
+                        fields.put("slotInterpretation", "网关级BLE直连槽位" + marker);
+                        if (content.length >= 7 && allBytesAreFF(content, 1, 7)) {
+                            fields.put("operation", "旧版清槽报文（仅兼容解析）");
+                            fields.put("legacyClearSlot", true);
+                            warnings.add("旧版 slot + FFFFFFFFFFFF 仅兼容历史日志解析；当前业务解绑必须使用 00 + 真实门锁MAC");
+                            commandName = String.format("旧版清槽报文（F004%02X）", marker);
                         } else {
                             fields.put("operation", "配置BLE直连设备");
-                            fields.put("clearSlot", false);
-                            commandName = String.format("配置BLE直连门锁（F004%02X）", slot);
+                            fields.put("unbind", false);
+                            commandName = String.format("配置BLE直连门锁（F004%02X）", marker);
                         }
                     }
                 }

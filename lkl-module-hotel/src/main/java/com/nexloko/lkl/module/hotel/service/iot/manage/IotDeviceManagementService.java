@@ -654,26 +654,24 @@ public class IotDeviceManagementService {
                     throw new IllegalStateException("BLE直连解绑缺少子设备业务绑定，无法创建可追踪的unbind_child事务");
                 }
                 if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
-                    throw new IllegalArgumentException("BLE直连解绑必须先清理网关槽位，sendConfigCommand 不能为 false");
+                    throw new IllegalArgumentException("BLE直连解绑必须先下发设备侧解绑指令，sendConfigCommand 不能为 false");
                 }
                 Integer slotNo = topology.getSlotNo();
-                if (slotNo == null || slotNo < 1 || slotNo > 20) {
-                    throw new IllegalStateException("BLE直连解绑缺少合法slot(1~20)，childDeviceId=" + subId);
-                }
 
-                // 新约定：F0/04 长度仍为 0x07；第1字节保留原slot，后6字节MAC位置全部写FF。
-                // 真实 childMac 仍放在 command.deviceMac/payload.childMac 中用于 C5/02 精确关联，
-                // 绝不能把数据库业务标识也改成 FFFFFFFFFFFF。
+                // 当前协议：F0/04 长度仍为 0x07；content = 00 + 目标门锁真实MAC(6B)。
+                // 解绑定位以 childMac 为准，不再把原slot或 FFFFFFFFFFFF 作为下行定位数据。
+                // slotNo/directIndex 仅保留在事务与审计上下文中，便于排障和对照 C5/02 上报。
                 Map<String, Object> config = new LinkedHashMap<>();
                 config.put("gatewayMac", gateway.getDeviceMac());
                 config.put("targetMac", sub.getDeviceMac());
                 config.put("childMac", sub.getDeviceMac());
-                config.put("clearMac", "FFFFFFFFFFFF");
                 config.put("deviceType", childBind.getDeviceType());
-                config.put("positionNo", slotNo);
+                if (slotNo != null) {
+                    config.put("positionNo", slotNo);
+                }
                 config.put("directIndex", topology.getDirectIndex());
                 config.put("topologyId", topology.getId());
-                config.put("configProtocol", "F004_SLOT+FFFFFFFFFFFF");
+                config.put("configProtocol", "F004_00+MAC");
 
                 selfIotDeviceService.requestGatewayUnbind(childBind.getId(), gateway.getId(), config, 60);
 
@@ -683,7 +681,7 @@ public class IotDeviceManagementService {
                 logPayload.put("childId", sub.getId());
                 logPayload.put("childMac", sub.getDeviceMac());
                 logPayload.put("slotNo", slotNo);
-                logPayload.put("deviceSideUnbindProtocol", "F004_SLOT+FF6");
+                logPayload.put("deviceSideUnbindProtocol", "F004_00+MAC");
                 logPayload.put("platformRelationDeferred", true);
                 projectionService.recordManagementMessage(
                         sub.getId(),
@@ -691,10 +689,10 @@ public class IotDeviceManagementService {
                         logPayload,
                         true,
                         IdUtil.getSnowflakeNextIdStr(),
-                        "网关槽位清除命令已下发，等待C3/02清槽回读或C5/02断开事件后解除平台关系"
+                        "门锁解绑指令已下发（F0/04 + 00 + MAC），等待C5/02断开事件后解除平台关系"
                 );
-                // 正常物理解绑至此结束。正式关系由 CommandAckMatcher 在
-                // C3/02(F004+slot+FFFFFFFFFFFF) 或 C5/02 成功后原子清除。
+                // 正常物理解绑至此结束。平台关系必须等 CommandAckMatcher
+                // 收到同网关、同门锁MAC的 C5/02 断开回执后再原子清除。
                 continue;
             }
 

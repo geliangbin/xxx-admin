@@ -55,7 +55,7 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void unbindShouldKeepOriginalSlotAndReplaceSixMacBytesWithFF() {
+    void unbindShouldEncodeZeroMarkerPlusRealMacAndIgnoreOriginalSlot() {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("positionNo", 1);
         payload.put("childMac", LOCK);
@@ -63,19 +63,19 @@ class LklGatewayBleProtocolTest {
                 GATEWAY, ID, LOCK, "unbind_child", payload));
         assertEquals("F0", slot1.getCommandTypeHex());
         assertEquals("04", slot1.getCommandSubTypeHex());
-        assertEquals("01FFFFFFFFFFFF", slot1.getContentHex());
+        assertEquals("00" + LOCK, slot1.getContentHex());
 
         payload.put("positionNo", 20);
         LklGatewayMqttFrame slot20 = parse(LklGatewayBleProtocol.buildDefaultDownlink(
                 GATEWAY, ID, LOCK, "unbind_child", payload));
-        assertEquals("14FFFFFFFFFFFF", slot20.getContentHex());
+        assertEquals("00" + LOCK, slot20.getContentHex());
     }
 
     @Test
-    void unbindWithoutOriginalSlotMustFailClosed() {
-        assertThrows(IllegalArgumentException.class, () ->
-                LklGatewayBleProtocol.buildDefaultDownlink(
-                        GATEWAY, ID, LOCK, "unbind_child", new LinkedHashMap<>()));
+    void unbindWithoutOriginalSlotShouldStillUseTargetMac() {
+        LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
+                GATEWAY, ID, LOCK, "unbind_child", new LinkedHashMap<>()));
+        assertEquals("00" + LOCK, frame.getContentHex());
     }
 
     @Test

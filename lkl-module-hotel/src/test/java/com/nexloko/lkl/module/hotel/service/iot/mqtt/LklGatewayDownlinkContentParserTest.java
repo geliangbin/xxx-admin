@@ -45,15 +45,30 @@ class LklGatewayDownlinkContentParserTest {
     }
 
     @Test
-    void shouldDecodeF004SixFfAsClearSlot() {
+    void shouldDecodeF004ZeroMarkerPlusRealMacAsUnbind() {
+        LklGatewayDownlinkContentParser.DecodedContent decoded =
+                LklGatewayDownlinkContentParser.parse(
+                        0xF0, 0x04, LklHexUtils.fromHex("00EE13BCE17727"));
+
+        assertEquals("解绑BLE直连门锁（F00400）", decoded.getCommandName());
+        assertEquals(0, decoded.getFields().get("operationMarker"));
+        assertEquals("00", decoded.getFields().get("operationMarkerHex"));
+        assertEquals("EE13BCE17727", decoded.getFields().get("childMac"));
+        assertEquals(Boolean.TRUE, decoded.getFields().get("unbind"));
+        assertTrue(decoded.getWarnings().isEmpty());
+    }
+
+    @Test
+    void shouldKeepLegacySlotPlusFfForLogCompatibilityButWarn() {
         LklGatewayDownlinkContentParser.DecodedContent decoded =
                 LklGatewayDownlinkContentParser.parse(
                         0xF0, 0x04, LklHexUtils.fromHex("03FFFFFFFFFFFF"));
 
-        assertEquals("清除BLE直连门锁槽位（F00403）", decoded.getCommandName());
+        assertEquals("旧版清槽报文（F00403）", decoded.getCommandName());
         assertEquals(3, decoded.getFields().get("slotIndex"));
         assertEquals("FFFFFFFFFFFF", decoded.getFields().get("childMac"));
-        assertEquals(Boolean.TRUE, decoded.getFields().get("clearSlot"));
+        assertEquals(Boolean.TRUE, decoded.getFields().get("legacyClearSlot"));
+        assertFalse(decoded.getWarnings().isEmpty());
     }
 
     @Test

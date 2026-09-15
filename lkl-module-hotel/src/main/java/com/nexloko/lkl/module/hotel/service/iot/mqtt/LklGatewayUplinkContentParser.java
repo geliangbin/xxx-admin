@@ -18,7 +18,7 @@ import java.util.Map;
  */
 public final class LklGatewayUplinkContentParser {
 
-    /** F0/04 的前两字节固定，第三字节是 1~20 的动态直连槽位。 */
+    /** F0/04 前两字节固定；配置回读第三字节既可能是 1~20 槽位，也可能是 00 解绑标记。 */
     private static final byte[] F004_PREFIX = new byte[]{(byte) 0xF0, 0x04};
     private static final int MAX_F004_SLOT = 20;
     private static final int MAX_BATCH_NESTING = 2;
@@ -229,13 +229,27 @@ public final class LklGatewayUplinkContentParser {
             if (ssid != null) config.put("wifiName", ssid);
         } else if (subType == 0x04 && value.length >= 7) {
             int marker = unsigned(value[0]);
+            String childMac = mac(value, 1);
             config.put("f004Marker", marker);
             config.put("f004MarkerHex", hexByte(value[0]));
-            config.put("slotIndex", marker);
-            config.put("slotHex", hexByte(value[0]));
-            config.put("markerInterpretation", marker >= 1 && marker <= MAX_F004_SLOT
-                    ? "网关级BLE直连槽位" + marker : "非法/未支持槽位");
-            config.put("childMac", mac(value, 1));
+            config.put("childMac", childMac);
+            if (marker == 0) {
+                config.put("operation", "解绑/删除BLE直连门锁配置");
+                config.put("unbind", true);
+                config.put("markerInterpretation", "00=解绑/删除配置");
+            } else if (marker >= 1 && marker <= MAX_F004_SLOT) {
+                config.put("slotIndex", marker);
+                config.put("slotHex", hexByte(value[0]));
+                config.put("markerInterpretation", "网关级BLE直连槽位" + marker);
+                if ("FFFFFFFFFFFF".equals(childMac)) {
+                    config.put("operation", "旧版清槽回读（仅兼容解析）");
+                    config.put("legacyClearSlot", true);
+                } else {
+                    config.put("operation", "配置BLE直连门锁");
+                }
+            } else {
+                config.put("markerInterpretation", "非法/未支持F004标记");
+            }
             if (value.length > 7) config.put("trailingHex", hex(value, 7, value.length));
         }
         return config;

@@ -27,17 +27,9 @@ public final class LklGatewayBleProtocol {
     public static final int LOG_SUB_TYPE_DIRECT_CONNECTED = 0x01;
     public static final int LOG_SUB_TYPE_DIRECT_DISCONNECTED = 0x02;
 
-    /** F004 + 槽位(01~20) + MAC：配置网关 BLE 直连门锁。槽位字段本身为 1B。 */
+    /** F004 + marker(1B) + MAC(6B)。绑定时 marker=槽位(01~14)，解绑时 marker=00。 */
     public static final byte[] F004_LOCK_CONFIG_PREFIX = new byte[]{(byte) 0xF0, 0x04};
-    /**
-     * 项目/固件新增约定：F0/04 解绑时保持原槽位不变，并把后续 6B MAC 全部写为 FF。
-     *
-     * <p>即：content = slot(1B) + FF FF FF FF FF FF。</p>
-     */
-    public static final byte[] F004_LOCK_CLEAR_MAC = new byte[]{
-            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
-            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF
-    };
+    public static final int F004_UNBIND_MARKER = 0x00;
     public static final int MAX_F004_DIRECT_LOCK_SLOTS = 20;
 
     private LklGatewayBleProtocol() {
@@ -70,13 +62,13 @@ public final class LklGatewayBleProtocol {
             throw new IllegalArgumentException("apply_config 未指定 F004 子设备配置，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex");
         }
         if ("unbind_child".equals(action)) {
-            // 本项目与固件约定：解绑不是发送 F00400，而是复用原 F004 槽位，
-            // 把 6 字节目标 MAC 替换为 FFFFFFFFFFFF，表示清除该直连槽位。
-            // command.deviceMac / payload.childMac 仍保留真实门锁 MAC，仅协议帧写 FF，
-            // 这样后台仍可用真实 childMac + slot 完成事务关联、审计和最终平台解绑。
-            int marker = resolveRequiredF004Marker(payloadMap);
+            // 当前协议约定：解绑 BLE 直连门锁使用 F0/04，content 固定为：
+            // 00(1B，表示解绑/删除配置) + 目标门锁真实 MAC(6B)。
+            // 这里必须携带具体门锁 MAC，不能再使用“原槽位 + FFFFFFFFFFFF”的旧清槽写法。
+            String childMac = firstText(payloadMap == null ? null : payloadMap.get("childMac"),
+                    payloadMap == null ? null : payloadMap.get("targetMac"), targetMac);
             return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
-                    0xF0, 0x04, concat(new byte[]{(byte) marker}, F004_LOCK_CLEAR_MAC));
+                    0xF0, 0x04, concat(new byte[]{(byte) F004_UNBIND_MARKER}, macBytes(childMac)));
         }
         if ("open".equals(action) || "close".equals(action)) {
             String commandHex = firstText(payloadMap == null ? null : payloadMap.get("lockCommandHex"),
@@ -152,23 +144,13 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * F004 content 固定为 1B 槽位 + 6B MAC。业务侧将一个网关的门锁直连容量扩展为 20，
+     * F004 绑定 content 为 1B 槽位 + 6B MAC。业务侧将一个网关的门锁直连容量扩展为 20，
      * 因而开放槽位 1~20；序号 10~20 仍按单字节数值编码（0A~14），不是 ASCII 十进制。
+     * 解绑不再使用槽位作为请求定位字段，而是使用 00 + 目标门锁真实 MAC。
      * 注意：当前已提供的上行资料中，网关 5 分钟事件包的 BLE 状态仍只有 1B bitmask，
      * 只能覆盖 directIndex 0~7。第 9~20 把锁的在线态不能依赖该 bitmask，需要依赖 C5 单锁事件
      * 或后续固件扩展状态字段。
      */
-    private static int resolveRequiredF004Marker(Map<String, Object> payloadMap) {
-        Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
-        if (positionNo == null) {
-            throw new IllegalArgumentException("F004解绑必须携带原positionNo/slot，禁止默认清除1号槽位");
-        }
-        if (positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
-            throw new IllegalArgumentException("F004直连门锁位置必须为1~" + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
-        }
-        return positionNo;
-    }
-
     private static int resolveF004Marker(Map<String, Object> payloadMap) {
         Integer positionNo = integerValue(payloadMap == null ? null : payloadMap.get("positionNo"));
         if (positionNo == null) {

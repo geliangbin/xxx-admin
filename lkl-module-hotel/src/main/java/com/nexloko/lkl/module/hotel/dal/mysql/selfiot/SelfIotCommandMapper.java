@@ -43,9 +43,9 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
      *
      * <p>F0/04 的最终 C5/01、C5/02 属于异步业务事件，实机日志已经证明其 0x51 logId
      * 不保证等于下行 protocolCommandId。因此最终匹配不能只依赖 logId，而要在
-     * gatewayMac + action + childMac + slot + 有效时间窗内做二次语义过滤。</p>
+     * gatewayMac + action + childMac + 有效时间窗内做二次语义过滤；绑定事件再额外校验 slot。</p>
      *
-     * <p>这里只负责缩小候选集；childMac/slot 的严格校验仍由 CommandAckPolicyResolver 完成。</p>
+     * <p>这里只负责缩小候选集；childMac（绑定时再加 slot）的严格校验仍由 CommandAckPolicyResolver 完成。</p>
      */
     default List<SelfIotCommandDO> selectPendingByGatewayMacAndAction(
             String gatewayMac, String action, LocalDateTime now, int limit) {

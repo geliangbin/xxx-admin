@@ -22,8 +22,8 @@ public interface SelfIotDeviceService {
                                              Map<String, Object> payload, Integer expireSeconds);
 
     /**
-     * 设备管理发起“网关解绑 BLE 直连子设备”物理清槽。
-     * 下行使用原 F0/04 槽位 + 6B FF；平台关系必须等 C5/02 成功回执后再解除。
+     * 设备管理发起“网关解绑 BLE 直连子设备”。
+     * 下行使用 F0/04 + 00 + 目标门锁真实 MAC(6B)；平台关系必须等 C5/02 成功回执后再解除。
      */
     SelfIotCommandRespVO requestGatewayUnbind(Long childBindId, Long gatewayDeviceId,
                                                Map<String, Object> payload, Integer expireSeconds);

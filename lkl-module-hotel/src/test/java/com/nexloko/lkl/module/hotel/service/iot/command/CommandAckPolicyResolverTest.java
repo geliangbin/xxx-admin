@@ -58,22 +58,23 @@ class CommandAckPolicyResolverTest {
     }
 
     @Test
-    void unbindF004ShouldAcceptStrictC302ClearReadbackOrC502Disconnect() {
-        SelfIotCommandDO command = command(0xF0, 0x04, "03FFFFFFFFFFFF");
+    void unbindF004ShouldOnlyAcceptC502WithSameRealChildMac() {
+        SelfIotCommandDO command = command(0xF0, 0x04, "00EE13BCE17727");
         command.setAction("unbind_child");
         command.setDeviceMac("EE13BCE17727");
 
-        UplinkEventContext c302ClearReadback = context(0xC3, 0x02, "F0040703FFFFFFFFFFFF");
-        assertTrue(resolver.matchesExpectedAck(command, c302ClearReadback));
-        assertFalse(resolver.isProgressEvent(command, c302ClearReadback));
+        UplinkEventContext c502SameMac = context(0xC5, 0x02, "F00403EE13BCE1772700");
+        assertTrue(resolver.matchesExpectedAck(command, c502SameMac));
+        assertFalse(resolver.isProgressEvent(command, c502SameMac));
 
-        UplinkEventContext c502RealMac = context(0xC5, 0x02, "F00403EE13BCE1772700");
-        assertTrue(resolver.matchesExpectedAck(command, c502RealMac));
-        assertFalse(resolver.isProgressEvent(command, c502RealMac));
-        assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403FFFFFFFFFFFF00")));
-        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00404EE13BCE1772700")));
+        // 解绑下行不再依赖 slot；设备回执仍可携带原槽位，因此不同 slot 也按真实 MAC 关联。
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00404EE13BCE1772700")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403FFFFFFFFFFFF00")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403AA13BCE1772700")));
         assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x01, "F00403EE13BCE1772701")));
-        assertFalse(resolver.matchesExpectedAck(command, context(0xC3, 0x02, "F0040704FFFFFFFFFFFF")));
+
+        // C3/02 配置回读（包括旧 slot + FF6 清槽）只保留为诊断信息，不再作为解绑终态。
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC3, 0x02, "F0040703FFFFFFFFFFFF")));
     }
 
     private SelfIotCommandDO command(int type, int subType, String contentHex) {

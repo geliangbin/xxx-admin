@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
  * <p>普通同步回执优先按 gatewayMac + logId + 协议签名严格关联。
  * F0/04 的 C3/05~06、C5/01~02 属于异步 BLE 业务事件：实机日志证明 C5 logId
  * 不保证等于下行 commandId，因此这类事件在严格ID关联失败后，再按
- * gatewayMac + action + childMac + slot + 有效时间窗做受控语义匹配。</p>
+ * gatewayMac + action + childMac + 有效时间窗做受控语义匹配；绑定事件额外校验槽位。</p>
  */
 @Slf4j
 @Component
@@ -156,12 +156,10 @@ public class CommandAckMatcher {
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
         int type = context.getLogType();
         int subType = context.getLogSubType();
-        // 解绑允许两种终态：
-        // 1) C3/02 严格回读 F004 + slot + FFFFFFFFFFFF；
-        // 2) C5/02 BLE 直连断开事件。
-        // 这里把 C3/02 也纳入语义候选，解决设备异步 logId 不等于下行 commandId 的情况；
-        // 后续 filterExpected 仍会严格验证 F004/slot/FF，不会把其它 C3/02 误关联为解绑。
-        if ((type == 0xC3 && subType == 0x02) || (type == 0xC5 && subType == 0x02)) return "unbind_child";
+        // 解绑终态只认 C5/02 BLE 直连断开事件。
+        // 下行已经改为 F0/04 + 00 + 真实门锁MAC，因此异步关联以 childMac 为核心，
+        // 不再把 C3/02 配置回读当成“物理链路已断开”的成功证据。
+        if (type == 0xC5 && subType == 0x02) return "unbind_child";
         if ((type == 0xC5 && subType == 0x01)
                 || (type == 0xC3 && (subType == 0x05 || subType == 0x06))) return "bind_child";
         return null;

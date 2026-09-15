@@ -92,16 +92,9 @@ public class CommandAckPolicyResolver {
         }
         if (expected.type == 0xF0 && expected.subType == 0x04) {
             if ("unbind_child".equals(command.getAction())) {
-                // 项目固件约定：解绑下行仍是 F0/04 + 原slot + FFFFFFFFFFFF。
-                // C3/02“上传指定F0配置”若明确回读到当前 slot 已写成 FFFFFFFFFFFF，
-                // 已经能够证明设备侧 F0/04 配置清除成功，可作为解绑终态确认。
-                // C5/02 仍保留为另一条合法终态（BLE直连断开事件），但不再强依赖它，
-                // 避免固件只上报 C3/02 或 C5/02 丢包时平台关系永久卡在“解绑中”。
-                if (type == 0xC3 && subType == 0x02) {
-                    return matchesF004ClearReadback(expected, context);
-                }
-                // C5 回执中的 childMac 可能是原真实MAC，也可能回显FF，
-                // 因而使用“真实 command.deviceMac + slot”联合校验，FF 仅允许在 slot 精确命中时兜底。
+                // 当前解绑协议：下行 F0/04 + 00 + 真实门锁MAC；设备侧以 C5/02 作为解绑终态。
+                // 解绑关联以 childMac 为主键，不再依赖“原slot + FFFFFFFFFFFF”清槽回读，
+                // 也不接受 C3/02 作为成功终态，避免配置回读与真实 BLE 断开状态混淆。
                 return type == 0xC5 && subType == 0x02
                         && matchesF004Unbind(command, expected, context);
             }
@@ -117,9 +110,6 @@ public class CommandAckPolicyResolver {
 
     public boolean isProgressEvent(SelfIotCommandDO command, UplinkEventContext context) {
         if (context == null) return false;
-        // unbind_child 的 C3/02 清槽回读在 matchesExpectedAck 中已经做了
-        // F004 + slot + FFFFFFFFFFFF 的严格校验，因此它属于可提交平台解绑的终态，
-        // 不能再标记为 progress，否则命令永远要继续等待 C5/02。
         return isProgressEvent(context);
     }
 
@@ -163,27 +153,6 @@ public class CommandAckPolicyResolver {
     }
 
 
-    @SuppressWarnings("unchecked")
-    private boolean matchesF004ClearReadback(ProtocolSignature expected, UplinkEventContext context) {
-        if (expected.content == null || expected.content.length < 7 || context == null) return false;
-        Map<String, Object> payload = context.getPayload();
-        Object value = payload == null ? null : payload.get("configuration");
-        if (!(value instanceof Map)) return false;
-        Map<String, Object> config = (Map<String, Object>) value;
-
-        Integer actualType = oneByte(config.get("configType"));
-        Integer actualSubType = oneByte(config.get("configSubType"));
-        Integer actualSlot = integerValue(config.get("slotIndex"));
-        String actualMac = config.get("childMac") == null ? null
-                : normalizeMac(String.valueOf(config.get("childMac")));
-        int expectedSlot = expected.content[0] & 0xFF;
-
-        return actualType != null && actualType == 0xF0
-                && actualSubType != null && actualSubType == 0x04
-                && actualSlot != null && actualSlot == expectedSlot
-                && "FFFFFFFFFFFF".equals(actualMac);
-    }
-
     private boolean matchesF004ChildMacAndSlot(ProtocolSignature expected, UplinkEventContext context) {
         // F0/04 content = slot(1B) + childMac(6B)
         if (expected.content == null || expected.content.length < 7) return false;
@@ -201,18 +170,19 @@ public class CommandAckPolicyResolver {
     private boolean matchesF004Unbind(SelfIotCommandDO command,
                                        ProtocolSignature expected,
                                        UplinkEventContext context) {
-        if (expected.content == null || expected.content.length < 7 || command == null) return false;
-        Map<String, Object> payload = context.getPayload();
-        Integer actualSlot = integerValue(payload == null ? null : payload.get("slotIndex"));
-        int expectedSlot = expected.content[0] & 0xFF;
-        if (actualSlot == null || actualSlot != expectedSlot) return false;
+        if (expected.content == null || expected.content.length < 7 || command == null || context == null) return false;
+        // 新协议下行必须是 00 + 真实门锁MAC。先校验命令本身，防止历史“slot + FF6”命令误吃新回执。
+        if ((expected.content[0] & 0xFF) != LklGatewayBleProtocol.F004_UNBIND_MARKER) return false;
+        String expectedMac = LklHexUtils.toHex(Arrays.copyOfRange(expected.content, 1, 7));
+        String realChildMac = normalizeMac(command.getDeviceMac());
+        if (realChildMac == null || !realChildMac.equals(expectedMac)) return false;
 
+        Map<String, Object> payload = context.getPayload();
         String actualMac = payload == null || payload.get("childMac") == null
                 ? null : normalizeMac(String.valueOf(payload.get("childMac")));
-        String realChildMac = normalizeMac(command.getDeviceMac());
-        // 某些固件清槽后仍回原门锁MAC；另一些固件可能回显FFFFFFFFFFFF。
-        // 后者只能在 gateway + action + slot 已严格命中时接受。
-        return actualMac != null && (actualMac.equals(realChildMac) || "FFFFFFFFFFFF".equals(actualMac));
+        // C5/02 上报仍携带“F004 + 原槽位 + 门锁MAC + 00”，但解绑定位以真实MAC为准；
+        // 原槽位只用于日志/拓扑诊断，不作为解绑请求或ACK匹配的必要条件。
+        return realChildMac.equals(actualMac);
     }
 
     private boolean matchesLockMac(ProtocolSignature expected, UplinkEventContext context) {
