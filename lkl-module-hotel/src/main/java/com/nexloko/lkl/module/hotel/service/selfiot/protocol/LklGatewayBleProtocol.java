@@ -89,8 +89,7 @@ public final class LklGatewayBleProtocol {
             if (lockCommand.length == 0) {
                 throw new IllegalArgumentException(action + " 的门锁BLE协议payload不能为空");
             }
-            return LklGatewayMqttFrameCodec.buildDownlink(
-                    gatewayMac, commandId, 0xF3, 0x01, concat(macBytes(targetMac), lockCommand));
+            return buildBlePassthroughDownlink(gatewayMac, commandId, targetMac, lockCommand);
         }
         if ("turn_on".equals(action) || "turn_off".equals(action)) {
             String target = normalizeMac(targetMac);
@@ -131,6 +130,27 @@ public final class LklGatewayBleProtocol {
         throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
     }
 
+
+    /**
+     * 构建网关 F3/01 -> 门锁 BLE 透传帧。
+     *
+     * <p>外层 content 固定为：childMac(6B) + childCommand(NB)。具体门锁命令由上层门锁协议决定，
+     * 本方法只负责网关寻址与 MQTT 二进制帧封装。</p>
+     */
+    public static byte[] buildBlePassthroughDownlink(String gatewayMac, long commandId,
+                                                     String childMac, byte[] childCommand) {
+        byte[] command = childCommand == null ? new byte[0] : Arrays.copyOf(childCommand, childCommand.length);
+        if (command.length == 0) {
+            throw new IllegalArgumentException("F3/01门锁透传命令不能为空");
+        }
+        // MQTT下行 len 为1B，F3/01还要占用6B门锁MAC，因此门锁透传正文最多249B。
+        if (command.length > 249) {
+            throw new IllegalArgumentException("F3/01门锁透传命令超过249字节，实际=" + command.length);
+        }
+        return LklGatewayMqttFrameCodec.buildDownlink(
+                gatewayMac, commandId, 0xF3, 0x01, concat(macBytes(childMac), command));
+    }
+
     /**
      * F004 content 固定为 1B 槽位 + 6B MAC。业务侧将一个网关的门锁直连容量扩展为 20，
      * 因而开放槽位 1~20；序号 10~20 仍按单字节数值编码（0A~14），不是 ASCII 十进制。
@@ -161,20 +181,23 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * 构建协议 PDF 定义的 OTA content：F1/09 + 1B 版本码。
+     * 构建协议 PDF 定义的 OTA content：F1/09 + 1B 协议版本。
      *
-     * <p>固件下载 URL 仍由服务端从 version.url 读取并记录在 OTA 任务/命令审计数据中，
-     * 但 PDF 的 F1/09 帧没有 URL 字段，绝不能把 JSON/URL 塞进这个 1B content。</p>
+     * <p>这里的 1B 必须来自版本管理的 version.protocol（页面“协议版本”），
+     * 不能从 version.version（页面“固件版本”）推导。比如协议版本填写 25，实际 content=0x25。
+     * 固件 URL 仍只保存在 version.url/审计数据中，F1/09 本身不携带 URL。</p>
      */
     private static byte[] buildOtaVersionContent(Map<String, Object> payloadMap) {
-        Integer versionCode = integerValue(payloadMap == null ? null : payloadMap.get("otaVersionCode"));
-        if (versionCode == null) {
-            throw new IllegalArgumentException("OTA缺少otaVersionCode：请在version表为固件配置F1/09的一字节版本码");
+        String protocolVersion = firstText(
+                payloadMap == null ? null : payloadMap.get("protocolVersion"),
+                payloadMap == null ? null : payloadMap.get("protocol"),
+                payloadMap == null ? null : payloadMap.get("otaProtocolVersion"));
+        if (StrUtil.isNotBlank(protocolVersion)) {
+            int versionByte = GatewayOtaProtocolVersionCodec.toProtocolByte(protocolVersion);
+            return new byte[]{(byte) (versionByte & 0xFF)};
         }
-        if (versionCode < 0 || versionCode > 0xFF) {
-            throw new IllegalArgumentException("OTA otaVersionCode必须在0~255之间，实际=" + versionCode);
-        }
-        return new byte[]{(byte) (versionCode & 0xFF)};
+
+        throw new IllegalArgumentException("OTA缺少协议版本：F1/09 的 1B content 必须取 version.protocol，例如 25 -> 0x25");
     }
 
     private static Integer integerValue(Object value) {

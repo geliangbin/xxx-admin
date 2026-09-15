@@ -16,7 +16,7 @@ public class SelfIotFirmwareOptionRespVO {
     private String hardwareVersion;
     private String protocolVersion;
     private String firmwareVersion;
-    private Integer otaVersionCode;
+    private String releaseType;
     private String fileUrl;
     private Long fileSize;
     private String fileMd5;

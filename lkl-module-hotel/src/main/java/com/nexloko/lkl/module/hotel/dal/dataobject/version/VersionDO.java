@@ -58,13 +58,6 @@ public class VersionDO extends BaseDO {
     /** 固件/软件展示版本，例如 V1.2.3。 */
     private String version;
 
-    /**
-     * OTA 协议版本码（0~255）。
-     *
-     * <p>当前网关协议 PDF 的 F1/09 OTA content 长度固定为 1B，不能直接拿 V1.2.3 之类展示版本
-     * 去猜协议字节，因此在版本主数据中显式保存 OTA 版本码。</p>
-     */
-    private Integer otaVersionCode;
     /** 版本标记：test=测试版本，release=正式版本 */
     private String releaseType;
 

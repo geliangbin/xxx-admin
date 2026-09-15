@@ -130,6 +130,35 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
                 .orderByDesc(VersionDO::getId));
     }
 
+    /**
+     * 网关 OTA 候选包。
+     *
+     * <p>网关 F1/09 实际下发的是目标固件记录的 version.protocol，因此 protocol 是“目标值”，
+     * 不能再拿设备当前 protocolVersion 去过滤目标包，否则 24 -> 25 这类跨协议版本升级永远查不到。
+     * 兼容性只按 modelId 优先；历史设备无 modelId 时按 deviceType + hardwareVersion 兜底。</p>
+     */
+    default List<VersionDO> selectGatewayOtaEnabledList(Long modelId, Integer deviceType, String hardwareVersion) {
+        if (modelId != null) {
+            List<VersionDO> exact = selectList(new LambdaQueryWrapper<VersionDO>()
+                    .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                    .eq(VersionDO::getStatus, 1)
+                    .eq(VersionDO::getModelId, modelId)
+                    .orderByDesc(VersionDO::getId));
+            if (exact != null && !exact.isEmpty()) {
+                return exact;
+            }
+        }
+        if (deviceType == null || hardwareVersion == null || hardwareVersion.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                .eq(VersionDO::getStatus, 1)
+                .eq(VersionDO::getDeviceType, deviceType)
+                .eq(VersionDO::getDeviceModel, hardwareVersion)
+                .orderByDesc(VersionDO::getId));
+    }
+
     /** 兼容历史 lockFirmware/list。 */
     default List<VersionDO> selectEnabledListByDeviceModel(String deviceModel) {
         return selectList(new LambdaQueryWrapper<VersionDO>()

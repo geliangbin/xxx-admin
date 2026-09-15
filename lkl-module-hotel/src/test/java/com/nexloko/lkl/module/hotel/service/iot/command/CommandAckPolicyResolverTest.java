@@ -58,14 +58,14 @@ class CommandAckPolicyResolverTest {
     }
 
     @Test
-    void unbindF004ShouldOnlyAcceptC502WithSameSlotAndRealMacOrFfEcho() {
+    void unbindF004ShouldAcceptStrictC302ClearReadbackOrC502Disconnect() {
         SelfIotCommandDO command = command(0xF0, 0x04, "03FFFFFFFFFFFF");
         command.setAction("unbind_child");
         command.setDeviceMac("EE13BCE17727");
 
         UplinkEventContext c302ClearReadback = context(0xC3, 0x02, "F0040703FFFFFFFFFFFF");
         assertTrue(resolver.matchesExpectedAck(command, c302ClearReadback));
-        assertTrue(resolver.isProgressEvent(command, c302ClearReadback));
+        assertFalse(resolver.isProgressEvent(command, c302ClearReadback));
 
         UplinkEventContext c502RealMac = context(0xC5, 0x02, "F00403EE13BCE1772700");
         assertTrue(resolver.matchesExpectedAck(command, c502RealMac));

@@ -8,4 +8,5 @@ public interface SelfIotGatewayService {
     Boolean reportEvent(SelfIotEventReportReqDTO reqDTO);
     Boolean ack(SelfIotCommandAckReqDTO reqDTO);
     Boolean otaProgress(SelfIotOtaProgressReqDTO reqDTO);
+    Boolean otaReply(SelfIotOtaReplyReqDTO reqDTO);
 }

@@ -32,6 +32,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyServic
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.env.Environment;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,10 +89,12 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Resource private VersionMapper versionMapper;
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
     @Resource private SelfIotOtaManager otaManager;
+    @Resource private SelfIotOtaDirectService otaDirectService;
     @Resource private GatewayCommandIdGenerator commandIdGenerator;
     @Resource private SelfIotCommandRecordService commandRecordService;
     @Resource private SelfIotGatewayTopologyService topologyService;
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
+    @Resource private Environment environment;
 
     /**
      * 查询房间设备列表。
@@ -837,41 +840,268 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO) {
-        RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
-        requireStorePermission(bind.getStoreId());
-        assertSelfManaged(bind, "升级");
-        VersionDO firmware = versionMapper.selectEnabledById(reqVO.getFirmwareId());
-        if (firmware == null) {
-            throw exception(SELF_IOT_FIRMWARE_NOT_EXISTS);
-        }
-        DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
-        if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), bind.getDeviceType())) {
-            throw exception(SELF_IOT_FIRMWARE_TYPE_NOT_MATCH);
-        }
-        if (device != null && firmware.getModelId() != null && device.getModelId() != null
-                && !Objects.equals(firmware.getModelId(), device.getModelId())) {
-            throw exception(SELF_IOT_FIRMWARE_HARDWARE_NOT_MATCH);
-        }
-        if (StrUtil.isNotBlank(firmware.getProductName()) && StrUtil.isNotBlank(bind.getProductName())
-                && !firmware.getProductName().trim().equalsIgnoreCase(bind.getProductName().trim())) {
-            throw new IllegalArgumentException("固件产品与设备产品不匹配：firmware=" + firmware.getProductName()
-                    + ", device=" + bind.getProductName());
-        }
-        if (StrUtil.isNotBlank(firmware.getDeviceModel()) && device != null
-                && StrUtil.isNotBlank(device.getHardwareVersion())
-                && !Objects.equals(normalizeVersion(firmware.getDeviceModel()), normalizeVersion(device.getHardwareVersion()))) {
-            throw exception(SELF_IOT_FIRMWARE_HARDWARE_NOT_MATCH);
-        }
-        if (StrUtil.isNotBlank(firmware.getProtocol()) && device != null
-                && StrUtil.isNotBlank(device.getProtocolVersion())
-                && !Objects.equals(normalizeVersion(firmware.getProtocol()), normalizeVersion(device.getProtocolVersion()))) {
-            throw new IllegalArgumentException("固件协议版本与设备不匹配：firmware=" + firmware.getProtocol()
-                    + ", device=" + device.getProtocolVersion());
+    public SelfIotUpgradeRespVO upgrade(SelfIotUpgradeReqVO reqVO) {
+        DeviceDO device = resolveUpgradeDevice(reqVO);
+        SelfIotGatewayTopologyDO topology = Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                ? null : topologyMapper.selectActiveByChildDeviceId(device.getId());
+        RoomDeviceBindDO activeBind = roomDeviceBindMapper.selectActiveByDeviceId(device.getId());
+
+        // OTA 属于“设备管理”能力，不应把房间绑定当作前置条件。
+        // 已归属门店按门店权限校验；完全未归属的库存设备仅平台角色可操作。
+        requireUpgradePermission(device, activeBind, topology);
+        if (activeBind != null) {
+            assertSelfManaged(activeBind, "升级");
         }
 
-        SelfIotOtaTaskDO task = otaManager.createTask(bind, device, firmware, reqVO.getUpgradeMode());
-        return otaManager.toResp(task);
+        VersionDO firmware = resolveUpgradeFirmware(device, reqVO.getVersionId());
+
+        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            // 不再依赖 version.otaVersionCode；F1/09 的 1B 值直接取目标固件的 version.protocol（协议版本）。
+            // 列表层面所有网关都展示“升级”；真正下发时仍必须保证 MQTT 网关在线，
+            // 避免把离线设备误报成“已触发升级”。
+            assertGatewayMqttOnline(device);
+            return otaDirectService.publishGateway(device, firmware);
+        }
+
+        // 当前只开放“门锁子设备”透传 OTA；其它子设备协议尚未确认，避免误发。
+        if (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_LOCK)) {
+            throw new UnsupportedOperationException("当前仅支持网关和门锁子设备OTA，deviceType=" + device.getDeviceType());
+        }
+
+        // 子设备必须存在真实有效的“网关 -> 子设备”拓扑，不能仅凭同房间猜父网关。
+        if (topology == null || topology.getGatewayDeviceId() == null || StrUtil.isBlank(topology.getGatewayMac())) {
+            throw new IllegalArgumentException("门锁未绑定网关，不能升级；请先完成网关与门锁绑定");
+        }
+        if (topology.getConfiguredFlag() != null && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
+            throw new IllegalArgumentException("门锁与网关关系尚未被硬件确认(configuredFlag!=1)，不能执行 OTA");
+        }
+        DeviceDO gateway = deviceMapper.selectById(topology.getGatewayDeviceId());
+        if (gateway == null || !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw new IllegalArgumentException("绑定网关设备不存在或类型错误: gatewayDeviceId=" + topology.getGatewayDeviceId());
+        }
+        assertGatewayMqttOnline(gateway);
+        return otaDirectService.publishSubdevice(device, firmware, topology);
+    }
+
+    /**
+     * 按运行环境选择并校验 OTA 目标固件。
+     * prod：只允许当前硬件型号最终 release；versionId 可省略。
+     * 非 prod：只允许 test，且必须显式传 versionId，便于开发/测试从多个测试包中选择。
+     */
+    private VersionDO resolveUpgradeFirmware(DeviceDO device, Long requestedVersionId) {
+        String hardwareVersion = normalizeVersion(device.getHardwareVersion());
+        String protocolVersion = normalizeVersion(device.getProtocolVersion());
+
+        // modelId 是当前设备主数据的首选兼容键；只有 modelId 为空时才要求协议+硬件型号兜底。
+        if (device.getModelId() == null
+                && (StrUtil.isBlank(hardwareVersion)
+                || (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(protocolVersion)))) {
+            throw new IllegalArgumentException("设备缺少 modelId，且 OTA 兼容匹配字段不完整，无法安全匹配固件");
+        }
+
+        if (isProdRuntime()) {
+            VersionDO release = null;
+            for (VersionDO candidate : selectUpgradeFirmwareCandidates(device, protocolVersion, hardwareVersion)) {
+                if (!"release".equalsIgnoreCase(StrUtil.blankToDefault(candidate.getReleaseType(), ""))) continue;
+                if (!isUpgradeFirmwareCompatible(candidate, device)) continue;
+                release = candidate;
+                break; // Mapper 已按 id 倒序，第一条就是当前最终 release 候选。
+            }
+            if (release == null) {
+                throw new IllegalArgumentException("prod 环境未找到与当前设备兼容的启用 release 固件");
+            }
+            if (requestedVersionId != null && !Objects.equals(requestedVersionId, release.getId())) {
+                throw new IllegalArgumentException("prod 环境只能升级最终 release 固件，当前 release versionId=" + release.getId());
+            }
+            validateUpgradeFirmwareCommon(release, device);
+            return release;
+        }
+
+        if (requestedVersionId == null) {
+            throw new IllegalArgumentException("当前为非 prod 环境，请从可选 test 固件中选择一个版本后再升级");
+        }
+        VersionDO testFirmware = versionMapper.selectEnabledById(requestedVersionId);
+        if (testFirmware == null) {
+            throw new IllegalArgumentException("目标固件不存在、已禁用或不是产品固件: versionId=" + requestedVersionId);
+        }
+        if (!"test".equalsIgnoreCase(StrUtil.blankToDefault(testFirmware.getReleaseType(), ""))) {
+            throw new IllegalArgumentException("当前为非 prod 环境，只允许升级 test 固件，禁止选择 release: versionId=" + requestedVersionId);
+        }
+        validateUpgradeFirmwareCommon(testFirmware, device);
+        return testFirmware;
+    }
+
+    private void validateUpgradeFirmwareCommon(VersionDO firmware, DeviceDO device) {
+        if (!isUpgradeFirmwareCompatible(firmware, device)) {
+            throw new IllegalArgumentException("固件与当前设备不兼容: versionId=" + (firmware == null ? null : firmware.getId()));
+        }
+        if (StrUtil.isBlank(firmware.getUrl())) {
+            throw new IllegalArgumentException("固件未配置下载地址: versionId=" + firmware.getId());
+        }
+        if (StrUtil.isBlank(firmware.getVersion())) {
+            throw new IllegalArgumentException("固件未配置固件版本: versionId=" + firmware.getId());
+        }
+        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(firmware.getProtocol())) {
+            throw new IllegalArgumentException("网关固件未配置协议版本，F1/09 无法下发: versionId=" + firmware.getId());
+        }
+    }
+
+    private boolean isUpgradeFirmwareCompatible(VersionDO firmware, DeviceDO device) {
+        if (firmware == null || device == null) return false;
+        if (firmware.getDeviceType() != null && device.getDeviceType() != null
+                && !Objects.equals(firmware.getDeviceType(), device.getDeviceType())) return false;
+        if (firmware.getModelId() != null && device.getModelId() != null
+                && !Objects.equals(firmware.getModelId(), device.getModelId())) return false;
+        if (StrUtil.isNotBlank(firmware.getDeviceModel()) && StrUtil.isNotBlank(device.getHardwareVersion())
+                && !Objects.equals(normalizeVersion(firmware.getDeviceModel()), normalizeVersion(device.getHardwareVersion()))) return false;
+        // 网关的 version.protocol 是 F1/09 要下发的“目标协议版本”，不是当前设备兼容键，不能要求与当前值相等。
+        if (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
+                && !Objects.equals(normalizeVersion(firmware.getProtocol()), normalizeVersion(device.getProtocolVersion()))) return false;
+        return true;
+    }
+
+    /**
+     * OTA 候选查询：网关的 protocol 是目标下发值，不能用设备当前 protocolVersion 过滤。
+     */
+    private List<VersionDO> selectUpgradeFirmwareCandidates(DeviceDO device, String protocolVersion, String hardwareVersion) {
+        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            return versionMapper.selectGatewayOtaEnabledList(
+                    device.getModelId(), device.getDeviceType(), hardwareVersion);
+        }
+        return versionMapper.selectCompatibleEnabledList(
+                device.getModelId(), protocolVersion, hardwareVersion);
+    }
+
+    private boolean isProdRuntime() {
+        if (environment == null) return false;
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private DeviceDO resolveUpgradeDevice(SelfIotUpgradeReqVO reqVO) {
+        if (reqVO == null) {
+            throw new IllegalArgumentException("OTA请求不能为空");
+        }
+        if (reqVO.getDeviceId() != null) {
+            DeviceDO device = deviceMapper.selectById(reqVO.getDeviceId());
+            if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
+                throw new IllegalArgumentException("设备不存在: deviceId=" + reqVO.getDeviceId());
+            }
+            return device;
+        }
+        if (reqVO.getBindId() != null) {
+            RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
+            DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
+            if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
+                throw new IllegalArgumentException("设备不存在: deviceId=" + bind.getDeviceId());
+            }
+            return device;
+        }
+        throw new IllegalArgumentException("OTA升级必须传 deviceId；旧版调用可继续传 bindId");
+    }
+
+    private void requireUpgradePermission(DeviceDO device, RoomDeviceBindDO activeBind,
+                                          SelfIotGatewayTopologyDO topology) {
+        Long storeId = activeBind == null ? null : activeBind.getStoreId();
+        if (storeId == null && topology != null) {
+            storeId = topology.getStoreId();
+        }
+        if (storeId != null) {
+            requireStorePermission(storeId);
+            return;
+        }
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (loginUserId == null || userStoreService == null || !userStoreService.isPlatformRoleUser(loginUserId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+    }
+
+    @Override
+    public SelfIotFirmwareOptionRespVO getLatestReleaseFirmware(Long deviceId) {
+        // 兼容旧接口，但 release 只允许 prod 暴露。
+        if (!isProdRuntime()) {
+            return null;
+        }
+        if (deviceId == null) {
+            throw new IllegalArgumentException("deviceId不能为空");
+        }
+        DeviceDO device = deviceMapper.selectById(deviceId);
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
+            throw new IllegalArgumentException("设备不存在: deviceId=" + deviceId);
+        }
+
+        SelfIotGatewayTopologyDO topology = Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                ? null : topologyMapper.selectActiveByChildDeviceId(device.getId());
+        RoomDeviceBindDO activeBind = roomDeviceBindMapper.selectActiveByDeviceId(device.getId());
+        requireUpgradePermission(device, activeBind, topology);
+
+        String hardwareVersion = normalizeVersion(device.getHardwareVersion());
+        String protocolVersion = normalizeVersion(device.getProtocolVersion());
+        if (device.getModelId() == null
+                && (StrUtil.isBlank(hardwareVersion)
+                || (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(protocolVersion)))) {
+            return null;
+        }
+        for (VersionDO candidate : selectUpgradeFirmwareCandidates(device, protocolVersion, hardwareVersion)) {
+            if (!"release".equalsIgnoreCase(StrUtil.blankToDefault(candidate.getReleaseType(), ""))) continue;
+            if (!isUpgradeFirmwareCompatible(candidate, device)) continue;
+            if (StrUtil.isBlank(candidate.getUrl()) || StrUtil.isBlank(candidate.getVersion())) continue;
+            return toFirmwareOption(candidate);
+        }
+        return null;
+    }
+
+    @Override
+    public List<SelfIotFirmwareOptionRespVO> listUpgradeFirmwareOptions(Long deviceId) {
+        if (deviceId == null) {
+            throw new IllegalArgumentException("deviceId不能为空");
+        }
+        DeviceDO device = deviceMapper.selectById(deviceId);
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
+            throw new IllegalArgumentException("设备不存在: deviceId=" + deviceId);
+        }
+
+        SelfIotGatewayTopologyDO topology = Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                ? null : topologyMapper.selectActiveByChildDeviceId(device.getId());
+        RoomDeviceBindDO activeBind = roomDeviceBindMapper.selectActiveByDeviceId(device.getId());
+        requireUpgradePermission(device, activeBind, topology);
+
+        String hardwareVersion = normalizeVersion(device.getHardwareVersion());
+        String protocolVersion = normalizeVersion(device.getProtocolVersion());
+        if (device.getModelId() == null
+                && (StrUtil.isBlank(hardwareVersion)
+                || (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(protocolVersion)))) {
+            return Collections.emptyList();
+        }
+
+        List<VersionDO> candidates = selectUpgradeFirmwareCandidates(device, protocolVersion, hardwareVersion);
+        List<SelfIotFirmwareOptionRespVO> result = new ArrayList<>();
+
+        if (isProdRuntime()) {
+            // prod：只暴露当前兼容范围内按 id 倒序的第一条 release，不允许 test。
+            for (VersionDO firmware : candidates) {
+                if (!"release".equalsIgnoreCase(StrUtil.blankToDefault(firmware.getReleaseType(), ""))) continue;
+                if (!isUpgradeFirmwareCompatible(firmware, device)) continue;
+                if (StrUtil.isBlank(firmware.getUrl()) || StrUtil.isBlank(firmware.getVersion())) continue;
+                result.add(toFirmwareOption(firmware));
+                break;
+            }
+            return result;
+        }
+
+        // dev/test/stage 等非生产环境：可以有多个 test，绝不返回 release。
+        for (VersionDO firmware : candidates) {
+            if (!"test".equalsIgnoreCase(StrUtil.blankToDefault(firmware.getReleaseType(), ""))) continue;
+            if (!isUpgradeFirmwareCompatible(firmware, device)) continue;
+            if (StrUtil.isBlank(firmware.getUrl()) || StrUtil.isBlank(firmware.getVersion())) continue;
+            result.add(toFirmwareOption(firmware));
+        }
+        return result;
     }
 
     @Override
@@ -886,26 +1116,30 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         for (VersionDO firmware : versionMapper.selectCompatibleEnabledList(modelId,
                 normalizeVersion(protocolVersion), normalizeVersion(hardwareVersion))) {
             if (!firmwareCompatible(firmware, bind, device)) continue;
-            SelfIotFirmwareOptionRespVO vo = new SelfIotFirmwareOptionRespVO();
-            vo.setId(firmware.getId());
-            vo.setFirmwareName(firmware.getAlias());
-            vo.setCategoryId(firmware.getCategoryId());
-            vo.setCategoryName(firmware.getCategoryName());
-            vo.setProductId(firmware.getProductId());
-            vo.setModelId(firmware.getModelId());
-            vo.setDeviceType(firmware.getDeviceType());
-            vo.setProductName(firmware.getProductName());
-            vo.setHardwareVersion(firmware.getDeviceModel());
-            vo.setProtocolVersion(firmware.getProtocol());
-            vo.setFirmwareVersion(firmware.getVersion());
-            vo.setOtaVersionCode(firmware.getOtaVersionCode());
-            vo.setFileUrl(firmware.getUrl());
-            vo.setFileSize(firmware.getFileSizeBytes());
-            vo.setFileMd5(firmware.getFileMd5());
-            vo.setUpgradeMode(firmware.getUpgradeMode());
-            result.add(vo);
+            result.add(toFirmwareOption(firmware));
         }
         return result;
+    }
+
+    private SelfIotFirmwareOptionRespVO toFirmwareOption(VersionDO firmware) {
+        SelfIotFirmwareOptionRespVO vo = new SelfIotFirmwareOptionRespVO();
+        vo.setId(firmware.getId());
+        vo.setFirmwareName(firmware.getAlias());
+        vo.setCategoryId(firmware.getCategoryId());
+        vo.setCategoryName(firmware.getCategoryName());
+        vo.setProductId(firmware.getProductId());
+        vo.setModelId(firmware.getModelId());
+        vo.setDeviceType(firmware.getDeviceType());
+        vo.setProductName(firmware.getProductName());
+        vo.setHardwareVersion(firmware.getDeviceModel());
+        vo.setProtocolVersion(firmware.getProtocol());
+        vo.setFirmwareVersion(firmware.getVersion());
+        vo.setReleaseType(firmware.getReleaseType());
+        vo.setFileUrl(firmware.getUrl());
+        vo.setFileSize(firmware.getFileSizeBytes());
+        vo.setFileMd5(firmware.getFileMd5());
+        vo.setUpgradeMode(firmware.getUpgradeMode());
+        return vo;
     }
 
     @Override
@@ -938,13 +1172,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 && !firmware.getProductName().trim().equalsIgnoreCase(bind.getProductName().trim())) return false;
         if (device != null && StrUtil.isNotBlank(firmware.getDeviceModel()) && StrUtil.isNotBlank(device.getHardwareVersion())
                 && !normalizeVersion(firmware.getDeviceModel()).equals(normalizeVersion(device.getHardwareVersion()))) return false;
-        if (device != null && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
+        if (device != null && !Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
+                && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
                 && !normalizeVersion(firmware.getProtocol()).equals(normalizeVersion(device.getProtocolVersion()))) return false;
         return StrUtil.isNotBlank(firmware.getUrl())
-                && StrUtil.isNotBlank(firmware.getVersion())
-                && firmware.getOtaVersionCode() != null
-                && firmware.getOtaVersionCode() >= 0
-                && firmware.getOtaVersionCode() <= 255;
+                && StrUtil.isNotBlank(firmware.getVersion());
     }
 
     /**

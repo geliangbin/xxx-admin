@@ -17,7 +17,6 @@ public class IotOtaFirmwareRespVO {
     private Long productId;
     private String productName;
     private String fileUrl;
-    private Integer otaVersionCode;
     private Long fileSize;
     private String fileDigestAlgorithm;
     private String fileDigestValue;

@@ -46,7 +46,7 @@ import java.util.Objects;
  *   <li>不创建任何 OTA 后台调度任务，不扫描等待在线任务。</li>
  *   <li>管理员点击升级时即时检查父网关在线状态；离线直接拒绝本次 OTA。</li>
  *   <li>固件元数据（含下载URL）统一从 version 表读取，不接受前端直接传 URL。</li>
- *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 版本码；F1/08 是语音播报，严禁复用。</li>
+ *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 协议版本；该字节直接取 version.protocol，不再单独维护 OTA 版本码。</li>
  *   <li>OTA 过程由 C2/04~07 事件驱动；设备重新上报目标 firmwareVersion 时即时收敛为成功。</li>
  * </ul>
  */
@@ -120,10 +120,6 @@ public class SelfIotOtaManager {
             throw new UnsupportedOperationException(
                     "当前协议仅确认网关F1/09 OTA；子设备OTA协议/寻址未确认，已禁止下发，避免把F1/08语音等指令误当OTA");
         }
-        if (firmware.getOtaVersionCode() == null || firmware.getOtaVersionCode() < 0 || firmware.getOtaVersionCode() > 255) {
-            throw new IllegalArgumentException("当前网关固件未配置有效OTA版本码(0~255)，请先在版本管理中维护 otaVersionCode");
-        }
-
         String targetMac = normalizeMac(bind.getDeviceMac());
         String publishProductKey = StrUtil.blankToDefault(dispatchProperties.getProductKey(), gatewayProductKey);
         String targetProductKey = resolveProductKey(bind);
@@ -194,19 +190,20 @@ public class SelfIotOtaManager {
         payload.put("taskNo", taskNo);
         payload.put("firmwareId", firmware.getId());
         payload.put("firmwareVersion", firmware.getVersion());
-        payload.put("otaVersionCode", firmware.getOtaVersionCode());
         payload.put("hardwareVersion", firmware.getDeviceModel());
         payload.put("fileUrl", firmware.getUrl());
         payload.put("fileMd5", firmware.getFileMd5());
         payload.put("fileSize", firmware.getFileSizeBytes());
 
-        // 保留 mqtt-client-test 同名字段仅用于审计/问题对照；当前 PDF 模式的实际 MQTT 帧只发送 F1/09 + 1B otaVersionCode。
+        // 当前 PDF 模式的实际 MQTT 帧发送 F1/09 + 1B 协议版本。
+        // 该字节必须直接取 version.protocol，不能从 version.version（固件展示版本）推导。
         // URL 的唯一可信来源仍是 version.url，绝不接受前端在升级请求中直接指定 filepath。
         payload.put("productId", targetProductKey);
         payload.put("deviceId", targetMac);
         payload.put("hardwareversion", firmware.getDeviceModel());
         payload.put("filepath", firmware.getUrl());
         payload.put("softwareversion", firmware.getVersion());
+        payload.put("protocolVersion", firmware.getProtocol());
         payload.put("time", System.currentTimeMillis());
 
         payload.put("upgradeMode", "gateway");

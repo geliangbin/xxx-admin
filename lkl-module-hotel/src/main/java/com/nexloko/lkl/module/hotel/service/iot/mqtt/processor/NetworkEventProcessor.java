@@ -3,8 +3,7 @@ package com.nexloko.lkl.module.hotel.service.iot.mqtt.processor;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventLogService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventProcessor;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
-import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotOtaManager;
+import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotFirmwareVersionReportService;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
@@ -17,8 +16,7 @@ import javax.annotation.Resource;
 public class NetworkEventProcessor implements UplinkEventProcessor {
 
     @Resource private UplinkEventLogService eventLogService;
-    @Resource private SelfIotOtaManager otaManager;
-    @Resource private SelfIotDeviceStatusMapper statusMapper;
+    @Resource private SelfIotFirmwareVersionReportService firmwareVersionReportService;
 
     @Override
     public boolean support(UplinkEventContext context) {
@@ -36,13 +34,9 @@ public class NetworkEventProcessor implements UplinkEventProcessor {
         String wifiVersionText = wifiVersion == null ? null : String.valueOf(wifiVersion);
         String bluetoothVersionText = bluetoothVersion == null ? null : String.valueOf(bluetoothVersion);
 
-        // C1/01 一次上报同时包含 WiFi MCU 与蓝牙/Mesh MCU 两套版本，分别持久化。
-        statusMapper.updateGatewayFirmwareByMac(
+        // C1/01 是设备真实版本上报：同时更新 h_device.firmware_version 与
+        // h_self_iot_device_status 的主版本/WiFi版本/蓝牙版本，不依赖 OTA 任务表。
+        firmwareVersionReportService.updateGatewaySnapshotByMac(
                 context.getGatewayMac(), wifiVersionText, bluetoothVersionText, context.getReportTime());
-
-        // 既有 OTA 流程仍以 WiFi 固件为网关主固件版本，保持兼容。
-        if (wifiVersionText != null) {
-            otaManager.handleFirmwareReportedByMac(context.getGatewayMac(), wifiVersionText);
-        }
     }
 }

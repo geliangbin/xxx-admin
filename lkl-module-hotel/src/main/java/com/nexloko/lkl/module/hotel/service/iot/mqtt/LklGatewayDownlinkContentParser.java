@@ -302,9 +302,14 @@ public final class LklGatewayDownlinkContentParser {
             case 0x09:
                 requireExactLength(content, 1, "F1/09", warnings);
                 if (content.length >= 1) {
-                    fields.put("otaVersionCode", unsigned(content[0]));
-                    fields.put("otaVersionCodeHex", hexByte(content[0]));
-                    fields.put("note", "协议PDF仅定义1B版本码；固件URL不在该帧中传输");
+                    int protocolVersionByte = unsigned(content[0]);
+                    String protocolVersionHex = hexByte(content[0]);
+                    fields.put("targetProtocolVersionByte", protocolVersionByte);
+                    fields.put("targetProtocolVersionHex", protocolVersionHex);
+                    // 兼容旧调试页面字段名，值的真实语义已经明确为协议版本。
+                    fields.put("targetFirmwareVersionByte", protocolVersionByte);
+                    fields.put("targetFirmwareVersionHex", protocolVersionHex);
+                    fields.put("note", "F1/09的1B直接取version.protocol（版本管理的协议版本），例如25->0x25；固件URL不在该帧中传输");
                 }
                 break;
             case 0x0A:

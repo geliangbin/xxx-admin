@@ -19,6 +19,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductCategoryMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
 import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -42,15 +43,11 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 @Validated
 public class VersionServiceImpl implements VersionService {
 
-    /** 业务设备类型：7=网关。 */
-    private static final int DEVICE_TYPE_GATEWAY = 7;
-    /** IoT 产品连接形态：2=网关设备。 */
-    private static final int CONNECT_TYPE_GATEWAY = 2;
-
     @Resource private VersionMapper versionMapper;
     @Resource private IotProductMapper productMapper;
     @Resource private IotProductCategoryMapper categoryMapper;
     @Resource private DeviceModelMapper modelMapper;
+    @Resource private Environment environment;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -61,7 +58,6 @@ public class VersionServiceImpl implements VersionService {
         if (hasProductContext(reqVO)) {
             // OTA 专用入口：保留原有产品/型号主数据严格校验。
             ProductContext context = resolveProductContext(reqVO);
-            applyOtaVersionCodePolicy(reqVO, context);
             validateVersionUnique(reqVO, context);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             version = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -92,7 +88,6 @@ public class VersionServiceImpl implements VersionService {
         VersionDO updateObj;
         if (hasProductContext(reqVO)) {
             ProductContext context = resolveProductContext(reqVO);
-            applyOtaVersionCodePolicy(reqVO, context);
             validateVersionUnique(reqVO, context);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -136,7 +131,24 @@ public class VersionServiceImpl implements VersionService {
 
     @Override
     public List<VersionDO> getEnabledVersionListByDeviceModel(String deviceModel) {
-        return versionMapper.selectEnabledListByDeviceModel(normalizeVersion(deviceModel));
+        String hardwareVersion = normalizeVersion(deviceModel);
+        if (StrUtil.isBlank(hardwareVersion)) {
+            return java.util.Collections.emptyList();
+        }
+        if (isProdRuntime()) {
+            // 生产环境设备侧只暴露最终 release，避免误刷 test。
+            VersionDO release = versionMapper.selectLatestReleaseByDeviceModel(hardwareVersion);
+            return release == null ? java.util.Collections.emptyList() : java.util.Collections.singletonList(release);
+        }
+
+        // 开发/测试/预发布环境允许同时存在多个 test 版本，只返回 test，绝不返回 release。
+        List<VersionDO> result = new ArrayList<>();
+        for (VersionDO version : versionMapper.selectEnabledListByDeviceModel(hardwareVersion)) {
+            if ("test".equalsIgnoreCase(StrUtil.blankToDefault(version.getReleaseType(), ""))) {
+                result.add(version);
+            }
+        }
+        return result;
     }
 
     @Override
@@ -195,7 +207,6 @@ public class VersionServiceImpl implements VersionService {
             option.setModelProductName(model.getProductName());
             option.setDeviceType(model.getDeviceType());
             option.setConnectType(product.getConnectType());
-            option.setOtaVersionCodeRequired(requiresOtaVersionCode(model.getDeviceType(), product.getConnectType()));
             option.setProtocolVersion(normalizeVersion(model.getProtocolVersion()));
             option.setHardwareVersion(normalizeVersion(model.getHardwareVersion()));
             result.add(option);
@@ -359,32 +370,6 @@ public class VersionServiceImpl implements VersionService {
         versionMapper.demoteOtherReleaseVersions(hardwareVersion, currentId);
     }
 
-    /**
-     * OTA 版本码不是通用固件字段，只服务于当前网关二进制 OTA 协议。
-     *
-     * <p>当前协议约束为：业务设备类型 7=网关，且产品连接形态 2=网关设备。
-     * 门锁、取电、发卡器、门禁/梯禁等产品不使用该 1B 版本码，保存时统一清空，
-     * 避免历史脏值让前端误以为这些产品也走 F1/09 网关 OTA。</p>
-     */
-    private void applyOtaVersionCodePolicy(VersionSaveReqVO reqVO, ProductContext context) {
-        if (!requiresOtaVersionCode(context.model.getDeviceType(), context.product.getConnectType())) {
-            reqVO.setOtaVersionCode(null);
-            return;
-        }
-        Integer code = reqVO.getOtaVersionCode();
-        if (code == null) {
-            throw new IllegalArgumentException("当前产品为网关固件，OTA版本码不能为空，请填写0~255的协议版本码");
-        }
-        if (code < 0 || code > 255) {
-            throw new IllegalArgumentException("OTA版本码必须在0~255之间，实际=" + code);
-        }
-    }
-
-    private boolean requiresOtaVersionCode(Integer deviceType, Integer connectType) {
-        return Integer.valueOf(DEVICE_TYPE_GATEWAY).equals(deviceType)
-                && Integer.valueOf(CONNECT_TYPE_GATEWAY).equals(connectType);
-    }
-
     private boolean isActiveCategory(IotProductCategoryDO category) {
         return category != null && !Boolean.TRUE.equals(category.getDeleted()) && !Integer.valueOf(0).equals(category.getStatus());
     }
@@ -440,6 +425,7 @@ public class VersionServiceImpl implements VersionService {
         reqVO.setDeviceModel(normalizeVersion(reqVO.getDeviceModel()));
         reqVO.setVersion(trimToNull(reqVO.getVersion()));
         reqVO.setReleaseType(normalizeReleaseType(reqVO.getReleaseType(), oldVersion));
+        validateReleaseTypeForEnvironment(reqVO.getReleaseType());
         reqVO.setFileSize(trimToNull(reqVO.getFileSize()));
         reqVO.setFileMd5(normalizeMd5(reqVO.getFileMd5()));
         reqVO.setUrl(trimToNull(reqVO.getUrl()));
@@ -494,8 +480,25 @@ public class VersionServiceImpl implements VersionService {
                 return oldReleaseType.toLowerCase(Locale.ROOT);
             }
         }
-        // 保持历史接口兼容：没有显式传标记时仍按 release 处理；版本管理前端新增会明确提交 test。
-        return "release";
+        // 未显式传标记时按运行环境给默认值：prod=release，其它环境=test。
+        // 这样开发/测试环境即使旧调用方漏传 releaseType，也不会意外创建正式版本。
+        return isProdRuntime() ? "release" : "test";
+    }
+
+    private void validateReleaseTypeForEnvironment(String releaseType) {
+        if ("release".equalsIgnoreCase(releaseType) && !isProdRuntime()) {
+            throw new IllegalArgumentException("当前不是 prod 生产环境，禁止创建或修改为 release 正式版本；请使用 test 版本");
+        }
+    }
+
+    private boolean isProdRuntime() {
+        if (environment == null) return false;
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String normalizeReleaseTypeFilter(String value) {

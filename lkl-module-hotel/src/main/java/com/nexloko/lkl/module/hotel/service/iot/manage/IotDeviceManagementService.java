@@ -691,9 +691,10 @@ public class IotDeviceManagementService {
                         logPayload,
                         true,
                         IdUtil.getSnowflakeNextIdStr(),
-                        "网关槽位清除命令已下发，等待C5/02后再解除平台关系"
+                        "网关槽位清除命令已下发，等待C3/02清槽回读或C5/02断开事件后解除平台关系"
                 );
-                // 正常物理解绑至此结束。正式关系由 CommandAckMatcher 在 C5/02 成功后原子清除。
+                // 正常物理解绑至此结束。正式关系由 CommandAckMatcher 在
+                // C3/02(F004+slot+FFFFFFFFFFFF) 或 C5/02 成功后原子清除。
                 continue;
             }
 

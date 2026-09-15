@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBind
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotOtaTaskDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
@@ -44,6 +45,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
     @Resource private SelfIotOtaTaskMapper otaTaskMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private SelfIotOtaManager otaManager;
+    @Resource private SelfIotFirmwareVersionReportService firmwareVersionReportService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -169,6 +171,47 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             }
         }
         insertEvent(null, buildVirtualBind(task), null, "ota", "升级进度", JsonUtils.toJsonString(reqDTO), reqDTO.getReportTime());
+        return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean otaReply(SelfIotOtaReplyReqDTO reqDTO) {
+        String deviceMac = normalizeMac(reqDTO.getDeviceMac());
+        DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
+        if (device == null) {
+            throw new IllegalArgumentException("OTA回执目标设备不存在: " + deviceMac);
+        }
+
+        // 子设备回执必须来自当前有效父网关，防止错误网关把别的设备版本改掉。
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(device.getId());
+        if (topology != null) {
+            String expectedGatewayMac = normalizeMac(topology.getGatewayMac());
+            String reportedGatewayMac = normalizeMac(reqDTO.getGatewayMac());
+            if (StrUtil.isBlank(reportedGatewayMac)) {
+                throw new IllegalArgumentException("子设备OTA回执必须携带 gatewayMac");
+            }
+            if (!expectedGatewayMac.equals(reportedGatewayMac)) {
+                throw new IllegalArgumentException("子设备OTA回执网关不匹配: expected=" + expectedGatewayMac
+                        + ", actual=" + reportedGatewayMac);
+            }
+        }
+
+        if (!Boolean.TRUE.equals(reqDTO.getSuccess())) {
+            log.warn("[SelfIotOTA][reply-failed][deviceMac={}, gatewayMac={}, code={}, msg={}]",
+                    deviceMac, reqDTO.getGatewayMac(), reqDTO.getResultCode(), reqDTO.getResultMsg());
+            return true;
+        }
+        if (StrUtil.isBlank(reqDTO.getFirmwareVersion())) {
+            throw new IllegalArgumentException("OTA成功回执必须携带升级后的实际 firmwareVersion");
+        }
+
+        String firmwareVersion = reqDTO.getFirmwareVersion().trim();
+        boolean gatewaySelf = Integer.valueOf(7).equals(device.getDeviceType());
+        firmwareVersionReportService.updateByMac(deviceMac, firmwareVersion,
+                gatewaySelf ? firmwareVersion : null, null, reqDTO.getReportTime());
+        log.info("[SelfIotOTA][reply-success][deviceMac={}, gatewayMac={}, firmwareVersion={}]",
+                deviceMac, reqDTO.getGatewayMac(), firmwareVersion);
         return true;
     }
 

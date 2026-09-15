@@ -2,8 +2,6 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot.ota.vo;
 
 import lombok.Data;
 
-import javax.validation.constraints.Max;
-import javax.validation.constraints.Min;
 import javax.validation.constraints.NotBlank;
 
 /**
@@ -28,10 +26,6 @@ public class IotOtaFirmwareSaveReqVO {
     /** 创建时必填；更新时保持原文件不变，因此允许为空。 */
     private String fileUrl;
 
-    /** 仅网关产品需要；非网关产品由版本服务统一清空。 */
-    @Min(value = 0, message = "OTA版本码不能小于0")
-    @Max(value = 255, message = "OTA版本码不能大于255")
-    private Integer otaVersionCode;
 
     private Long fileSize;
 

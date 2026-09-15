@@ -101,7 +101,6 @@ public class IotOtaFirmwareCompatService {
         save.setDeviceModel(model.getHardwareVersion());
         save.setVersion(StrUtil.blankToDefault(StrUtil.trim(reqVO.getVersion()), old == null ? null : old.getVersion()));
         save.setUrl(StrUtil.blankToDefault(StrUtil.trim(reqVO.getFileUrl()), old == null ? null : old.getUrl()));
-        save.setOtaVersionCode(reqVO.getOtaVersionCode() != null ? reqVO.getOtaVersionCode() : old == null ? null : old.getOtaVersionCode());
         save.setFileSizeBytes(reqVO.getFileSize() != null ? reqVO.getFileSize() : old == null ? null : old.getFileSizeBytes());
         save.setFileMd5(resolveMd5(reqVO, old));
         save.setOriginal(old == null ? null : old.getOriginal());
@@ -136,7 +135,6 @@ public class IotOtaFirmwareCompatService {
         resp.setProductId(firmware.getProductId());
         resp.setProductName(firmware.getProductName());
         resp.setFileUrl(firmware.getUrl());
-        resp.setOtaVersionCode(firmware.getOtaVersionCode());
         resp.setFileSize(firmware.getFileSizeBytes());
         resp.setFileDigestAlgorithm(StrUtil.isBlank(firmware.getFileMd5()) ? null : "MD5");
         resp.setFileDigestValue(firmware.getFileMd5());

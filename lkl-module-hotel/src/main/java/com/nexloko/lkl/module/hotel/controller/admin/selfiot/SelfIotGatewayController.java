@@ -51,4 +51,10 @@ public class SelfIotGatewayController {
     public CommonResult<Boolean> otaProgress(@Valid @RequestBody SelfIotOtaProgressReqDTO reqDTO) {
         return success(selfIotGatewayService.otaProgress(reqDTO));
     }
+
+    @PostMapping("/ota/reply")
+    @Operation(summary = "OTA完成回执", description = "当前简化OTA流程不依赖taskNo；设备/父网关回报实际升级结果，成功后后台同步更新设备当前固件版本")
+    public CommonResult<Boolean> otaReply(@Valid @RequestBody SelfIotOtaReplyReqDTO reqDTO) {
+        return success(selfIotGatewayService.otaReply(reqDTO));
+    }
 }

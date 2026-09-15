@@ -156,7 +156,12 @@ public class CommandAckMatcher {
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
         int type = context.getLogType();
         int subType = context.getLogSubType();
-        if (type == 0xC5 && subType == 0x02) return "unbind_child";
+        // 解绑允许两种终态：
+        // 1) C3/02 严格回读 F004 + slot + FFFFFFFFFFFF；
+        // 2) C5/02 BLE 直连断开事件。
+        // 这里把 C3/02 也纳入语义候选，解决设备异步 logId 不等于下行 commandId 的情况；
+        // 后续 filterExpected 仍会严格验证 F004/slot/FF，不会把其它 C3/02 误关联为解绑。
+        if ((type == 0xC3 && subType == 0x02) || (type == 0xC5 && subType == 0x02)) return "unbind_child";
         if ((type == 0xC5 && subType == 0x01)
                 || (type == 0xC3 && (subType == 0x05 || subType == 0x06))) return "bind_child";
         return null;
@@ -269,8 +274,10 @@ public class CommandAckMatcher {
             }
         }
 
+        String ackCode = context == null ? "UNKNOWN"
+                : context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
         appendGatewayRelationAudit(command, topology, childBind, gatewayBind, 2,
-                "网关C5/02业务回执确认解绑成功，commandNo=" + command.getCommandNo());
+                "网关" + ackCode + "业务回执确认解绑成功，commandNo=" + command.getCommandNo());
         if (topology != null) {
             int deleted = topologyMapper.logicDeleteByChildDeviceId(command.getDeviceId(), "mqtt-unbind-ack");
             if (deleted <= 0) {

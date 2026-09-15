@@ -106,12 +106,28 @@ public class SelfIotDeviceController {
     }
 
     @PostMapping("/upgrade")
-    @Operation(summary = "创建设备升级任务")
-    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
-    public CommonResult<SelfIotOtaTaskRespVO> upgrade(@Valid @RequestBody SelfIotUpgradeReqVO reqVO) {
+    @Operation(summary = "设备 OTA 升级", description = "按运行环境隔离固件：prod 只允许最终 release；dev/test/stage 只允许 test；当前阶段不创建 OTA 任务记录")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:update','hotel:device:update','hotel:room:update')")
+    public CommonResult<SelfIotUpgradeRespVO> upgrade(@Valid @RequestBody SelfIotUpgradeReqVO reqVO) {
         return success(selfIotDeviceService.upgrade(reqVO));
     }
 
+
+    @GetMapping("/upgrade/latest-firmware")
+    @Operation(summary = "查询设备最新可升级固件",
+            description = "prod 返回当前设备兼容的最终 release；非 prod 不暴露 release。固件兼容优先按 modelId，缺失时回退 protocolVersion + hardwareVersion")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query','iot:device:update','hotel:device:update','hotel:room:update')")
+    public CommonResult<SelfIotFirmwareOptionRespVO> getLatestReleaseFirmware(@RequestParam("deviceId") Long deviceId) {
+        return success(selfIotDeviceService.getLatestReleaseFirmware(deviceId));
+    }
+
+    @GetMapping("/upgrade/firmware-options")
+    @Operation(summary = "查询当前环境可升级固件",
+            description = "prod 仅返回最终 release；dev/test/stage 等非生产环境返回全部兼容且启用的 test 固件")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query','iot:device:update','hotel:device:update','hotel:room:update')")
+    public CommonResult<List<SelfIotFirmwareOptionRespVO>> listUpgradeFirmwareOptions(@RequestParam("deviceId") Long deviceId) {
+        return success(selfIotDeviceService.listUpgradeFirmwareOptions(deviceId));
+    }
 
     @GetMapping("/upgrade/firmwares")
     @Operation(summary = "查询设备兼容OTA固件")

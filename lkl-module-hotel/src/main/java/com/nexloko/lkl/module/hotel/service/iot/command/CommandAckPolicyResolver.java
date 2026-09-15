@@ -93,8 +93,10 @@ public class CommandAckPolicyResolver {
         if (expected.type == 0xF0 && expected.subType == 0x04) {
             if ("unbind_child".equals(command.getAction())) {
                 // 项目固件约定：解绑下行仍是 F0/04 + 原slot + FFFFFFFFFFFF。
-                // C3/02 只表示网关已经回读到“该槽位已写FF”，作为过程确认，不能据此删除平台关系；
-                // 终态成功仍只认 C5/02（BLE直连断开事件）。
+                // C3/02“上传指定F0配置”若明确回读到当前 slot 已写成 FFFFFFFFFFFF，
+                // 已经能够证明设备侧 F0/04 配置清除成功，可作为解绑终态确认。
+                // C5/02 仍保留为另一条合法终态（BLE直连断开事件），但不再强依赖它，
+                // 避免固件只上报 C3/02 或 C5/02 丢包时平台关系永久卡在“解绑中”。
                 if (type == 0xC3 && subType == 0x02) {
                     return matchesF004ClearReadback(expected, context);
                 }
@@ -115,12 +117,9 @@ public class CommandAckPolicyResolver {
 
     public boolean isProgressEvent(SelfIotCommandDO command, UplinkEventContext context) {
         if (context == null) return false;
-        // 解绑的 C3/02 清槽回读属于“已到网关/已写FF”的过程态，不能当成物理断开终态。
-        if (command != null && "unbind_child".equals(command.getAction())
-                && Integer.valueOf(0xC3).equals(context.getLogType())
-                && Integer.valueOf(0x02).equals(context.getLogSubType())) {
-            return true;
-        }
+        // unbind_child 的 C3/02 清槽回读在 matchesExpectedAck 中已经做了
+        // F004 + slot + FFFFFFFFFFFF 的严格校验，因此它属于可提交平台解绑的终态，
+        // 不能再标记为 progress，否则命令永远要继续等待 C5/02。
         return isProgressEvent(context);
     }
 

@@ -18,7 +18,6 @@ public class VersionProductOptionRespVO {
     private Integer deviceType;
     private Integer connectType;
     /** 当前产品是否使用网关 1B OTA 版本码。 */
-    private Boolean otaVersionCodeRequired;
     private String protocolVersion;
     private String hardwareVersion;
 }

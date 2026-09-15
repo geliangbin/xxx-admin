@@ -110,13 +110,13 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void gatewayOtaMustUseDocumentedF109WithOneByteVersionCode() {
+    void gatewayOtaMustUseDocumentedF109WithProtocolVersionByte() {
         Map<String, Object> payload = otaPayload(GATEWAY);
         LklGatewayMqttFrame frame = parse(LklGatewayBleProtocol.buildDefaultDownlink(
                 GATEWAY, ID, GATEWAY, "upgrade", payload));
         assertEquals("F1", frame.getCommandTypeHex());
         assertEquals("09", frame.getCommandSubTypeHex());
-        assertEquals("06", frame.getContentHex());
+        assertEquals("25", frame.getContentHex());
     }
 
     @Test
@@ -128,17 +128,17 @@ class LklGatewayBleProtocolTest {
     }
 
     @Test
-    void otaWithoutProtocolVersionCodeMustBeRejected() {
+    void otaWithoutProtocolVersionMustBeRejected() {
         Map<String, Object> payload = otaPayload(GATEWAY);
-        payload.remove("otaVersionCode");
+        payload.remove("protocolVersion");
         assertThrows(IllegalArgumentException.class, () ->
                 LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, GATEWAY, "upgrade", payload));
     }
 
     @Test
-    void otaVersionCodeMustFitOneByte() {
+    void otaProtocolVersionMustFitOneHexByte() {
         Map<String, Object> payload = otaPayload(GATEWAY);
-        payload.put("otaVersionCode", 256);
+        payload.put("protocolVersion", "2234");
         assertThrows(IllegalArgumentException.class, () ->
                 LklGatewayBleProtocol.buildDefaultDownlink(GATEWAY, ID, GATEWAY, "upgrade", payload));
     }
@@ -149,8 +149,8 @@ class LklGatewayBleProtocolTest {
         payload.put("targetMac", targetMac);
         payload.put("hardwareVersion", "1.0");
         payload.put("fileUrl", "https://fw.example.com/gateway-v1.2.0.bin");
-        payload.put("firmwareVersion", "1.2.0");
-        payload.put("otaVersionCode", 0x06);
+        payload.put("firmwareVersion", "v2.3");
+        payload.put("protocolVersion", "25");
         payload.put("time", 1788460000000L);
         return payload;
     }

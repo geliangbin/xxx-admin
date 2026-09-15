@@ -32,7 +32,11 @@ public interface SelfIotDeviceService {
     List<SelfIotMqttEventRespVO> listRecentMqttEventsForDebug(String gatewayMac, Long logId, Long afterId, Integer limit);
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommands(Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsForDebug(String gatewayMac, String cmdType, String cmdSubType, Integer limit);
-    SelfIotOtaTaskRespVO upgrade(SelfIotUpgradeReqVO reqVO);
+    SelfIotUpgradeRespVO upgrade(SelfIotUpgradeReqVO reqVO);
+    /** 查询设备按 hardwareVersion 匹配到的最新启用 release 固件，保留旧接口兼容。 */
+    SelfIotFirmwareOptionRespVO getLatestReleaseFirmware(Long deviceId);
+    /** OTA 弹窗固件候选：prod 仅返回最终 release；非 prod 返回全部兼容 test 版本。 */
+    List<SelfIotFirmwareOptionRespVO> listUpgradeFirmwareOptions(Long deviceId);
     List<SelfIotFirmwareOptionRespVO> listCompatibleFirmwares(Long bindId);
     SelfIotOtaTaskRespVO getOtaTask(String taskNo);
     List<SelfIotOtaTaskRespVO> listOtaTasks(Long bindId, Integer limit);
