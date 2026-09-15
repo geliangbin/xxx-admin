@@ -19,6 +19,7 @@ public interface ErpFinancePaymentMapper extends BaseMapperX<ErpFinancePaymentDO
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinancePaymentDO>()
                 .likeIfPresent(ErpFinancePaymentDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpFinancePaymentDO::getSupplierId, reqVO.getSupplierId())
+                .eqIfPresent(ErpFinancePaymentDO::getPurchaseId, reqVO.getPurchaseId())
                 .eqIfPresent(ErpFinancePaymentDO::getAccountId, reqVO.getAccountId())
                 .eqIfPresent(ErpFinancePaymentDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpFinancePaymentDO::getPaymentDate, reqVO.getPaymentDate())

@@ -1,21 +1,25 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.sign;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * ERP 签收 DO
  *
  * @author lkl
  */
-@TableName("erp_sign")
+@TableName(value = "erp_sign", autoResultMap = true)
 @KeySequence("erp_sign_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -23,7 +27,7 @@ import java.time.LocalDateTime;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpSignDO extends BaseDO {
+public class ErpSignDO extends TenantBaseDO {
 
     /**
      * 签收编号
@@ -91,7 +95,8 @@ public class ErpSignDO extends BaseDO {
     /**
      * 附件列表（JSON数组）
      */
-    private String attachments;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
     private String signPerson;
 

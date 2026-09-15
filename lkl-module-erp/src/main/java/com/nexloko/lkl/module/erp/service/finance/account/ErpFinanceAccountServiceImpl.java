@@ -82,4 +82,14 @@ public class ErpFinanceAccountServiceImpl implements ErpFinanceAccountService {
         return financeAccountMapper.selectList();
     }
 
+    @Override
+    public void updateFinanceAccountDefaultStatus(Long id, Boolean defaultStatus) {
+        validateFinanceAccountExists(id);
+        ErpFinanceAccountDO updateObj = ErpFinanceAccountDO.builder()
+                .id(id)
+                .defaultStatus(defaultStatus)
+                .build();
+        financeAccountMapper.updateById(updateObj);
+    }
+
 }

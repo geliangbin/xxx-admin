@@ -27,7 +27,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "管理后台 - ERP 账户")
 @RestController
-@RequestMapping("/erp/account")
+@RequestMapping("/erp/finance-account")
 @Validated
 public class ErpFinanceAccountController {
 
@@ -80,6 +80,15 @@ public class ErpFinanceAccountController {
     public CommonResult<List<ErpFinanceAccountRespVO>> getSimpleFinanceAccountList() {
         List<ErpFinanceAccountDO> list = financeAccountService.getFinanceAccountList();
         return success(ErpFinanceAccountConvert.INSTANCE.convertList(list));
+    }
+
+    @PutMapping("/update-default-status")
+    @Operation(summary = "修改账户默认状态")
+    @PreAuthorize("@ss.hasPermission('erp:finance-account:update')")
+    public CommonResult<Boolean> updateFinanceAccountDefaultStatus(@RequestParam("id") Long id,
+                                                                    @RequestParam("defaultStatus") Boolean defaultStatus) {
+        financeAccountService.updateFinanceAccountDefaultStatus(id, defaultStatus);
+        return success(true);
     }
 
     @GetMapping("/export-excel")

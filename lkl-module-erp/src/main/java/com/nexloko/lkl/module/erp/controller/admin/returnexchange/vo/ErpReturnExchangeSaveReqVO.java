@@ -5,6 +5,7 @@ import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 退换货记录创建/修改 Request VO")
 @Data
@@ -39,13 +40,10 @@ public class ErpReturnExchangeSaveReqVO {
     @Schema(description = "处理状态：1-待处理 2-处理中 3-已完成", example = "1")
     private Integer status;
 
-    @Schema(description = "原因说明", example = "产品质量问题")
-    private String reason;
-
-    @Schema(description = "处理备注", example = "备注信息")
+    @Schema(description = "备注", example = "备注信息")
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
 }

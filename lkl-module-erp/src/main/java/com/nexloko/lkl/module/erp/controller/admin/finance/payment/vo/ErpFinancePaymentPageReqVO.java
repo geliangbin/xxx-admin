@@ -24,6 +24,9 @@ public class ErpFinancePaymentPageReqVO extends PageParam {
     @Schema(description = "供应商编号", example = "1")
     private Long supplierId;
 
+    @Schema(description = "采购单编号", example = "1")
+    private Long purchaseId;
+
     @Schema(description = "付款账户编号", example = "1")
     private Long accountId;
 

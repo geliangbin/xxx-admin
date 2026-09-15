@@ -38,13 +38,12 @@ public class ErpAcceptanceServiceImpl implements ErpAcceptanceService {
                 .acceptanceDate(createReqVO.getAcceptanceDate())
                 .acceptancePerson(createReqVO.getAcceptancePerson())
                 .status(createReqVO.getStatus())
-                .result(createReqVO.getResult())
                 .remark(createReqVO.getRemark())
                 .attachments(createReqVO.getAttachments())
                 .build();
         acceptanceMapper.insert(acceptance);
 
-        if (createReqVO.getOrderId() != null && createReqVO.getResult() != null && createReqVO.getResult().equals("1")) {
+        if (createReqVO.getOrderId() != null && createReqVO.getStatus() != null && createReqVO.getStatus() == 2) {
             orderService.updateOrderStatus(createReqVO.getOrderId(), 7);
         }
 
@@ -61,7 +60,6 @@ public class ErpAcceptanceServiceImpl implements ErpAcceptanceService {
                 .acceptanceDate(updateReqVO.getAcceptanceDate())
                 .acceptancePerson(updateReqVO.getAcceptancePerson())
                 .status(updateReqVO.getStatus())
-                .result(updateReqVO.getResult())
                 .remark(updateReqVO.getRemark())
                 .attachments(updateReqVO.getAttachments())
                 .build();

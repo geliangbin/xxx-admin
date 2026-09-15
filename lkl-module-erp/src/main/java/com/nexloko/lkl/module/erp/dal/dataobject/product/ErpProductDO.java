@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import lombok.*;
 import com.baomidou.mybatisplus.annotation.TableField;
 
@@ -22,7 +23,7 @@ import java.math.BigDecimal;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpProductDO extends BaseDO {
+public class ErpProductDO extends TenantBaseDO {
 
     /**
      * 产品编号

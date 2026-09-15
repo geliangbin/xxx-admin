@@ -68,4 +68,11 @@ public class ErpProductCategoryController {
         return success(ErpProductCategoryConvert.INSTANCE.convertList(list));
     }
 
+    @GetMapping("/simple-list")
+    @Operation(summary = "获取产品分类精简信息列表", description = "主要用于前端的下拉选项")
+    public CommonResult<List<ErpProductCategoryRespVO>> getSimpleProductCategoryList() {
+        List<ErpProductCategoryDO> list = productCategoryService.getProductCategoryList();
+        return success(ErpProductCategoryConvert.INSTANCE.convertList(list));
+    }
+
 }

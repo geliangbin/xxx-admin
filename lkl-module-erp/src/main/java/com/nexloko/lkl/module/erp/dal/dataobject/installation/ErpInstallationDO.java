@@ -1,22 +1,26 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.installation;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * ERP 安装 DO
  *
  * @author lkl
  */
-@TableName("erp_installation")
+@TableName(value = "erp_installation", autoResultMap = true)
 @KeySequence("erp_installation_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -92,6 +96,7 @@ public class ErpInstallationDO extends BaseDO {
     /**
      * 附件列表（JSON数组）
      */
-    private String attachments;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }

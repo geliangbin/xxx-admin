@@ -6,6 +6,7 @@ import lombok.Data;
 import javax.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 费用记录创建/修改 Request VO")
 @Data
@@ -34,5 +35,8 @@ public class ErpExpenseSaveReqVO {
 
     @Schema(description = "备注", example = "备注信息")
     private String remark;
+
+    @Schema(description = "附件列表")
+    private List<String> attachments;
 
 }

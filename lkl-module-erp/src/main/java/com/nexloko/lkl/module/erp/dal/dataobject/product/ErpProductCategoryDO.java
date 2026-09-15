@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import lombok.*;
 
 /**
@@ -19,7 +20,7 @@ import lombok.*;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpProductCategoryDO extends BaseDO {
+public class ErpProductCategoryDO extends TenantBaseDO {
 
     /**
      * 分类编号

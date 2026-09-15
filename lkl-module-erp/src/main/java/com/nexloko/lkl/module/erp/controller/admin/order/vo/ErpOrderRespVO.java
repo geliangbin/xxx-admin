@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.erp.controller.admin.order.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -8,6 +9,7 @@ import javax.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 订单 Response VO")
 @Data
@@ -29,9 +31,11 @@ public class ErpOrderRespVO {
     private String storeName;
 
     @Schema(description = "订单日期", example = "2023-01-01")
+    @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate orderDate;
 
     @Schema(description = "预计安装日期", example = "2023-01-10")
+    @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate expectedInstallDate;
 
     @Schema(description = "订单金额", example = "10000")
@@ -59,7 +63,7 @@ public class ErpOrderRespVO {
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;

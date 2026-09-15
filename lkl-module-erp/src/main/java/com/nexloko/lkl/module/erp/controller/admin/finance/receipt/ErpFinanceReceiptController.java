@@ -58,21 +58,28 @@ public class ErpFinanceReceiptController {
         return success(true);
     }
 
+    @PutMapping("/audit")
+    @Operation(summary = "审核收款单")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:finance-receipt:update')")
+    public CommonResult<Boolean> auditFinanceReceipt(@RequestParam("id") Long id) {
+        financeReceiptService.auditFinanceReceipt(id);
+        return success(true);
+    }
+
     @GetMapping("/get")
     @Operation(summary = "获得收款单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:finance-receipt:query')")
     public CommonResult<ErpFinanceReceiptRespVO> getFinanceReceipt(@RequestParam("id") Long id) {
-        ErpFinanceReceiptDO receipt = financeReceiptService.getFinanceReceipt(id);
-        return success(ErpFinanceReceiptConvert.INSTANCE.convert(receipt));
+        return success(financeReceiptService.getFinanceReceiptDetail(id));
     }
 
     @GetMapping("/page")
     @Operation(summary = "获得收款单分页")
     @PreAuthorize("@ss.hasPermission('erp:finance-receipt:query')")
     public CommonResult<PageResult<ErpFinanceReceiptRespVO>> getFinanceReceiptPage(@Valid ErpFinanceReceiptPageReqVO pageReqVO) {
-        PageResult<ErpFinanceReceiptDO> pageResult = financeReceiptService.getFinanceReceiptPage(pageReqVO);
-        return success(ErpFinanceReceiptConvert.INSTANCE.convertPage(pageResult));
+        return success(financeReceiptService.getFinanceReceiptDetailPage(pageReqVO));
     }
 
     @GetMapping("/list-all-simple")
@@ -88,9 +95,8 @@ public class ErpFinanceReceiptController {
     public void exportFinanceReceiptExcel(@Valid ErpFinanceReceiptPageReqVO pageReqVO,
                                           HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<ErpFinanceReceiptDO> list = financeReceiptService.getFinanceReceiptPage(pageReqVO).getList();
-        ExcelUtils.write(response, "收款单数据.xls", "数据", ErpFinanceReceiptRespVO.class,
-                ErpFinanceReceiptConvert.INSTANCE.convertList(list));
+        List<ErpFinanceReceiptRespVO> list = financeReceiptService.getFinanceReceiptDetailPage(pageReqVO).getList();
+        ExcelUtils.write(response, "收款单数据.xls", "数据", ErpFinanceReceiptRespVO.class, list);
     }
 
 }

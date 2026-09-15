@@ -37,7 +37,6 @@ public class ErpReturnExchangeServiceImpl implements ErpReturnExchangeService {
                 .type(createReqVO.getType())
                 .applyDate(createReqVO.getApplyDate())
                 .status(createReqVO.getStatus())
-                .reason(createReqVO.getReason())
                 .remark(createReqVO.getRemark())
                 .attachments(createReqVO.getAttachments())
                 .build();
@@ -58,7 +57,6 @@ public class ErpReturnExchangeServiceImpl implements ErpReturnExchangeService {
                 .type(updateReqVO.getType())
                 .applyDate(updateReqVO.getApplyDate())
                 .status(updateReqVO.getStatus())
-                .reason(updateReqVO.getReason())
                 .remark(updateReqVO.getRemark())
                 .attachments(updateReqVO.getAttachments())
                 .build();

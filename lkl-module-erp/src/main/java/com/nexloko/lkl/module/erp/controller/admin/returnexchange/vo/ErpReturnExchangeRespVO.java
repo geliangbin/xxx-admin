@@ -1,11 +1,13 @@
 package com.nexloko.lkl.module.erp.controller.admin.returnexchange.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 退换货记录 Response VO")
 @Data
@@ -33,19 +35,17 @@ public class ErpReturnExchangeRespVO {
     private Integer type;
 
     @Schema(description = "申请日期", example = "2023-01-01")
+    @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate applyDate;
 
     @Schema(description = "处理状态：1-待处理 2-处理中 3-已完成", example = "1")
     private Integer status;
 
-    @Schema(description = "原因说明", example = "产品质量问题")
-    private String reason;
-
-    @Schema(description = "处理备注", example = "备注信息")
+    @Schema(description = "备注", example = "备注信息")
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;

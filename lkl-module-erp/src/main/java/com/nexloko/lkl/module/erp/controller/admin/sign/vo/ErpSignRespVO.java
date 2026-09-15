@@ -1,11 +1,13 @@
 package com.nexloko.lkl.module.erp.controller.admin.sign.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 签收记录 Response VO")
 @Data
@@ -21,6 +23,7 @@ public class ErpSignRespVO {
     private String deliveryNo;
 
     @Schema(description = "签收日期", example = "2023-01-01")
+    @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate signDate;
 
     @Schema(description = "签收人", example = "张三")
@@ -33,7 +36,7 @@ public class ErpSignRespVO {
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;

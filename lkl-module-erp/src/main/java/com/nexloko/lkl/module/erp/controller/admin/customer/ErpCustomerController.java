@@ -75,7 +75,7 @@ public class ErpCustomerController {
         return success(ErpCustomerConvert.INSTANCE.convertPage(pageResult));
     }
 
-    @GetMapping("/list-all-simple")
+    @GetMapping(value = {"/list-all-simple", "/simple-list"})
     @Operation(summary = "获取客户精简信息列表", description = "只包含被开启的客户，主要用于前端的下拉选项")
     public CommonResult<List<ErpCustomerRespVO>> getSimpleCustomerList() {
         List<ErpCustomerDO> list = customerService.getCustomerList();

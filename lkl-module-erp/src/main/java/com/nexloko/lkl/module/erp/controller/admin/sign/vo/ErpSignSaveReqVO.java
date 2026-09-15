@@ -5,6 +5,7 @@ import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 签收记录创建/修改 Request VO")
 @Data
@@ -38,6 +39,6 @@ public class ErpSignSaveReqVO {
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
 }

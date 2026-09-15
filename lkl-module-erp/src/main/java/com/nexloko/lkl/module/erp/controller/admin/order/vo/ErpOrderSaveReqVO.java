@@ -60,7 +60,7 @@ public class ErpOrderSaveReqVO {
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
     @Schema(description = "订单明细列表")
     private List<ErpOrderItemSaveReqVO> items;

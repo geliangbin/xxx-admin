@@ -45,4 +45,9 @@ public interface ErpFinanceAccountService {
      */
     List<ErpFinanceAccountDO> getFinanceAccountList();
 
+    /**
+     * 修改账户默认状态
+     */
+    void updateFinanceAccountDefaultStatus(Long id, Boolean defaultStatus);
+
 }

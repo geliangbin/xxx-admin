@@ -1,21 +1,25 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.order;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * ERP 客户订单 DO
  *
  * @author lkl
  */
-@TableName("erp_order")
+@TableName(value = "erp_order", autoResultMap = true)
 @KeySequence("erp_order_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -23,7 +27,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpOrderDO extends BaseDO {
+public class ErpOrderDO extends TenantBaseDO {
 
     /**
      * 订单编号
@@ -115,6 +119,7 @@ public class ErpOrderDO extends BaseDO {
     /**
      * 附件列表（JSON数组）
      */
-    private String attachments;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }

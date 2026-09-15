@@ -5,6 +5,7 @@ import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 验收记录创建/修改 Request VO")
 @Data
@@ -28,13 +29,10 @@ public class ErpAcceptanceSaveReqVO {
     @Schema(description = "验收状态：1-待验收 2-验收通过 3-验收不通过", example = "1")
     private Integer status;
 
-    @Schema(description = "验收结果", example = "验收通过")
-    private String result;
-
     @Schema(description = "备注", example = "备注信息")
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
 }

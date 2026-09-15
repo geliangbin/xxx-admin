@@ -52,9 +52,15 @@ public interface ErrorCodeConstants {
     // ========== 验收模块 1-001-012-000 ==========
     ErrorCode ACCEPTANCE_NOT_EXISTS = new ErrorCode(1_001_012_000, "验收记录不存在");
 
+    // ========== 供应商模块 1-001-014-000 ==========
+    ErrorCode SUPPLIER_NOT_EXISTS = new ErrorCode(1_001_014_000, "供应商不存在");
+
     // ========== 财务管理模块 1-001-013-000 ==========
     ErrorCode FINANCE_ACCOUNT_NOT_EXISTS = new ErrorCode(1_001_013_000, "账户不存在");
     ErrorCode FINANCE_RECEIPT_NOT_EXISTS = new ErrorCode(1_001_013_001, "收款单不存在");
     ErrorCode FINANCE_PAYMENT_NOT_EXISTS = new ErrorCode(1_001_013_002, "付款单不存在");
+    ErrorCode FINANCE_RECEIPT_AUDITED = new ErrorCode(1_001_013_003, "收款单已审核，不允许修改或删除");
+    ErrorCode FINANCE_PAYMENT_AUDITED = new ErrorCode(1_001_013_004, "付款单已审核，不允许修改或删除");
+    ErrorCode FINANCE_ACCOUNT_IN_USE = new ErrorCode(1_001_013_005, "账户已被收款单或付款单引用，不允许删除");
 
 }

@@ -97,7 +97,7 @@ public class ErpProductController {
         return success(result);
     }
 
-    @GetMapping("/list-all-simple")
+    @GetMapping(value = {"/list-all-simple", "/simple-list"})
     @Operation(summary = "获取产品精简信息列表")
     public CommonResult<List<ErpProductRespVO>> getSimpleProductList() {
         List<ErpProductDO> list = productService.getProductList();

@@ -1,21 +1,25 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.expense;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * ERP 费用 DO
  *
  * @author lkl
  */
-@TableName("erp_expense")
+@TableName(value = "erp_expense", autoResultMap = true)
 @KeySequence("erp_expense_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -23,7 +27,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpExpenseDO extends BaseDO {
+public class ErpExpenseDO extends TenantBaseDO {
 
     /**
      * 费用编号
@@ -67,5 +71,11 @@ public class ErpExpenseDO extends BaseDO {
      * 备注
      */
     private String remark;
+
+    /**
+     * 附件列表（JSON数组）
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }

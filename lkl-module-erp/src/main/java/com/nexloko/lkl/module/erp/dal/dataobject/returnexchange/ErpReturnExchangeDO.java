@@ -1,21 +1,25 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.returnexchange;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * ERP 退换货 DO
  *
  * @author lkl
  */
-@TableName("erp_return_exchange")
+@TableName(value = "erp_return_exchange", autoResultMap = true)
 @KeySequence("erp_return_exchange_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -23,7 +27,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpReturnExchangeDO extends BaseDO {
+public class ErpReturnExchangeDO extends TenantBaseDO {
 
     /**
      * 退换货编号
@@ -98,11 +102,6 @@ public class ErpReturnExchangeDO extends BaseDO {
     private BigDecimal installFeeAmount;
     
     /**
-     * 原因
-     */
-    private String reason;
-    
-    /**
      * 图片URL
      */
     private String imageUrl;
@@ -122,6 +121,7 @@ public class ErpReturnExchangeDO extends BaseDO {
     /**
      * 附件列表（JSON数组）
      */
-    private String attachments;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }

@@ -19,6 +19,7 @@ public interface ErpFinanceReceiptMapper extends BaseMapperX<ErpFinanceReceiptDO
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinanceReceiptDO>()
                 .likeIfPresent(ErpFinanceReceiptDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpFinanceReceiptDO::getCustomerId, reqVO.getCustomerId())
+                .eqIfPresent(ErpFinanceReceiptDO::getOrderId, reqVO.getOrderId())
                 .eqIfPresent(ErpFinanceReceiptDO::getAccountId, reqVO.getAccountId())
                 .eqIfPresent(ErpFinanceReceiptDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpFinanceReceiptDO::getReceiptDate, reqVO.getReceiptDate())

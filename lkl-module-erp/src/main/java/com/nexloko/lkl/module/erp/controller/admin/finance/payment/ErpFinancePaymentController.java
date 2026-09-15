@@ -58,21 +58,28 @@ public class ErpFinancePaymentController {
         return success(true);
     }
 
+    @PutMapping("/audit")
+    @Operation(summary = "审核付款单")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:finance-payment:update')")
+    public CommonResult<Boolean> auditFinancePayment(@RequestParam("id") Long id) {
+        financePaymentService.auditFinancePayment(id);
+        return success(true);
+    }
+
     @GetMapping("/get")
     @Operation(summary = "获得付款单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:finance-payment:query')")
     public CommonResult<ErpFinancePaymentRespVO> getFinancePayment(@RequestParam("id") Long id) {
-        ErpFinancePaymentDO payment = financePaymentService.getFinancePayment(id);
-        return success(ErpFinancePaymentConvert.INSTANCE.convert(payment));
+        return success(financePaymentService.getFinancePaymentDetail(id));
     }
 
     @GetMapping("/page")
     @Operation(summary = "获得付款单分页")
     @PreAuthorize("@ss.hasPermission('erp:finance-payment:query')")
     public CommonResult<PageResult<ErpFinancePaymentRespVO>> getFinancePaymentPage(@Valid ErpFinancePaymentPageReqVO pageReqVO) {
-        PageResult<ErpFinancePaymentDO> pageResult = financePaymentService.getFinancePaymentPage(pageReqVO);
-        return success(ErpFinancePaymentConvert.INSTANCE.convertPage(pageResult));
+        return success(financePaymentService.getFinancePaymentDetailPage(pageReqVO));
     }
 
     @GetMapping("/list-all-simple")
@@ -88,9 +95,8 @@ public class ErpFinancePaymentController {
     public void exportFinancePaymentExcel(@Valid ErpFinancePaymentPageReqVO pageReqVO,
                                           HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<ErpFinancePaymentDO> list = financePaymentService.getFinancePaymentPage(pageReqVO).getList();
-        ExcelUtils.write(response, "付款单数据.xls", "数据", ErpFinancePaymentRespVO.class,
-                ErpFinancePaymentConvert.INSTANCE.convertList(list));
+        List<ErpFinancePaymentRespVO> list = financePaymentService.getFinancePaymentDetailPage(pageReqVO).getList();
+        ExcelUtils.write(response, "付款单数据.xls", "数据", ErpFinancePaymentRespVO.class, list);
     }
 
 }

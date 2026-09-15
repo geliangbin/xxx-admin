@@ -1,11 +1,13 @@
 package com.nexloko.lkl.module.erp.controller.admin.outbound.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.NotNull;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - ERP 出库单 Response VO")
 @Data
@@ -24,6 +26,7 @@ public class ErpOutboundRespVO {
     private String purchaseNo;
 
     @Schema(description = "出库日期", example = "2023-01-01")
+    @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate outboundDate;
 
     @Schema(description = "出库状态：1-待出库 2-已出库", example = "1")
@@ -31,6 +34,9 @@ public class ErpOutboundRespVO {
 
     @Schema(description = "备注", example = "备注信息")
     private String remark;
+
+    @Schema(description = "附件列表")
+    private List<String> attachments;
 
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;

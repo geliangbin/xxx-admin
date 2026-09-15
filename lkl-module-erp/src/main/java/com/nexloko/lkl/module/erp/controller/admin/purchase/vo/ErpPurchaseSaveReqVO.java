@@ -44,7 +44,7 @@ public class ErpPurchaseSaveReqVO {
     private String remark;
 
     @Schema(description = "附件列表")
-    private String attachments;
+    private List<String> attachments;
 
     @Schema(description = "采购明细列表")
     private List<ErpPurchaseItemSaveReqVO> items;

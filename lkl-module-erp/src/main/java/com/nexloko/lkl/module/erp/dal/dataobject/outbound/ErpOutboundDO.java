@@ -1,20 +1,24 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.outbound;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * ERP 出库单 DO
  *
  * @author lkl
  */
-@TableName("erp_outbound")
+@TableName(value = "erp_outbound", autoResultMap = true)
 @KeySequence("erp_outbound_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -22,7 +26,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpOutboundDO extends BaseDO {
+public class ErpOutboundDO extends TenantBaseDO {
 
     /**
      * 出库单编号
@@ -81,5 +85,11 @@ public class ErpOutboundDO extends BaseDO {
      * 备注
      */
     private String remark;
+
+    /**
+     * 附件列表（JSON数组）
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }

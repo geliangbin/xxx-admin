@@ -41,6 +41,9 @@ public class ErpOutboundSaveReqVO {
     @Schema(description = "备注", example = "备注信息")
     private String remark;
 
+    @Schema(description = "附件列表")
+    private List<String> attachments;
+
     @Schema(description = "出库明细列表")
     private List<ErpOutboundItemSaveReqVO> items;
 

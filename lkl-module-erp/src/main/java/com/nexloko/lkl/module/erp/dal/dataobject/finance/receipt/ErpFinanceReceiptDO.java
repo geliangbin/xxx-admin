@@ -1,20 +1,24 @@
 package com.nexloko.lkl.module.erp.dal.dataobject.finance.receipt;
 
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
+import com.nexloko.lkl.framework.tenant.core.db.TenantBaseDO;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * ERP 收款单 DO
  *
  * @author lkl
  */
-@TableName("erp_finance_receipt")
+@TableName(value = "erp_finance_receipt", autoResultMap = true)
 @KeySequence("erp_finance_receipt_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -22,7 +26,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ErpFinanceReceiptDO extends BaseDO {
+public class ErpFinanceReceiptDO extends TenantBaseDO {
 
     /**
      * 收款单编号
@@ -39,6 +43,16 @@ public class ErpFinanceReceiptDO extends BaseDO {
      * 客户编号
      */
     private Long customerId;
+
+    /**
+     * 销售订单编号
+     */
+    private Long orderId;
+
+    /**
+     * 销售订单号
+     */
+    private String orderNo;
 
     /**
      * 收款账户编号
@@ -66,5 +80,11 @@ public class ErpFinanceReceiptDO extends BaseDO {
      * 0-待审核 1-已审核 2-已作废
      */
     private Integer status;
+
+    /**
+     * 附件列表（JSON数组）
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> attachments;
 
 }
