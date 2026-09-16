@@ -40,7 +40,8 @@ public class CommandAckPolicyResolver {
             // 无法识别的历史/HTTP命令保持原行为：等待显式ACK/超时，避免静默改变现网语义。
             return ACK_MODE_STRICT;
         }
-        if (signature.type == 0xF1 && signature.subType == 0x08) return ACK_MODE_PROGRESS;
+        // 当前下行解析器/OTA实现已统一：F1/08=语音，F1/09=网关OTA。
+        if (signature.type == 0xF1 && signature.subType == 0x09) return ACK_MODE_PROGRESS;
         if ((signature.type == 0xF2 && (signature.subType == 0x10 || signature.subType == 0x11
                 || signature.subType == 0x01 || signature.subType == 0x02))
                 || (signature.type == 0xF1 && signature.subType == 0x0A)
@@ -78,7 +79,7 @@ public class CommandAckPolicyResolver {
         if (expected.type == 0xF1 && expected.subType == 0x0A) {
             return type == 0xC2 && subType == 0x03;
         }
-        if (expected.type == 0xF1 && expected.subType == 0x08) {
+        if (expected.type == 0xF1 && expected.subType == 0x09) {
             return type == 0xC2 && subType >= 0x04 && subType <= 0x07 && matchesEcho(expected, context);
         }
         if (expected.type == 0xF2 && expected.subType == 0x01) {
