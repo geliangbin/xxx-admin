@@ -30,14 +30,39 @@ class CommandAckPolicyResolverTest {
     }
 
     @Test
-    void f001MustNotTreatC302AsDirectAck() {
+    void f001ShouldCorrelateMatchingC302ReadbackWithoutBecomingTimeoutRequired() {
         SelfIotCommandDO command = command(0xF0, 0x01, "6E65786C6F6B6F");
         UplinkEventContext context = context(0xC3, 0x02, "F001076E65786C6F6B6F");
-        assertEquals(CommandAckPolicyResolver.ACK_MODE_READBACK, resolver.resolveAckMode(command));
-        assertFalse(resolver.waitsForTerminalAck(resolver.resolveAckMode(command)));
+        String ackMode = resolver.resolveAckMode(command);
+
+        assertEquals(CommandAckPolicyResolver.ACK_MODE_READBACK, ackMode);
+        assertFalse(resolver.waitsForTerminalAck(ackMode));
+        assertTrue(resolver.acceptsCorrelatedResponse(ackMode));
+        assertTrue(resolver.matchesExpectedAck(command, context));
+    }
+
+    @Test
+    void f001ShouldRejectC302ReadbackWhenWifiValueDiffers() {
+        SelfIotCommandDO command = command(0xF0, 0x01, "6E65786C6F6B6F");
+        UplinkEventContext context = context(0xC3, 0x02, "F001086E65786C6F6B6F31");
+
         assertFalse(resolver.matchesExpectedAck(command, context));
     }
 
+
+
+    @Test
+    void f001ShouldNotTreatRedactedLiteralAsWildcard() {
+        SelfIotCommandDO command = command(0xF0, 0x01, "6E65786C6F6B6F");
+        UplinkEventContext context = context(0xC3, 0x02, "F001076E65786C6F6B6F");
+        Map<String, Object> payload = new LinkedHashMap<>(context.getPayload());
+        Map<String, Object> configuration = new LinkedHashMap<>((Map<String, Object>) payload.get("configuration"));
+        configuration.put("valueHex", "<REDACTED>");
+        payload.put("configuration", configuration);
+        context.setPayload(payload);
+
+        assertFalse(resolver.matchesExpectedAck(command, context));
+    }
 
     @Test
     void f109OtaShouldUseProgressAndMatchC204ToC207Echo() {

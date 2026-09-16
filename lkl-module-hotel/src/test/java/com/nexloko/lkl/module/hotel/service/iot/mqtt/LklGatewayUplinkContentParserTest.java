@@ -28,9 +28,11 @@ class LklGatewayUplinkContentParserTest {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(
                 0xC3, 0x02, "F001076E65786C6F6B6F");
 
+        assertEquals("F001076E65786C6F6B6F", decoded.getFields().get("contentHex"));
         Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
         assertEquals("F0", configuration.get("configType"));
         assertEquals("01", configuration.get("configSubType"));
+        assertEquals("6E65786C6F6B6F", configuration.get("valueHex"));
         assertEquals("nexloko", configuration.get("wifiName"));
     }
 
@@ -93,13 +95,15 @@ class LklGatewayUplinkContentParserTest {
     }
 
     @Test
-    void shouldRedactSensitiveConfigurationEnvelope() {
+    void shouldHideSensitiveConfigurationWithoutRedactedLiteral() {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(
                 0xC3, 0x02, "F002083132333435363738");
-        assertEquals("<REDACTED>", decoded.getFields().get("contentHex"));
+        assertEquals(Boolean.TRUE, decoded.getFields().get("sensitive"));
+        assertFalse(decoded.getFields().containsKey("contentHex"));
         Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
         assertEquals(Boolean.TRUE, configuration.get("sensitive"));
-        assertEquals("<REDACTED>", configuration.get("valueHex"));
+        assertFalse(configuration.containsKey("valueHex"));
+        assertFalse(decoded.getFields().toString().contains("REDACTED"));
     }
 
     @Test

@@ -62,6 +62,16 @@ public class CommandAckPolicyResolver {
         return ACK_MODE_STRICT.equalsIgnoreCase(ackMode) || ACK_MODE_PROGRESS.equalsIgnoreCase(ackMode);
     }
 
+    /**
+     * 是否允许设备上行与下行命令建立业务关联。
+     *
+     * <p>READBACK 不属于“必须等待的直接 ACK”，所以不会进入超时任务；但设备如果主动回传 C3/02，
+     * 仍应按 commandId + F0 配置签名关联并收敛命令状态，避免调试台显示“未收到对应回复”。</p>
+     */
+    public boolean acceptsCorrelatedResponse(String ackMode) {
+        return waitsForTerminalAck(ackMode) || ACK_MODE_READBACK.equalsIgnoreCase(ackMode);
+    }
+
     public boolean matchesExpectedAck(SelfIotCommandDO command, UplinkEventContext context) {
         ProtocolSignature expected = resolveExpectedSignature(command);
         if (expected == null || context == null || context.getLogType() == null || context.getLogSubType() == null) {
@@ -105,6 +115,9 @@ public class CommandAckPolicyResolver {
             return ((type == 0xC3 && (subType == 0x05 || subType == 0x06))
                     || (type == 0xC5 && subType == 0x01))
                     && matchesF004ChildMacAndSlot(expected, context);
+        }
+        if (expected.type == 0xF0) {
+            return type == 0xC3 && subType == 0x02 && matchesDirectF0Readback(expected, context);
         }
         return false;
     }
@@ -153,6 +166,30 @@ public class CommandAckPolicyResolver {
                 && actualType == requestedType && actualSubType == requestedSubType;
     }
 
+
+    @SuppressWarnings("unchecked")
+    private boolean matchesDirectF0Readback(ProtocolSignature expected, UplinkEventContext context) {
+        Map<String, Object> payload = context.getPayload();
+        Object value = payload == null ? null : payload.get("configuration");
+        if (!(value instanceof Map)) return false;
+        Map<String, Object> config = (Map<String, Object>) value;
+
+        Integer actualType = oneByte(config.get("configType"));
+        Integer actualSubType = oneByte(config.get("configSubType"));
+        if (actualType == null || actualSubType == null
+                || actualType != expected.type || actualSubType != expected.subType) {
+            return false;
+        }
+
+        // F0/02 WiFi密码、F0/09密钥不会保留 valueHex，只能校验 F0 类型/子类型；
+        // 非敏感配置（例如 F0/01 WiFi名称）必须继续校验真实回读值，不能把任何占位文本当通配符。
+        Object actualValue = config.get("valueHex");
+        boolean sensitive = Boolean.TRUE.equals(config.get("sensitive"));
+        if (actualValue == null) return sensitive;
+        String actualValueHex = String.valueOf(actualValue).trim();
+        if (!LklHexUtils.isHex(actualValueHex)) return false;
+        return LklHexUtils.toHex(expected.content).equalsIgnoreCase(LklHexUtils.toHex(LklHexUtils.fromHex(actualValueHex)));
+    }
 
     private boolean matchesF004ChildMacAndSlot(ProtocolSignature expected, UplinkEventContext context) {
         // F0/04 content = slot(1B) + childMac(6B)

@@ -58,9 +58,9 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         fields.put("contentLength", content.length);
-        // C3/01、C3/02 可能携带 F0/02 WiFi 密码、F0/09 卡密钥；原始 content 不进入结构化日志。
-        boolean sensitiveConfigEnvelope = logType == 0xC3 && (logSubType == 0x01 || logSubType == 0x02);
-        fields.put("contentHex", sensitiveConfigEnvelope ? "<REDACTED>" : LklHexUtils.toHex(content));
+        // 先保留协议 content；仅在解析确认内部确实包含敏感 F0/02、F0/09 时移除。
+        // F0/01 WiFi 名称属于非敏感配置，必须保留真实 HEX 供调试与 READBACK 精确匹配。
+        fields.put("contentHex", LklHexUtils.toHex(content));
 
         if (logType == 0xC1 && logSubType == 0x01) {
             parseGatewaySnapshot(content, fields, warnings);
@@ -68,6 +68,10 @@ public final class LklGatewayUplinkContentParser {
             parseSystemResult(logSubType, content, fields, warnings);
         } else if (logType == 0xC3) {
             parseConfigOrBroadcast(logSubType, content, fields, warnings);
+            if ((logSubType == 0x01 || logSubType == 0x02) && containsSensitiveF0Configuration(fields)) {
+                fields.put("sensitive", true);
+                fields.remove("contentHex");
+            }
         } else if (logType == 0xC4 && logSubType == 0x01) {
             parseLockPassthrough(content, fields, warnings);
         } else if (logType == 0xC5 && (logSubType == 0x01 || logSubType == 0x02)) {
@@ -219,10 +223,11 @@ public final class LklGatewayUplinkContentParser {
         config.put("configSubType", hexByte(subType));
         config.put("valueLength", value.length);
         boolean sensitive = subType == 0x02 || subType == 0x09;
-        config.put("valueHex", sensitive ? "<REDACTED>" : LklHexUtils.toHex(value));
         if (sensitive) {
             config.put("sensitive", true);
-            config.put("decodedValue", subType == 0x02 ? "<WIFI密码已脱敏>" : "<读卡A密钥已脱敏>");
+            config.put("decodedValue", subType == 0x02 ? "WIFI密码已隐藏" : "读卡A密钥已隐藏");
+        } else {
+            config.put("valueHex", LklHexUtils.toHex(value));
         }
         if (subType == 0x01) {
             String ssid = printableUtf8(value);
@@ -400,6 +405,23 @@ public final class LklGatewayUplinkContentParser {
         fields.put("logs", logs);
         if (logs.size() != declaredCount) warnings.add("CF/01声明日志条数与成功解析条数不一致");
         if (offset < content.length) fields.put("unparsedHex", hex(content, offset, content.length));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean containsSensitiveF0Configuration(Map<String, Object> fields) {
+        Object single = fields.get("configuration");
+        if (single instanceof Map && Boolean.TRUE.equals(((Map<String, Object>) single).get("sensitive"))) {
+            return true;
+        }
+        Object multiple = fields.get("configurations");
+        if (multiple instanceof List) {
+            for (Object item : (List<?>) multiple) {
+                if (item instanceof Map && Boolean.TRUE.equals(((Map<String, Object>) item).get("sensitive"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static byte[] safeCopy(byte[] value) {
