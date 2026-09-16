@@ -51,5 +51,5 @@ public class LklGatewayMqttDebugPublishReqVO {
     private Boolean retained = false;
 
     /** 正式命令等待ACK/过程结果的最长秒数。 */
-    private Integer expireSeconds = 60;
+    private Integer expireSeconds = 120;
 }

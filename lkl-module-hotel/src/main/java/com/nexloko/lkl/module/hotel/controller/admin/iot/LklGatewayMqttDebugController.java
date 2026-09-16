@@ -70,6 +70,7 @@ public class LklGatewayMqttDebugController {
 
     private static final int DEFAULT_QOS = 1;
     private static final long PUBLISH_TIMEOUT_SECONDS = 10L;
+    private static final int DEBUG_RESPONSE_TIMEOUT_SECONDS = 120;
 
     @Resource private LklMqttTemplate lklMqttTemplate;
     @Resource private GatewayCommandService gatewayCommandService;
@@ -114,7 +115,9 @@ public class LklGatewayMqttDebugController {
         commandRequest.setCommandName("MQTT联调公共Service");
         commandRequest.setAction("mqtt_dynamic");
         commandRequest.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
-        commandRequest.setExpireSeconds(reqVO.getExpireSeconds() == null ? 60 : reqVO.getExpireSeconds());
+        commandRequest.setExpireSeconds(reqVO.getExpireSeconds() == null
+                ? DEBUG_RESPONSE_TIMEOUT_SECONDS
+                : Math.max(DEBUG_RESPONSE_TIMEOUT_SECONDS, reqVO.getExpireSeconds()));
         commandRequest.setResultMsg("Debug命令已进入公共GatewayCommandService，与真实设备控制共用Dispatcher");
         commandRequest.setPayloadHex(reqVO.getPayloadHex());
         commandRequest.setCommandId(reqVO.getCommandId());

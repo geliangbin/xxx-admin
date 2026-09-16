@@ -152,16 +152,16 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + queryLimit));
-        Set<Long> relatedCommandIds = Collections.emptySet();
+        Set<Long> relatedPendingCommandIds = Collections.emptySet();
         if (debugQuery && !events.isEmpty()) {
             Set<Long> eventLogIds = new HashSet<>();
             for (SelfIotDeviceEventDO event : events) {
                 if (event.getLogId() != null) eventLogIds.add(event.getLogId());
             }
             if (!eventLogIds.isEmpty()) {
-                relatedCommandIds = new HashSet<>();
+                relatedPendingCommandIds = new HashSet<>();
                 for (SelfIotCommandDO command : commandMapper.selectByGatewayMacAndProtocolCommandIds(mac, eventLogIds)) {
-                    if (command.getProtocolCommandId() != null) relatedCommandIds.add(command.getProtocolCommandId());
+                    if (command.getProtocolCommandId() != null) relatedPendingCommandIds.add(command.getProtocolCommandId());
                 }
             }
         }
@@ -171,7 +171,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (!debugQuery && storeId == null && !hasStorePermission(event.getStoreId())) {
                 continue;
             }
-            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedCommandIds);
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedPendingCommandIds);
             result.add(vo);
             if (result.size() >= safeLimit) {
                 break;
@@ -181,7 +181,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     }
 
     private SelfIotMqttEventRespVO buildMqttEventResp(
-            SelfIotDeviceEventDO event, boolean debugQuery, Set<Long> relatedCommandIds) {
+            SelfIotDeviceEventDO event, boolean debugQuery, Set<Long> relatedPendingCommandIds) {
         SelfIotMqttEventRespVO vo = new SelfIotMqttEventRespVO();
         vo.setId(event.getId());
         vo.setDeviceId(event.getDeviceId());
@@ -205,17 +205,24 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setCommandAckMatched(event.getCommandAckMatched());
         vo.setMatchedCommandNo(event.getMatchedCommandNo());
 
-        boolean commandResponse = Boolean.TRUE.equals(event.getCommandAckMatched())
-                || StrUtil.isNotBlank(event.getMatchedCommandNo());
-        if (debugQuery && !commandResponse && event.getLogId() != null) {
-            // 调试台按 gatewayMac + 4B logId/commandId 做传输层关联。
-            // 即使业务 ACK 因内容签名/认证关系未最终确认，也不会把一次明确的命令回复误当成“主动上报”。
-            commandResponse = relatedCommandIds != null && relatedCommandIds.contains(event.getLogId());
-        }
+        boolean transportCommandMatched = debugQuery
+                && event.getLogId() != null
+                && relatedPendingCommandIds != null
+                && relatedPendingCommandIds.contains(event.getLogId());
+        boolean commandResponse = MqttDebugEventSourcePolicy.isCommandResponse(
+                event.getCommandAckMatched(), event.getMatchedCommandNo(), transportCommandMatched);
         vo.setSourceType(commandResponse ? "COMMAND_RESPONSE" : "DEVICE_REPORT");
-        vo.setSourceName(commandResponse
-                ? (Boolean.TRUE.equals(event.getCommandAckMatched()) ? "下发响应（ACK已匹配）" : "下发响应（commandId关联）")
-                : "网关主动上报");
+        String sourceName;
+        if (!commandResponse) {
+            sourceName = "网关主动上报";
+        } else if (Boolean.TRUE.equals(event.getCommandAckMatched())) {
+            sourceName = "下发响应（ACK已匹配）";
+        } else if (StrUtil.isNotBlank(event.getMatchedCommandNo())) {
+            sourceName = "下发响应（commandNo已匹配）";
+        } else {
+            sourceName = "下发响应（当前待回复commandId关联）";
+        }
+        vo.setSourceName(sourceName);
         vo.setPayloadJson(event.getPayloadJson());
         vo.setReportTime(event.getReportTime());
         vo.setReceiveTime(event.getReceiveTime());

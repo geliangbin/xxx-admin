@@ -67,7 +67,7 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     }
 
 
-    /** 批量查询同网关的协议ID，用于调试台区分“下发响应”和“网关主动上报”，避免逐事件 N+1 查询。 */
+    /** 批量查询同网关仍在等待结果的协议ID，用于调试台区分“下发响应”和“网关主动上报”，避免历史 commandId 碰撞。 */
     default List<SelfIotCommandDO> selectByGatewayMacAndProtocolCommandIds(
             String gatewayMac, Collection<Long> protocolCommandIds) {
         if (gatewayMac == null || gatewayMac.trim().isEmpty()
@@ -78,6 +78,7 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .select(SelfIotCommandDO::getProtocolCommandId)
                 .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
                 .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
+                .in(SelfIotCommandDO::getStatus, 0, 1)
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 
