@@ -38,6 +38,18 @@ class CommandAckPolicyResolverTest {
         assertFalse(resolver.matchesExpectedAck(command, context));
     }
 
+
+    @Test
+    void f109OtaShouldUseProgressAndMatchC204ToC207Echo() {
+        SelfIotCommandDO command = command(0xF1, 0x09, "25");
+        command.setAction("upgrade");
+
+        assertEquals(CommandAckPolicyResolver.ACK_MODE_PROGRESS, resolver.resolveAckMode(command));
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC2, 0x04, "F1090125")));
+        assertTrue(resolver.matchesExpectedAck(command, context(0xC2, 0x07, "F1090125")));
+        assertFalse(resolver.matchesExpectedAck(command, context(0xC2, 0x04, "F1080105")));
+    }
+
     @Test
     void f301ShouldAlsoValidateLockMacForC401() {
         SelfIotCommandDO command = command(0xF3, 0x01, "DB74B85F30D6A001");

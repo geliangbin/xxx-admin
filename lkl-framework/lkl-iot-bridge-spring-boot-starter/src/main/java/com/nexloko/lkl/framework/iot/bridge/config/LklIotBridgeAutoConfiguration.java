@@ -26,7 +26,9 @@ public class LklIotBridgeAutoConfiguration {
 
     @Bean
     @ConditionalOnBean(LklMqttTemplate.class)
-    @ConditionalOnProperty(prefix = "lkl.iot.bridge", name = "kafka-to-mqtt-enabled", havingValue = "true", matchIfMissing = true)
+    // 下行控制默认关闭：hotel业务必须先进入 GatewayCommandService / h_self_iot_command，
+    // 不能由通用Kafka桥直接绕过命令审计链路发布 thing/service。
+    @ConditionalOnProperty(prefix = "lkl.iot.bridge", name = "kafka-to-mqtt-enabled", havingValue = "true", matchIfMissing = false)
     public KafkaToMqttCommandHandler kafkaToMqttCommandHandler(LklMqttKafkaProperties kafkaProperties,
                                                                LklMqttTemplate mqttTemplate) {
         return new KafkaToMqttCommandHandler(kafkaProperties, mqttTemplate);

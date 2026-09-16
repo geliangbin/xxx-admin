@@ -23,8 +23,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotOtaTaskMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
-import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandIdGenerator;
-import com.nexloko.lkl.module.hotel.service.iot.command.SelfIotCommandRecordService;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandRequest;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -72,8 +72,7 @@ public class SelfIotOtaManager {
     @Resource private IotDeviceProfileMapper deviceProfileMapper;
     @Resource private IotProductMapper productMapper;
     @Resource private IotDeviceSessionMapper sessionMapper;
-    @Resource private GatewayCommandIdGenerator commandIdGenerator;
-    @Resource private SelfIotCommandRecordService commandRecordService;
+    @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotGatewayDispatchProperties dispatchProperties;
 
     /**
@@ -128,11 +127,26 @@ public class SelfIotOtaManager {
         }
         String topic = LklMqttTopicBuilder.service(publishProductKey, gatewayMac);
         String taskNo = "OTA" + IdUtil.getSnowflakeNextIdStr();
-        String commandNo = "CMD" + IdUtil.getSnowflakeNextIdStr();
-        long protocolCommandId = commandIdGenerator.next(gatewayMac);
         LocalDateTime now = LocalDateTime.now();
 
         Map<String, Object> payload = buildOtaPayload(taskNo, firmware, bind, targetProductKey, targetMac);
+
+        GatewayCommandRequest commandRequest = new GatewayCommandRequest();
+        commandRequest.setStoreId(bind.getStoreId());
+        commandRequest.setRoomId(bind.getRoomId());
+        commandRequest.setBindId(bind.getId());
+        commandRequest.setDeviceId(bind.getDeviceId());
+        commandRequest.setDeviceMac(targetMac);
+        commandRequest.setGatewayDeviceId(gateway.getDeviceId());
+        commandRequest.setGatewayMac(gatewayMac);
+        commandRequest.setCommandType("ota");
+        commandRequest.setCommandName("网关OTA升级");
+        commandRequest.setAction("upgrade");
+        commandRequest.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
+        commandRequest.setPayload(payload);
+        commandRequest.setExpireSeconds((int) OTA_COMMAND_EXPIRE_SECONDS);
+        commandRequest.setResultMsg("OTA命令已进入公共GatewayCommandService，等待统一Dispatcher按F1/09发布");
+        SelfIotCommandDO command = gatewayCommandService.submit(commandRequest);
 
         SelfIotOtaTaskDO task = new SelfIotOtaTaskDO();
         task.setTaskNo(taskNo);
@@ -147,39 +161,14 @@ public class SelfIotOtaManager {
         task.setProgress(0);
         task.setOldVersion(device == null ? null : device.getFirmwareVersion());
         task.setTargetVersion(firmware.getVersion());
-        task.setCommandNo(commandNo);
+        task.setCommandNo(command.getCommandNo());
         task.setStartTime(now);
-        task.setResultMsg("设备在线，OTA已进入MQTT下发链路；协议=F1/09，Topic=" + topic);
+        task.setResultMsg("设备在线，OTA已进入公共GatewayCommandService；协议=F1/09，Topic=" + topic);
         task.setDeleted(false);
         otaTaskMapper.insert(task);
 
-        SelfIotCommandDO command = new SelfIotCommandDO();
-        command.setCommandNo(commandNo);
-        command.setProtocolCommandId(protocolCommandId);
-        command.setStoreId(bind.getStoreId());
-        command.setRoomId(bind.getRoomId());
-        command.setBindId(bind.getId());
-        command.setDeviceId(bind.getDeviceId());
-        command.setDeviceMac(targetMac);
-        command.setGatewayDeviceId(gateway.getDeviceId());
-        command.setGatewayMac(gatewayMac);
-        command.setCommandType("ota");
-        command.setCommandName(Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY) ? "网关OTA升级" : "子设备OTA升级");
-        command.setAction("upgrade");
-        command.setAckMode(CommandAckPolicyResolver.ACK_MODE_PROGRESS);
-        command.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
-        command.setPayloadJson(JsonUtils.toJsonString(payload));
-        command.setStatus(0);
-        command.setRetryCount(0);
-        command.setMaxRetry(0);
-        command.setExpireTime(now.plusSeconds(OTA_COMMAND_EXPIRE_SECONDS));
-        command.setResultCode("CREATED");
-        command.setResultMsg("OTA命令已持久化，等待按协议F1/09发布到既有thing/service主题");
-        command.setDeleted(false);
-
-        commandRecordService.createAndDispatch(command);
-        log.info("[SelfIotOTA][立即下发][taskNo={}, commandNo={}, targetType={}, topic={}, gatewayMac={}, targetMac={}, positionNo={}, filepath={}]",
-                taskNo, commandNo, payload.get("targetType"), topic, gatewayMac, targetMac,
+        log.info("[SelfIotOTA][公共Service立即下发][taskNo={}, commandNo={}, targetType={}, topic={}, gatewayMac={}, targetMac={}, positionNo={}, filepath={}]",
+                taskNo, command.getCommandNo(), payload.get("targetType"), topic, gatewayMac, targetMac,
                 bind.getPositionNo(), firmware.getUrl());
         return otaTaskMapper.selectById(task.getId());
     }
