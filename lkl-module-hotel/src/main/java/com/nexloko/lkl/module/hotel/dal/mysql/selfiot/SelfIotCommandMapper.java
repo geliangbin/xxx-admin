@@ -67,7 +67,13 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     }
 
 
-    /** 批量查询同网关仍在等待结果的协议ID，用于调试台区分“下发响应”和“网关主动上报”，避免历史 commandId 碰撞。 */
+    /**
+     * 批量查询同网关的协议ID，用于 MQTT 调试台做 commandId/logId 兜底关联。
+     *
+     * <p>这里不能只查 status IN (0,1)。设备 C3/02 到达后，CommandAckMatcher 会先把命令
+     * 原子更新为 status=2，再落库上行事件；随后 /debug/events 查询时若 SQL 仍只认 0/1，
+     * 已完成的真实回读就会失去传输层关联。状态是否适合作为调试关联候选，由服务层策略统一判断。</p>
+     */
     default List<SelfIotCommandDO> selectByGatewayMacAndProtocolCommandIds(
             String gatewayMac, Collection<Long> protocolCommandIds) {
         if (gatewayMac == null || gatewayMac.trim().isEmpty()
@@ -75,10 +81,9 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
             return Collections.emptyList();
         }
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
-                .select(SelfIotCommandDO::getProtocolCommandId)
+                .select(SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus)
                 .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
                 .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
-                .in(SelfIotCommandDO::getStatus, 0, 1)
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 

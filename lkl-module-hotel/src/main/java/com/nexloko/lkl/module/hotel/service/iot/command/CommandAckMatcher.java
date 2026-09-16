@@ -66,8 +66,8 @@ public class CommandAckMatcher {
         if (command == null) return null;
         String ackMode = command.getAckMode();
         if (ackMode == null) ackMode = policyResolver.resolveAckMode(command);
-        if (!policyResolver.waitsForTerminalAck(ackMode)) {
-            log.debug("[LKL网关MQTT回执][命令不属于直接ACK模式，跳过][commandNo={}, ackMode={}, actual={}/{}]",
+        if (!policyResolver.acceptsCorrelatedResponse(ackMode)) {
+            log.debug("[LKL网关MQTT回执][命令不接受业务关联回传，跳过][commandNo={}, ackMode={}, actual={}/{}]",
                     command.getCommandNo(), ackMode, context.getLogTypeHex(), context.getLogSubTypeHex());
             return null;
         }
@@ -146,7 +146,7 @@ public class CommandAckMatcher {
         for (SelfIotCommandDO candidate : candidates) {
             String ackMode = candidate.getAckMode();
             if (ackMode == null) ackMode = policyResolver.resolveAckMode(candidate);
-            if (!policyResolver.waitsForTerminalAck(ackMode)) continue;
+            if (!policyResolver.acceptsCorrelatedResponse(ackMode)) continue;
             if (policyResolver.matchesExpectedAck(candidate, context)) matched.add(candidate);
         }
         return matched;

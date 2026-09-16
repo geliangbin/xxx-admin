@@ -31,6 +31,12 @@
     </dependency>
     <dependency>
       <groupId>com.nexloko</groupId>
+      <artifactId>lkl-module-erp</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.nexloko</groupId>
       <artifactId>lkl-module-open-api</artifactId>
       <version>2026.01-jdk8-SNAPSHOT</version>
       <scope>compile</scope>

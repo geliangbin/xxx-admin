@@ -152,16 +152,19 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + queryLimit));
-        Set<Long> relatedPendingCommandIds = Collections.emptySet();
+        Set<Long> relatedDebugCommandIds = Collections.emptySet();
         if (debugQuery && !events.isEmpty()) {
             Set<Long> eventLogIds = new HashSet<>();
             for (SelfIotDeviceEventDO event : events) {
                 if (event.getLogId() != null) eventLogIds.add(event.getLogId());
             }
             if (!eventLogIds.isEmpty()) {
-                relatedPendingCommandIds = new HashSet<>();
+                relatedDebugCommandIds = new HashSet<>();
                 for (SelfIotCommandDO command : commandMapper.selectByGatewayMacAndProtocolCommandIds(mac, eventLogIds)) {
-                    if (command.getProtocolCommandId() != null) relatedPendingCommandIds.add(command.getProtocolCommandId());
+                    if (command.getProtocolCommandId() != null
+                            && MqttDebugEventSourcePolicy.isDebugRelatedCommandStatus(command.getStatus())) {
+                        relatedDebugCommandIds.add(command.getProtocolCommandId());
+                    }
                 }
             }
         }
@@ -171,7 +174,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (!debugQuery && storeId == null && !hasStorePermission(event.getStoreId())) {
                 continue;
             }
-            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedPendingCommandIds);
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedDebugCommandIds);
             result.add(vo);
             if (result.size() >= safeLimit) {
                 break;
@@ -181,7 +184,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     }
 
     private SelfIotMqttEventRespVO buildMqttEventResp(
-            SelfIotDeviceEventDO event, boolean debugQuery, Set<Long> relatedPendingCommandIds) {
+            SelfIotDeviceEventDO event, boolean debugQuery, Set<Long> relatedDebugCommandIds) {
         SelfIotMqttEventRespVO vo = new SelfIotMqttEventRespVO();
         vo.setId(event.getId());
         vo.setDeviceId(event.getDeviceId());
@@ -207,8 +210,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
         boolean transportCommandMatched = debugQuery
                 && event.getLogId() != null
-                && relatedPendingCommandIds != null
-                && relatedPendingCommandIds.contains(event.getLogId());
+                && relatedDebugCommandIds != null
+                && relatedDebugCommandIds.contains(event.getLogId());
         boolean commandResponse = MqttDebugEventSourcePolicy.isCommandResponse(
                 event.getCommandAckMatched(), event.getMatchedCommandNo(), transportCommandMatched);
         vo.setSourceType(commandResponse ? "COMMAND_RESPONSE" : "DEVICE_REPORT");
