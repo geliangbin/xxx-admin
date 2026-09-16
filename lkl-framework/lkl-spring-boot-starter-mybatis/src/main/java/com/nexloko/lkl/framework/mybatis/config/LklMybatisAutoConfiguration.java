@@ -35,7 +35,8 @@ import java.util.concurrent.TimeUnit;
         "${lkl.info.base-package}.module.system.dal.mysql",
         "${lkl.info.base-package}.module.infra.dal.mysql",
         "${lkl.info.base-package}.module.hotel.dal.mysql",
-        "${lkl.info.base-package}.module.openapi.dal.mysql"
+        "${lkl.info.base-package}.module.openapi.dal.mysql",
+        "${lkl.info.base-package}.module.erp.dal.mysql"
 }, annotationClass = Mapper.class,
         lazyInitialization = "${mybatis.lazy-initialization:false}") // Mapper 懒加载，目前仅用于单元测试
 public class LklMybatisAutoConfiguration {

@@ -138,6 +138,12 @@
             <version>2026.01-jdk8-SNAPSHOT</version>
             <scope>compile</scope>
         </dependency>
+        <!-- ERP 模块：酒店端需要按门店查询出库单等 ERP 数据 -->
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-module-erp</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>org.jetbrains</groupId>
             <artifactId>annotations</artifactId>
