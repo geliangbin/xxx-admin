@@ -44,8 +44,9 @@ public class ErpInstallationServiceImpl implements ErpInstallationService {
                 .build();
         installationMapper.insert(installation);
 
+        // 安装单创建：推进销售订单到 待安装(6)
         if (createReqVO.getOrderId() != null) {
-            orderService.updateOrderStatus(createReqVO.getOrderId(), 6);
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 6);
         }
 
         return installation.getId();

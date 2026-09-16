@@ -35,7 +35,7 @@ public class ErpDeliverySaveReqVO {
     @Schema(description = "发货日期", example = "2023-01-01")
     private LocalDate deliveryDate;
 
-    @Schema(description = "发货状态：1-待发货 2-已发货", example = "1")
+    @Schema(description = "发货状态：1-待发货 2-已发货 3-已签收", example = "1")
     private Integer status;
 
     @Schema(description = "备注", example = "备注信息")

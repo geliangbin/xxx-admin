@@ -21,6 +21,7 @@ public interface ErpCustomerMapper extends BaseMapperX<ErpCustomerDO> {
                 .likeIfPresent(ErpCustomerDO::getName, reqVO.getName())
                 .likeIfPresent(ErpCustomerDO::getContact, reqVO.getContact())
                 .likeIfPresent(ErpCustomerDO::getPhone, reqVO.getPhone())
+                .eqIfPresent(ErpCustomerDO::getStoreId, reqVO.getStoreId())
                 .likeIfPresent(ErpCustomerDO::getStoreName, reqVO.getStoreName())
                 .eqIfPresent(ErpCustomerDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpCustomerDO::getCreateTime, reqVO.getCreateTime())

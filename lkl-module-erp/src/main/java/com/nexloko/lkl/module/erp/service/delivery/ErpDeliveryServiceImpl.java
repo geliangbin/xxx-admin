@@ -53,8 +53,15 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
                 .build();
         deliveryMapper.insert(delivery);
 
+        // 发货单创建：推进销售订单到 待发货(4)
         if (createReqVO.getOrderId() != null) {
-            orderService.updateOrderStatus(createReqVO.getOrderId(), 4);
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 4);
+        }
+
+        // 已发货(2)：联动出库单置为已出库（进而联动采购单完成）
+        if (createReqVO.getStatus() != null && createReqVO.getStatus() == 2
+                && createReqVO.getOutboundId() != null) {
+            outboundService.updateOutboundStatus(createReqVO.getOutboundId(), 2);
         }
 
         return delivery.getId();

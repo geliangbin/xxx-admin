@@ -45,8 +45,9 @@ public class ErpSignServiceImpl implements com.nexloko.lkl.module.erp.service.si
                 .build();
         signMapper.insert(sign);
 
+        // 签收单创建：推进销售订单到 待签收(5)
         if (createReqVO.getOrderId() != null) {
-            orderService.updateOrderStatus(createReqVO.getOrderId(), 5);
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 5);
         }
 
         return sign.getId();

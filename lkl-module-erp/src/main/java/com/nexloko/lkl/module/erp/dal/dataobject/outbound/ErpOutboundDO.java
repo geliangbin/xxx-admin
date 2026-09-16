@@ -58,7 +58,21 @@ public class ErpOutboundDO extends TenantBaseDO {
      * 订单号
      */
     private String orderNo;
-    
+
+    /**
+     * 所属酒店编号
+     *
+     * 关联 h_store.id，从关联销售订单冗余，用于按门店维度查询出库单
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     *
+     * 冗余 h_store.name
+     */
+    private String storeName;
+
     /**
      * 出库日期
      */
@@ -77,7 +91,7 @@ public class ErpOutboundDO extends TenantBaseDO {
     /**
      * 出库状态
      *
-     * 1-待发货 2-已发货
+     * 1-待出库 2-已出库 3-已取消
      */
     private Integer status;
     

@@ -43,8 +43,9 @@ public class ErpAcceptanceServiceImpl implements ErpAcceptanceService {
                 .build();
         acceptanceMapper.insert(acceptance);
 
+        // 验收通过(2)：推进销售订单到 已完成(10)
         if (createReqVO.getOrderId() != null && createReqVO.getStatus() != null && createReqVO.getStatus() == 2) {
-            orderService.updateOrderStatus(createReqVO.getOrderId(), 7);
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 10);
         }
 
         return acceptance.getId();

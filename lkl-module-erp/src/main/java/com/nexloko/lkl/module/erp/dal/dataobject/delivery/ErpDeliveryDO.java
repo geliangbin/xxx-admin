@@ -77,7 +77,7 @@ public class ErpDeliveryDO extends TenantBaseDO {
     /**
      * 发货状态
      *
-     * 1-待签收 2-已签收
+     * 1-待发货 2-已发货 3-已签收
      */
     private Integer status;
     

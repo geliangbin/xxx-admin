@@ -39,6 +39,9 @@ public class ErpExpenseRespVO {
     @Schema(description = "备注", example = "备注信息")
     private String remark;
 
+    @Schema(description = "关联订单状态（1-待确认 2-已确认 3-已完成 4-已取消）", example = "1")
+    private Integer orderStatus;
+
     @Schema(description = "附件列表")
     private List<String> attachments;
 

@@ -27,6 +27,9 @@ public class ErpOrderRespVO {
     @Schema(description = "客户名称", example = "XX客户")
     private String customerName;
 
+    @Schema(description = "所属酒店编号（h_store.id）", example = "1")
+    private Long storeId;
+
     @Schema(description = "所属门店名称", example = "XX酒店")
     private String storeName;
 
@@ -56,7 +59,7 @@ public class ErpOrderRespVO {
     @Schema(description = "付款状态：1-未付款 2-已付预付 3-已付全款 4-已收齐", example = "1")
     private Integer paymentStatus;
 
-    @Schema(description = "订单状态：1-待采购 2-采购中 3-待出库 4-待发货 5-待签收 6-待安装 7-安装中 8-已安装 9-待验收 10-已完成", example = "1")
+    @Schema(description = "订单状态：0-已取消 1-待确认 2-已确认 3-待出库 4-待发货 5-待签收 6-待安装 7-安装中 8-已安装 9-待验收 10-已完成", example = "1")
     private Integer status;
 
     @Schema(description = "备注", example = "备注信息")

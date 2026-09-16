@@ -53,4 +53,12 @@ public interface ErpOutboundService {
      */
     void updateOutboundStatus(Long outboundId, Integer status);
 
+    /**
+     * 按门店（酒店）获得出库单列表
+     *
+     * @param storeId 门店编号，对应 h_store.id
+     * @return 该门店下的出库单列表
+     */
+    List<ErpOutboundDO> getOutboundListByStoreId(Long storeId);
+
 }

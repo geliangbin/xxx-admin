@@ -107,7 +107,7 @@ public class ErpPurchaseDO extends TenantBaseDO {
     /**
      * 采购状态
      *
-     * 1-待出库 2-已出库 3-已完成
+     * 1-待采购 2-采购中 3-已完成 4-已取消
      */
     private Integer status;
     

@@ -25,6 +25,12 @@ public class ErpDeliveryRespVO {
     @Schema(description = "出库单号", example = "OB202301010001")
     private String outboundNo;
 
+    @Schema(description = "订单编号", example = "1")
+    private Long orderId;
+
+    @Schema(description = "订单号", example = "ORD202301010001")
+    private String orderNo;
+
     @Schema(description = "物流公司", example = "顺丰")
     private String logisticsCompany;
 
@@ -35,7 +41,7 @@ public class ErpDeliveryRespVO {
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate deliveryDate;
 
-    @Schema(description = "发货状态：1-待发货 2-已发货", example = "1")
+    @Schema(description = "发货状态：1-待发货 2-已发货 3-已签收", example = "1")
     private Integer status;
 
     @Schema(description = "备注", example = "备注信息")

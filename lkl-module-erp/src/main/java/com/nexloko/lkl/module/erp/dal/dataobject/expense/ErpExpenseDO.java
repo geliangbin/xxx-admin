@@ -73,6 +73,12 @@ public class ErpExpenseDO extends TenantBaseDO {
     private String remark;
 
     /**
+     * 关联订单状态（冗余字段，仅用于列表展示，不持久化）
+     */
+    @TableField(exist = false)
+    private Integer orderStatus;
+
+    /**
      * 附件列表（JSON数组）
      */
     @TableField(typeHandler = JacksonTypeHandler.class)

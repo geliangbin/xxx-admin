@@ -53,4 +53,31 @@ public interface ErpOrderService {
      */
     void updateOrderStatus(Long orderId, Integer status);
 
+    /**
+     * 取消订单（置状态为 0-已取消）
+     *
+     * @param orderId 订单编号
+     */
+    void cancelOrder(Long orderId);
+
+    /**
+     * 确认订单（待确认 1 -> 已确认 2）
+     *
+     * @param orderId 订单编号
+     */
+    void confirmOrder(Long orderId);
+
+    /**
+     * 子单据推进订单状态（单调递增，不回退）
+     *
+     * 规则：
+     * 1. 订单编号、目标状态为空时直接返回；
+     * 2. 已取消(0)、已完成(10) 属于终态，不再被推进；
+     * 3. 仅当目标状态大于当前状态时才更新，避免子单据乱序创建导致状态倒退。
+     *
+     * @param orderId 订单编号
+     * @param status 目标状态
+     */
+    void advanceOrderStatus(Long orderId, Integer status);
+
 }

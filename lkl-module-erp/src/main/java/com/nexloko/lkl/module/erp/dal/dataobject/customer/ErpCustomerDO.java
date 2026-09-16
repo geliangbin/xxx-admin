@@ -50,7 +50,16 @@ public class ErpCustomerDO extends TenantBaseDO {
     private String address;
     
     /**
+     * 所属酒店编号
+     *
+     * 关联 h_store.id，用于按门店维度查询出库单等业务数据
+     */
+    private Long storeId;
+
+    /**
      * 所属门店名称
+     *
+     * 冗余 h_store.name，便于列表展示
      */
     private String storeName;
     

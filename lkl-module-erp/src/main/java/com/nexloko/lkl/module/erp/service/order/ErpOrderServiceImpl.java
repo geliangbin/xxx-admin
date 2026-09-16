@@ -159,4 +159,43 @@ public class ErpOrderServiceImpl implements ErpOrderService {
         }
     }
 
+    @Override
+    public void cancelOrder(Long orderId) {
+        updateOrderStatus(orderId, 0);
+    }
+
+    @Override
+    public void confirmOrder(Long orderId) {
+        ErpOrderDO order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        // 仅允许 待确认(1) -> 已确认(2)；已确认/已完成/已取消不再变更
+        if (order.getStatus() != null && order.getStatus() == 1) {
+            order.setStatus(2);
+            orderMapper.updateById(order);
+        }
+    }
+
+    @Override
+    public void advanceOrderStatus(Long orderId, Integer status) {
+        if (orderId == null || status == null) {
+            return;
+        }
+        ErpOrderDO order = orderMapper.selectById(orderId);
+        if (order == null || order.getStatus() == null) {
+            return;
+        }
+        Integer current = order.getStatus();
+        // 已取消(0)、已完成(10) 为终态，不再推进
+        if (current == 0 || current == 10) {
+            return;
+        }
+        // 单调递增，避免子单据乱序创建造成状态倒退
+        if (status > current) {
+            order.setStatus(status);
+            orderMapper.updateById(order);
+        }
+    }
+
 }

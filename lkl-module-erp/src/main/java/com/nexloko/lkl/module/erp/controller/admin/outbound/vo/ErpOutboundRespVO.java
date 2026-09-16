@@ -25,11 +25,23 @@ public class ErpOutboundRespVO {
     @Schema(description = "采购单号", example = "PO202301010001")
     private String purchaseNo;
 
+    @Schema(description = "订单编号", example = "1")
+    private Long orderId;
+
+    @Schema(description = "订单号", example = "ORD202301010001")
+    private String orderNo;
+
+    @Schema(description = "所属酒店编号（h_store.id）", example = "1")
+    private Long storeId;
+
+    @Schema(description = "所属酒店名称", example = "XX酒店")
+    private String storeName;
+
     @Schema(description = "出库日期", example = "2023-01-01")
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate outboundDate;
 
-    @Schema(description = "出库状态：1-待出库 2-已出库", example = "1")
+    @Schema(description = "出库状态：1-待出库 2-已出库 3-已取消", example = "1")
     private Integer status;
 
     @Schema(description = "备注", example = "备注信息")

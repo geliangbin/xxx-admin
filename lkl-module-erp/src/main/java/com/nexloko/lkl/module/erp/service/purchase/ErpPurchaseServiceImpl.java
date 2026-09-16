@@ -70,7 +70,10 @@ public class ErpPurchaseServiceImpl implements ErpPurchaseService {
             }
         }
 
-        orderService.updateOrderStatus(createReqVO.getOrderId(), 2);
+        // 采购单创建：推进销售订单到 已确认(2)
+        if (createReqVO.getOrderId() != null) {
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 2);
+        }
 
         return purchase.getId();
     }

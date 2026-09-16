@@ -7,6 +7,8 @@ import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundPageRe
 import com.nexloko.lkl.module.erp.dal.dataobject.outbound.ErpOutboundDO;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.List;
+
 /**
  * ERP 出库单 Mapper
  *
@@ -22,6 +24,17 @@ public interface ErpOutboundMapper extends BaseMapperX<ErpOutboundDO> {
                 .likeIfPresent(ErpOutboundDO::getFactoryName, reqVO.getFactoryName())
                 .eqIfPresent(ErpOutboundDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpOutboundDO::getCreateTime, reqVO.getCreateTime())
+                .orderByDesc(ErpOutboundDO::getId));
+    }
+
+    /**
+     * 按门店查询出库单
+     *
+     * @param storeId 门店编号，对应 h_store.id
+     */
+    default List<ErpOutboundDO> selectListByStoreId(Long storeId) {
+        return selectList(new LambdaQueryWrapperX<ErpOutboundDO>()
+                .eq(ErpOutboundDO::getStoreId, storeId)
                 .orderByDesc(ErpOutboundDO::getId));
     }
 

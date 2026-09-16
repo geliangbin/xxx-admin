@@ -58,6 +58,24 @@ public class ErpOrderController {
         return success(true);
     }
 
+    @PutMapping("/cancel")
+    @Operation(summary = "取消订单")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:order:update')")
+    public CommonResult<Boolean> cancelOrder(@RequestParam("id") Long id) {
+        orderService.cancelOrder(id);
+        return success(true);
+    }
+
+    @PutMapping("/confirm")
+    @Operation(summary = "确认订单（待确认 -> 已确认）")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:order:update')")
+    public CommonResult<Boolean> confirmOrder(@RequestParam("id") Long id) {
+        orderService.confirmOrder(id);
+        return success(true);
+    }
+
     @GetMapping("/get")
     @Operation(summary = "获得订单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")

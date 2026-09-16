@@ -26,6 +26,9 @@ public class ErpCustomerPageReqVO extends PageParam {
     @Schema(description = "联系电话", example = "13800138000")
     private String phone;
 
+    @Schema(description = "所属酒店编号（h_store.id）", example = "1")
+    private Long storeId;
+
     @Schema(description = "所属门店", example = "XX酒店")
     private String storeName;
 

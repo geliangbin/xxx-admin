@@ -26,6 +26,9 @@ public class ErpCustomerSaveReqVO {
     @Schema(description = "地址", example = "XX市XX区XX路XX号")
     private String address;
 
+    @Schema(description = "所属酒店编号（h_store.id）", example = "1")
+    private Long storeId;
+
     @Schema(description = "所属门店名称", example = "XX酒店")
     private String storeName;
 

@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.service.outbound;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundSaveReqVO;
+import com.nexloko.lkl.module.erp.dal.dataobject.order.ErpOrderDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.outbound.ErpOutboundDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.outbound.ErpOutboundItemDO;
 import com.nexloko.lkl.module.erp.dal.mysql.outbound.ErpOutboundItemMapper;
@@ -16,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
 import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -57,6 +59,8 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
                 .build();
+        // 从关联销售订单冗余门店信息，供按门店维度查询
+        fillStoreInfo(outbound, createReqVO.getOrderId());
         outboundMapper.insert(outbound);
 
         if (createReqVO.getItems() != null) {
@@ -71,11 +75,13 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
             }
         }
 
+        // 出库单创建：推进销售订单到 待出库(3)
         if (createReqVO.getOrderId() != null) {
-            orderService.updateOrderStatus(createReqVO.getOrderId(), 3);
+            orderService.advanceOrderStatus(createReqVO.getOrderId(), 3);
         }
+
         if (createReqVO.getPurchaseId() != null) {
-            purchaseService.updatePurchaseStatus(createReqVO.getPurchaseId(), 3);
+            syncPurchaseStatus(createReqVO.getPurchaseId(), createReqVO.getStatus());
         }
 
         return outbound.getId();
@@ -97,6 +103,8 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
                 .status(updateReqVO.getStatus())
                 .remark(updateReqVO.getRemark())
                 .build();
+        // 从关联销售订单冗余门店信息，供按门店维度查询
+        fillStoreInfo(updateObj, updateReqVO.getOrderId());
         outboundMapper.updateById(updateObj);
 
         if (updateReqVO.getItems() != null) {
@@ -111,6 +119,11 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
                 outboundItemMapper.insert(item);
             }
         }
+
+        // 编辑时也按出库状态联动采购单
+        if (updateReqVO.getPurchaseId() != null) {
+            syncPurchaseStatus(updateReqVO.getPurchaseId(), updateReqVO.getStatus());
+        }
     }
 
     @Override
@@ -124,6 +137,23 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
     private void validateOutboundExists(Long id) {
         if (outboundMapper.selectById(id) == null) {
             throw exception(OUTBOUND_NOT_EXISTS);
+        }
+    }
+
+    /**
+     * 从关联销售订单填充门店信息
+     *
+     * @param outbound 出库单
+     * @param orderId 关联销售订单编号
+     */
+    private void fillStoreInfo(ErpOutboundDO outbound, Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        ErpOrderDO order = orderService.getOrder(orderId);
+        if (order != null) {
+            outbound.setStoreId(order.getStoreId());
+            outbound.setStoreName(order.getStoreName());
         }
     }
 
@@ -149,11 +179,40 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
     }
 
     @Override
+    public List<ErpOutboundDO> getOutboundListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return new ArrayList<>();
+        }
+        return outboundMapper.selectListByStoreId(storeId);
+    }
+
+    @Override
     public void updateOutboundStatus(Long outboundId, Integer status) {
         ErpOutboundDO outbound = outboundMapper.selectById(outboundId);
         if (outbound != null) {
             outbound.setStatus(status);
             outboundMapper.updateById(outbound);
+            // 已出库(2)：联动采购单置为已完成(3)
+            if (status != null && status == 2 && outbound.getPurchaseId() != null) {
+                purchaseService.updatePurchaseStatus(outbound.getPurchaseId(), 3);
+            }
+        }
+    }
+
+    /**
+     * 根据出库单状态联动采购单状态
+     *
+     * @param purchaseId 采购单编号
+     * @param outboundStatus 出库单状态：1-待出库 -> 采购中(2)；2-已出库 -> 已完成(3)
+     */
+    private void syncPurchaseStatus(Long purchaseId, Integer outboundStatus) {
+        if (purchaseId == null || outboundStatus == null) {
+            return;
+        }
+        if (outboundStatus == 1) {
+            purchaseService.updatePurchaseStatus(purchaseId, 2);
+        } else if (outboundStatus == 2) {
+            purchaseService.updatePurchaseStatus(purchaseId, 3);
         }
     }
 
