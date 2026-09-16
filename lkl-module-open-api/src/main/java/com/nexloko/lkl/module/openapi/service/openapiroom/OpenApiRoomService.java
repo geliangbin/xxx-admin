@@ -26,4 +26,19 @@ public interface OpenApiRoomService {
 
     CommonResult<Object> getRoomInfo(RoomInfoReqVO reqVO);
 
+    CommonResult<Object> createBuilding(CreateBuildingReqVO reqVO);
+
+    CommonResult<Object> createFloor(CreateFloorReqVO reqVO);
+
+    CommonResult<Object> createRoom(CreateRoomReqVO reqVO);
+
+    CommonResult<Object> createRoomType(CreateRoomTypeReqVO reqVO);
+
+    CommonResult<Object> deleteBuilding(DeleteBuildingReqVO reqVO);
+
+    CommonResult<Object> deleteFloor(DeleteFloorReqVO reqVO);
+
+    CommonResult<Object> deleteRoom(DeleteRoomReqVO reqVO);
+
+    CommonResult<Object> deleteRoomType(DeleteRoomTypeReqVO reqVO);
 }

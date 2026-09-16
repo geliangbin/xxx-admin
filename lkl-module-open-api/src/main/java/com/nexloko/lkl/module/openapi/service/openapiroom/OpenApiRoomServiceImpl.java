@@ -84,6 +84,15 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
     @Resource
     private LiveOrderMapper liveOrderMapper;
 
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.build.BuildService buildService;
+
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.floor.FloorService floorService;
+
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.roomtype.RoomTypeService roomTypeService;
+
 
     @Override
     public CommonResult<Object> checkIn(CheckInReqVO reqVO) {
@@ -445,6 +454,219 @@ public class OpenApiRoomServiceImpl implements OpenApiRoomService {
         resp.setLockDevices(lockDevices);
 
         return CommonResult.success(resp);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> createBuilding(CreateBuildingReqVO reqVO) {
+        // 1. 校验楼栋名称是否重复
+        BuildDO existingBuild = buildMapper.selectByStoreIdAndName(reqVO.getStoreId(), reqVO.getName());
+        if (existingBuild != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_BUILDING_NAME_EXISTS);
+        }
+
+        // 2. 调用楼栋服务创建楼栋
+        com.nexloko.lkl.module.hotel.controller.admin.build.vo.BuildSaveReqVO buildSaveReqVO = 
+                new com.nexloko.lkl.module.hotel.controller.admin.build.vo.BuildSaveReqVO();
+        buildSaveReqVO.setStoreId(reqVO.getStoreId());
+        buildSaveReqVO.setName(reqVO.getName());
+        buildSaveReqVO.setBitNumber(reqVO.getBitNumber());
+        buildSaveReqVO.setDescription(reqVO.getDescription());
+        buildSaveReqVO.setRemark(reqVO.getRemark());
+
+        Long buildId = buildService.createBuild(buildSaveReqVO);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("buildingId", buildId);
+        result.put("buildingName", reqVO.getName());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> createFloor(CreateFloorReqVO reqVO) {
+        // 1. 校验楼栋是否存在
+        BuildDO build = buildMapper.selectById(reqVO.getBuildId());
+        if (build == null || !build.getStoreId().equals(reqVO.getStoreId())) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_BUILDING_NOT_EXISTS);
+        }
+
+        // 2. 校验同楼栋下楼层号是否重复
+        FloorDO existingFloor = floorMapper.selectByStoreIdAndBuildIdAndFloorNumber(
+                reqVO.getStoreId(), reqVO.getBuildId(), reqVO.getFloorNumber());
+        if (existingFloor != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_FLOOR_NUMBER_EXISTS);
+        }
+
+        // 3. 调用楼层服务创建楼层
+        com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO floorCreateReqVO = 
+                new com.nexloko.lkl.module.hotel.controller.admin.floor.vo.FloorCreateReqVO();
+        floorCreateReqVO.setStoreId(reqVO.getStoreId());
+        floorCreateReqVO.setBuildId(reqVO.getBuildId());
+        floorCreateReqVO.setFloorNumber(reqVO.getFloorNumber());
+        floorCreateReqVO.setBitNumber(reqVO.getBitNumber());
+        floorCreateReqVO.setName(reqVO.getName());
+        floorCreateReqVO.setDescription(reqVO.getDescription());
+        floorCreateReqVO.setRemark(reqVO.getRemark());
+
+        Long floorId = floorService.createFloor(floorCreateReqVO);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("floorId", floorId);
+        result.put("floorNumber", reqVO.getFloorNumber());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> createRoom(CreateRoomReqVO reqVO) {
+        // 1. 校验楼栋是否存在
+        BuildDO build = buildMapper.selectById(reqVO.getBuildId());
+        if (build == null || !build.getStoreId().equals(reqVO.getStoreId())) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_BUILDING_NOT_EXISTS);
+        }
+
+        // 2. 校验楼层是否存在
+        FloorDO floor = floorMapper.selectById(reqVO.getFloorId());
+        if (floor == null || !floor.getStoreId().equals(reqVO.getStoreId()) || !floor.getBuildId().equals(reqVO.getBuildId())) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_FLOOR_NOT_EXISTS);
+        }
+
+        // 3. 校验房间号是否重复
+        RoomDO existingRoom = roomMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RoomDO>()
+                        .eq(RoomDO::getStoreId, reqVO.getStoreId())
+                        .eq(RoomDO::getBuildId, reqVO.getBuildId())
+                        .eq(RoomDO::getFloorId, reqVO.getFloorId())
+                        .eq(RoomDO::getNum, reqVO.getRoomNo())
+                        .eq(RoomDO::getDeleted, false)
+                        .last("LIMIT 1"));
+        if (existingRoom != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_NUMBER_EXISTS);
+        }
+
+        // 4. 创建房间
+        LocalDateTime now = LocalDateTime.now();
+        RoomDO room = new RoomDO();
+        room.setStoreId(reqVO.getStoreId());
+        room.setBuildId(reqVO.getBuildId());
+        room.setFloorId(reqVO.getFloorId());
+        room.setTypeId(reqVO.getTypeId());
+        room.setNum(reqVO.getRoomNo());
+        room.setNickNum(reqVO.getRoomNo());
+        room.setName(StrUtil.isNotBlank(reqVO.getRoomName()) ? reqVO.getRoomName() : reqVO.getRoomNo());
+        room.setStatus("1");
+        room.setCleanState("干净房");
+        room.setLiveStatus(2);
+        room.setType(0);
+        room.setDeleted(false);
+        room.setRemark(reqVO.getRemark());
+        room.setCreator("OpenAPI");
+        room.setUpdater("OpenAPI");
+        room.setCreateTime(now);
+        room.setUpdateTime(now);
+
+        roomMapper.insert(room);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomId", room.getId());
+        result.put("roomNo", reqVO.getRoomNo());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> createRoomType(CreateRoomTypeReqVO reqVO) {
+        // 1. 校验房型名称是否重复
+        com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO existingRoomType = 
+                roomTypeMapper.selectByStoreIdAndName(reqVO.getStoreId(), reqVO.getName());
+        if (existingRoomType != null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_TYPE_NAME_EXISTS);
+        }
+
+        // 2. 如果传了编码，校验编码是否重复
+        if (cn.hutool.core.util.StrUtil.isNotBlank(reqVO.getCode())) {
+            com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO existingByCode = 
+                    roomTypeMapper.selectByStoreIdAndCode(reqVO.getStoreId(), reqVO.getCode());
+            if (existingByCode != null) {
+                throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_ROOM_TYPE_CODE_EXISTS);
+            }
+        }
+
+        // 3. 调用房型服务创建房型
+        com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeSaveReqVO roomTypeSaveReqVO = 
+                new com.nexloko.lkl.module.hotel.controller.admin.roomtype.vo.RoomTypeSaveReqVO();
+        roomTypeSaveReqVO.setStoreId(reqVO.getStoreId());
+        roomTypeSaveReqVO.setName(reqVO.getName());
+        roomTypeSaveReqVO.setCode(reqVO.getCode());
+        roomTypeSaveReqVO.setBedCount(reqVO.getBedCount());
+        roomTypeSaveReqVO.setArea(reqVO.getArea());
+        roomTypeSaveReqVO.setMaxPeople(reqVO.getMaxPeople());
+        roomTypeSaveReqVO.setDescription(reqVO.getDescription());
+        roomTypeSaveReqVO.setRemark(reqVO.getRemark());
+
+        Long roomTypeId = roomTypeService.createRoomType(roomTypeSaveReqVO);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomTypeId", roomTypeId);
+        result.put("roomTypeName", reqVO.getName());
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> deleteBuilding(DeleteBuildingReqVO reqVO) {
+        // 调用楼栋服务删除（内部已包含关联楼层校验）
+        buildService.deleteBuild(reqVO.getBuildingId(), reqVO.getStoreId());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("buildingId", reqVO.getBuildingId());
+        result.put("message", "删除成功");
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> deleteFloor(DeleteFloorReqVO reqVO) {
+        // 调用楼层服务删除（内部已包含关联房间校验）
+        floorService.deleteFloor(reqVO.getFloorId(), reqVO.getStoreId());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("floorId", reqVO.getFloorId());
+        result.put("message", "删除成功");
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> deleteRoom(DeleteRoomReqVO reqVO) {
+        // 调用房间服务删除（内部已包含关联订单、设备校验）
+        roomService.deleteRoom(reqVO.getRoomId(), reqVO.getStoreId());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomId", reqVO.getRoomId());
+        result.put("message", "删除成功");
+
+        return CommonResult.success(result);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CommonResult<Object> deleteRoomType(DeleteRoomTypeReqVO reqVO) {
+        // 调用房型服务删除（内部已包含关联房间校验）
+        roomTypeService.deleteRoomType(reqVO.getRoomTypeId(), reqVO.getStoreId());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("roomTypeId", reqVO.getRoomTypeId());
+        result.put("message", "删除成功");
+
+        return CommonResult.success(result);
     }
 
 

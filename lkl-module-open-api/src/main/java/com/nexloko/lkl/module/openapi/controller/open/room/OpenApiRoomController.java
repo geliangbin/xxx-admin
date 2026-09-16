@@ -105,4 +105,72 @@ public class OpenApiRoomController {
     public CommonResult<Object> getRoomInfo(@ModelAttribute @Valid RoomInfoReqVO reqVO) {
         return roomService.getRoomInfo(reqVO);
     }
+
+    @PostMapping("/building/create")
+    @Operation(summary = "创建楼栋")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> createBuilding(@RequestBody @Valid CreateBuildingReqVO reqVO) {
+        return roomService.createBuilding(reqVO);
+    }
+
+    @PostMapping("/floor/create")
+    @Operation(summary = "创建楼层")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> createFloor(@RequestBody @Valid CreateFloorReqVO reqVO) {
+        return roomService.createFloor(reqVO);
+    }
+
+    @PostMapping("/room/create")
+    @Operation(summary = "创建房间")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> createRoom(@RequestBody @Valid CreateRoomReqVO reqVO) {
+        return roomService.createRoom(reqVO);
+    }
+
+    @PostMapping("/room-type/create")
+    @Operation(summary = "创建房型")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> createRoomType(@RequestBody @Valid CreateRoomTypeReqVO reqVO) {
+        return roomService.createRoomType(reqVO);
+    }
+
+    @PostMapping("/building/delete")
+    @Operation(summary = "删除楼栋")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> deleteBuilding(@RequestBody @Valid DeleteBuildingReqVO reqVO) {
+        roomService.deleteBuilding(reqVO);
+        return CommonResult.success(reqVO.getBuildingId());
+    }
+
+    @PostMapping("/floor/delete")
+    @Operation(summary = "删除楼层")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> deleteFloor(@RequestBody @Valid DeleteFloorReqVO reqVO) {
+        roomService.deleteFloor(reqVO);
+        return CommonResult.success(reqVO.getFloorId());
+    }
+
+    @PostMapping("/room/delete")
+    @Operation(summary = "删除房间")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> deleteRoom(@RequestBody @Valid DeleteRoomReqVO reqVO) {
+        roomService.deleteRoom(reqVO);
+        return CommonResult.success(reqVO.getRoomId());
+    }
+
+    @PostMapping("/room-type/delete")
+    @Operation(summary = "删除房型")
+    @OpenApiSignature
+    @ApiLevel("premium")
+    public CommonResult<Object> deleteRoomType(@RequestBody @Valid DeleteRoomTypeReqVO reqVO) {
+        roomService.deleteRoomType(reqVO);
+        return CommonResult.success(reqVO.getRoomTypeId());
+    }
 }
