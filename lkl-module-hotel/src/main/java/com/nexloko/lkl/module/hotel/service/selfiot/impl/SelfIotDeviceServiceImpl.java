@@ -292,10 +292,15 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             sourceName = "下发响应（当前待回复commandId关联）";
         }
         vo.setSourceName(sourceName);
+        String responsePayloadJson = event.getPayloadJson();
         if (debugQuery) {
             enrichDebugF0Reply(vo, event, persisted, relatedCommand);
+            // 只改 debug API 的响应视图，不回写 h_self_iot_device_event.payload_json。
+            // 这样详情 JSON 中 decoded.configuration.decodedValue/wifiPassword 也能直接看到真实值，
+            // 而普通业务状态、数据库持久化和服务端安全日志仍可继续保持脱敏。
+            responsePayloadJson = buildDebugF0PayloadJson(responsePayloadJson, vo);
         }
-        vo.setPayloadJson(event.getPayloadJson());
+        vo.setPayloadJson(responsePayloadJson);
         vo.setReportTime(event.getReportTime());
         vo.setReceiveTime(event.getReceiveTime());
         return vo;
@@ -398,6 +403,69 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if ("02".equals(configSubType)) {
             vo.setWifiPassword(valueText);
         }
+    }
+
+    /**
+     * 构造 MQTT 调试接口专用 payloadJson 视图。
+     *
+     * <p>数据库中的历史 payload_json 可能为了安全保存为“WIFI密码已隐藏”，但 debug 页面已经
+     * 通过同 commandId 的下发命令恢复出真实 F0/02 值。这里把恢复结果仅注入 HTTP 响应 JSON，
+     * 让“语义解析 / 完整后台 Event”与上方 WIFI 密码详情保持一致；绝不回写数据库，也不改变
+     * rawPayloadHex/contentHex，因此不会把下发值伪装成设备原始回包。</p>
+     */
+    @SuppressWarnings("unchecked")
+    private String buildDebugF0PayloadJson(String originalJson, SelfIotMqttEventRespVO vo) {
+        if (vo == null
+                || !"F0".equalsIgnoreCase(StrUtil.blankToDefault(vo.getF0ConfigType(), ""))
+                || !("01".equalsIgnoreCase(StrUtil.blankToDefault(vo.getF0ConfigSubType(), ""))
+                || "02".equalsIgnoreCase(StrUtil.blankToDefault(vo.getF0ConfigSubType(), "")))
+                || StrUtil.isBlank(vo.getF0ValueText())) {
+            return originalJson;
+        }
+
+        Map<String, Object> root = safeParseMap(originalJson);
+        if (root == null) {
+            root = new LinkedHashMap<>();
+        } else {
+            root = new LinkedHashMap<>(root);
+        }
+
+        Map<String, Object> decoded = new LinkedHashMap<>();
+        Object decodedObj = root.get("decoded");
+        if (decodedObj instanceof Map) {
+            decoded.putAll((Map<String, Object>) decodedObj);
+        }
+
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        Object configurationObj = decoded.get("configuration");
+        if (configurationObj instanceof Map) {
+            configuration.putAll((Map<String, Object>) configurationObj);
+        }
+
+        configuration.put("configType", vo.getF0ConfigType());
+        configuration.put("configSubType", vo.getF0ConfigSubType());
+        configuration.put("declaredLength", vo.getF0DeclaredLength());
+        configuration.put("valueLength", vo.getF0ValueLength());
+        configuration.put("valueHex", vo.getF0ValueHex());
+        configuration.put("decodedValue", vo.getF0ValueText());
+        configuration.put("valueSource", vo.getF0ValueSource());
+        configuration.put("deviceReturnedValue", vo.getDeviceReturnedF0Value());
+
+        if ("01".equalsIgnoreCase(vo.getF0ConfigSubType())) {
+            configuration.put("wifiName", vo.getF0ValueText());
+        }
+        if ("02".equalsIgnoreCase(vo.getF0ConfigSubType())) {
+            configuration.put("wifiPassword", vo.getWifiPassword());
+            configuration.put("sensitive", true);
+            decoded.put("sensitive", true);
+        }
+
+        decoded.put("recognized", true);
+        decoded.put("configuration", configuration);
+        root.put("decoded", decoded);
+        root.put("debugF0ValueSource", vo.getF0ValueSource());
+        root.put("debugDeviceReturnedF0Value", vo.getDeviceReturnedF0Value());
+        return JsonUtils.toJsonString(root);
     }
 
     private String firstVisibleDebugValue(Map<String, Object> configuration) {

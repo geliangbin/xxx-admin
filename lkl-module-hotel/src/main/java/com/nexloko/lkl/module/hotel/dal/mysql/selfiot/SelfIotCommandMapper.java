@@ -128,9 +128,14 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
             return Collections.emptyList();
         }
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                // debug 详情不仅要判断 ACK 状态，还要在 C3/02 len=0 时从同 commandId 的
+                // 下发 payload_json 恢复 F0/01、F0/02 的原始配置值。V5 这里漏选 payload_json，
+                // 导致 relatedCommand.getPayloadJson() 永远为 null，最终 wifiPassword/f0ValueText
+                // 虽然命中了命令却仍然无法补齐。
                 .select(SelfIotCommandDO::getId, SelfIotCommandDO::getCommandNo,
                         SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus,
                         SelfIotCommandDO::getResultCode, SelfIotCommandDO::getResultMsg,
+                        SelfIotCommandDO::getPayloadJson,
                         SelfIotCommandDO::getSendTime, SelfIotCommandDO::getAckTime)
                 .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
                 .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
