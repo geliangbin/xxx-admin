@@ -30,6 +30,11 @@ public interface SelfIotDeviceService {
     SelfIotMqttCommandRespVO sendMqttCommand(SelfIotMqttCommandReqVO reqVO);
     List<SelfIotMqttEventRespVO> listRecentMqttEvents(Long storeId, String gatewayMac, Long logId, Long afterId, Integer limit);
     List<SelfIotMqttEventRespVO> listRecentMqttEventsForDebug(String gatewayMac, Long logId, Long afterId, Integer limit);
+    /**
+     * 调试台按一组 commandId/logId 精确补偿查询设备回复。
+     * 用于修复仅依赖 afterId 高水位轮询时，由并发事务“ID先分配、后提交”导致的永久漏读。
+     */
+    List<SelfIotMqttEventRespVO> listMqttRepliesForDebug(String gatewayMac, List<Long> commandIds, Integer limit);
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommands(Long storeId, String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     List<SelfIotMqttCommandHistoryRespVO> listRecentMqttCommandsForDebug(String gatewayMac, String cmdType, String cmdSubType, Integer limit);
     SelfIotUpgradeRespVO upgrade(SelfIotUpgradeReqVO reqVO);

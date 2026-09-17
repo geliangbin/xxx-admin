@@ -71,7 +71,7 @@ public class UplinkEventLogService {
         if (context == null) return;
 
         DeviceResolution resolution = resolveDevice(context);
-        String beforeAckJson = JsonUtils.toJsonString(context.toLogMap());
+        String beforeAckJson = JsonUtils.toJsonString(context.toSafeLogMap());
 
         if (!Boolean.TRUE.equals(context.getTopicGatewayMacMatched())) {
             context.getWarnings().add("Topic中的gatewayMac与51帧内gatewayMac不一致，已隔离，不进入ACK和状态更新流程");
@@ -107,7 +107,7 @@ public class UplinkEventLogService {
             projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
                     context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
         }
-        log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toLogMap()));
+        log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toSafeLogMap()));
     }
 
     /** @return 首次事件返回已插入记录；重复事件返回null。 */
@@ -138,7 +138,7 @@ public class UplinkEventLogService {
         event.setRawPayloadHex(context.getRawPayloadHex());
         event.setCommandAckMatched(Boolean.TRUE.equals(context.getCommandAckMatched()));
         event.setMatchedCommandNo(context.getMatchedCommandNo());
-        event.setPayloadJson(JsonUtils.toJsonString(context.toLogMap()));
+        event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now());
         event.setDeleted(false);
@@ -146,8 +146,19 @@ public class UplinkEventLogService {
             eventMapper.insert(event);
             return event;
         } catch (DuplicateKeyException ex) {
-            log.warn("[LKL网关MQTT上行][重复事件][ACK已先幂等收敛，仅跳过普通重复副作用][gatewayMac={}, logId={}, type={}, subType={}]",
-                    context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex());
+            // 关键并发场景：重复 0x51 由两个 MQTT business 线程同时处理。即使“未匹配”的
+            // 副本先抢到唯一键，后续已确认 ACK 的副本也必须把已有事件提升为 matched=true，
+            // 否则调试台会出现“命令已成功、事件却未配对”的假超时。该更新是单向提升，安全幂等。
+            int promoted = 0;
+            if (Boolean.TRUE.equals(context.getCommandAckMatched()) && context.getMatchedCommandNo() != null) {
+                promoted = eventMapper.promoteCommandAckMatch(
+                        context.getGatewayMac(), context.getLogId(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                        context.getMatchedCommandNo(), JsonUtils.toJsonString(context.toPersistenceMap()),
+                        context.getContentHex(), context.getRawPayloadHex());
+            }
+            log.warn("[LKL网关MQTT上行][重复事件][ACK已幂等收敛][gatewayMac={}, logId={}, type={}, subType={}, matched={}, promotedRows={}]",
+                    context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                    context.getCommandAckMatched(), promoted);
             return null;
         }
     }
@@ -164,7 +175,7 @@ public class UplinkEventLogService {
     }
 
     private void updateRuntimeState(UplinkEventContext context, DeviceResolution resolution) {
-        String json = JsonUtils.toJsonString(context.toLogMap());
+        String json = JsonUtils.toJsonString(context.toSafeLogMap());
         LocalDateTime reportTime = resolveReportTime(context);
         int logType = context.getLogType() == null ? -1 : context.getLogType();
         int logSubType = context.getLogSubType() == null ? -1 : context.getLogSubType();

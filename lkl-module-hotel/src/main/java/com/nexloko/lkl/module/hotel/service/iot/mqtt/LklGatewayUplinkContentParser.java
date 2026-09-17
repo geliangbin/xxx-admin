@@ -195,9 +195,14 @@ public final class LklGatewayUplinkContentParser {
 
     private static void parseSingleF0Config(byte[] content, Map<String, Object> fields, List<String> warnings) {
         if (content.length == 0) {
-            warnings.add("C3/02内容为空，无法解析指定F0配置");
+            // 某些网关在执行 F0/01、F0/02 后只回 C3/02 + len=0，表示“指令已响应”，
+            // 并不会把配置值再次放进 0x51。这个场景不是协议解析失败，不应该产生橙色告警。
+            // 调试接口会根据 logId=commandId 从关联下发记录补齐名称/密码用于详情展示。
+            fields.put("configurationValuePresent", false);
+            fields.put("responseOnly", true);
             return;
         }
+        fields.put("configurationValuePresent", true);
         int offset = 0;
         boolean hasTypePrefix = unsigned(content[0]) == 0xF0;
         if (hasTypePrefix) offset++;
@@ -223,11 +228,24 @@ public final class LklGatewayUplinkContentParser {
         config.put("configSubType", hexByte(subType));
         config.put("valueLength", value.length);
         boolean sensitive = subType == 0x02 || subType == 0x09;
-        if (sensitive) {
-            config.put("sensitive", true);
-            config.put("decodedValue", subType == 0x02 ? "WIFI密码已隐藏" : "读卡A密钥已隐藏");
-        } else {
+        config.put("sensitive", sensitive);
+        if (subType != 0x09) {
             config.put("valueHex", LklHexUtils.toHex(value));
+        }
+        if (subType == 0x02) {
+            // MQTT 联调台要求展示设备真实回读的 WiFi 密码。
+            // 这里保留 sensitive=true 作为字段属性，但不再把业务值替换成固定文案；
+            // 日志层由 UplinkEventContext#toSafeLogMap() 单独脱敏，避免密码进入 INFO 日志。
+            String wifiPassword = printableUtf8(value);
+            if (wifiPassword != null) {
+                config.put("wifiPassword", wifiPassword);
+                config.put("decodedValue", wifiPassword);
+            } else {
+                config.put("decodedValue", LklHexUtils.toHex(value));
+            }
+        } else if (subType == 0x09) {
+            // 读卡 A 密钥继续保留原有脱敏策略，避免扩大敏感数据暴露面。
+            config.put("decodedValue", "读卡A密钥已隐藏");
         }
         if (subType == 0x01) {
             String ssid = printableUtf8(value);

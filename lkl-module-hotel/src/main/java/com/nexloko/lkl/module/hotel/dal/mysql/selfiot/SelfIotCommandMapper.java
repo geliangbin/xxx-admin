@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -37,6 +39,51 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .orderByDesc(SelfIotCommandDO::getId)
                 .last("LIMIT 2"));
     }
+
+    /**
+     * 查询同一网关 + protocolCommandId 的最新命令，不限制状态。
+     *
+     * <p>仅用于 ACK 幂等回读：QoS1 可能让同一 0x51 在多个业务线程并发到达，
+     * 第一个线程已把命令从 0/1 更新为 2/3 后，后续重复报文仍需要识别为
+     * “同一个已经收敛的 ACK”，而不能错误标记成未匹配。</p>
+     */
+    default SelfIotCommandDO selectLatestByGatewayMacAndProtocolCommandId(
+            String gatewayMac, Long protocolCommandId) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .eq(SelfIotCommandDO::getProtocolCommandId, protocolCommandId)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * ACK CAS 失败后的“当前读”回查。
+     *
+     * <p>UplinkEventLogService.write() 在 MySQL REPEATABLE READ 事务中运行。若两个 MQTT business
+     * 线程同时消费同一 QoS1/C3-02 回包，线程A可能先把命令推进到 status=2，线程B的
+     * markAckResult() 因条件不再满足返回0。此时线程B如果继续使用普通快照读，会仍然看到事务
+     * 开始时的 status=1，从而误判为“迟到ACK”，把 event 写成 command_ack_matched=false。
+     * SELECT ... FOR UPDATE 属于 locking/current read，会等待并读取最新已提交版本，专门用于该
+     * 并发收敛路径；不要用于普通列表查询。</p>
+     */
+    default SelfIotCommandDO selectLatestForUpdateByGatewayMacAndProtocolCommandId(
+            String gatewayMac, Long protocolCommandId) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
+            return null;
+        }
+        return selectLatestForUpdateNormalized(normalizeMac(gatewayMac), protocolCommandId);
+    }
+
+    @Select("SELECT * FROM h_self_iot_command "
+            + "WHERE gateway_mac = #{gatewayMac} AND protocol_command_id = #{protocolCommandId} "
+            + "AND deleted = 0 ORDER BY id DESC LIMIT 1 FOR UPDATE")
+    SelfIotCommandDO selectLatestForUpdateNormalized(
+            @Param("gatewayMac") String gatewayMac,
+            @Param("protocolCommandId") Long protocolCommandId);
 
     /**
      * 查询同一网关某类仍在等待设备业务结果的命令。
@@ -81,7 +128,10 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
             return Collections.emptyList();
         }
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
-                .select(SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus)
+                .select(SelfIotCommandDO::getId, SelfIotCommandDO::getCommandNo,
+                        SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus,
+                        SelfIotCommandDO::getResultCode, SelfIotCommandDO::getResultMsg,
+                        SelfIotCommandDO::getSendTime, SelfIotCommandDO::getAckTime)
                 .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
                 .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
                 .eq(SelfIotCommandDO::getDeleted, false));

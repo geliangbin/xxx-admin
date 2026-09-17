@@ -53,6 +53,12 @@ public class CommandAckMatcher {
             applyTopologyResult(command, true, null);
             return command.getCommandNo();
         }
+        SelfIotCommandDO latest = mapper.selectLatestForUpdateByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
+        if (isSameTerminalAck(latest, resultCode)) {
+            log.info("[LKL网关MQTT回执][重复ACK幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                    latest.getCommandNo(), gatewayMac, protocolCommandId, resultCode);
+            return latest.getCommandNo();
+        }
         return null;
     }
 
@@ -92,8 +98,20 @@ public class CommandAckMatcher {
         int rows = mapper.markAckResult(command.getId(), success, LocalDateTime.now(), code,
                 context.getEventName(), resultJson);
         if (rows == 0) {
-            log.warn("[LKL网关MQTT回执][迟到ACK或命令已进入终态，不覆盖][commandNo={}, gatewayMac={}, protocolCommandId={}]",
-                    command.getCommandNo(), context.getGatewayMac(), context.getLogId());
+            // QoS1/设备重发时，同一 0x51 可能并发进入多个业务线程。第一个线程已经把
+            // status 从 0/1 原子推进到 2/3 后，第二个线程的 UPDATE 必然为 0。这里必须
+            // 使用 SELECT ... FOR UPDATE 做当前读，避免 REPEATABLE READ 快照仍看到旧 status=1；
+            // 再确认 resultCode 与当前协议事件一致；确认后把它视为“同一 ACK 的
+            // 幂等副本”，继续返回 commandNo，避免事件表被写成 command_ack_matched=false。
+            SelfIotCommandDO latest = mapper.selectLatestForUpdateByGatewayMacAndProtocolCommandId(
+                    context.getGatewayMac(), context.getLogId());
+            if (isSameTerminalAck(latest, code) && policyResolver.matchesExpectedAck(latest, context)) {
+                log.info("[LKL网关MQTT回执][重复ACK幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                        latest.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
+                return latest.getCommandNo();
+            }
+            log.warn("[LKL网关MQTT回执][迟到ACK或命令已进入其它终态，不覆盖][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                    command.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
             return null;
         }
         applyTopologyResult(command, success, context);
@@ -101,6 +119,20 @@ public class CommandAckMatcher {
                 command.getCommandNo(), context.getGatewayMac(), context.getLogId(), command.getProtocolCommandId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
+    }
+
+    /**
+     * 仅当数据库中的终态确实由当前这类 ACK 产生时，才允许把重复报文视为已匹配。
+     * status=4(TIMEOUT) 以及 resultCode 不一致的失败/其它终态绝不能被“复活”。
+     */
+    private boolean isSameTerminalAck(SelfIotCommandDO command, String resultCode) {
+        if (command == null || command.getStatus() == null) return false;
+        if (command.getStatus() != 2 && command.getStatus() != 3) return false;
+        return Objects.equals(normalizeCode(command.getResultCode()), normalizeCode(resultCode));
+    }
+
+    private String normalizeCode(String value) {
+        return value == null ? null : value.trim().toUpperCase();
     }
 
     private SelfIotCommandDO resolveCandidate(UplinkEventContext context) {

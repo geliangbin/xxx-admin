@@ -34,9 +34,38 @@ public class SelfIotMqttEventRespVO {
     private String rawPayloadHex;
     private Boolean commandAckMatched;
     private String matchedCommandNo;
+    /** 调试查询时按 gatewayMac + logId 找到的正式命令，便于详情页展示完整关联链路。 */
+    private Long matchedProtocolCommandId;
+    private Integer matchedCommandStatus;
+    private String matchedCommandResultCode;
+    private String matchedCommandResultMsg;
+    private LocalDateTime matchedCommandSendTime;
+    private LocalDateTime matchedCommandAckTime;
+    /** true 表示事件表本身尚未标记，但读侧已由命令终态 + resultCode 严格确认同一回执。 */
+    private Boolean ackMatchedByCommandState;
     /** COMMAND_RESPONSE：下行后的设备响应；DEVICE_REPORT：网关/设备主动上报。 */
     private String sourceType;
     private String sourceName;
+
+    /**
+     * MQTT 调试页专用的 F0 配置回读视图。
+     *
+     * <p>当设备 C3/02 真实携带 F0 配置值时，source=DEVICE_READBACK；
+     * 当设备只回 C3/02 + len=0 时，调试接口会按 gatewayMac + logId(commandId)
+     * 从关联下发命令补齐 F0/01、F0/02 的值，source=MATCHED_DOWNLINK。
+     * 这些字段只在 debug 查询场景填充，不改变原始 0x51/rawPayloadHex。</p>
+     */
+    private String f0ConfigType;
+    private String f0ConfigSubType;
+    private Integer f0DeclaredLength;
+    private Integer f0ValueLength;
+    private String f0ValueHex;
+    private String f0ValueText;
+    private String f0ValueSource;
+    private Boolean deviceReturnedF0Value;
+    /** F0/02 时直接给调试页展示的 WiFi 密码；普通非 debug 查询不会填充。 */
+    private String wifiPassword;
+
     private String payloadJson;
     private LocalDateTime reportTime;
     private LocalDateTime receiveTime;

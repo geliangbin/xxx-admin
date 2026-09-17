@@ -49,6 +49,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -194,6 +196,29 @@ public class LklGatewayMqttDebugController {
             @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
         return success(selfIotDeviceService.listRecentMqttEventsForDebug(
                 gatewayMac, logId, afterId, limit));
+    }
+
+    @PermitAll
+    @GetMapping("/events/replies")
+    @Operation(summary = "调试：按commandId批量精确补偿查询设备回复，避免afterId并发提交漏读")
+    public CommonResult<List<SelfIotMqttEventRespVO>> listDebugReplies(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("commandIds") String commandIds,
+            @RequestParam(value = "limit", defaultValue = "200") Integer limit) {
+        List<Long> ids = Arrays.stream(commandIds == null ? new String[0] : commandIds.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .map(value -> {
+                    try {
+                        return Long.parseUnsignedLong(value);
+                    } catch (NumberFormatException ex) {
+                        throw new IllegalArgumentException("commandIds包含非法uint32值: " + value);
+                    }
+                })
+                .distinct()
+                .limit(100)
+                .collect(Collectors.toList());
+        return success(selfIotDeviceService.listMqttRepliesForDebug(gatewayMac, ids, limit));
     }
 
     @PermitAll
