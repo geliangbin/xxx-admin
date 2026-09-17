@@ -9,10 +9,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -77,6 +80,38 @@ class GatewayCommandServiceTest {
         verify(commandRecordService).createAndDispatch(result.getCommand());
     }
 
+
+    @Test
+    void f10aShouldOverrideStaleClientUtcWithCurrentServerUtc() {
+        doNothing().when(commandIdGenerator).assertAvailable(GATEWAY, COMMAND_ID);
+
+        GatewayDynamicCommandRequest request = new GatewayDynamicCommandRequest();
+        request.setGatewayMac(GATEWAY);
+        request.setDeviceId(100L);
+        request.setDeviceMac(GATEWAY);
+        request.setGatewayDeviceId(100L);
+        request.setCommandId(COMMAND_ID);
+        request.setCmdTypeHex("F1");
+        request.setCmdSubTypeHex("0A");
+        request.setContentHex("00000001"); // 模拟浏览器停留后遗留的旧时间
+        request.setCommandType("mqtt_dynamic");
+        request.setCommandName("UTC对时");
+        request.setAction("mqtt_dynamic");
+        request.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
+
+        long before = Instant.now().getEpochSecond();
+        GatewayDynamicCommandResult result = service.submitDynamic(request);
+        long after = Instant.now().getEpochSecond();
+
+        long actualUtc = Long.parseUnsignedLong(result.getFrame().getContentHex(), 16);
+        assertTrue(actualUtc >= before && actualUtc <= after);
+        assertNotEquals("00000001", result.getFrame().getContentHex());
+        assertTrue(result.getCommand().getPayloadJson().contains("\"utcGeneratedByServer\":true"));
+        assertTrue(result.getCommand().getPayloadJson().contains("\"utcSeconds\":" + actualUtc));
+        verify(commandIdGenerator).assertAvailable(GATEWAY, COMMAND_ID);
+        verify(commandRecordService).createAndDispatch(result.getCommand());
+    }
+
     @Test
     void genericBusinessSubmissionShouldAllocateOnceAndPreflightMqttAction() {
         when(commandIdGenerator.next(GATEWAY)).thenReturn(COMMAND_ID);
@@ -105,6 +140,27 @@ class GatewayCommandServiceTest {
         verify(commandIdGenerator).next(GATEWAY);
         verify(commandIdGenerator, never()).assertAvailable(GATEWAY, COMMAND_ID);
         verify(commandRecordService).createAndDispatch(command);
+    }
+
+
+    @Test
+    void staleRawF10aFrameShouldBeRejectedInsteadOfSilentlySettingOldDeviceTime() {
+        String staleRaw = "50" + GATEWAY + "12345678F10A0400000001";
+
+        GatewayDynamicCommandRequest request = new GatewayDynamicCommandRequest();
+        request.setGatewayMac(GATEWAY);
+        request.setDeviceId(100L);
+        request.setDeviceMac(GATEWAY);
+        request.setGatewayDeviceId(100L);
+        request.setPayloadHex(staleRaw);
+        request.setCommandType("mqtt_dynamic");
+        request.setCommandName("Raw UTC对时");
+        request.setAction("mqtt_dynamic");
+        request.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> service.submitDynamic(request));
+        assertTrue(error.getMessage().contains("UTC已过期"));
+        verify(commandRecordService, never()).createAndDispatch(any(SelfIotCommandDO.class));
     }
 
     @Test

@@ -95,15 +95,37 @@ class LklGatewayUplinkContentParserTest {
     }
 
     @Test
-    void shouldHideSensitiveConfigurationWithoutRedactedLiteral() {
+    void shouldExposeWifiPasswordForC302DebugReadback() {
         LklGatewayUplinkContentParser.DecodedContent decoded = parse(
                 0xC3, 0x02, "F002083132333435363738");
         assertEquals(Boolean.TRUE, decoded.getFields().get("sensitive"));
+        // 顶层 contentHex 仍可由 UplinkEventContext 的 frame 字段保存；payload 内部保持敏感标记。
         assertFalse(decoded.getFields().containsKey("contentHex"));
         Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
         assertEquals(Boolean.TRUE, configuration.get("sensitive"));
+        assertEquals("3132333435363738", configuration.get("valueHex"));
+        assertEquals("12345678", configuration.get("wifiPassword"));
+        assertEquals("12345678", configuration.get("decodedValue"));
+    }
+
+    @Test
+    void shouldKeepF009KeyHidden() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(
+                0xC3, 0x02, "F00904A1A2A3A4");
+        Map<?, ?> configuration = (Map<?, ?>) decoded.getFields().get("configuration");
+        assertEquals(Boolean.TRUE, configuration.get("sensitive"));
         assertFalse(configuration.containsKey("valueHex"));
-        assertFalse(decoded.getFields().toString().contains("REDACTED"));
+        assertEquals("读卡A密钥已隐藏", configuration.get("decodedValue"));
+    }
+
+
+    @Test
+    void shouldTreatEmptyC302AsValidResponseWithoutParseWarning() {
+        LklGatewayUplinkContentParser.DecodedContent decoded = parse(0xC3, 0x02, "");
+
+        assertEquals(Boolean.FALSE, decoded.getFields().get("configurationValuePresent"));
+        assertEquals(Boolean.TRUE, decoded.getFields().get("responseOnly"));
+        assertTrue(decoded.getWarnings().isEmpty());
     }
 
     @Test

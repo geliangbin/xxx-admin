@@ -39,6 +39,53 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     }
 
     /**
+     * 查询同一网关 + protocolCommandId 的最新命令，不限制状态。
+     *
+     * <p>仅用于 ACK 幂等回读：QoS1/设备重发可能让同一 0x51 并发或顺序重复到达。
+     * 第一个报文已把命令从 0/1 更新为 2/3 后，后续重复报文仍需要识别为
+     * “同一个已经收敛的 ACK”，而不能错误标记成未匹配。</p>
+     */
+    default SelfIotCommandDO selectLatestByGatewayMacAndProtocolCommandId(
+            String gatewayMac, Long protocolCommandId) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
+            return null;
+        }
+        return selectOne(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .eq(SelfIotCommandDO::getProtocolCommandId, protocolCommandId)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * ACK CAS 失败后的并发幂等确认。
+     *
+     * <p>这里故意不用 SELECT ... FOR UPDATE。现网曾因为旧 class/JAR 中残留
+     * “FOR UPDATE ORDER BY ... LIMIT 1”的非法 SQL，导致重复 ACK 分支持续抛
+     * SQLSyntaxErrorException。更关键的是，普通 SELECT 在 MySQL REPEATABLE READ
+     * 下还可能继续读取事务快照，无法确认另一个 MQTT business 线程刚刚提交的终态。</p>
+     *
+     * <p>UPDATE 属于 InnoDB current read：如果另一个线程正在把同一命令从 0/1 推进到
+     * 2/3，本 UPDATE 会等待其提交，然后基于最新版本重新判断 status + resultCode。只有
+     * “同一个命令、同一个成功/失败终态、同一个 resultCode”才会更新 update_time 并返回1。
+     * TIMEOUT、其它结果码以及其它终态都返回0，因此不会把迟到 ACK 错当成成功。</p>
+     */
+    default int confirmSameTerminalAck(Long id, boolean success, String resultCode, LocalDateTime seenTime) {
+        if (id == null || resultCode == null || resultCode.trim().isEmpty()) {
+            return 0;
+        }
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                // 强制产生一次真实 UPDATE，避免 JDBC changed-rows 语义把“条件命中但值未变”返回0。
+                // update_time 同时可作为重复 ACK 最近一次到达时间的轻量观测字段。
+                .set(SelfIotCommandDO::getUpdateTime, seenTime == null ? LocalDateTime.now() : seenTime)
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, success ? 2 : 3)
+                .eq(SelfIotCommandDO::getResultCode, resultCode.trim().toUpperCase())
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    /**
      * 查询同一网关某类仍在等待设备业务结果的命令。
      *
      * <p>F0/04 的最终 C5/01、C5/02 属于异步业务事件，实机日志已经证明其 0x51 logId
@@ -81,7 +128,15 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
             return Collections.emptyList();
         }
         return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
-                .select(SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus)
+                // debug 详情不仅要判断 ACK 状态，还要在 C3/02 len=0 时从同 commandId 的
+                // 下发 payload_json 恢复 F0/01、F0/02 的原始配置值。V5 这里漏选 payload_json，
+                // 导致 relatedCommand.getPayloadJson() 永远为 null，最终 wifiPassword/f0ValueText
+                // 虽然命中了命令却仍然无法补齐。
+                .select(SelfIotCommandDO::getId, SelfIotCommandDO::getCommandNo,
+                        SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus,
+                        SelfIotCommandDO::getResultCode, SelfIotCommandDO::getResultMsg,
+                        SelfIotCommandDO::getPayloadJson,
+                        SelfIotCommandDO::getSendTime, SelfIotCommandDO::getAckTime)
                 .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
                 .in(SelfIotCommandDO::getProtocolCommandId, protocolCommandIds)
                 .eq(SelfIotCommandDO::getDeleted, false));

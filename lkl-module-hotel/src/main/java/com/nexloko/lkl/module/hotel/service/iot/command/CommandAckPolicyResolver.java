@@ -87,7 +87,7 @@ public class CommandAckPolicyResolver {
             return type == 0xC2 && subType == 0x02 && matchesEcho(expected, context);
         }
         if (expected.type == 0xF1 && expected.subType == 0x0A) {
-            return type == 0xC2 && subType == 0x03;
+            return type == 0xC2 && subType == 0x03 && matchesUtcEcho(expected, context);
         }
         if (expected.type == 0xF1 && expected.subType == 0x09) {
             return type == 0xC2 && subType >= 0x04 && subType <= 0x07 && matchesEcho(expected, context);
@@ -142,6 +142,36 @@ public class CommandAckPolicyResolver {
                 && Integer.valueOf(0x07).equals(context.getLogSubType())) return true;
         return Integer.valueOf(0xC3).equals(context.getLogType())
                 && Integer.valueOf(0x06).equals(context.getLogSubType());
+    }
+
+    /**
+     * F1/0A 不能只凭 C2/03 类型就判定成功。设备回执 content 必须与本次下发的 4B UTC 完全一致，
+     * 否则同 commandId 下的异常/旧回包会被错误标记成“UTC对时成功”。
+     */
+    private boolean matchesUtcEcho(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length != 4 || context == null) return false;
+
+        // 0x51帧头自带事件UTC。它不要求与TX字节完全相同（设备处理/上报可能跨秒），
+        // 但必须落在本次对时值附近，避免旧缓存回包或设备时钟明显异常仍被判成功。
+        long expectedUtc = unsignedInt32(expected.content);
+        Long reportUtc = context.getUtcSeconds();
+        if (reportUtc == null || Math.abs(reportUtc - expectedUtc) > 5L) return false;
+
+        // C2/03 content 是本次F1/0A的业务回显，必须逐字节与TX UTC完全一致。
+        String actualHex = firstText(
+                context.getContentHex(),
+                context.getPayload() == null ? null : context.getPayload().get("contentHex"));
+        if (StrUtil.isBlank(actualHex) || !LklHexUtils.isHex(actualHex)) return false;
+        byte[] actual = LklHexUtils.fromHex(actualHex);
+        return actual.length == 4 && Arrays.equals(expected.content, actual);
+    }
+
+    private long unsignedInt32(byte[] content) {
+        if (content == null || content.length < 4) return 0L;
+        return ((long) content[0] & 0xFFL) << 24
+                | ((long) content[1] & 0xFFL) << 16
+                | ((long) content[2] & 0xFFL) << 8
+                | ((long) content[3] & 0xFFL);
     }
 
     private boolean matchesEcho(ProtocolSignature expected, UplinkEventContext context) {
