@@ -5,8 +5,6 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -43,8 +41,8 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     /**
      * 查询同一网关 + protocolCommandId 的最新命令，不限制状态。
      *
-     * <p>仅用于 ACK 幂等回读：QoS1 可能让同一 0x51 在多个业务线程并发到达，
-     * 第一个线程已把命令从 0/1 更新为 2/3 后，后续重复报文仍需要识别为
+     * <p>仅用于 ACK 幂等回读：QoS1/设备重发可能让同一 0x51 并发或顺序重复到达。
+     * 第一个报文已把命令从 0/1 更新为 2/3 后，后续重复报文仍需要识别为
      * “同一个已经收敛的 ACK”，而不能错误标记成未匹配。</p>
      */
     default SelfIotCommandDO selectLatestByGatewayMacAndProtocolCommandId(
@@ -61,29 +59,31 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     }
 
     /**
-     * ACK CAS 失败后的“当前读”回查。
+     * ACK CAS 失败后的并发幂等确认。
      *
-     * <p>UplinkEventLogService.write() 在 MySQL REPEATABLE READ 事务中运行。若两个 MQTT business
-     * 线程同时消费同一 QoS1/C3-02 回包，线程A可能先把命令推进到 status=2，线程B的
-     * markAckResult() 因条件不再满足返回0。此时线程B如果继续使用普通快照读，会仍然看到事务
-     * 开始时的 status=1，从而误判为“迟到ACK”，把 event 写成 command_ack_matched=false。
-     * SELECT ... FOR UPDATE 属于 locking/current read，会等待并读取最新已提交版本，专门用于该
-     * 并发收敛路径；不要用于普通列表查询。</p>
+     * <p>这里故意不用 SELECT ... FOR UPDATE。现网曾因为旧 class/JAR 中残留
+     * “FOR UPDATE ORDER BY ... LIMIT 1”的非法 SQL，导致重复 ACK 分支持续抛
+     * SQLSyntaxErrorException。更关键的是，普通 SELECT 在 MySQL REPEATABLE READ
+     * 下还可能继续读取事务快照，无法确认另一个 MQTT business 线程刚刚提交的终态。</p>
+     *
+     * <p>UPDATE 属于 InnoDB current read：如果另一个线程正在把同一命令从 0/1 推进到
+     * 2/3，本 UPDATE 会等待其提交，然后基于最新版本重新判断 status + resultCode。只有
+     * “同一个命令、同一个成功/失败终态、同一个 resultCode”才会更新 update_time 并返回1。
+     * TIMEOUT、其它结果码以及其它终态都返回0，因此不会把迟到 ACK 错当成成功。</p>
      */
-    default SelfIotCommandDO selectLatestForUpdateByGatewayMacAndProtocolCommandId(
-            String gatewayMac, Long protocolCommandId) {
-        if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
-            return null;
+    default int confirmSameTerminalAck(Long id, boolean success, String resultCode, LocalDateTime seenTime) {
+        if (id == null || resultCode == null || resultCode.trim().isEmpty()) {
+            return 0;
         }
-        return selectLatestForUpdateNormalized(normalizeMac(gatewayMac), protocolCommandId);
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                // 强制产生一次真实 UPDATE，避免 JDBC changed-rows 语义把“条件命中但值未变”返回0。
+                // update_time 同时可作为重复 ACK 最近一次到达时间的轻量观测字段。
+                .set(SelfIotCommandDO::getUpdateTime, seenTime == null ? LocalDateTime.now() : seenTime)
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getStatus, success ? 2 : 3)
+                .eq(SelfIotCommandDO::getResultCode, resultCode.trim().toUpperCase())
+                .eq(SelfIotCommandDO::getDeleted, false));
     }
-
-    @Select("SELECT * FROM h_self_iot_command "
-            + "WHERE gateway_mac = #{gatewayMac} AND protocol_command_id = #{protocolCommandId} "
-            + "AND deleted = 0 ORDER BY id DESC LIMIT 1 FOR UPDATE")
-    SelfIotCommandDO selectLatestForUpdateNormalized(
-            @Param("gatewayMac") String gatewayMac,
-            @Param("protocolCommandId") Long protocolCommandId);
 
     /**
      * 查询同一网关某类仍在等待设备业务结果的命令。

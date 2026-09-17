@@ -45,19 +45,36 @@ public class CommandAckMatcher {
     /** HTTP/显式 commandNo 之外的直接 protocolCommandId 回执兼容入口。 */
     @Transactional(rollbackFor = Exception.class)
     public String match(String gatewayMac, Long protocolCommandId, String resultCode, String resultMsg, String resultJson) {
+        String normalizedResultCode = normalizeCode(resultCode);
         List<SelfIotCommandDO> candidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
-        if (candidates.size() != 1) return null;
-        SelfIotCommandDO command = candidates.get(0);
-        int rows = mapper.markAckResult(command.getId(), true, LocalDateTime.now(), resultCode, resultMsg, resultJson);
-        if (rows > 0) {
-            applyTopologyResult(command, true, null);
-            return command.getCommandNo();
+        if (candidates.size() == 1) {
+            SelfIotCommandDO command = candidates.get(0);
+            LocalDateTime ackTime = LocalDateTime.now();
+            int rows = mapper.markAckResult(command.getId(), true, ackTime, normalizedResultCode, resultMsg, resultJson);
+            if (rows > 0) {
+                applyTopologyResult(command, true, null);
+                return command.getCommandNo();
+            }
+
+            // 两个 business 线程同时命中同一 pending 命令时，第二个 UPDATE 可能在第一个
+            // 提交后返回0。使用条件 UPDATE 做 current-read 幂等确认，不再依赖 FOR UPDATE SQL。
+            if (mapper.confirmSameTerminalAck(command.getId(), true, normalizedResultCode, LocalDateTime.now()) > 0) {
+                log.info("[LKL网关MQTT回执][重复ACK并发幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                        command.getCommandNo(), gatewayMac, protocolCommandId, normalizedResultCode);
+                return command.getCommandNo();
+            }
+            return null;
         }
-        SelfIotCommandDO latest = mapper.selectLatestForUpdateByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
-        if (isSameTerminalAck(latest, resultCode)) {
-            log.info("[LKL网关MQTT回执][重复ACK幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
-                    latest.getCommandNo(), gatewayMac, protocolCommandId, resultCode);
-            return latest.getCommandNo();
+
+        // 顺序重复包场景：第二个 0x51 可能在第一个事务已经提交后才进入，此时 pending 查询
+        // 天然为空。必须回看最新终态，否则会把真实重复 ACK 记成 command_ack_matched=false。
+        if (candidates.isEmpty()) {
+            SelfIotCommandDO latest = mapper.selectLatestByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
+            if (isSameTerminalAck(latest, normalizedResultCode)) {
+                log.info("[LKL网关MQTT回执][重复ACK顺序幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                        latest.getCommandNo(), gatewayMac, protocolCommandId, normalizedResultCode);
+                return latest.getCommandNo();
+            }
         }
         return null;
     }
@@ -95,20 +112,18 @@ public class CommandAckMatcher {
         }
 
         boolean success = !policyResolver.isFailureEvent(context);
-        int rows = mapper.markAckResult(command.getId(), success, LocalDateTime.now(), code,
+        LocalDateTime ackTime = LocalDateTime.now();
+        int rows = mapper.markAckResult(command.getId(), success, ackTime, code,
                 context.getEventName(), resultJson);
         if (rows == 0) {
-            // QoS1/设备重发时，同一 0x51 可能并发进入多个业务线程。第一个线程已经把
-            // status 从 0/1 原子推进到 2/3 后，第二个线程的 UPDATE 必然为 0。这里必须
-            // 使用 SELECT ... FOR UPDATE 做当前读，避免 REPEATABLE READ 快照仍看到旧 status=1；
-            // 再确认 resultCode 与当前协议事件一致；确认后把它视为“同一 ACK 的
-            // 幂等副本”，继续返回 commandNo，避免事件表被写成 command_ack_matched=false。
-            SelfIotCommandDO latest = mapper.selectLatestForUpdateByGatewayMacAndProtocolCommandId(
-                    context.getGatewayMac(), context.getLogId());
-            if (isSameTerminalAck(latest, code) && policyResolver.matchesExpectedAck(latest, context)) {
-                log.info("[LKL网关MQTT回执][重复ACK幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
-                        latest.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
-                return latest.getCommandNo();
+            // 并发重复 ACK：另一个线程可能刚刚把 status 从 0/1 原子推进到 2/3。
+            // 不再执行 SELECT ... FOR UPDATE，改用条件 UPDATE 做 InnoDB current read：
+            // 只有“同一 commandId + 同一成功/失败终态 + 同一 resultCode”才允许确认成功。
+            int confirmed = mapper.confirmSameTerminalAck(command.getId(), success, code, LocalDateTime.now());
+            if (confirmed > 0) {
+                log.info("[LKL网关MQTT回执][重复ACK并发幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                        command.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
+                return command.getCommandNo();
             }
             log.warn("[LKL网关MQTT回执][迟到ACK或命令已进入其它终态，不覆盖][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
                     command.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
@@ -147,6 +162,27 @@ public class CommandAckMatcher {
                     context.getGatewayMac(), context.getLogId(),
                     strictMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
             return null;
+        }
+
+        // 顺序重复 ACK：如果本次事务第一次 pending 查询就已经为空，说明前一个相同回包
+        // 可能早已把命令推进到终态并提交。此时允许回看同 gatewayMac + logId 的最新命令，
+        // 但必须同时满足“相同终态 resultCode + 相同协议签名”才返回。
+        // 注意：只有 strictCandidates 真的为空才走这里；如果存在 pending 命令但协议签名不匹配，
+        // 绝不能拿历史终态兜底，否则会掩盖真实的错包/串包。
+        if (strictCandidates.isEmpty()) {
+            SelfIotCommandDO terminal = mapper.selectLatestByGatewayMacAndProtocolCommandId(
+                    context.getGatewayMac(), context.getLogId());
+            String code = context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
+            if (isSameTerminalAck(terminal, code)) {
+                String ackMode = terminal.getAckMode();
+                if (ackMode == null) ackMode = policyResolver.resolveAckMode(terminal);
+                if (policyResolver.acceptsCorrelatedResponse(ackMode)
+                        && policyResolver.matchesExpectedAck(terminal, context)) {
+                    log.info("[LKL网关MQTT回执][重复ACK顺序候选命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
+                            terminal.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
+                    return terminal;
+                }
+            }
         }
 
         String semanticAction = resolveF004SemanticAction(context);
