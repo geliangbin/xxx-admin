@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtoc
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -68,9 +69,11 @@ public class GatewayCommandService {
         LklGatewayMqttFrame frame;
         byte[] frameBytes;
         long protocolCommandId;
+        boolean utcGeneratedByServer = false;
         if (StrUtil.isNotBlank(request.getPayloadHex())) {
             frameBytes = LklHexUtils.fromHex(request.getPayloadHex());
             frame = LklGatewayMqttFrameCodec.parseDownlink(frameBytes);
+            validateRuntimeDerivedRawFrame(frame);
             if (!Objects.equals(gatewayMac, frame.getGatewayMac())) {
                 throw new IllegalArgumentException("请求gatewayMac与payloadHex内gatewayMac不一致: request="
                         + gatewayMac + ", payload=" + frame.getGatewayMac());
@@ -87,6 +90,8 @@ public class GatewayCommandService {
             if (StrUtil.isBlank(request.getCmdTypeHex()) || StrUtil.isBlank(request.getCmdSubTypeHex())) {
                 throw new IllegalArgumentException("payloadHex为空时cmdTypeHex/cmdSubTypeHex不能为空");
             }
+            utcGeneratedByServer = isUtcSyncCommand(request.getCmdTypeHex(), request.getCmdSubTypeHex());
+            normalizeRuntimeDerivedContent(request);
             if (StrUtil.isNotBlank(request.getContentHex()) && request.getContentText() != null) {
                 throw new IllegalArgumentException("contentHex与contentText只能填写一个");
             }
@@ -118,6 +123,13 @@ public class GatewayCommandService {
         payload.put("commandIdHex", frame.getCommandIdHex());
         payload.put("downlinkTrailerPresent", false);
         payload.put("frameHex", LklHexUtils.toHex(frameBytes));
+        if (isUtcSyncCommand(frame.getCommandType(), frame.getCommandSubType())) {
+            long utcSeconds = unsignedInt32(frame.getContent());
+            payload.put("utcGeneratedByServer", utcGeneratedByServer);
+            payload.put("utcServerValidated", true);
+            payload.put("utcSeconds", utcSeconds);
+            payload.put("utcTime", Instant.ofEpochSecond(utcSeconds).toString());
+        }
         if (CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(request.getSourceType())) {
             payload.put("debug", true);
         }
@@ -125,6 +137,61 @@ public class GatewayCommandService {
         SelfIotCommandDO command = buildCommand(request, gatewayMac, protocolCommandId, payload);
         SelfIotCommandDO persisted = commandRecordService.createAndDispatch(command);
         return new GatewayDynamicCommandResult(command, persisted, frame);
+    }
+
+    /**
+     * 运行时派生协议字段统一在服务端最终生成。
+     *
+     * <p>F1/0A 的 content=4B 当前 UTC 秒，客户端传入值只用于兼容旧调用方，不再作为可信时间源。
+     * 这样浏览器停留时间、前端缓存或手工 Raw JSON 都不会把旧时间真正发给设备。</p>
+     */
+    private void validateRuntimeDerivedRawFrame(LklGatewayMqttFrame frame) {
+        if (frame == null || !isUtcSyncCommand(frame.getCommandType(), frame.getCommandSubType())) return;
+        if (frame.getContent() == null || frame.getContent().length != 4) {
+            throw new IllegalArgumentException("F1/0A payloadHex 的 UTC content 必须为4字节");
+        }
+        long utcSeconds = unsignedInt32(frame.getContent());
+        long nowSeconds = Instant.now().getEpochSecond();
+        long skewSeconds = Math.abs(nowSeconds - utcSeconds);
+        if (skewSeconds > 5L) {
+            throw new IllegalArgumentException("F1/0A payloadHex 中的 UTC 已过期 " + skewSeconds
+                    + " 秒；UTC对时必须使用当前时间，建议使用结构化 cmdTypeHex/cmdSubTypeHex 请求由服务端自动生成");
+        }
+    }
+
+    private void normalizeRuntimeDerivedContent(GatewayDynamicCommandRequest request) {
+        if (!isUtcSyncCommand(request.getCmdTypeHex(), request.getCmdSubTypeHex())) {
+            return;
+        }
+        long utcSeconds = Instant.now().getEpochSecond();
+        request.setContentText(null);
+        request.setContentHex(String.format("%08X", utcSeconds & 0xFFFFFFFFL));
+    }
+
+    private boolean isUtcSyncCommand(String typeHex, String subTypeHex) {
+        return parseHexByte(typeHex) == 0xF1 && parseHexByte(subTypeHex) == 0x0A;
+    }
+
+    private boolean isUtcSyncCommand(int type, int subType) {
+        return (type & 0xFF) == 0xF1 && (subType & 0xFF) == 0x0A;
+    }
+
+    private int parseHexByte(String value) {
+        if (StrUtil.isBlank(value)) return -1;
+        String normalized = value.trim();
+        if (normalized.startsWith("0x") || normalized.startsWith("0X")) {
+            normalized = normalized.substring(2);
+        }
+        if (!normalized.matches("(?i)^[0-9a-f]{1,2}$")) return -1;
+        return Integer.parseInt(normalized, 16);
+    }
+
+    private long unsignedInt32(byte[] content) {
+        if (content == null || content.length < 4) return 0L;
+        return ((long) content[0] & 0xFFL) << 24
+                | ((long) content[1] & 0xFFL) << 16
+                | ((long) content[2] & 0xFFL) << 8
+                | ((long) content[3] & 0xFFL);
     }
 
     private SelfIotCommandDO persist(GatewayCommandRequest request, String gatewayMac,

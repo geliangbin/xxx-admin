@@ -64,6 +64,30 @@ class CommandAckPolicyResolverTest {
         assertFalse(resolver.matchesExpectedAck(command, context));
     }
 
+
+    @Test
+    void f10aShouldMatchOnlyC203EchoingTheSameUtcValue() {
+        SelfIotCommandDO command = command(0xF1, 0x0A, "6AABA0B2");
+
+        assertEquals(CommandAckPolicyResolver.ACK_MODE_STRICT, resolver.resolveAckMode(command));
+
+        UplinkEventContext ok = context(0xC2, 0x03, "6AABA0B2");
+        ok.setUtcSeconds(0x6AABA0B2L);
+        assertTrue(resolver.matchesExpectedAck(command, ok));
+
+        UplinkEventContext wrongEcho = context(0xC2, 0x03, "6AAB9E7B");
+        wrongEcho.setUtcSeconds(0x6AABA0B2L);
+        assertFalse(resolver.matchesExpectedAck(command, wrongEcho));
+
+        UplinkEventContext staleFrameUtc = context(0xC2, 0x03, "6AABA0B2");
+        staleFrameUtc.setUtcSeconds(0x6AABA0B2L - 10L);
+        assertFalse(resolver.matchesExpectedAck(command, staleFrameUtc));
+
+        UplinkEventContext wrongType = context(0xC2, 0x02, "6AABA0B2");
+        wrongType.setUtcSeconds(0x6AABA0B2L);
+        assertFalse(resolver.matchesExpectedAck(command, wrongType));
+    }
+
     @Test
     void f109OtaShouldUseProgressAndMatchC204ToC207Echo() {
         SelfIotCommandDO command = command(0xF1, 0x09, "25");
