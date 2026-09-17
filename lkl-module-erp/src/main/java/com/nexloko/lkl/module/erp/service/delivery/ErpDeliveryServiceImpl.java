@@ -41,9 +41,9 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
         ErpDeliveryDO delivery = ErpDeliveryDO.builder()
                 .deliveryNo(generateDeliveryNo())
                 .outboundId(createReqVO.getOutboundId())
-                .outboundNo(createReqVO.getOutboundNo())
+                .outboundNo(resolveOutboundNo(createReqVO.getOutboundId(), createReqVO.getOutboundNo()))
                 .orderId(createReqVO.getOrderId())
-                .orderNo(createReqVO.getOrderNo())
+                .orderNo(resolveOrderNo(createReqVO.getOrderId(), createReqVO.getOrderNo()))
                 .logisticsCompany(createReqVO.getLogisticsCompany())
                 .logisticsNo(createReqVO.getLogisticsNo())
                 .deliveryDate(createReqVO.getDeliveryDate())
@@ -73,9 +73,9 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
         ErpDeliveryDO updateObj = ErpDeliveryDO.builder()
                 .id(updateReqVO.getId())
                 .outboundId(updateReqVO.getOutboundId())
-                .outboundNo(updateReqVO.getOutboundNo())
+                .outboundNo(resolveOutboundNo(updateReqVO.getOutboundId(), updateReqVO.getOutboundNo()))
                 .orderId(updateReqVO.getOrderId())
-                .orderNo(updateReqVO.getOrderNo())
+                .orderNo(resolveOrderNo(updateReqVO.getOrderId(), updateReqVO.getOrderNo()))
                 .logisticsCompany(updateReqVO.getLogisticsCompany())
                 .logisticsNo(updateReqVO.getLogisticsNo())
                 .deliveryDate(updateReqVO.getDeliveryDate())
@@ -126,6 +126,38 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
             delivery.setStatus(status);
             deliveryMapper.updateById(delivery);
         }
+    }
+
+    /**
+     * 解析出库单号：优先使用传入的出库单号，若为空则根据出库单ID查询
+     */
+    private String resolveOutboundNo(Long outboundId, String outboundNo) {
+        if (outboundNo != null && !outboundNo.isEmpty()) {
+            return outboundNo;
+        }
+        if (outboundId != null) {
+            var outbound = outboundService.getOutbound(outboundId);
+            if (outbound != null) {
+                return outbound.getOutboundNo();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 解析订单号：优先使用传入的订单号，若为空则根据订单ID查询
+     */
+    private String resolveOrderNo(Long orderId, String orderNo) {
+        if (orderNo != null && !orderNo.isEmpty()) {
+            return orderNo;
+        }
+        if (orderId != null) {
+            var order = orderService.getOrder(orderId);
+            if (order != null) {
+                return order.getOrderNo();
+            }
+        }
+        return null;
     }
 
 }
