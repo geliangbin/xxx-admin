@@ -88,6 +88,46 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void ensureBleDirectTopologyForDebug(DeviceDO childDevice, DeviceDO gatewayDevice,
+                                                RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind,
+                                                Integer slotNo) {
+        if (childDevice == null || gatewayDevice == null) {
+            throw new IllegalArgumentException("网关与门锁必须先入库后才能执行F0/04");
+        }
+        if (!Objects.equals(gatewayDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            throw new IllegalArgumentException("gatewayMac对应设备不是网关(device_type=7): " + gatewayDevice.getDeviceMac());
+        }
+        if (!Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_LOCK)) {
+            throw new IllegalArgumentException("targetMac对应设备不是门锁(device_type=1): " + childDevice.getDeviceMac());
+        }
+        if (slotNo == null || slotNo < 1 || slotNo > MAX_DIRECT_LOCK_SIZE) {
+            throw new IllegalArgumentException("F0/04 BLE直连门锁槽位必须为1~" + MAX_DIRECT_LOCK_SIZE + "，实际=" + slotNo);
+        }
+
+        SelfIotGatewayTopologyDO currentByChild = topologyMapper.selectActiveByChildDeviceId(childDevice.getId());
+        if (currentByChild != null && currentByChild.getGatewayDeviceId() != null
+                && !Objects.equals(currentByChild.getGatewayDeviceId(), gatewayDevice.getId())) {
+            throw new IllegalStateException("该门锁已绑定其它网关，禁止重复绑定：childMac="
+                    + normalizeMac(childDevice.getDeviceMac()) + ", currentGatewayMac=" + currentByChild.getGatewayMac());
+        }
+
+        int directIndex = slotNo - 1;
+        SelfIotGatewayTopologyDO currentBySlot = topologyMapper
+                .selectActiveByGatewayDeviceAndDirectIndex(gatewayDevice.getId(), directIndex);
+        if (currentBySlot != null && !Objects.equals(currentBySlot.getChildDeviceId(), childDevice.getId())) {
+            throw new IllegalStateException("该网关槽位已被其它门锁占用：slot=" + slotNo
+                    + ", occupiedChildMac=" + currentBySlot.getChildMac());
+        }
+
+        upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
+                "BLE_DIRECT", slotNo, directIndex,
+                "debug_f004_bind_pending", "MQTT调试F0/04绑定待C5/01确认");
+        topologyMapper.updateConfiguredFlagByChildDeviceId(childDevice.getId(), 0,
+                "debug_f004_bind_pending", "MQTT调试F0/04已下发前置校验通过，等待设备回执");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void ensureLogicalTopology(DeviceDO childDevice, DeviceDO gatewayDevice,
                                       RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind) {
         if (childDevice == null || gatewayDevice == null

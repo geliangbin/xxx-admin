@@ -25,8 +25,10 @@ import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
+import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import io.swagger.v3.oas.annotations.Operation;
@@ -81,6 +83,7 @@ public class LklGatewayMqttDebugController {
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
     @Resource private SelfIotDeviceService selfIotDeviceService;
+    @Resource private MqttDebugF004RelationService f004DebugRelationService;
 
     @PermitAll
     @GetMapping("/connection-status")
@@ -90,89 +93,892 @@ public class LklGatewayMqttDebugController {
     }
 
     @PermitAll
+    @GetMapping("/f004/bindings")
+    @Operation(summary = "调试：查询当前网关 F0/04 门锁关系（调试关系优先，兼容旧正式拓扑展示）")
+    public CommonResult<List<MqttDebugF004RelationService.BindingView>> listF004Bindings(
+            @RequestParam("gatewayMac") String gatewayMac) {
+        return success(f004DebugRelationService.listCurrentBindings(gatewayMac));
+    }
+
+    @PermitAll
+    @GetMapping("/f004/precheck")
+    @Operation(summary = "调试：F0/04绑定/解绑前置校验（默认只校验当前网关-门锁关系，不校验入库/酒店/房间/其它网关）")
+    public CommonResult<MqttDebugF004RelationService.PrecheckResult> precheckF004(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("childMac") String childMac,
+            @RequestParam(value = "slotNo", required = false) Integer slotNo,
+            @RequestParam(value = "operation", defaultValue = "BIND") String operation) {
+        boolean unbind = "UNBIND".equalsIgnoreCase(operation);
+        return success(f004DebugRelationService.precheck(gatewayMac, childMac, slotNo, unbind));
+    }
+
+    @PermitAll
     @PostMapping("/publish-service")
     @Operation(summary = "调试：通过公共GatewayCommandService创建正式命令并统一发布网关下行")
     public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(
             @Valid @RequestBody LklGatewayMqttDebugPublishReqVO reqVO) {
-        String gatewayMac = normalizeMac(reqVO.getGatewayMac());
-        validateDebugTransport(reqVO);
 
-        // Debug 只放宽“必须绑定房间/必须存在设备主数据”的业务前置条件，
-        // 命令创建、commandId、0x50组帧、持久化和Dispatcher与真实业务完全共用。
-        DeviceDO gatewayDevice = deviceMapper.selectByDeviceMac(gatewayMac);
-        if (gatewayDevice != null && Boolean.TRUE.equals(gatewayDevice.getDeleted())) {
-            gatewayDevice = null;
+        // ============================================================
+        // 1. 请求入口：先记录原始 MAC，再做标准化
+        // ============================================================
+        String rawGatewayMac = reqVO.getGatewayMac();
+        String gatewayMac = normalizeMac(rawGatewayMac);
+
+        log.info(
+                "[LKL网关MQTT联调][publish-service][请求开始]"
+                        + "[rawGatewayMac={}]"
+                        + "[gatewayMac={}]"
+                        + "[commandId={}]"
+                        + "[cmdType={}]"
+                        + "[cmdSubType={}]"
+                        + "[qos={}]"
+                        + "[expireSeconds={}]",
+                rawGatewayMac,
+                gatewayMac,
+                reqVO.getCommandId(),
+                reqVO.getCmdTypeHex(),
+                reqVO.getCmdSubTypeHex(),
+                reqVO.getQos(),
+                reqVO.getExpireSeconds()
+        );
+
+        /*
+         * 注意：
+         * 不要在这里直接打印：
+         *
+         * log.info("req={}", JsonUtils.toJsonString(reqVO));
+         *
+         * 因为 contentText / contentHex 后面可能包含：
+         * 1. WiFi 密码
+         * 2. 设备密码
+         * 3. 鉴权信息
+         *
+         * 日志只记录协议元数据。
+         */
+
+        try {
+
+            // ========================================================
+            // 2. 校验 MQTT 调试传输参数
+            // ========================================================
+            log.debug(
+                    "[LKL网关MQTT联调][传输参数校验][开始]"
+                            + "[gatewayMac={}]"
+                            + "[cmdType={}]"
+                            + "[cmdSubType={}]",
+                    gatewayMac,
+                    reqVO.getCmdTypeHex(),
+                    reqVO.getCmdSubTypeHex()
+            );
+
+            validateDebugTransport(reqVO);
+
+            log.debug(
+                    "[LKL网关MQTT联调][传输参数校验][通过]"
+                            + "[gatewayMac={}]"
+                            + "[cmdType={}]"
+                            + "[cmdSubType={}]",
+                    gatewayMac,
+                    reqVO.getCmdTypeHex(),
+                    reqVO.getCmdSubTypeHex()
+            );
+
+            // ========================================================
+            // 3. F0/04 识别
+            //
+            // F0/04 必须先识别：
+            // 该命令走“纯调试关系”，连 h_device / 房间绑定查询都不作为前置。
+            // ========================================================
+            F004DebugContext f004 = resolveAndPrepareF004(reqVO, gatewayMac);
+
+            if (f004 != null) {
+
+                log.info(
+                        "[LKL网关MQTT联调][F0/04识别成功]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[operation={}]"
+                                + "[unbind={}]"
+                                + "[cmdType={}]"
+                                + "[cmdSubType={}]",
+                        gatewayMac,
+                        f004.childMac,
+                        f004.unbind ? "UNBIND" : "BIND",
+                        f004.unbind,
+                        reqVO.getCmdTypeHex(),
+                        reqVO.getCmdSubTypeHex()
+                );
+
+            } else {
+
+                log.info(
+                        "[LKL网关MQTT联调][普通动态命令]"
+                                + "[gatewayMac={}]"
+                                + "[cmdType={}]"
+                                + "[cmdSubType={}]"
+                                + "[F004=false]",
+                        gatewayMac,
+                        reqVO.getCmdTypeHex(),
+                        reqVO.getCmdSubTypeHex()
+                );
+            }
+
+            // ========================================================
+            // 4. 非 F0/04 才查询正式设备 / 房间绑定关系
+            // ========================================================
+            DeviceDO gatewayDevice = null;
+            RoomDeviceBindDO gatewayBind = null;
+
+            if (f004 == null) {
+
+                log.debug(
+                        "[LKL网关MQTT联调][主数据查询][开始]"
+                                + "[gatewayMac={}]",
+                        gatewayMac
+                );
+
+                gatewayDevice = deviceMapper.selectByDeviceMac(gatewayMac);
+
+                if (gatewayDevice != null) {
+
+                    log.info(
+                            "[LKL网关MQTT联调][网关设备查询]"
+                                    + "[gatewayMac={}]"
+                                    + "[deviceFound=true]"
+                                    + "[deviceId={}]"
+                                    + "[deviceMac={}]"
+                                    + "[deviceType={}]"
+                                    + "[deleted={}]",
+                            gatewayMac,
+                            gatewayDevice.getId(),
+                            gatewayDevice.getDeviceMac(),
+                            gatewayDevice.getDeviceType(),
+                            gatewayDevice.getDeleted()
+                    );
+
+                    if (Boolean.TRUE.equals(gatewayDevice.getDeleted())) {
+
+                        log.warn(
+                                "[LKL网关MQTT联调][网关设备已逻辑删除]"
+                                        + "[gatewayMac={}]"
+                                        + "[deviceId={}]"
+                                        + "[deviceMac={}]"
+                                        + "，本次按未入库设备处理",
+                                gatewayMac,
+                                gatewayDevice.getId(),
+                                gatewayDevice.getDeviceMac()
+                        );
+
+                        gatewayDevice = null;
+                    }
+
+                } else {
+
+                    log.info(
+                            "[LKL网关MQTT联调][网关设备查询]"
+                                    + "[gatewayMac={}]"
+                                    + "[deviceFound=false]"
+                                    + "，允许继续进行MQTT调试下发",
+                            gatewayMac
+                    );
+                }
+
+                gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gatewayMac);
+
+                if (gatewayBind != null) {
+
+                    log.info(
+                            "[LKL网关MQTT联调][网关房间绑定查询]"
+                                    + "[gatewayMac={}]"
+                                    + "[bindFound=true]"
+                                    + "[bindId={}]"
+                                    + "[storeId={}]"
+                                    + "[roomId={}]"
+                                    + "[deviceId={}]",
+                            gatewayMac,
+                            gatewayBind.getId(),
+                            gatewayBind.getStoreId(),
+                            gatewayBind.getRoomId(),
+                            gatewayBind.getDeviceId()
+                    );
+
+                } else {
+
+                    log.info(
+                            "[LKL网关MQTT联调][网关房间绑定查询]"
+                                    + "[gatewayMac={}]"
+                                    + "[bindFound=false]"
+                                    + "，允许继续进行MQTT调试下发",
+                            gatewayMac
+                    );
+                }
+            }
+
+            // ========================================================
+            // 5. 构造统一 GatewayDynamicCommandRequest
+            // ========================================================
+            GatewayDynamicCommandRequest commandRequest =
+                    new GatewayDynamicCommandRequest();
+
+            if (f004 != null) {
+
+                /*
+                 * F0/04 调试关系必须与正式酒店/房间/设备拓扑彻底解耦：
+                 *
+                 * 即使该 MAC 恰好已存在 h_device / h_room_device_bind，
+                 * 也不把这些 ID 写入调试命令。
+                 *
+                 * 避免 ACK 到达后误改真实业务关系。
+                 *
+                 * 调试绑定关系：
+                 * MqttDebugF004RelationService
+                 */
+
+                commandRequest.setStoreId(null);
+                commandRequest.setRoomId(null);
+                commandRequest.setBindId(null);
+                commandRequest.setDeviceId(null);
+
+                // F0/04 下的 deviceMac 是子设备 / 门锁 MAC
+                commandRequest.setDeviceMac(f004.childMac);
+
+                commandRequest.setGatewayDeviceId(null);
+                commandRequest.setGatewayMac(gatewayMac);
+
+                commandRequest.setCommandType("config");
+
+                commandRequest.setCommandName(
+                        f004.unbind
+                                ? "MQTT联调-F0/04解绑BLE直连门锁"
+                                : "MQTT联调-F0/04绑定BLE直连门锁"
+                );
+
+                commandRequest.setAction(
+                        f004.unbind
+                                ? "unbind_child"
+                                : "bind_child"
+                );
+
+                log.info(
+                        "[LKL网关MQTT联调][F0/04构造命令]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[action={}]"
+                                + "[storeId=null]"
+                                + "[roomId=null]"
+                                + "[bindId=null]"
+                                + "[deviceId=null]"
+                                + "[gatewayDeviceId=null]",
+                        gatewayMac,
+                        f004.childMac,
+                        commandRequest.getAction()
+                );
+
+            } else {
+
+                Long storeId = gatewayBind == null
+                        ? null
+                        : gatewayBind.getStoreId();
+
+                Long roomId = gatewayBind == null
+                        ? null
+                        : gatewayBind.getRoomId();
+
+                Long bindId = gatewayBind == null
+                        ? null
+                        : gatewayBind.getId();
+
+                Long deviceId = gatewayDevice == null
+                        ? null
+                        : gatewayDevice.getId();
+
+                commandRequest.setStoreId(storeId);
+                commandRequest.setRoomId(roomId);
+                commandRequest.setBindId(bindId);
+
+                commandRequest.setDeviceId(deviceId);
+                commandRequest.setDeviceMac(gatewayMac);
+
+                commandRequest.setGatewayDeviceId(deviceId);
+                commandRequest.setGatewayMac(gatewayMac);
+
+                commandRequest.setCommandType("mqtt_dynamic");
+                commandRequest.setCommandName("MQTT联调公共Service");
+                commandRequest.setAction("mqtt_dynamic");
+
+                log.info(
+                        "[LKL网关MQTT联调][普通命令构造]"
+                                + "[gatewayMac={}]"
+                                + "[deviceId={}]"
+                                + "[gatewayDeviceId={}]"
+                                + "[storeId={}]"
+                                + "[roomId={}]"
+                                + "[bindId={}]",
+                        gatewayMac,
+                        deviceId,
+                        deviceId,
+                        storeId,
+                        roomId,
+                        bindId
+                );
+            }
+
+            // ========================================================
+            // 6. 设置公共命令属性
+            // ========================================================
+            commandRequest.setSourceType(
+                    CommandAckPolicyResolver.SOURCE_DEBUG
+            );
+
+            int expireSeconds =
+                    reqVO.getExpireSeconds() == null
+                            ? DEBUG_RESPONSE_TIMEOUT_SECONDS
+                            : Math.max(
+                            DEBUG_RESPONSE_TIMEOUT_SECONDS,
+                            reqVO.getExpireSeconds()
+                    );
+
+            commandRequest.setExpireSeconds(expireSeconds);
+
+            commandRequest.setResultMsg(
+                    "Debug命令已进入公共GatewayCommandService，与真实设备控制共用Dispatcher"
+            );
+
+            commandRequest.setPayloadHex(reqVO.getPayloadHex());
+            commandRequest.setCommandId(reqVO.getCommandId());
+            commandRequest.setCmdTypeHex(reqVO.getCmdTypeHex());
+            commandRequest.setCmdSubTypeHex(reqVO.getCmdSubTypeHex());
+            commandRequest.setContentHex(reqVO.getContentHex());
+            commandRequest.setContentText(reqVO.getContentText());
+
+            log.info(
+                    "[LKL网关MQTT联调][命令提交准备]"
+                            + "[gatewayMac={}]"
+                            + "[childMac={}]"
+                            + "[commandId={}]"
+                            + "[cmdType={}]"
+                            + "[cmdSubType={}]"
+                            + "[commandType={}]"
+                            + "[commandName={}]"
+                            + "[action={}]"
+                            + "[sourceType={}]"
+                            + "[expireSeconds={}]"
+                            + "[payloadHexLength={}]"
+                            + "[contentHexLength={}]"
+                            + "[contentTextLength={}]",
+                    gatewayMac,
+                    f004 == null ? null : f004.childMac,
+                    reqVO.getCommandId(),
+                    reqVO.getCmdTypeHex(),
+                    reqVO.getCmdSubTypeHex(),
+                    commandRequest.getCommandType(),
+                    commandRequest.getCommandName(),
+                    commandRequest.getAction(),
+                    commandRequest.getSourceType(),
+                    expireSeconds,
+                    lengthOf(reqVO.getPayloadHex()),
+                    lengthOf(reqVO.getContentHex()),
+                    lengthOf(reqVO.getContentText())
+            );
+
+            // ========================================================
+            // 7. 通过公共 GatewayCommandService 提交
+            // ========================================================
+            GatewayDynamicCommandResult submitted;
+
+            try {
+
+                submitted = gatewayCommandService.submitDynamic(commandRequest);
+
+                if (submitted == null) {
+
+                    log.error(
+                            "[LKL网关MQTT联调][命令提交异常]"
+                                    + "[gatewayMac={}]"
+                                    + "[childMac={}]"
+                                    + "[reason=submitted为空]",
+                            gatewayMac,
+                            f004 == null ? null : f004.childMac
+                    );
+
+                    throw new IllegalStateException(
+                            "GatewayCommandService.submitDynamic 返回空结果"
+                    );
+                }
+
+                SelfIotCommandDO persistedCommand =
+                        submitted.getPersistedCommand();
+
+                log.info(
+                        "[LKL网关MQTT联调][命令提交成功]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[dbCommandId={}]"
+                                + "[commandNo={}]"
+                                + "[protocolCommandId={}]"
+                                + "[status={}]"
+                                + "[action={}]"
+                                + "[sourceType={}]"
+                                + "[ackMode={}]",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac,
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getId(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getCommandNo(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getProtocolCommandId(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getStatus(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getAction(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getSourceType(),
+                        persistedCommand == null
+                                ? null
+                                : persistedCommand.getAckMode()
+                );
+
+                // ====================================================
+                // 8. F0/04：建立调试关系与 command 的关联
+                // ====================================================
+                if (f004 != null) {
+
+                    log.info(
+                            "[LKL网关MQTT联调][F0/04关系挂载][开始]"
+                                    + "[gatewayMac={}]"
+                                    + "[childMac={}]"
+                                    + "[operation={}]"
+                                    + "[commandId={}]"
+                                    + "[commandNo={}]",
+                            gatewayMac,
+                            f004.childMac,
+                            f004.unbind ? "UNBIND" : "BIND",
+                            persistedCommand == null
+                                    ? null
+                                    : persistedCommand.getId(),
+                            persistedCommand == null
+                                    ? null
+                                    : persistedCommand.getCommandNo()
+                    );
+
+                    f004DebugRelationService.attachCommand(
+                            gatewayMac,
+                            f004.childMac,
+                            persistedCommand
+                    );
+
+                    log.info(
+                            "[LKL网关MQTT联调][F0/04关系挂载][完成]"
+                                    + "[gatewayMac={}]"
+                                    + "[childMac={}]"
+                                    + "[operation={}]"
+                                    + "[commandId={}]"
+                                    + "[commandNo={}]",
+                            gatewayMac,
+                            f004.childMac,
+                            f004.unbind ? "UNBIND" : "BIND",
+                            persistedCommand == null
+                                    ? null
+                                    : persistedCommand.getId(),
+                            persistedCommand == null
+                                    ? null
+                                    : persistedCommand.getCommandNo()
+                    );
+                }
+
+            } catch (RuntimeException ex) {
+
+                log.error(
+                        "[LKL网关MQTT联调][命令提交失败]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[operation={}]"
+                                + "[commandId={}]"
+                                + "[cmdType={}]"
+                                + "[cmdSubType={}]"
+                                + "[error={}]",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac,
+                        f004 == null
+                                ? "NORMAL"
+                                : (f004.unbind ? "UNBIND" : "BIND"),
+                        reqVO.getCommandId(),
+                        reqVO.getCmdTypeHex(),
+                        reqVO.getCmdSubTypeHex(),
+                        ex.getMessage(),
+                        ex
+                );
+
+                if (f004 != null) {
+
+                    try {
+
+                        log.warn(
+                                "[LKL网关MQTT联调][F0/04标记下发失败][开始]"
+                                        + "[gatewayMac={}]"
+                                        + "[childMac={}]"
+                                        + "[operation={}]"
+                                        + "[error={}]",
+                                gatewayMac,
+                                f004.childMac,
+                                f004.unbind ? "UNBIND" : "BIND",
+                                ex.getMessage()
+                        );
+
+                        f004DebugRelationService.markDispatchFailed(
+                                gatewayMac,
+                                f004.childMac,
+                                f004.unbind,
+                                ex.getMessage()
+                        );
+
+                        log.warn(
+                                "[LKL网关MQTT联调][F0/04标记下发失败][完成]"
+                                        + "[gatewayMac={}]"
+                                        + "[childMac={}]"
+                                        + "[operation={}]",
+                                gatewayMac,
+                                f004.childMac,
+                                f004.unbind ? "UNBIND" : "BIND"
+                        );
+
+                    } catch (Exception relationEx) {
+
+                        // 这里不能覆盖真正的 MQTT 下发异常
+                        log.error(
+                                "[LKL网关MQTT联调][F0/04标记下发失败异常]"
+                                        + "[gatewayMac={}]"
+                                        + "[childMac={}]"
+                                        + "[operation={}]"
+                                        + "[originalError={}]"
+                                        + "[relationError={}]",
+                                gatewayMac,
+                                f004.childMac,
+                                f004.unbind ? "UNBIND" : "BIND",
+                                ex.getMessage(),
+                                relationEx.getMessage(),
+                                relationEx
+                        );
+                    }
+                }
+
+                throw ex;
+            }
+
+            // ========================================================
+            // 9. 获取最终 MQTT Frame
+            // ========================================================
+            LklGatewayMqttFrame frame = submitted.getFrame();
+
+            if (frame == null) {
+
+                log.error(
+                        "[LKL网关MQTT联调][Frame异常]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[reason=frame为空]",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac
+                );
+
+                throw new IllegalStateException(
+                        "GatewayCommandService 返回的 MQTT Frame 为空"
+                );
+            }
+
+            byte[] payload = frame.getRawPayload();
+
+            if (payload == null) {
+                payload = new byte[0];
+            }
+
+            SelfIotCommandDO persisted =
+                    submitted.getPersistedCommand();
+
+            log.info(
+                    "[LKL网关MQTT联调][MQTT Frame已生成]"
+                            + "[gatewayMac={}]"
+                            + "[childMac={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[frameCommandId={}]"
+                            + "[frameCommandIdHex={}]"
+                            + "[payloadBytes={}]",
+                    gatewayMac,
+                    f004 == null ? null : f004.childMac,
+                    persisted == null
+                            ? null
+                            : persisted.getCommandNo(),
+                    persisted == null
+                            ? null
+                            : persisted.getProtocolCommandId(),
+                    frame.getCommandId(),
+                    frame.getCommandIdHex(),
+                    payload.length
+            );
+
+            // ========================================================
+            // 10. 再查询一次数据库最终状态
+            // ========================================================
+            SelfIotCommandDO latest = null;
+
+            if (persisted != null && persisted.getId() != null) {
+
+                latest = commandMapper.selectById(persisted.getId());
+
+                log.debug(
+                        "[LKL网关MQTT联调][命令状态回查]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[commandId={}]"
+                                + "[commandNo={}]"
+                                + "[dbHit={}]",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac,
+                        persisted.getId(),
+                        persisted.getCommandNo(),
+                        latest != null
+                );
+            }
+
+            if (latest == null) {
+                latest = persisted;
+            }
+
+            if (latest == null) {
+
+                log.error(
+                        "[LKL网关MQTT联调][命令状态异常]"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[reason=最终命令记录为空]",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac
+                );
+
+                throw new IllegalStateException("MQTT调试命令记录为空");
+            }
+
+            // ========================================================
+            // 11. MQTT Topic
+            // ========================================================
+            String productKey = configuredProductKey();
+            int qos = configuredQos();
+
+            String topic =
+                    LklMqttTopicBuilder.service(
+                            productKey,
+                            gatewayMac
+                    );
+
+            log.info(
+                    "[LKL网关MQTT联调][MQTT下行信息]"
+                            + "[productKey={}]"
+                            + "[gatewayMac={}]"
+                            + "[childMac={}]"
+                            + "[topic={}]"
+                            + "[qos={}]"
+                            + "[mqttConnected={}]"
+                            + "[protocolVersion={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[payloadBytes={}]",
+                    productKey,
+                    gatewayMac,
+                    f004 == null ? null : f004.childMac,
+                    topic,
+                    qos,
+                    lklMqttTemplate.isConnected(),
+                    lklMqttTemplate.protocolVersion() == null
+                            ? null
+                            : lklMqttTemplate.protocolVersion().name(),
+                    latest.getCommandNo(),
+                    latest.getProtocolCommandId(),
+                    payload.length
+            );
+
+            // ========================================================
+            // 12. 构造响应
+            // ========================================================
+            LklGatewayMqttDebugPublishRespVO resp =
+                    new LklGatewayMqttDebugPublishRespVO();
+
+            resp.setCommandNo(latest.getCommandNo());
+            resp.setStatus(latest.getStatus());
+            resp.setResultCode(latest.getResultCode());
+            resp.setResultMsg(latest.getResultMsg());
+            resp.setAckMode(latest.getAckMode());
+            resp.setSourceType(latest.getSourceType());
+
+            resp.setTopic(topic);
+
+            resp.setPayloadHex(
+                    LklHexUtils.toHex(payload)
+            );
+
+            resp.setPayloadBytes(payload.length);
+            resp.setQos(qos);
+            resp.setRetained(false);
+
+            resp.setMqttConnected(
+                    lklMqttTemplate.isConnected()
+            );
+
+            resp.setProtocolVersion(
+                    lklMqttTemplate.protocolVersion() == null
+                            ? null
+                            : lklMqttTemplate.protocolVersion().name()
+            );
+
+            resp.setSubscribeByMqttFx(topic);
+
+            resp.setServerSubscribe(
+                    LklMqttTopicBuilder.sharedEvent()
+            );
+
+            resp.setCommandId(
+                    frame.getCommandId()
+            );
+
+            resp.setCommandIdHex(
+                    frame.getCommandIdHex()
+            );
+
+            resp.setDownlinkTrailerPresent(false);
+            resp.setCheckPasswordHex(null);
+            resp.setChecksumHex(null);
+
+            // ========================================================
+            // 13. 结构化日志
+            // ========================================================
+            DownlinkCommandContext logContext =
+                    DownlinkCommandContext.from(
+                            topic,
+                            frame
+                    );
+
+            logContext.setCommandNo(
+                    latest.getCommandNo()
+            );
+
+            logContext.setAction(
+                    latest.getAction()
+            );
+
+            logContext.setQos(qos);
+            logContext.setRetained(false);
+
+            logContext.setMqttProtocol(
+                    resp.getProtocolVersion()
+            );
+
+            logContext.setMqttConnected(
+                    resp.getMqttConnected()
+            );
+
+            log.info(
+                    "[LKL网关MQTT联调]"
+                            + "[公共GatewayCommandService]"
+                            + "[gatewayMac={}]"
+                            + "[childMac={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[ackMode={}]"
+                            + "[sourceType={}]"
+                            + "[status={}]"
+                            + "[resultCode={}]"
+                            + "[结构化明细] {}",
+                    gatewayMac,
+                    f004 == null ? null : f004.childMac,
+                    latest.getCommandNo(),
+                    latest.getProtocolCommandId(),
+                    latest.getAckMode(),
+                    latest.getSourceType(),
+                    latest.getStatus(),
+                    latest.getResultCode(),
+                    JsonUtils.toJsonString(
+                            logContext.toLogMap()
+                    )
+            );
+
+            // ========================================================
+            // 14. 请求完成日志
+            // ========================================================
+            log.info(
+                    "[LKL网关MQTT联调][publish-service][请求完成]"
+                            + "[gatewayMac={}]"
+                            + "[childMac={}]"
+                            + "[operation={}]"
+                            + "[commandDbId={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[frameCommandId={}]"
+                            + "[status={}]"
+                            + "[resultCode={}]"
+                            + "[topic={}]"
+                            + "[mqttConnected={}]",
+                    gatewayMac,
+                    f004 == null ? null : f004.childMac,
+                    f004 == null
+                            ? "NORMAL"
+                            : (f004.unbind ? "UNBIND" : "BIND"),
+                    latest.getId(),
+                    latest.getCommandNo(),
+                    latest.getProtocolCommandId(),
+                    frame.getCommandId(),
+                    latest.getStatus(),
+                    latest.getResultCode(),
+                    topic,
+                    resp.getMqttConnected()
+            );
+
+            return success(resp);
+
+        } catch (RuntimeException ex) {
+
+            // 最外层兜底日志。
+            // 上面的 submitDynamic catch 虽然已经打印过，
+            // 但是 resolveF004 / validateDebugTransport / 查询数据库等异常
+            // 都可能发生在 submitDynamic 之前。
+            log.error(
+                    "[LKL网关MQTT联调][publish-service][请求失败]"
+                            + "[rawGatewayMac={}]"
+                            + "[gatewayMac={}]"
+                            + "[commandId={}]"
+                            + "[cmdType={}]"
+                            + "[cmdSubType={}]"
+                            + "[errorType={}]"
+                            + "[error={}]",
+                    rawGatewayMac,
+                    gatewayMac,
+                    reqVO.getCommandId(),
+                    reqVO.getCmdTypeHex(),
+                    reqVO.getCmdSubTypeHex(),
+                    ex.getClass().getSimpleName(),
+                    ex.getMessage(),
+                    ex
+            );
+
+            throw ex;
         }
-        RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(gatewayMac);
-
-        GatewayDynamicCommandRequest commandRequest = new GatewayDynamicCommandRequest();
-        commandRequest.setStoreId(gatewayBind == null ? null : gatewayBind.getStoreId());
-        commandRequest.setRoomId(gatewayBind == null ? null : gatewayBind.getRoomId());
-        commandRequest.setBindId(gatewayBind == null ? null : gatewayBind.getId());
-        commandRequest.setDeviceId(gatewayDevice == null ? null : gatewayDevice.getId());
-        commandRequest.setDeviceMac(gatewayMac);
-        commandRequest.setGatewayDeviceId(gatewayDevice == null ? null : gatewayDevice.getId());
-        commandRequest.setGatewayMac(gatewayMac);
-        commandRequest.setCommandType("mqtt_dynamic");
-        commandRequest.setCommandName("MQTT联调公共Service");
-        commandRequest.setAction("mqtt_dynamic");
-        commandRequest.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
-        commandRequest.setExpireSeconds(reqVO.getExpireSeconds() == null
-                ? DEBUG_RESPONSE_TIMEOUT_SECONDS
-                : Math.max(DEBUG_RESPONSE_TIMEOUT_SECONDS, reqVO.getExpireSeconds()));
-        commandRequest.setResultMsg("Debug命令已进入公共GatewayCommandService，与真实设备控制共用Dispatcher");
-        commandRequest.setPayloadHex(reqVO.getPayloadHex());
-        commandRequest.setCommandId(reqVO.getCommandId());
-        commandRequest.setCmdTypeHex(reqVO.getCmdTypeHex());
-        commandRequest.setCmdSubTypeHex(reqVO.getCmdSubTypeHex());
-        commandRequest.setContentHex(reqVO.getContentHex());
-        commandRequest.setContentText(reqVO.getContentText());
-
-        GatewayDynamicCommandResult submitted = gatewayCommandService.submitDynamic(commandRequest);
-        LklGatewayMqttFrame frame = submitted.getFrame();
-        byte[] payload = frame.getRawPayload();
-        SelfIotCommandDO latest = commandMapper.selectById(submitted.getPersistedCommand().getId());
-        if (latest == null) latest = submitted.getPersistedCommand();
-
-        String productKey = configuredProductKey();
-        int qos = configuredQos();
-        String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
-
-        LklGatewayMqttDebugPublishRespVO resp = new LklGatewayMqttDebugPublishRespVO();
-        resp.setCommandNo(latest.getCommandNo());
-        resp.setStatus(latest.getStatus());
-        resp.setResultCode(latest.getResultCode());
-        resp.setResultMsg(latest.getResultMsg());
-        resp.setAckMode(latest.getAckMode());
-        resp.setSourceType(latest.getSourceType());
-        resp.setTopic(topic);
-        resp.setPayloadHex(LklHexUtils.toHex(payload));
-        resp.setPayloadBytes(payload.length);
-        resp.setQos(qos);
-        resp.setRetained(false);
-        resp.setMqttConnected(lklMqttTemplate.isConnected());
-        resp.setProtocolVersion(lklMqttTemplate.protocolVersion() == null ? null : lklMqttTemplate.protocolVersion().name());
-        resp.setSubscribeByMqttFx(topic);
-        resp.setServerSubscribe(LklMqttTopicBuilder.sharedEvent());
-        resp.setCommandId(frame.getCommandId());
-        resp.setCommandIdHex(frame.getCommandIdHex());
-        resp.setDownlinkTrailerPresent(false);
-        resp.setCheckPasswordHex(null);
-        resp.setChecksumHex(null);
-
-        DownlinkCommandContext logContext = DownlinkCommandContext.from(topic, frame);
-        logContext.setCommandNo(latest.getCommandNo());
-        logContext.setAction(latest.getAction());
-        logContext.setQos(qos);
-        logContext.setRetained(false);
-        logContext.setMqttProtocol(resp.getProtocolVersion());
-        logContext.setMqttConnected(resp.getMqttConnected());
-        log.info("[LKL网关MQTT联调][公共GatewayCommandService][ackMode={}, sourceType={}, status={}, resultCode={}][结构化明细] {}",
-                latest.getAckMode(), latest.getSourceType(), latest.getStatus(), latest.getResultCode(),
-                JsonUtils.toJsonString(logContext.toLogMap()));
-        return success(resp);
     }
 
+    /**
+     * 安全获取字符串长度。
+     *
+     * 调试日志中不直接打印 contentText / contentHex，
+     * 避免 WiFi 密码、设备密码等敏感内容进入日志。
+     */
+    private int lengthOf(String value) {
+        return value == null ? 0 : value.length();
+    }
 
     @PermitAll
     @GetMapping("/commands")
@@ -320,6 +1126,48 @@ public class LklGatewayMqttDebugController {
         return success(resp);
     }
 
+
+    /**
+     * F0/04 调试命令只维护“调试网关 -> 门锁”关系，不要求门锁已入库、已绑定酒店/房间，
+     * 也不检查它在正式业务里是否属于其它网关。MAC 格式、F0/04 7B 格式、槽位范围以及
+     * “当前网关不能重复绑定同一门锁”仍属于调试协议/关系层硬约束。
+     */
+    private F004DebugContext resolveAndPrepareF004(LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
+        if (!"F0".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdTypeHex()))
+                || !"04".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdSubTypeHex()))) {
+            return null;
+        }
+        String contentHex = LklHexUtils.toHex(LklHexUtils.fromHex(reqVO.getContentHex()));
+        if (contentHex.length() != 14) {
+            throw new IllegalArgumentException("F0/04 contentHex必须是7字节：1B槽位/解绑标记 + 6B门锁MAC，实际=" + contentHex);
+        }
+        int marker = Integer.parseInt(contentHex.substring(0, 2), 16);
+        boolean unbind = marker == 0;
+        if (!unbind && (marker < 1 || marker > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS)) {
+            throw new IllegalArgumentException("F0/04绑定槽位必须为01~"
+                    + String.format("%02X", LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) + "，实际="
+                    + contentHex.substring(0, 2));
+        }
+
+        String childMac = normalizeMac(contentHex.substring(2));
+        F004DebugContext ctx = new F004DebugContext();
+        ctx.childMac = childMac;
+        ctx.unbind = unbind;
+        if (unbind) {
+            // 解绑下行协议本身是 00 + childMac；slot 仅从当前调试关系读取用于页面/诊断，不写入 payload。
+            ctx.slotNo = f004DebugRelationService.prepareUnbind(gatewayMac, childMac);
+        } else {
+            ctx.slotNo = marker;
+            f004DebugRelationService.prepareBind(gatewayMac, childMac, marker);
+        }
+        return ctx;
+    }
+
+    private static final class F004DebugContext {
+        private String childMac;
+        private Integer slotNo;
+        private boolean unbind;
+    }
 
     private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {

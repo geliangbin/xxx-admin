@@ -12,6 +12,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRe
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,7 @@ public class CommandAckMatcher {
     @Resource private DeviceMapper deviceMapper;
     @Resource private DeviceBindRecordMapper deviceBindRecordMapper;
     @Resource private CommandAckPolicyResolver policyResolver;
+    @Resource private MqttDebugF004RelationService mqttDebugF004RelationService;
 
     /** HTTP/显式 commandNo 之外的直接 protocolCommandId 回执兼容入口。 */
     @Transactional(rollbackFor = Exception.class)
@@ -121,6 +123,10 @@ public class CommandAckMatcher {
             // 只有“同一 commandId + 同一成功/失败终态 + 同一 resultCode”才允许确认成功。
             int confirmed = mapper.confirmSameTerminalAck(command.getId(), success, code, LocalDateTime.now());
             if (confirmed > 0) {
+                // 关键：命令终态可能由另一个 MQTT consumer/实例先提交。当前线程虽然确认了
+                // “同一终态ACK”，但如果直接 return，F0/04 独立关系投影可能永久停在 PENDING。
+                // 仅对 DEBUG F0/04 重放幂等投影；正式业务拓扑不在重复分支重放，避免重复审计。
+                replayDebugF004Projection(command, success, context);
                 log.info("[LKL网关MQTT回执][重复ACK并发幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
                         command.getCommandNo(), context.getGatewayMac(), context.getLogId(), code);
                 return command.getCommandNo();
@@ -204,6 +210,30 @@ public class CommandAckMatcher {
                     context.getGatewayMac(), semanticAction, context.getLogId(), payloadText(context, "childMac"),
                     payloadText(context, "slotIndex"),
                     semanticMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+            return null;
+        }
+
+        // 顺序重复的 F0/04 C5 不能依赖 eventLogId 回看：实机 C5 logId 与下行 commandId
+        // 本来就可能不同。当前 pending 已被其它 consumer/实例提交为终态后，再按
+        // gateway + action + childMac(+slot) + resultCode 回看最近终态，给关系投影一次自愈机会。
+        String terminalCode = context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
+        List<SelfIotCommandDO> terminalCandidates = mapper.selectRecentTerminalByGatewayMacAndAction(
+                context.getGatewayMac(), semanticAction, LocalDateTime.now(), 50);
+        List<SelfIotCommandDO> terminalMatched = filterExpected(terminalCandidates, context).stream()
+                .filter(candidate -> isSameTerminalAck(candidate, terminalCode))
+                .collect(Collectors.toList());
+        if (terminalMatched.size() == 1) {
+            SelfIotCommandDO command = terminalMatched.get(0);
+            log.info("[LKL网关MQTT回执][F004异步终态重复候选命中][commandNo={}, action={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, childMac={}, slot={}, resultCode={}]",
+                    command.getCommandNo(), command.getAction(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), payloadText(context, "childMac"), payloadText(context, "slotIndex"), terminalCode);
+            return command;
+        }
+        if (terminalMatched.size() > 1) {
+            log.warn("[LKL网关MQTT回执][F004异步终态重复匹配歧义，拒绝误更新][gatewayMac={}, action={}, eventLogId={}, childMac={}, slot={}, commandNos={}]",
+                    context.getGatewayMac(), semanticAction, context.getLogId(), payloadText(context, "childMac"),
+                    payloadText(context, "slotIndex"),
+                    terminalMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
         }
         return null;
     }
@@ -238,8 +268,36 @@ public class CommandAckMatcher {
         return String.valueOf(context.getPayload().get(key));
     }
 
+    /**
+     * 重复ACK分支只修复 MQTT DEBUG F0/04 的独立关系投影。
+     * applyAck 内部使用 pending + commandNo 条件 UPDATE，本方法可安全重复调用。
+     */
+    private void replayDebugF004Projection(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
+        if (command == null
+                || !CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())
+                || (!("bind_child".equals(command.getAction())) && !("unbind_child".equals(command.getAction())))) {
+            return;
+        }
+        mqttDebugF004RelationService.applyAck(command, success, context);
+        log.info("[LKL网关MQTT回执][F004重复ACK关系投影已重放][commandNo={}, gatewayMac={}, action={}, success={}]",
+                command.getCommandNo(), command.getGatewayMac(), command.getAction(), success);
+    }
+
     private void applyTopologyResult(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
-        if (command == null || command.getDeviceId() == null) {
+        if (command == null) {
+            return;
+        }
+
+        // MQTT 调试台的 F0/04 明确与正式酒店/房间/设备拓扑隔离。
+        // 即使 MAC 在 h_device 中存在，也只更新独立的调试关系表，绝不写 h_room_device_bind
+        // 或 h_self_iot_gateway_topology。这样测试“网关能否绑/解绑某 MAC”不会改变真实业务关系。
+        if (CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())
+                && ("bind_child".equals(command.getAction()) || "unbind_child".equals(command.getAction()))) {
+            mqttDebugF004RelationService.applyAck(command, success, context);
+            return;
+        }
+
+        if (command.getDeviceId() == null) {
             return;
         }
         if ("bind_child".equals(command.getAction())) {
@@ -270,25 +328,27 @@ public class CommandAckMatcher {
 
         RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getGatewayDeviceId());
         RoomDeviceBindDO childBind = roomDeviceBindMapper.selectActiveByDeviceId(command.getDeviceId());
-        if (childBind == null) {
-            log.error("[网关绑定ACK][设备侧成功但子设备业务绑定缺失，保留拓扑待人工修复][commandNo={}, childId={}, gatewayId={}]",
-                    command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
-            return;
-        }
-        if (childBind.getGatewayDeviceId() != null
-                && !command.getGatewayDeviceId().equals(childBind.getGatewayDeviceId())) {
-            log.error("[网关绑定ACK][并发关系冲突，拒绝覆盖][commandNo={}, currentGateway={}, ackGateway={}]",
-                    command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
-            return;
-        }
+        if (childBind != null) {
+            if (childBind.getGatewayDeviceId() != null
+                    && !command.getGatewayDeviceId().equals(childBind.getGatewayDeviceId())) {
+                log.error("[网关绑定ACK][并发关系冲突，拒绝覆盖][commandNo={}, currentGateway={}, ackGateway={}]",
+                        command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
+                return;
+            }
 
-        // 网关允许没有酒店/房间绑定。此时 gateway_bind_id 保持 NULL，
-        // 以 gateway_device_id + gateway_mac 作为稳定父子关系；后续网关再分配房间也无需重建物理关系。
-        childBind.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
-        childBind.setGatewayDeviceId(command.getGatewayDeviceId());
-        childBind.setGatewayMac(command.getGatewayMac());
-        childBind.setUpdateTime(LocalDateTime.now());
-        roomDeviceBindMapper.updateById(childBind);
+            // 已存在房间/酒店业务绑定时同步更新 h_room_device_bind 的网关路由。
+            childBind.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
+            childBind.setGatewayDeviceId(command.getGatewayDeviceId());
+            childBind.setGatewayMac(command.getGatewayMac());
+            childBind.setUpdateTime(LocalDateTime.now());
+            roomDeviceBindMapper.updateById(childBind);
+        } else {
+            // MQTT 调试平台允许“库存网关 + 库存门锁”先做设备级绑定。
+            // 此时不伪造酒店/房间关系，只提交 h_self_iot_gateway_topology；
+            // 后续正式业务分房时会补齐 child_bind_id/store_id/room_id。
+            log.info("[网关绑定ACK][库存设备级绑定][commandNo={}, childId={}, gatewayId={}] 无room_device_bind，仅提交Topology",
+                    command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
+        }
         topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 1,
                 "mqtt_bind_ack", "网关业务回执确认BLE子设备绑定成功");
         topologyMapper.updateRuntimeStatus(topology.getId(), 1, 1, null, null,

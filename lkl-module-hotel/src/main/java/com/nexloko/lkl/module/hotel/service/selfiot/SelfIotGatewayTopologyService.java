@@ -31,6 +31,17 @@ public interface SelfIotGatewayTopologyService {
                                          RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind);
 
     /**
+     * MQTT 调试平台 F0/04 专用：按协议明确槽位建立/复用 BLE_DIRECT 待确认拓扑。
+     *
+     * <p>与正式业务共用同一张 h_self_iot_gateway_topology；childBind/gatewayBind 允许为空，
+     * 因此库存设备也可以先完成网关级绑定，再补酒店/房间归属。该方法只建立 PENDING 拓扑，
+     * configured_flag=1 仍必须等待 C5/01 成功回执后由 CommandAckMatcher 提交。</p>
+     */
+    void ensureBleDirectTopologyForDebug(DeviceDO childDevice, DeviceDO gatewayDevice,
+                                         RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind,
+                                         Integer slotNo);
+
+    /**
      * 保留通用逻辑拓扑入口，childBind 允许为空。
      */
     void ensureLogicalTopology(DeviceDO childDevice, DeviceDO gatewayDevice,

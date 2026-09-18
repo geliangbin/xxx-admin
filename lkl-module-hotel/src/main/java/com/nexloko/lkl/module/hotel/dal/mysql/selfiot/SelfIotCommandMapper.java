@@ -113,6 +113,37 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .last("LIMIT " + safeLimit));
     }
 
+    /**
+     * 查询 F0/04 异步事件可能对应的最近终态命令。
+     *
+     * <p>C5/01、C5/02 的 event logId 不保证等于下行 commandId。并发消费者中某个实例已经
+     * 把命令推进到 2/3 后，后到实例不能再从 pending 集合找到它；如果这里没有终态语义回看，
+     * 重复 C5 会变成“未匹配”，调试关系也失去自愈机会。</p>
+     *
+     * <p>只回看仍处于原命令有效窗口附近的终态，并由 CommandAckPolicyResolver 再严格校验
+     * childMac/slot/协议签名/resultCode，因此不会拿历史其它门锁命令兜底。</p>
+     */
+    default List<SelfIotCommandDO> selectRecentTerminalByGatewayMacAndAction(
+            String gatewayMac, String action, LocalDateTime now, int limit) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty()
+                || action == null || action.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        int safeLimit = limit <= 0 ? 20 : Math.min(limit, 100);
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        // 允许终态提交后短暂晚到/重放。命令原有效期为主要边界，再向后容忍30秒处理事务提交乱序。
+        LocalDateTime effectiveExpireFloor = effectiveNow.minusSeconds(30);
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .eq(SelfIotCommandDO::getAction, action.trim())
+                .in(SelfIotCommandDO::getStatus, 2, 3)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, effectiveExpireFloor))
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT " + safeLimit));
+    }
+
 
     /**
      * 批量查询同网关的协议ID，用于 MQTT 调试台做 commandId/logId 兜底关联。

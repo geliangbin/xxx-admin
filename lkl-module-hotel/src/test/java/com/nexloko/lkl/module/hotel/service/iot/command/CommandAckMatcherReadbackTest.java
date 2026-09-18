@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,8 @@ class CommandAckMatcherReadbackTest {
     private SelfIotCommandMapper mapper;
     @Spy
     private CommandAckPolicyResolver policyResolver = new CommandAckPolicyResolver();
+    @Mock
+    private MqttDebugF004RelationService mqttDebugF004RelationService;
     @InjectMocks
     private CommandAckMatcher matcher;
 
@@ -72,6 +75,54 @@ class CommandAckMatcherReadbackTest {
 
         assertEquals(command.getCommandNo(), matchedCommandNo);
         verify(mapper).confirmSameTerminalAck(eq(command.getId()), eq(true), eq("C3/02"), any());
+    }
+
+    @Test
+    void concurrentDuplicateF004C501MustReplayDebugRelationProjection() {
+        SelfIotCommandDO command = f004BindCommand();
+        UplinkEventContext context = f004ConnectedContext(44L);
+
+        // C5 eventLogId(44) 与下行 commandId 不同，先走 F004 语义匹配。
+        when(mapper.selectPendingByGatewayMacAndProtocolCommandId(GATEWAY, 44L)).thenReturn(List.of());
+        when(mapper.selectLatestByGatewayMacAndProtocolCommandId(GATEWAY, 44L)).thenReturn(null);
+        when(mapper.selectPendingByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
+                .thenReturn(List.of(command));
+        // 模拟另一个 consumer 已经先提交 command.status=2/C5/01。
+        when(mapper.markAckResult(eq(command.getId()), eq(true), any(), eq("C5/01"),
+                eq("BLE直连门锁连接成功"), any())).thenReturn(0);
+        when(mapper.confirmSameTerminalAck(eq(command.getId()), eq(true), eq("C5/01"), any()))
+                .thenReturn(1);
+
+        String matchedCommandNo = matcher.match(context, "{}");
+
+        assertEquals(command.getCommandNo(), matchedCommandNo);
+        verify(mqttDebugF004RelationService).applyAck(command, true, context);
+    }
+
+    @Test
+    void sequentialDuplicateF004C501MustFindTerminalBySemanticSignatureAndReplayProjection() {
+        SelfIotCommandDO completed = f004BindCommand();
+        completed.setStatus(2);
+        completed.setResultCode("C5/01");
+        UplinkEventContext context = f004ConnectedContext(45L);
+
+        // 前一个 consumer 已提交，pending 集合为空；C5 的 logId 又不是下行 commandId。
+        when(mapper.selectPendingByGatewayMacAndProtocolCommandId(GATEWAY, 45L)).thenReturn(List.of());
+        when(mapper.selectLatestByGatewayMacAndProtocolCommandId(GATEWAY, 45L)).thenReturn(null);
+        when(mapper.selectPendingByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
+                .thenReturn(List.of());
+        when(mapper.selectRecentTerminalByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
+                .thenReturn(List.of(completed));
+        when(mapper.markAckResult(eq(completed.getId()), eq(true), any(), eq("C5/01"),
+                eq("BLE直连门锁连接成功"), any())).thenReturn(0);
+        when(mapper.confirmSameTerminalAck(eq(completed.getId()), eq(true), eq("C5/01"), any()))
+                .thenReturn(1);
+
+        String matchedCommandNo = matcher.match(context, "{}");
+
+        assertEquals(completed.getCommandNo(), matchedCommandNo);
+        verify(mapper).selectRecentTerminalByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50));
+        verify(mqttDebugF004RelationService).applyAck(completed, true, context);
     }
 
     @Test
@@ -118,6 +169,49 @@ class CommandAckMatcherReadbackTest {
 
         assertNull(matchedCommandNo);
         verify(mapper).selectLatestByGatewayMacAndProtocolCommandId(GATEWAY, COMMAND_ID);
+    }
+
+    private SelfIotCommandDO f004BindCommand() {
+        String childMac = "F4F3628D4BF7";
+        byte[] frame = LklGatewayMqttFrameCodec.buildDownlink(
+                GATEWAY, COMMAND_ID, 0xF0, 0x04, LklHexUtils.fromHex("03" + childMac));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("frameHex", LklHexUtils.toHex(frame));
+        payload.put("contentHex", "03" + childMac);
+
+        SelfIotCommandDO command = new SelfIotCommandDO();
+        command.setId(996L);
+        command.setCommandNo("CMD-F004-BIND-3");
+        command.setGatewayMac(GATEWAY);
+        command.setDeviceMac(childMac);
+        command.setProtocolCommandId(COMMAND_ID);
+        command.setPayloadJson(JsonUtils.toJsonString(payload));
+        command.setAction("bind_child");
+        command.setAckMode(CommandAckPolicyResolver.ACK_MODE_PROGRESS);
+        command.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
+        return command;
+    }
+
+    private UplinkEventContext f004ConnectedContext(long eventLogId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("configMarker", "F00403");
+        payload.put("slotIndex", 3);
+        payload.put("childMac", "F4F3628D4BF7");
+        payload.put("connected", true);
+        payload.put("state", 1);
+
+        UplinkEventContext context = new UplinkEventContext();
+        context.setGatewayMac(GATEWAY);
+        context.setLogId(eventLogId);
+        context.setLogType(0xC5);
+        context.setLogTypeHex("C5");
+        context.setLogSubType(0x01);
+        context.setLogSubTypeHex("01");
+        context.setEventName("BLE直连门锁连接成功");
+        context.setCategory("BLE_LOCK");
+        context.setPayload(payload);
+        context.setContentHex("F00403F4F3628D4BF701");
+        return context;
     }
 
     private SelfIotCommandDO command() {
