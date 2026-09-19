@@ -10,6 +10,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import lombok.extern.slf4j.Slf4j;
@@ -33,10 +34,14 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
 
     private final SelfIotGatewayDispatchProperties properties;
     private final LklMqttTemplate mqttTemplate;
+    private final GatewayOnlineGuardService gatewayOnlineGuardService;
 
-    public MqttSelfIotCommandDispatcher(SelfIotGatewayDispatchProperties properties, LklMqttTemplate mqttTemplate) {
+    public MqttSelfIotCommandDispatcher(SelfIotGatewayDispatchProperties properties,
+                                        LklMqttTemplate mqttTemplate,
+                                        GatewayOnlineGuardService gatewayOnlineGuardService) {
         this.properties = properties;
         this.mqttTemplate = mqttTemplate;
+        this.gatewayOnlineGuardService = gatewayOnlineGuardService;
     }
 
     @Override
@@ -64,6 +69,37 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         }
         String productKey = StrUtil.blankToDefault(properties.getProductKey(), "GATEWAY_BASIC");
         String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
+
+        // 第二道在线守卫：Controller 校验通过之后，网关仍可能在真正 publish 前掉线。
+        // Dispatcher 再查一次 iot_device_session，避免竞态窗口把控制指令盲发出去。
+        GatewayOnlineGuardService.GatewayOnlineSnapshot gatewayOnline =
+                gatewayOnlineGuardService.query(productKey, gatewayMac);
+        if (!gatewayOnline.isOnline()) {
+            command.setResultCode("GATEWAY_OFFLINE");
+            command.setResultMsg("当前网关 " + gatewayMac + " 不在线（"
+                    + gatewayOnline.getStatusMessage() + "），已阻止 MQTT 下发");
+            log.warn(
+                    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
+                            + "【当前网关】【Dispatcher下发阻断】【网关离线】"
+                            + "[gatewayMac={}]"
+                            + "[commandNo={}]"
+                            + "[clientId={}]"
+                            + "[onlineStatus={}]"
+                            + "[lastSeenAt={}]"
+                            + "[statusCode={}]"
+                            + "[statusMessage={}] "
+                            + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                    gatewayMac,
+                    command.getCommandNo(),
+                    gatewayOnline.getClientId(),
+                    gatewayOnline.getOnlineStatus(),
+                    gatewayOnline.getLastSeenAt(),
+                    gatewayOnline.getStatusCode(),
+                    gatewayOnline.getStatusMessage()
+            );
+            return false;
+        }
+
         byte[] payload;
         LklGatewayMqttFrame frame;
         try {
@@ -105,19 +141,72 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                     .qos(qos)
                     .retained(false)
                     .messageExpiry(Duration.ofSeconds(remainingSeconds));
+
+            log.info(
+                    ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
+                            + "【当前网关】【调用LklMqtt5Template.publish()之前】"
+                            + "[gatewayMac={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[topic={}]"
+                            + "[qos={}]"
+                            + "[payloadBytes={}]"
+                            + "[messageExpirySeconds={}] "
+                            + ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>",
+                    gatewayMac,
+                    command.getCommandNo(),
+                    command.getProtocolCommandId(),
+                    topic,
+                    qos,
+                    payload.length,
+                    remainingSeconds
+            );
+
             mqttTemplate.publish(request).get(timeout, TimeUnit.MILLISECONDS);
+
+            log.info(
+                    "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< "
+                            + "【当前网关】【调用LklMqtt5Template.publish()之后】【Broker已接受】"
+                            + "[gatewayMac={}]"
+                            + "[commandNo={}]"
+                            + "[protocolCommandId={}]"
+                            + "[topic={}] "
+                            + "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+                    gatewayMac,
+                    command.getCommandNo(),
+                    command.getProtocolCommandId(),
+                    topic
+            );
+
             command.setResultCode("BROKER_ACCEPTED");
             command.setResultMsg("MQTT Broker已接受消息，等待设备业务回执");
             log.info("[SelfIotMqttDispatcher][dispatch][Broker已接受][messageExpirySeconds={}][下行结构化明细] {}",
                     remainingSeconds, logDetail);
             return true;
         } catch (TimeoutException ex) {
+            log.error(
+                    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
+                            + "【当前网关】【调用LklMqtt5Template.publish()之后】【等待超时】"
+                            + "[gatewayMac={}]"
+                            + "[commandNo={}]"
+                            + "[topic={}] "
+                            + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                    gatewayMac, command.getCommandNo(), topic, ex);
             // Future超时后无法证明 Broker 一定没收到。非幂等控制命令不能自动重发。
             command.setResultCode("PUBLISH_RESULT_UNKNOWN");
             command.setResultMsg("MQTT发布等待超时，Broker是否已接受未知；为避免重复控制不自动重发");
             log.error("[SelfIotMqttDispatcher][dispatch][发布结果未知][下行结构化明细] detail={}", logDetail, ex);
             return false;
         } catch (Exception ex) {
+            log.error(
+                    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
+                            + "【当前网关】【调用LklMqtt5Template.publish()之后】【发布失败】"
+                            + "[gatewayMac={}]"
+                            + "[commandNo={}]"
+                            + "[topic={}]"
+                            + "[error={}] "
+                            + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                    gatewayMac, command.getCommandNo(), topic, ex.getMessage(), ex);
             command.setResultCode("PUBLISH_FAILED");
             command.setResultMsg("MQTT发布失败: " + ex.getMessage());
             log.error("[SelfIotMqttDispatcher][dispatch][发布失败][下行结构化明细] detail={}", logDetail, ex);

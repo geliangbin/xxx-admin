@@ -58,6 +58,7 @@ public interface IotMqttErrorCodeConstants {
     ErrorCode IOT_MANAGE_PRODUCT_DEVICE_TYPE_INVALID = new ErrorCode(1_002_025_046, "设备类型不能为空、不存在或已停用");
     ErrorCode IOT_MANAGE_PRODUCT_NAME_EMPTY = new ErrorCode(1_002_025_047, "产品名称不能为空");
     ErrorCode IOT_MANAGE_PRODUCT_DEVICE_LEVEL_INVALID = new ErrorCode(1_002_025_048, "新增设备类型时必须选择设备层级：1主设备、2子设备、3独立设备");
+    ErrorCode IOT_GATEWAY_OFFLINE = new ErrorCode(1_002_025_049, "GATEWAY_OFFLINE：当前网关 {} 不在线（{}），禁止下发指令");
 
 }
 

@@ -31,6 +31,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -84,12 +85,22 @@ public class LklGatewayMqttDebugController {
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
     @Resource private SelfIotDeviceService selfIotDeviceService;
     @Resource private MqttDebugF004RelationService f004DebugRelationService;
+    @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
 
     @PermitAll
     @GetMapping("/connection-status")
     @Operation(summary = "调试：查看lkl-server自身MQTT连接状态（不是网关设备在线状态）")
     public CommonResult<Map<String, Object>> connectionStatus() {
         return success(lklMqttTemplate.diagnostics());
+    }
+
+    @PermitAll
+    @GetMapping("/gateway-online-status")
+    @Operation(summary = "调试：查询当前目标网关的真实 MQTT 在线状态")
+    public CommonResult<GatewayOnlineGuardService.GatewayOnlineSnapshot> gatewayOnlineStatus(
+            @RequestParam("productKey") String productKey,
+            @RequestParam("gatewayMac") String gatewayMac) {
+        return success(gatewayOnlineGuardService.query(productKey, gatewayMac));
     }
 
     @PermitAll
@@ -184,7 +195,43 @@ public class LklGatewayMqttDebugController {
             );
 
             // ========================================================
-            // 3. F0/04 识别
+            // 3. 每条指令下发前：强制校验“当前网关”真实在线状态
+            //    注意：这是目标网关在线状态，不是 lkl-server 自身 MQTT 连接状态。
+            //    必须放在 F0/04 prepareBind/prepareUnbind 之前，避免网关离线时先写入待确认关系。
+            // ========================================================
+            log.info(
+                    ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
+                            + "【当前网关】【下发前在线校验】【开始】"
+                            + "[productKey={}]"
+                            + "[gatewayMac={}]"
+                            + "[cmdType={}]"
+                            + "[cmdSubType={}] "
+                            + ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>",
+                    configuredProductKey(),
+                    gatewayMac,
+                    reqVO.getCmdTypeHex(),
+                    reqVO.getCmdSubTypeHex()
+            );
+
+            GatewayOnlineGuardService.GatewayOnlineSnapshot gatewayOnline =
+                    gatewayOnlineGuardService.requireOnline(configuredProductKey(), gatewayMac);
+
+            log.info(
+                    ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
+                            + "【当前网关】【下发前在线校验】【通过】"
+                            + "[productKey={}]"
+                            + "[gatewayMac={}]"
+                            + "[clientId={}]"
+                            + "[lastSeenAt={}] "
+                            + ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>",
+                    gatewayOnline.getProductKey(),
+                    gatewayOnline.getGatewayMac(),
+                    gatewayOnline.getClientId(),
+                    gatewayOnline.getLastSeenAt()
+            );
+
+            // ========================================================
+            // 4. F0/04 识别
             //
             // F0/04 必须先识别：
             // 该命令走“纯调试关系”，连 h_device / 房间绑定查询都不作为前置。
@@ -488,7 +535,37 @@ public class LklGatewayMqttDebugController {
 
             try {
 
+                log.info(
+                        ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
+                                + "【当前网关】【指令下发之前】"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[commandId={}]"
+                                + "[cmdType={}]"
+                                + "[cmdSubType={}]"
+                                + "[action={}] "
+                                + ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac,
+                        reqVO.getCommandId(),
+                        reqVO.getCmdTypeHex(),
+                        reqVO.getCmdSubTypeHex(),
+                        commandRequest.getAction()
+                );
+
                 submitted = gatewayCommandService.submitDynamic(commandRequest);
+
+                log.info(
+                        "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< "
+                                + "【当前网关】【指令下发之后】"
+                                + "[gatewayMac={}]"
+                                + "[childMac={}]"
+                                + "[submitted={}] "
+                                + "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+                        gatewayMac,
+                        f004 == null ? null : f004.childMac,
+                        submitted != null
+                );
 
                 if (submitted == null) {
 

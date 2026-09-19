@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -23,7 +24,8 @@ public class SelfIotCommandDispatcherConfiguration {
      */
     @Bean(name = {"commandDispatcher", "selfIotCommandDispatcher"})
     public SelfIotCommandDispatcher commandDispatcher(SelfIotGatewayDispatchProperties properties,
-                                                      ObjectProvider<LklMqttTemplate> mqttTemplateProvider) {
+                                                      ObjectProvider<LklMqttTemplate> mqttTemplateProvider,
+                                                      GatewayOnlineGuardService gatewayOnlineGuardService) {
         boolean enabled = properties != null && Boolean.TRUE.equals(properties.getEnabled());
         if (!enabled) {
             log.info("[SelfIotCommandDispatcherConfiguration][启用Noop下发][enabled=false，仅落库不真实下发]");
@@ -39,7 +41,7 @@ public class SelfIotCommandDispatcherConfiguration {
             }
             log.info("[SelfIotCommandDispatcherConfiguration][启用MQTT真实下发][productKey={}, qos={}, publishTimeoutMillis={}]",
                     properties.getProductKey(), properties.getMqttQos(), properties.getMqttPublishTimeoutMillis());
-            return new MqttSelfIotCommandDispatcher(properties, mqttTemplate);
+            return new MqttSelfIotCommandDispatcher(properties, mqttTemplate, gatewayOnlineGuardService);
         }
 
         log.info("[SelfIotCommandDispatcherConfiguration][启用HTTP真实下发][baseUrl={}, commandPath={}]",

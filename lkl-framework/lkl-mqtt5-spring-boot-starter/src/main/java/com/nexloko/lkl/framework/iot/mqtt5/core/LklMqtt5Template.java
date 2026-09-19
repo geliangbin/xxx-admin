@@ -54,7 +54,23 @@ public class LklMqtt5Template implements LklMqttTemplate {
             return failed(connectionState.notReadyMessage("发布", "topic=" + request.getTopic()));
         }
 
+        String currentGateway = extractGatewayMacFromTopic(request.getTopic());
         byte[] payload = request.getPayload();
+
+        log.info(
+                ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
+                        + "【当前网关={}】【LklMqtt5Template.publish()】【调用前】"
+                        + "[topic={}]"
+                        + "[qos={}]"
+                        + "[retained={}]"
+                        + "[payloadBytes={}] "
+                        + ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>",
+                currentGateway,
+                request.getTopic(),
+                request.getQos(),
+                request.isRetained(),
+                payload == null ? 0 : payload.length
+        );
         var builder = client.publishWith()
                 .topic(request.getTopic().trim())
                 .payload(payload)
@@ -88,9 +104,44 @@ public class LklMqtt5Template implements LklMqttTemplate {
                 .thenAccept(result -> result.getError().ifPresent(ex -> {
                     throw new RuntimeException(ex);
                 }))
-                .thenRun(() -> log.info("【MQTT5发布成功】topic={}, qos={}, retained={}, payloadBytes={}, payloadHex={}",
-                        request.getTopic(), request.getQos(), request.isRetained(),
-                        payload.length, LklMqttPayloadLogSanitizer.safeHex(payload, 120)));
+                .thenRun(() -> {
+                    log.info(
+                            "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< "
+                                    + "【当前网关={}】【LklMqtt5Template.publish()】【调用后-成功】"
+                                    + "[topic={}]"
+                                    + "[qos={}]"
+                                    + "[retained={}]"
+                                    + "[payloadBytes={}] "
+                                    + "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+                            currentGateway,
+                            request.getTopic(),
+                            request.getQos(),
+                            request.isRetained(),
+                            payload.length
+                    );
+                    log.info("【MQTT5发布成功】topic={}, qos={}, retained={}, payloadBytes={}, payloadHex={}",
+                            request.getTopic(), request.getQos(), request.isRetained(),
+                            payload.length, LklMqttPayloadLogSanitizer.safeHex(payload, 120));
+                })
+                .whenComplete((ignored, ex) -> {
+                    if (ex != null) {
+                        log.error(
+                                "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
+                                        + "【当前网关={}】【LklMqtt5Template.publish()】【调用后-失败】"
+                                        + "[topic={}]"
+                                        + "[qos={}]"
+                                        + "[retained={}]"
+                                        + "[error={}] "
+                                        + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                                currentGateway,
+                                request.getTopic(),
+                                request.getQos(),
+                                request.isRetained(),
+                                ex.getMessage(),
+                                ex
+                        );
+                    }
+                });
     }
 
     @Override
@@ -224,6 +275,24 @@ public class LklMqtt5Template implements LklMqttTemplate {
             return "";
         }
         return ack.getReasonString().get().toString();
+    }
+
+    /**
+     * 从统一业务 Topic sys/{productKey}/{gatewayMac}/thing/{direction} 提取当前网关 MAC。
+     * 非统一 Topic 返回 UNKNOWN，仅用于日志，不参与业务判断。
+     */
+    private String extractGatewayMacFromTopic(String topic) {
+        if (!hasText(topic)) {
+            return "UNKNOWN";
+        }
+        String[] parts = topic.trim().split("/");
+        if (parts.length >= 5
+                && "sys".equals(parts[0])
+                && "thing".equals(parts[3])
+                && hasText(parts[2])) {
+            return parts[2].trim().toUpperCase();
+        }
+        return "UNKNOWN";
     }
 
     private boolean hasText(String value) {
