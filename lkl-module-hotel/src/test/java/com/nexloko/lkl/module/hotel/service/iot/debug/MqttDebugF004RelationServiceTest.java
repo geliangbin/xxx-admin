@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotMqttDebugF004RelationMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -22,16 +23,25 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MqttDebugF004RelationServiceTest {
 
     private static final String GATEWAY = "789F3800000C";
-    private static final String CHILD = "F4F3628D4BF7";
+    private static final String CHILD = "CDC4D63D55E0";
+    private static final long BIND_ID = 1789786789L;
+    private static final long UNBIND_ID = 1789786154L;
 
     @Mock private SelfIotMqttDebugF004RelationMapper debugRelationMapper;
     @Mock private SelfIotCommandMapper commandMapper;
@@ -41,76 +51,202 @@ class MqttDebugF004RelationServiceTest {
     @InjectMocks private MqttDebugF004RelationService service;
 
     @Test
-    void listBindingsShouldReadRepairPendingBindWhenCommandAlreadyC501Success() {
-        SelfIotMqttDebugF004RelationDO pending = relation(0);
-        SelfIotMqttDebugF004RelationDO bound = relation(1);
-        bound.setLastResultCode("C5/01");
-        bound.setLastResultMsg("BLE直连门锁连接成功");
-        bound.setLastAckTime(LocalDateTime.now());
+    void bindC501ShouldBeTheOnlySuccessThatChangesUnboundToBound() {
+        SelfIotMqttDebugF004RelationDO unbound = relation(MqttDebugF004RelationService.STATUS_UNBOUND, BIND_ID);
+        unbound.setSlotNo(null);
+        SelfIotCommandDO command = command("bind_child", BIND_ID, "01" + CHILD);
+        UplinkEventContext c501 = event(0xC5, 0x01, "BLE直连门锁连接成功");
 
-        SelfIotCommandDO command = bindCommand();
-        command.setStatus(2);
-        command.setResultCode("C5/01");
-        command.setResultMsg("BLE直连门锁连接成功");
-
-        when(debugRelationMapper.selectByGateway(GATEWAY))
-                .thenReturn(List.of(pending), List.of(bound));
-        when(commandMapper.selectByCommandNo(command.getCommandNo())).thenReturn(command);
-        // applyAck 内先读取 pending，read-repair 再回读 bound 验证修复结果。
-        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD))
-                .thenReturn(pending, bound);
-        when(debugRelationMapper.applyTerminalResult(
-                eq(GATEWAY), eq(CHILD), eq(0), eq(1), eq(3), eq(false),
-                eq(command.getCommandNo()), eq(command.getProtocolCommandId()), eq("C5/01"),
-                eq("BLE直连门锁连接成功"), any(), any(), any(LocalDateTime.class)))
+        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD)).thenReturn(unbound);
+        when(debugRelationMapper.applyConfirmedState(
+                eq(GATEWAY), eq(CHILD), eq(MqttDebugF004RelationService.STATUS_UNBOUND),
+                eq(MqttDebugF004RelationService.STATUS_BOUND), eq(1), eq(false),
+                eq(command.getCommandNo()), eq(BIND_ID), eq("C5/01"),
+                eq("BLE直连门锁连接成功"), eq("BLE_LOCK"), eq("BLE直连门锁连接成功"),
+                any(LocalDateTime.class)))
                 .thenReturn(1);
-        when(topologyMapper.selectActiveChildrenByGatewayMac(GATEWAY)).thenReturn(Collections.emptyList());
+
+        service.applyAck(command, true, c501);
+
+        verify(debugRelationMapper).applyConfirmedState(
+                eq(GATEWAY), eq(CHILD), eq(MqttDebugF004RelationService.STATUS_UNBOUND),
+                eq(MqttDebugF004RelationService.STATUS_BOUND), eq(1), eq(false),
+                eq(command.getCommandNo()), eq(BIND_ID), eq("C5/01"),
+                eq("BLE直连门锁连接成功"), eq("BLE_LOCK"), eq("BLE直连门锁连接成功"),
+                any(LocalDateTime.class));
+    }
+
+    @Test
+    void bindC502MustStayProgressAndNeverCreateBindingEvenIfCallerPassesSuccessTrue() {
+        SelfIotCommandDO command = command("bind_child", BIND_ID, "01" + CHILD);
+        UplinkEventContext c502 = event(0xC5, 0x02, "BLE直连门锁断开连接");
+
+        service.applyAck(command, true, c502);
+
+        verify(debugRelationMapper).recordAttemptResultIfCurrent(
+                eq(GATEWAY), eq(CHILD), eq(BIND_ID), eq(command.getCommandNo()),
+                eq("C5/02"), eq("BLE直连门锁断开连接"), eq("BLE_LOCK"),
+                eq("BLE直连门锁断开连接"), any(LocalDateTime.class));
+        verify(debugRelationMapper, never()).applyConfirmedState(
+                any(), any(), anyInt(), anyInt(), any(), anyBoolean(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void unbindC502ShouldBeTheOnlySuccessThatChangesBoundToUnbound() {
+        SelfIotMqttDebugF004RelationDO bound = relation(MqttDebugF004RelationService.STATUS_BOUND, UNBIND_ID);
+        bound.setSlotNo(1);
+        SelfIotCommandDO command = command("unbind_child", UNBIND_ID, "00" + CHILD);
+        UplinkEventContext c502 = event(0xC5, 0x02, "BLE直连门锁断开连接");
+
+        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD)).thenReturn(bound);
+        when(debugRelationMapper.applyConfirmedState(
+                eq(GATEWAY), eq(CHILD), eq(MqttDebugF004RelationService.STATUS_BOUND),
+                eq(MqttDebugF004RelationService.STATUS_UNBOUND), isNull(), eq(true),
+                eq(command.getCommandNo()), eq(UNBIND_ID), eq("C5/02"),
+                eq("BLE直连门锁断开连接"), eq("BLE_LOCK"), eq("BLE直连门锁断开连接"),
+                any(LocalDateTime.class)))
+                .thenReturn(1);
+
+        service.applyAck(command, true, c502);
+
+        verify(debugRelationMapper).applyConfirmedState(
+                eq(GATEWAY), eq(CHILD), eq(MqttDebugF004RelationService.STATUS_BOUND),
+                eq(MqttDebugF004RelationService.STATUS_UNBOUND), isNull(), eq(true),
+                eq(command.getCommandNo()), eq(UNBIND_ID), eq("C5/02"),
+                eq("BLE直连门锁断开连接"), eq("BLE_LOCK"), eq("BLE直连门锁断开连接"),
+                any(LocalDateTime.class));
+    }
+
+    @Test
+    void staleSuccessAckFromSupersededAttemptMustNotChangeConfirmedState() {
+        SelfIotMqttDebugF004RelationDO current = relation(MqttDebugF004RelationService.STATUS_UNBOUND, BIND_ID + 100);
+        current.setSlotNo(null);
+        SelfIotCommandDO stale = command("bind_child", BIND_ID, "01" + CHILD);
+
+        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD)).thenReturn(current);
+
+        service.applyAck(stale, true, event(0xC5, 0x01, "BLE直连门锁连接成功"));
+
+        verify(debugRelationMapper, never()).applyConfirmedState(
+                any(), any(), anyInt(), anyInt(), any(), anyBoolean(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void currentBindingsShouldExposeOnlyC501ConfirmedBoundRows() {
+        SelfIotMqttDebugF004RelationDO bound = relation(MqttDebugF004RelationService.STATUS_BOUND, BIND_ID);
+        SelfIotMqttDebugF004RelationDO unbound = relation(MqttDebugF004RelationService.STATUS_UNBOUND, UNBIND_ID);
+        unbound.setId(101L);
+        unbound.setChildMac("112233445566");
+        unbound.setSlotNo(null);
+        when(debugRelationMapper.selectByGateway(GATEWAY)).thenReturn(List.of(bound, unbound));
 
         List<MqttDebugF004RelationService.BindingView> rows = service.listCurrentBindings(GATEWAY);
 
         assertEquals(1, rows.size());
-        assertEquals(1, rows.get(0).getStatus());
+        assertEquals(CHILD, rows.get(0).getChildMac());
+        assertEquals(MqttDebugF004RelationService.STATUS_BOUND, rows.get(0).getStatus());
         assertEquals("已绑定", rows.get(0).getStatusName());
-        verify(commandMapper).selectByCommandNo(command.getCommandNo());
-        verify(debugRelationMapper).applyTerminalResult(
-                eq(GATEWAY), eq(CHILD), eq(0), eq(1), eq(3), eq(false),
-                eq(command.getCommandNo()), eq(command.getProtocolCommandId()), eq("C5/01"),
-                eq("BLE直连门锁连接成功"), any(), any(), any(LocalDateTime.class));
+        verifyNoInteractions(topologyMapper);
     }
 
-    private SelfIotMqttDebugF004RelationDO relation(int status) {
+    @Test
+    void precheckShouldAllowBindRetryWhileStillUnbound() {
+        SelfIotMqttDebugF004RelationDO unbound = relation(MqttDebugF004RelationService.STATUS_UNBOUND, BIND_ID);
+        unbound.setSlotNo(null);
+        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD)).thenReturn(unbound);
+        when(debugRelationMapper.selectByGateway(GATEWAY)).thenReturn(List.of(unbound));
+
+        MqttDebugF004RelationService.PrecheckResult result = service.precheck(GATEWAY, CHILD, 1, false);
+
+        assertTrue(result.isAvailable());
+        assertFalse(result.isAlreadyBoundToCurrentGateway());
+    }
+
+    @Test
+    void precheckShouldAllowUnbindRetryUntilC502ActuallyRemovesConfirmedBinding() {
+        SelfIotMqttDebugF004RelationDO bound = relation(MqttDebugF004RelationService.STATUS_BOUND, UNBIND_ID);
+        bound.setSlotNo(1);
+        when(debugRelationMapper.selectByGatewayChild(GATEWAY, CHILD)).thenReturn(bound);
+
+        MqttDebugF004RelationService.PrecheckResult result = service.precheck(GATEWAY, CHILD, null, true);
+
+        assertTrue(result.isAvailable());
+        assertTrue(result.isAlreadyBoundToCurrentGateway());
+        assertEquals(1, result.getSlotNo());
+    }
+
+    @Test
+    void listBindingsShouldNotMergeFormalTopologyByDefault() {
+        when(debugRelationMapper.selectByGateway(GATEWAY)).thenReturn(Collections.emptyList());
+
+        List<MqttDebugF004RelationService.BindingView> rows = service.listCurrentBindings(GATEWAY);
+
+        assertEquals(0, rows.size());
+        verifyNoInteractions(topologyMapper);
+    }
+
+    @Test
+    void resetHistoryShouldCancelPendingCommandsThenHardDeleteDebugRelations() {
+        when(commandMapper.cancelPendingDebugF004ByGateway(eq(GATEWAY), any())).thenReturn(2);
+        when(debugRelationMapper.hardDeleteByGateway(GATEWAY)).thenReturn(3);
+
+        MqttDebugF004RelationService.ResetResult result = service.resetGatewayHistory(GATEWAY);
+
+        assertEquals(2, result.getPendingCommandsCancelled());
+        assertEquals(3, result.getRelationRowsDeleted());
+        assertTrue(result.isCommandEventHistoryPreserved());
+        assertFalse(result.isFormalBusinessDataTouched());
+        verify(commandMapper).cancelPendingDebugF004ByGateway(eq(GATEWAY), any());
+        verify(debugRelationMapper).hardDeleteByGateway(GATEWAY);
+        verifyNoInteractions(topologyMapper, deviceMapper, roomDeviceBindMapper);
+    }
+
+    private SelfIotMqttDebugF004RelationDO relation(int status, long protocolCommandId) {
         SelfIotMqttDebugF004RelationDO row = new SelfIotMqttDebugF004RelationDO();
         row.setId(100L);
         row.setGatewayMac(GATEWAY);
         row.setChildMac(CHILD);
-        row.setSlotNo(3);
+        row.setSlotNo(status == MqttDebugF004RelationService.STATUS_BOUND ? 1 : null);
         row.setStatus(status);
         row.setRelationSource("MQTT_DEBUG");
-        row.setLastCommandNo("CMD-F004-BIND-3");
-        row.setLastProtocolCommandId(1789718685L);
-        row.setLastResultCode(status == 0 ? "PENDING" : "C5/01");
-        row.setLastResultMsg(status == 0 ? "等待F0/04绑定真实回执" : "BLE直连门锁连接成功");
+        row.setLastCommandNo("CMD-" + protocolCommandId);
+        row.setLastProtocolCommandId(protocolCommandId);
+        row.setLastResultCode("PENDING");
+        row.setLastResultMsg("test");
         row.setUpdateTime(LocalDateTime.now());
         row.setDeleted(false);
         return row;
     }
 
-    private SelfIotCommandDO bindCommand() {
+    private SelfIotCommandDO command(String action, long protocolCommandId, String contentHex) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("cmdType", "F0");
         payload.put("cmdSubType", "04");
-        payload.put("contentHex", "03" + CHILD);
+        payload.put("contentHex", contentHex);
 
         SelfIotCommandDO command = new SelfIotCommandDO();
         command.setId(996L);
-        command.setCommandNo("CMD-F004-BIND-3");
+        command.setCommandNo("CMD-" + protocolCommandId);
         command.setGatewayMac(GATEWAY);
         command.setDeviceMac(CHILD);
-        command.setProtocolCommandId(1789718685L);
-        command.setAction("bind_child");
+        command.setProtocolCommandId(protocolCommandId);
+        command.setAction(action);
         command.setAckMode(CommandAckPolicyResolver.ACK_MODE_PROGRESS);
         command.setSourceType(CommandAckPolicyResolver.SOURCE_DEBUG);
         command.setPayloadJson(JsonUtils.toJsonString(payload));
         return command;
+    }
+
+    private UplinkEventContext event(int type, int subType, String eventName) {
+        UplinkEventContext context = new UplinkEventContext();
+        context.setLogType(type);
+        context.setLogSubType(subType);
+        context.setLogTypeHex(String.format("%02X", type));
+        context.setLogSubTypeHex(String.format("%02X", subType));
+        context.setEventName(eventName);
+        context.setCategory("BLE_LOCK");
+        return context;
     }
 }

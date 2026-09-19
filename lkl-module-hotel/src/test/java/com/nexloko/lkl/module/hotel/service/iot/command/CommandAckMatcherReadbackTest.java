@@ -20,7 +20,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -75,6 +77,23 @@ class CommandAckMatcherReadbackTest {
 
         assertEquals(command.getCommandNo(), matchedCommandNo);
         verify(mapper).confirmSameTerminalAck(eq(command.getId()), eq(true), eq("C3/02"), any());
+    }
+
+    @Test
+    void f004BindMustRejectC502AsTerminalButAcceptC501() {
+        SelfIotCommandDO bind = f004BindCommand();
+        UplinkEventContext disconnected = f004ConnectedContext(COMMAND_ID);
+        disconnected.setLogSubType(0x02);
+        disconnected.setLogSubTypeHex("02");
+        disconnected.setEventName("BLE直连门锁断开连接");
+        disconnected.getPayload().put("connected", false);
+        disconnected.getPayload().put("state", 0);
+        disconnected.setContentHex("F00403F4F3628D4BF700");
+
+        assertFalse(policyResolver.matchesExpectedAck(bind, disconnected),
+                "BIND 过程中的 C5/02 只能表示断开/重连，不能结束绑定命令");
+        assertTrue(policyResolver.matchesExpectedAck(bind, f004ConnectedContext(COMMAND_ID)),
+                "BIND 只有 C5/01 才是连接成功终态");
     }
 
     @Test

@@ -319,6 +319,71 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 
+    /**
+     * 新一轮 F0/04 重试开始前，把同一 gateway + child 的旧待回执 DEBUG 命令标记为已被重试取代。
+     *
+     * <p>F0/04 C5 终态的 logId 不保证等于下行 commandId。如果允许同一门锁同时存在多条 pending，
+     * 语义匹配会天然产生歧义。这里采用“最新意图优先”：新请求发起前先关闭旧 pending，
+     * 但不修改已确认关系；因此用户可以无限次重试，同时 ACK 匹配始终只有一个当前候选。</p>
+     */
+    default int supersedePendingDebugF004ByTarget(String gatewayMac, String childMac, String message) {
+        String gateway = normalizeMac(gatewayMac);
+        String child = normalizeMac(childMac);
+        if (gateway == null || gateway.isEmpty() || child == null || child.isEmpty()) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 3)
+                .set(SelfIotCommandDO::getResultCode, "DEBUG_F004_SUPERSEDED")
+                .set(SelfIotCommandDO::getResultMsg,
+                        message == null ? "同一门锁已发起新的F0/04操作，旧待回执命令被重试取代" : message)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getGatewayMac, gateway)
+                .eq(SelfIotCommandDO::getDeviceMac, child)
+                .eq(SelfIotCommandDO::getSourceType, "DEBUG")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    /**
+     * 并发重试兜底：某条命令创建完成时，如果 relation.last_protocol_command_id 已经被更新一轮重试覆盖，
+     * 说明该命令从出生起就不是“当前意图”，必须立即退出 ACK 候选集。
+     */
+    default int markDebugF004Superseded(Long id, String message) {
+        if (id == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 3)
+                .set(SelfIotCommandDO::getResultCode, "DEBUG_F004_SUPERSEDED")
+                .set(SelfIotCommandDO::getResultMsg,
+                        message == null ? "F0/04命令创建后发现已有更新重试，本命令不再参与ACK匹配" : message)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getId, id)
+                .eq(SelfIotCommandDO::getSourceType, "DEBUG")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
+    /**
+     * 人工清空 F0/04 调试关系前，先把当前网关仍在等待回执的 DEBUG 绑定/解绑命令收敛为失败终态。
+     *
+     * <p>这样可阻断“清空后旧 C5/01/C5/02 晚到又把关系补建回来”的竞态，同时保留
+     * h_self_iot_command / h_self_iot_device_event 历史，方便继续分析真实协议日志。</p>
+     */
+    default int cancelPendingDebugF004ByGateway(String gatewayMac, String message) {
+        String gateway = normalizeMac(gatewayMac);
+        if (gateway == null || gateway.isEmpty()) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                .set(SelfIotCommandDO::getStatus, 3)
+                .set(SelfIotCommandDO::getResultCode, "DEBUG_F004_HISTORY_RESET")
+                .set(SelfIotCommandDO::getResultMsg, message == null ? "MQTT调试F0/04关系已人工清空" : message)
+                .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotCommandDO::getGatewayMac, gateway)
+                .eq(SelfIotCommandDO::getSourceType, "DEBUG")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
     static String normalizeMac(String mac) {
         return mac == null ? null : mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
     }

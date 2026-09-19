@@ -102,10 +102,15 @@ public class CommandAckPolicyResolver {
             return type == 0xC4 && subType == 0x01 && matchesLockMac(expected, context);
         }
         if (expected.type == 0xF0 && expected.subType == 0x04) {
+            // C3/02 是“网关已接受并回显F0/04配置”的过程证据。必须严格比对完整 7B value
+            // (marker/slot + childMac)，允许参与同一命令关联，但绝不能把命令提前置为成功终态。
+            if (type == 0xC3 && subType == 0x02) {
+                return matchesDirectF0Readback(expected, context);
+            }
+
             if ("unbind_child".equals(command.getAction())) {
                 // 当前解绑协议：下行 F0/04 + 00 + 真实门锁MAC；设备侧以 C5/02 作为解绑终态。
-                // 解绑关联以 childMac 为主键，不再依赖“原slot + FFFFFFFFFFFF”清槽回读，
-                // 也不接受 C3/02 作为成功终态，避免配置回读与真实 BLE 断开状态混淆。
+                // 解绑关联以 childMac 为主键，不再依赖“原slot + FFFFFFFFFFFF”清槽回读。
                 return type == 0xC5 && subType == 0x02
                         && matchesF004Unbind(command, expected, context);
             }
@@ -124,6 +129,16 @@ public class CommandAckPolicyResolver {
 
     public boolean isProgressEvent(SelfIotCommandDO command, UplinkEventContext context) {
         if (context == null) return false;
+        // F0/04 的 C3/02 是配置接受/回显阶段，只推进过程状态，不结束命令。
+        if (command != null
+                && Integer.valueOf(0xC3).equals(context.getLogType())
+                && Integer.valueOf(0x02).equals(context.getLogSubType())) {
+            ProtocolSignature expected = resolveExpectedSignature(command);
+            if (expected != null && expected.type == 0xF0 && expected.subType == 0x04
+                    && matchesDirectF0Readback(expected, context)) {
+                return true;
+            }
+        }
         return isProgressEvent(context);
     }
 

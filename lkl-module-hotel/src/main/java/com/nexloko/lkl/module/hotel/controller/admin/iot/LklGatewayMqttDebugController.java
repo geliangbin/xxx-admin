@@ -105,10 +105,22 @@ public class LklGatewayMqttDebugController {
 
     @PermitAll
     @GetMapping("/f004/bindings")
-    @Operation(summary = "调试：查询当前网关 F0/04 门锁关系（调试关系优先，兼容旧正式拓扑展示）")
+    @Operation(summary = "调试：查询当前网关 F0/04 门锁测试关系（默认仅独立调试关系）")
     public CommonResult<List<MqttDebugF004RelationService.BindingView>> listF004Bindings(
             @RequestParam("gatewayMac") String gatewayMac) {
         return success(f004DebugRelationService.listCurrentBindings(gatewayMac));
+    }
+
+    @PermitAll
+    @PostMapping("/f004/reset-history")
+    @Operation(summary = "调试：清空当前网关F0/04测试关系；保留命令/事件日志，不修改正式业务绑定")
+    public CommonResult<MqttDebugF004RelationService.ResetResult> resetF004History(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("confirm") String confirm) {
+        if (!"RESET_F004".equals(confirm)) {
+            throw new IllegalArgumentException("清空F0/04测试关系必须显式传 confirm=RESET_F004");
+        }
+        return success(f004DebugRelationService.resetGatewayHistory(gatewayMac));
     }
 
     @PermitAll
@@ -197,7 +209,8 @@ public class LklGatewayMqttDebugController {
             // ========================================================
             // 3. 每条指令下发前：强制校验“当前网关”真实在线状态
             //    注意：这是目标网关在线状态，不是 lkl-server 自身 MQTT 连接状态。
-            //    必须放在 F0/04 prepareBind/prepareUnbind 之前，避免网关离线时先写入待确认关系。
+            //    必须放在 F0/04 prepareBind/prepareUnbind 之前，避免网关离线时先登记本轮调试意图。
+            //    注意：F0/04 prepare 只登记 commandId/操作意图，不会提前改变“已确认绑定关系”。
             // ========================================================
             log.info(
                     ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> "
@@ -623,7 +636,7 @@ public class LklGatewayMqttDebugController {
                 );
 
                 // ====================================================
-                // 8. F0/04：建立调试关系与 command 的关联
+                // 8. F0/04：仅把本轮 command 挂到“操作意图”；不提前建立/解除已确认关系
                 // ====================================================
                 if (f004 != null) {
 
@@ -712,6 +725,7 @@ public class LklGatewayMqttDebugController {
                         f004DebugRelationService.markDispatchFailed(
                                 gatewayMac,
                                 f004.childMac,
+                                reqVO.getCommandId(),
                                 f004.unbind,
                                 ex.getMessage()
                         );
@@ -1232,10 +1246,10 @@ public class LklGatewayMqttDebugController {
         ctx.unbind = unbind;
         if (unbind) {
             // 解绑下行协议本身是 00 + childMac；slot 仅从当前调试关系读取用于页面/诊断，不写入 payload。
-            ctx.slotNo = f004DebugRelationService.prepareUnbind(gatewayMac, childMac);
+            ctx.slotNo = f004DebugRelationService.prepareUnbind(gatewayMac, childMac, reqVO.getCommandId());
         } else {
             ctx.slotNo = marker;
-            f004DebugRelationService.prepareBind(gatewayMac, childMac, marker);
+            f004DebugRelationService.prepareBind(gatewayMac, childMac, marker, reqVO.getCommandId());
         }
         return ctx;
     }

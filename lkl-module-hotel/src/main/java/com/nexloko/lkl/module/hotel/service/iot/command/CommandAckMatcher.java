@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  * 0x51 业务回执匹配器。
  *
  * <p>普通同步回执优先按 gatewayMac + logId + 协议签名严格关联。
- * F0/04 的 C3/05~06、C5/01~02 属于异步 BLE 业务事件：实机日志证明 C5 logId
+ * F0/04 的 C3/02、C3/05~06、C5/01~02 构成多阶段业务事件：实机日志证明 C5 logId
  * 不保证等于下行 commandId，因此这类事件在严格ID关联失败后，再按
  * gatewayMac + action + childMac + 有效时间窗做受控语义匹配；绑定事件额外校验槽位。</p>
  */
@@ -254,9 +254,28 @@ public class CommandAckMatcher {
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
         int type = context.getLogType();
         int subType = context.getLogSubType();
+        // C3/02 是 F0/04 “配置已接受/回显”的过程事件。通常其 logId=下行 commandId，
+        // 但这里仍提供安全语义兜底：只有 parser 明确解析出 configuration=F0/04，
+        // 且 marker 能区分绑定/解绑时才进入候选集；最终仍由 policyResolver 对完整7B内容严格比对。
+        if (type == 0xC3 && subType == 0x02 && context.getPayload() != null) {
+            Object value = context.getPayload().get("configuration");
+            if (value instanceof java.util.Map) {
+                java.util.Map<?, ?> config = (java.util.Map<?, ?>) value;
+                String configType = String.valueOf(config.get("configType"));
+                String configSubType = String.valueOf(config.get("configSubType"));
+                if ("F0".equalsIgnoreCase(configType) && "04".equalsIgnoreCase(configSubType)) {
+                    Object markerValue = config.get("f004Marker");
+                    Integer marker = null;
+                    if (markerValue instanceof Number) marker = ((Number) markerValue).intValue();
+                    else if (markerValue != null) {
+                        try { marker = Integer.parseInt(String.valueOf(markerValue)); } catch (Exception ignored) { }
+                    }
+                    if (marker != null) return marker == 0 ? "unbind_child" : "bind_child";
+                }
+            }
+        }
+
         // 解绑终态只认 C5/02 BLE 直连断开事件。
-        // 下行已经改为 F0/04 + 00 + 真实门锁MAC，因此异步关联以 childMac 为核心，
-        // 不再把 C3/02 配置回读当成“物理链路已断开”的成功证据。
         if (type == 0xC5 && subType == 0x02) return "unbind_child";
         if ((type == 0xC5 && subType == 0x01)
                 || (type == 0xC3 && (subType == 0x05 || subType == 0x06))) return "bind_child";
