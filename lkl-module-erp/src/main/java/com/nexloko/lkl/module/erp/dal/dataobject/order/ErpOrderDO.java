@@ -39,17 +39,7 @@ public class ErpOrderDO extends TenantBaseDO {
      * 订单号
      */
     private String orderNo;
-    
-    /**
-     * 客户编号
-     */
-    private Long customerId;
-    
-    /**
-     * 客户名称
-     */
-    private String customerName;
-    
+
     /**
      * 所属门店编号
      */

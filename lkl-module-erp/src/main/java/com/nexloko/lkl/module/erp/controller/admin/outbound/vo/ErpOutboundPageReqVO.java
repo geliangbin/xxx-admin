@@ -30,6 +30,9 @@ public class ErpOutboundPageReqVO extends PageParam {
     @Schema(description = "采购单编号", example = "1")
     private Long purchaseId;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "出库状态", example = "1")
     private Integer status;
 

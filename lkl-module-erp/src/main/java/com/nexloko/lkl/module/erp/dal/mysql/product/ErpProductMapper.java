@@ -22,6 +22,7 @@ public interface ErpProductMapper extends BaseMapperX<ErpProductDO> {
                 .likeIfPresent(ErpProductDO::getName, reqVO.getName())
                 .eqIfPresent(ErpProductDO::getCategoryId, reqVO.getCategoryId())
                 .eqIfPresent(ErpProductDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpProductDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpProductDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpProductDO::getId));
     }
@@ -29,6 +30,14 @@ public interface ErpProductMapper extends BaseMapperX<ErpProductDO> {
     default List<ErpProductDO> selectListByStatus(Integer status) {
         return selectList(new LambdaQueryWrapperX<ErpProductDO>()
                 .eqIfPresent(ErpProductDO::getStatus, status));
+    }
+
+    default java.util.List<ErpProductDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpProductDO>()
+                .eq(ErpProductDO::getStoreId, storeId));
     }
 
 }

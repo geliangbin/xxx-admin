@@ -25,8 +25,7 @@ public class ErpFinancePaymentSaveReqVO {
     @Schema(description = "采购单号", example = "CG202301010001")
     private String purchaseNo;
 
-    @Schema(description = "付款账户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @NotNull(message = "付款账户编号不能为空")
+    @Schema(description = "付款账户编号", example = "1")
     private Long accountId;
 
     @Schema(description = "付款日期", requiredMode = Schema.RequiredMode.REQUIRED, example = "2023-01-01")

@@ -18,11 +18,20 @@ public interface ErpAcceptanceMapper extends BaseMapperX<ErpAcceptanceDO> {
     default PageResult<ErpAcceptanceDO> selectPage(ErpAcceptancePageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpAcceptanceDO>()
                 .eqIfPresent(ErpAcceptanceDO::getOrderId, reqVO.getOrderId())
+                .eqIfPresent(ErpAcceptanceDO::getStoreId, reqVO.getStoreId())
                 .likeIfPresent(ErpAcceptanceDO::getOrderNo, reqVO.getOrderNo())
                 .eqIfPresent(ErpAcceptanceDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpAcceptanceDO::getAcceptanceDate, reqVO.getAcceptanceDate())
                 .betweenIfPresent(ErpAcceptanceDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpAcceptanceDO::getId));
+    }
+
+    default java.util.List<ErpAcceptanceDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpAcceptanceDO>()
+                .eq(ErpAcceptanceDO::getStoreId, storeId));
     }
 
 }

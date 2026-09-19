@@ -20,8 +20,17 @@ public interface ErpFinanceAccountMapper extends BaseMapperX<ErpFinanceAccountDO
                 .likeIfPresent(ErpFinanceAccountDO::getName, reqVO.getName())
                 .likeIfPresent(ErpFinanceAccountDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpFinanceAccountDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpFinanceAccountDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpFinanceAccountDO::getCreateTime, reqVO.getCreateTime())
                 .orderByAsc(ErpFinanceAccountDO::getSort));
+    }
+
+    default java.util.List<ErpFinanceAccountDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinanceAccountDO>()
+                .eq(ErpFinanceAccountDO::getStoreId, storeId));
     }
 
 }

@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.erp.controller.admin.installer.vo.ErpInstallerPage
 import com.nexloko.lkl.module.erp.controller.admin.installer.vo.ErpInstallerSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.installer.ErpInstallerDO;
 import com.nexloko.lkl.module.erp.dal.mysql.installer.ErpInstallerMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -34,6 +35,7 @@ public class ErpInstallerServiceImpl implements ErpInstallerService {
                 .idCard(createReqVO.getIdCard())
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         installerMapper.insert(installer);
         return installer.getId();
@@ -72,12 +74,15 @@ public class ErpInstallerServiceImpl implements ErpInstallerService {
 
     @Override
     public PageResult<ErpInstallerDO> getInstallerPage(ErpInstallerPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return installerMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpInstallerDO> getInstallerList() {
-        return installerMapper.selectList();
+        return installerMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

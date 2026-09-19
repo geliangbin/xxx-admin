@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.erp.controller.admin.factory.vo.ErpFactoryPageReqV
 import com.nexloko.lkl.module.erp.controller.admin.factory.vo.ErpFactorySaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.factory.ErpFactoryDO;
 import com.nexloko.lkl.module.erp.dal.mysql.factory.ErpFactoryMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -34,6 +35,7 @@ public class ErpFactoryServiceImpl implements ErpFactoryService {
                 .phone(createReqVO.getPhone())
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         factoryMapper.insert(factory);
         return factory.getId();
@@ -72,12 +74,15 @@ public class ErpFactoryServiceImpl implements ErpFactoryService {
 
     @Override
     public PageResult<ErpFactoryDO> getFactoryPage(ErpFactoryPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return factoryMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpFactoryDO> getFactoryList() {
-        return factoryMapper.selectList();
+        return factoryMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

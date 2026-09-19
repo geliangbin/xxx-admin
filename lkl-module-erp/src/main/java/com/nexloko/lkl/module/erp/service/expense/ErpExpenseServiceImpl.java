@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.erp.dal.dataobject.expense.ErpExpenseDO;
 import com.nexloko.lkl.module.erp.dal.mysql.expense.ErpExpenseMapper;
 import com.nexloko.lkl.module.erp.dal.dataobject.order.ErpOrderDO;
 import com.nexloko.lkl.module.erp.dal.mysql.order.ErpOrderMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import java.util.Map;
 import java.util.Objects;
@@ -40,11 +41,13 @@ public class ErpExpenseServiceImpl implements ErpExpenseService {
         ErpExpenseDO expense = ErpExpenseDO.builder()
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .expenseType(createReqVO.getExpenseType())
                 .amount(createReqVO.getAmount())
                 .expenseDate(createReqVO.getExpenseDate())
                 .description(createReqVO.getDescription())
                 .remark(createReqVO.getRemark())
+                .attachments(createReqVO.getAttachments())
                 .build();
         expenseMapper.insert(expense);
         return expense.getId();
@@ -62,6 +65,7 @@ public class ErpExpenseServiceImpl implements ErpExpenseService {
                 .expenseDate(updateReqVO.getExpenseDate())
                 .description(updateReqVO.getDescription())
                 .remark(updateReqVO.getRemark())
+                .attachments(updateReqVO.getAttachments())
                 .build();
         expenseMapper.updateById(updateObj);
     }
@@ -102,7 +106,7 @@ public class ErpExpenseServiceImpl implements ErpExpenseService {
 
     @Override
     public List<ErpExpenseDO> getExpenseList() {
-        return expenseMapper.selectList();
+        return expenseMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

@@ -18,13 +18,21 @@ public interface ErpFinanceReceiptMapper extends BaseMapperX<ErpFinanceReceiptDO
     default PageResult<ErpFinanceReceiptDO> selectPage(ErpFinanceReceiptPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinanceReceiptDO>()
                 .likeIfPresent(ErpFinanceReceiptDO::getNo, reqVO.getNo())
-                .eqIfPresent(ErpFinanceReceiptDO::getCustomerId, reqVO.getCustomerId())
                 .eqIfPresent(ErpFinanceReceiptDO::getOrderId, reqVO.getOrderId())
+                .eqIfPresent(ErpFinanceReceiptDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(ErpFinanceReceiptDO::getAccountId, reqVO.getAccountId())
                 .eqIfPresent(ErpFinanceReceiptDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpFinanceReceiptDO::getReceiptDate, reqVO.getReceiptDate())
                 .betweenIfPresent(ErpFinanceReceiptDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpFinanceReceiptDO::getId));
+    }
+
+    default java.util.List<ErpFinanceReceiptDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinanceReceiptDO>()
+                .eq(ErpFinanceReceiptDO::getStoreId, storeId));
     }
 
 }

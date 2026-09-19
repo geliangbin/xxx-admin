@@ -21,8 +21,17 @@ public interface ErpSupplierMapper extends BaseMapperX<ErpSupplierDO> {
                 .likeIfPresent(ErpSupplierDO::getContact, reqVO.getContact())
                 .likeIfPresent(ErpSupplierDO::getPhone, reqVO.getPhone())
                 .eqIfPresent(ErpSupplierDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpSupplierDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpSupplierDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpSupplierDO::getId));
+    }
+
+    default java.util.List<ErpSupplierDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpSupplierDO>()
+                .eq(ErpSupplierDO::getStoreId, storeId));
     }
 
 }

@@ -32,7 +32,17 @@ public class ErpFactoryDO extends TenantBaseDO {
      * 工厂名称
      */
     private String name;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 联系人
      */

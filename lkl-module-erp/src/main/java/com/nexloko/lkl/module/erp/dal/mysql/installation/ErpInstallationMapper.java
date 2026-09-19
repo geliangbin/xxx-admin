@@ -20,8 +20,17 @@ public interface ErpInstallationMapper extends BaseMapperX<ErpInstallationDO> {
                 .likeIfPresent(ErpInstallationDO::getOrderNo, reqVO.getOrderNo())
                 .likeIfPresent(ErpInstallationDO::getInstallerName, reqVO.getInstallerName())
                 .eqIfPresent(ErpInstallationDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpInstallationDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpInstallationDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpInstallationDO::getId));
+    }
+
+    default java.util.List<ErpInstallationDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpInstallationDO>()
+                .eq(ErpInstallationDO::getStoreId, storeId));
     }
 
 }

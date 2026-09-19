@@ -16,13 +16,6 @@ public class ErpOrderSaveReqVO {
     @Schema(description = "订单编号", example = "1")
     private Long id;
 
-    @Schema(description = "客户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @NotNull(message = "客户编号不能为空")
-    private Long customerId;
-
-    @Schema(description = "客户名称", example = "XX客户")
-    private String customerName;
-
     @Schema(description = "所属门店编号", example = "1")
     private Long storeId;
 

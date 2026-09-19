@@ -6,10 +6,12 @@ import com.nexloko.lkl.module.erp.controller.admin.sign.vo.ErpSignSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.sign.ErpSignDO;
 import com.nexloko.lkl.module.erp.dal.mysql.sign.ErpSignMapper;
 import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -35,6 +37,7 @@ public class ErpSignServiceImpl implements com.nexloko.lkl.module.erp.service.si
         ErpSignDO sign = ErpSignDO.builder()
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .deliveryId(createReqVO.getDeliveryId())
                 .deliveryNo(createReqVO.getDeliveryNo())
                 .signDate(createReqVO.getSignDate())
@@ -90,12 +93,23 @@ public class ErpSignServiceImpl implements com.nexloko.lkl.module.erp.service.si
 
     @Override
     public PageResult<ErpSignDO> getSignPage(ErpSignPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return signMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpSignDO> getSignList() {
-        return signMapper.selectList();
+        return signMapper.selectListByStoreId(ErpStoreContext.getStoreId());
+    }
+
+    @Override
+    public List<ErpSignDO> getSignListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return new ArrayList<>();
+        }
+        return signMapper.selectListByStoreId(storeId);
     }
 
     @Override

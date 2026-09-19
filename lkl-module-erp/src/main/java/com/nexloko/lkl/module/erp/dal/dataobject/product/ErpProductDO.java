@@ -35,7 +35,17 @@ public class ErpProductDO extends TenantBaseDO {
      * 产品名称
      */
     private String name;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * MAC地址
      */

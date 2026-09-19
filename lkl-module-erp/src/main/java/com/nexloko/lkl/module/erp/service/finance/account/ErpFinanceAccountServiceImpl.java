@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.erp.controller.admin.finance.account.vo.ErpFinance
 import com.nexloko.lkl.module.erp.controller.admin.finance.account.vo.ErpFinanceAccountSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.finance.account.ErpFinanceAccountDO;
 import com.nexloko.lkl.module.erp.dal.mysql.finance.account.ErpFinanceAccountMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -35,6 +36,7 @@ public class ErpFinanceAccountServiceImpl implements ErpFinanceAccountService {
                 .status(createReqVO.getStatus())
                 .sort(createReqVO.getSort())
                 .defaultStatus(createReqVO.getDefaultStatus())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         financeAccountMapper.insert(account);
         return account.getId();
@@ -74,12 +76,15 @@ public class ErpFinanceAccountServiceImpl implements ErpFinanceAccountService {
 
     @Override
     public PageResult<ErpFinanceAccountDO> getFinanceAccountPage(ErpFinanceAccountPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return financeAccountMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpFinanceAccountDO> getFinanceAccountList() {
-        return financeAccountMapper.selectList();
+        return financeAccountMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

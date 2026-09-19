@@ -46,6 +46,14 @@ public interface ErpSignService {
     List<ErpSignDO> getSignList();
 
     /**
+     * 按门店（酒店）获得签收记录列表
+     *
+     * @param storeId 门店编号，对应 h_store.id
+     * @return 该门店下的签收记录列表
+     */
+    List<ErpSignDO> getSignListByStoreId(Long storeId);
+
+    /**
      * 更新签收记录状态
      *
      * @param signId 签收记录编号

@@ -45,7 +45,17 @@ public class ErpInstallationDO extends BaseDO {
      * 订单号
      */
     private String orderNo;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 安装师傅编号
      */

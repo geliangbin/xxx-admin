@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.erp.controller.admin.supplier.vo.ErpSupplierPageRe
 import com.nexloko.lkl.module.erp.controller.admin.supplier.vo.ErpSupplierSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.supplier.ErpSupplierDO;
 import com.nexloko.lkl.module.erp.dal.mysql.supplier.ErpSupplierMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -35,6 +36,7 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
                 .address(createReqVO.getAddress())
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         supplierMapper.insert(supplier);
         return supplier.getId();
@@ -74,12 +76,15 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
 
     @Override
     public PageResult<ErpSupplierDO> getSupplierPage(ErpSupplierPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return supplierMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpSupplierDO> getSupplierList() {
-        return supplierMapper.selectList();
+        return supplierMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

@@ -9,9 +9,6 @@ import com.nexloko.lkl.framework.common.exception.ErrorCode;
  */
 public interface ErrorCodeConstants {
 
-    // ========== 客户模块 1-001-000-000 ==========
-    ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_001_000_000, "客户不存在");
-    
     // ========== 工厂模块 1-001-001-000 ==========
     ErrorCode FACTORY_NOT_EXISTS = new ErrorCode(1_001_001_000, "工厂不存在");
     

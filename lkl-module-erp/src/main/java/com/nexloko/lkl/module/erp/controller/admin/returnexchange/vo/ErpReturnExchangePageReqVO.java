@@ -21,6 +21,9 @@ public class ErpReturnExchangePageReqVO extends PageParam {
     @Schema(description = "订单编号", example = "1")
     private Long orderId;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "产品编号", example = "1")
     private Long productId;
 

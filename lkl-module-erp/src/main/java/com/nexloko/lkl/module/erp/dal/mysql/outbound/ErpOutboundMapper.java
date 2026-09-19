@@ -22,6 +22,7 @@ public interface ErpOutboundMapper extends BaseMapperX<ErpOutboundDO> {
                 .likeIfPresent(ErpOutboundDO::getOutboundNo, reqVO.getOutboundNo())
                 .likeIfPresent(ErpOutboundDO::getOrderNo, reqVO.getOrderNo())
                 .likeIfPresent(ErpOutboundDO::getFactoryName, reqVO.getFactoryName())
+                .eqIfPresent(ErpOutboundDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(ErpOutboundDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpOutboundDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpOutboundDO::getId));

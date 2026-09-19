@@ -20,10 +20,19 @@ public interface ErpPurchaseMapper extends BaseMapperX<ErpPurchaseDO> {
                 .likeIfPresent(ErpPurchaseDO::getPurchaseNo, reqVO.getPurchaseNo())
                 .likeIfPresent(ErpPurchaseDO::getOrderNo, reqVO.getOrderNo())
                 .likeIfPresent(ErpPurchaseDO::getFactoryName, reqVO.getFactoryName())
+                .eqIfPresent(ErpPurchaseDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(ErpPurchaseDO::getStatus, reqVO.getStatus())
                 .eqIfPresent(ErpPurchaseDO::getPaymentStatus, reqVO.getPaymentStatus())
                 .betweenIfPresent(ErpPurchaseDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpPurchaseDO::getId));
+    }
+
+    default java.util.List<ErpPurchaseDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpPurchaseDO>()
+                .eq(ErpPurchaseDO::getStoreId, storeId));
     }
 
 }

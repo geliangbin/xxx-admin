@@ -21,12 +21,6 @@ public class ErpOrderRespVO {
     @Schema(description = "订单号", requiredMode = Schema.RequiredMode.REQUIRED, example = "ORD202301010001")
     private String orderNo;
 
-    @Schema(description = "客户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    private Long customerId;
-
-    @Schema(description = "客户名称", example = "XX客户")
-    private String customerName;
-
     @Schema(description = "所属酒店编号（h_store.id）", example = "1")
     private Long storeId;
 

@@ -58,7 +58,17 @@ public class ErpDeliveryDO extends TenantBaseDO {
      * 订单号
      */
     private String orderNo;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 物流单号
      */

@@ -19,9 +19,18 @@ public interface ErpExpenseMapper extends BaseMapperX<ErpExpenseDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpExpenseDO>()
                 .eqIfPresent(ErpExpenseDO::getOrderId, reqVO.getOrderId())
                 .eqIfPresent(ErpExpenseDO::getExpenseType, reqVO.getExpenseType())
+                .eqIfPresent(ErpExpenseDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpExpenseDO::getExpenseDate, reqVO.getExpenseDate())
                 .betweenIfPresent(ErpExpenseDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpExpenseDO::getId));
+    }
+
+    default java.util.List<ErpExpenseDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpExpenseDO>()
+                .eq(ErpExpenseDO::getStoreId, storeId));
     }
 
 }

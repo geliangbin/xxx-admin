@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.erp.service.acceptance;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.erp.controller.admin.acceptance.vo.ErpAcceptancePageReqVO;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import com.nexloko.lkl.module.erp.controller.admin.acceptance.vo.ErpAcceptanceSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.acceptance.ErpAcceptanceDO;
 import com.nexloko.lkl.module.erp.dal.mysql.acceptance.ErpAcceptanceMapper;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -35,6 +37,7 @@ public class ErpAcceptanceServiceImpl implements ErpAcceptanceService {
         ErpAcceptanceDO acceptance = ErpAcceptanceDO.builder()
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .acceptanceDate(createReqVO.getAcceptanceDate())
                 .acceptancePerson(createReqVO.getAcceptancePerson())
                 .status(createReqVO.getStatus())
@@ -86,12 +89,23 @@ public class ErpAcceptanceServiceImpl implements ErpAcceptanceService {
 
     @Override
     public PageResult<ErpAcceptanceDO> getAcceptancePage(ErpAcceptancePageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return acceptanceMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpAcceptanceDO> getAcceptanceList() {
-        return acceptanceMapper.selectList();
+        return acceptanceMapper.selectListByStoreId(ErpStoreContext.getStoreId());
+    }
+
+    @Override
+    public List<ErpAcceptanceDO> getAcceptanceListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return new ArrayList<>();
+        }
+        return acceptanceMapper.selectListByStoreId(storeId);
     }
 
     @Override
