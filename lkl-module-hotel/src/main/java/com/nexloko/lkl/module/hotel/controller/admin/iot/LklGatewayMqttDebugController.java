@@ -1097,7 +1097,7 @@ public class LklGatewayMqttDebugController {
 
     @PermitAll
     @GetMapping("/events/replies")
-    @Operation(summary = "调试：按commandId批量精确补偿查询设备回复，避免afterId并发提交漏读")
+    @Operation(summary = "调试：按commandId批量精确补偿设备回复；兼容F0/04异步logId，通过matchedCommandNo一一关联")
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugReplies(
             @RequestParam("gatewayMac") String gatewayMac,
             @RequestParam("commandIds") String commandIds,

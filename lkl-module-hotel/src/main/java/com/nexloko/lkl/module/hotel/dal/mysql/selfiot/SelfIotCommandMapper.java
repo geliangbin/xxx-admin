@@ -173,6 +173,40 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
                 .eq(SelfIotCommandDO::getDeleted, false));
     }
 
+    /**
+     * 按 commandNo 批量加载调试命令。
+     *
+     * <p>F0/04 的最终 C5/01、C5/02 是异步业务终态，设备可能使用新的 logId。
+     * ACK 匹配器已经把真实归属写进 h_self_iot_device_event.matched_command_no，
+     * 因此调试查询必须能够从 matchedCommandNo 反查原下行 commandId，才能让页面
+     * 稳定做到“TX commandId ↔ RX 异步 logId”一一对应。</p>
+     */
+    default List<SelfIotCommandDO> selectByGatewayMacAndCommandNos(
+            String gatewayMac, Collection<String> commandNos) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty()
+                || commandNos == null || commandNos.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> normalizedCommandNos = commandNos.stream()
+                .filter(value -> value != null && !value.trim().isEmpty())
+                .map(String::trim)
+                .distinct()
+                .limit(500)
+                .collect(java.util.stream.Collectors.toList());
+        if (normalizedCommandNos.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .select(SelfIotCommandDO::getId, SelfIotCommandDO::getCommandNo,
+                        SelfIotCommandDO::getProtocolCommandId, SelfIotCommandDO::getStatus,
+                        SelfIotCommandDO::getResultCode, SelfIotCommandDO::getResultMsg,
+                        SelfIotCommandDO::getPayloadJson,
+                        SelfIotCommandDO::getSendTime, SelfIotCommandDO::getAckTime)
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .in(SelfIotCommandDO::getCommandNo, normalizedCommandNos)
+                .eq(SelfIotCommandDO::getDeleted, false));
+    }
+
     default boolean existsProtocolCommandId(String gatewayMac, Long protocolCommandId) {
         if (gatewayMac == null || gatewayMac.trim().isEmpty() || protocolCommandId == null) {
             return false;

@@ -153,18 +153,46 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .collect(Collectors.toList());
         if (ids.isEmpty()) return Collections.emptyList();
 
+        // 关键修复：F0/04 最终 C5/01、C5/02 的 event.log_id 可能不是原下行 commandId。
+        // CommandAckMatcher 已经通过语义匹配把真实归属写入 matched_command_no，
+        // 因此“精确补偿查询”必须同时按 log_id 和 matched_command_no 查询，不能只查 log_id。
+        Map<Long, SelfIotCommandDO> commandsByProtocolId = loadDebugCommandMap(mac, ids);
+        Set<String> commandNos = commandsByProtocolId.values().stream()
+                .map(SelfIotCommandDO::getCommandNo)
+                .filter(StrUtil::isNotBlank)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
         int safeLimit = limit == null ? 200 : Math.max(1, Math.min(limit, 500));
-        List<SelfIotDeviceEventDO> events = eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+        LambdaQueryWrapper<SelfIotDeviceEventDO> query = new LambdaQueryWrapper<SelfIotDeviceEventDO>()
                 .eq(SelfIotDeviceEventDO::getGatewayMac, mac)
-                .in(SelfIotDeviceEventDO::getLogId, ids)
-                .eq(SelfIotDeviceEventDO::getDeleted, false)
+                .eq(SelfIotDeviceEventDO::getDeleted, false);
+        query.and(wrapper -> {
+            wrapper.in(SelfIotDeviceEventDO::getLogId, ids);
+            if (!commandNos.isEmpty()) {
+                wrapper.or().in(SelfIotDeviceEventDO::getMatchedCommandNo, commandNos);
+            }
+        });
+        List<SelfIotDeviceEventDO> events = eventMapper.selectList(query
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + safeLimit));
 
-        Map<Long, SelfIotCommandDO> relatedCommands = loadDebugCommandMap(mac, ids);
+        // 再按事件上的 matchedCommandNo 批量加载一次，兼容：
+        // 1) commandId 精确命令查询刚好未返回完整字段；
+        // 2) 异步 C5 只保留 matchedCommandNo，logId 与 commandId 完全不同。
+        Set<String> matchedCommandNos = events.stream()
+                .map(SelfIotDeviceEventDO::getMatchedCommandNo)
+                .filter(StrUtil::isNotBlank)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<String, SelfIotCommandDO> commandsByCommandNo = loadDebugCommandNoMap(mac, matchedCommandNos);
+        for (SelfIotCommandDO command : commandsByProtocolId.values()) {
+            if (command != null && StrUtil.isNotBlank(command.getCommandNo())) {
+                commandsByCommandNo.putIfAbsent(command.getCommandNo(), command);
+            }
+        }
+
         List<SelfIotMqttEventRespVO> result = new ArrayList<>(events.size());
         for (SelfIotDeviceEventDO event : events) {
-            result.add(buildMqttEventResp(event, true, relatedCommands));
+            result.add(buildMqttEventResp(event, true, commandsByProtocolId, commandsByCommandNo));
         }
         return result;
     }
@@ -189,13 +217,21 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + queryLimit));
         Map<Long, SelfIotCommandDO> relatedDebugCommands = Collections.emptyMap();
+        Map<String, SelfIotCommandDO> relatedDebugCommandsByNo = Collections.emptyMap();
         if (debugQuery && !events.isEmpty()) {
             Set<Long> eventLogIds = new HashSet<>();
+            Set<String> matchedCommandNos = new LinkedHashSet<>();
             for (SelfIotDeviceEventDO event : events) {
                 if (event.getLogId() != null) eventLogIds.add(event.getLogId());
+                if (StrUtil.isNotBlank(event.getMatchedCommandNo())) {
+                    matchedCommandNos.add(event.getMatchedCommandNo().trim());
+                }
             }
             if (!eventLogIds.isEmpty()) {
                 relatedDebugCommands = loadDebugCommandMap(mac, eventLogIds);
+            }
+            if (!matchedCommandNos.isEmpty()) {
+                relatedDebugCommandsByNo = loadDebugCommandNoMap(mac, matchedCommandNos);
             }
         }
 
@@ -204,7 +240,8 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (!debugQuery && storeId == null && !hasStorePermission(event.getStoreId())) {
                 continue;
             }
-            SelfIotMqttEventRespVO vo = buildMqttEventResp(event, debugQuery, relatedDebugCommands);
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(
+                    event, debugQuery, relatedDebugCommands, relatedDebugCommandsByNo);
             result.add(vo);
             if (result.size() >= safeLimit) {
                 break;
@@ -226,8 +263,26 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         return result;
     }
 
+    private Map<String, SelfIotCommandDO> loadDebugCommandNoMap(
+            String gatewayMac, Collection<String> commandNos) {
+        if (commandNos == null || commandNos.isEmpty()) return new HashMap<>();
+        Map<String, SelfIotCommandDO> result = new HashMap<>();
+        for (SelfIotCommandDO command : commandMapper.selectByGatewayMacAndCommandNos(gatewayMac, commandNos)) {
+            if (command == null || StrUtil.isBlank(command.getCommandNo())) continue;
+            String commandNo = command.getCommandNo().trim();
+            SelfIotCommandDO existing = result.get(commandNo);
+            if (existing == null || (command.getId() != null && (existing.getId() == null || command.getId() > existing.getId()))) {
+                result.put(commandNo, command);
+            }
+        }
+        return result;
+    }
+
     private SelfIotMqttEventRespVO buildMqttEventResp(
-            SelfIotDeviceEventDO event, boolean debugQuery, Map<Long, SelfIotCommandDO> relatedDebugCommands) {
+            SelfIotDeviceEventDO event,
+            boolean debugQuery,
+            Map<Long, SelfIotCommandDO> relatedDebugCommands,
+            Map<String, SelfIotCommandDO> relatedDebugCommandsByNo) {
         SelfIotMqttEventRespVO vo = new SelfIotMqttEventRespVO();
         vo.setId(event.getId());
         vo.setDeviceId(event.getDeviceId());
@@ -253,8 +308,17 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setContentHex(firstUsableProtocolHex(event.getContentHex(), persisted == null ? null : persisted.get("contentHex")));
         vo.setRawPayloadHex(firstUsableProtocolHex(event.getRawPayloadHex(), persisted == null ? null : persisted.get("rawPayloadHex")));
 
-        SelfIotCommandDO relatedCommand = debugQuery && event.getLogId() != null && relatedDebugCommands != null
-                ? relatedDebugCommands.get(event.getLogId()) : null;
+        SelfIotCommandDO relatedCommand = null;
+        if (debugQuery) {
+            // 一一对应优先级：matchedCommandNo 是 ACK 匹配器写入的权威业务关联；
+            // 只有没有 matchedCommandNo 时，才退回普通协议的 commandId == logId 关联。
+            if (StrUtil.isNotBlank(event.getMatchedCommandNo()) && relatedDebugCommandsByNo != null) {
+                relatedCommand = relatedDebugCommandsByNo.get(event.getMatchedCommandNo().trim());
+            }
+            if (relatedCommand == null && event.getLogId() != null && relatedDebugCommands != null) {
+                relatedCommand = relatedDebugCommands.get(event.getLogId());
+            }
+        }
         boolean inferredTerminalAck = isSameTerminalDebugAck(relatedCommand, event);
         boolean effectiveAckMatched = Boolean.TRUE.equals(event.getCommandAckMatched()) || inferredTerminalAck;
         String effectiveCommandNo = StrUtil.isNotBlank(event.getMatchedCommandNo())
