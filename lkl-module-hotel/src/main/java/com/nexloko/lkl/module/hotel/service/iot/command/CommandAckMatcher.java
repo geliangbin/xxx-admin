@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  * 0x51 业务回执匹配器。
  *
  * <p>普通同步回执优先按 gatewayMac + logId + 协议签名严格关联。
- * F0/04 的 C3/05~06、C5/01~02 属于异步 BLE 业务事件：实机日志证明 C5 logId
+ * F0/04 的 C3/02、C3/05~06、C5/01~02 构成多阶段业务事件：实机日志证明 C5 logId
  * 不保证等于下行 commandId，因此这类事件在严格ID关联失败后，再按
  * gatewayMac + action + childMac + 有效时间窗做受控语义匹配；绑定事件额外校验槽位。</p>
  */
@@ -114,6 +114,19 @@ public class CommandAckMatcher {
         }
 
         boolean success = !policyResolver.isFailureEvent(context);
+
+        // DEBUG F0/04 的绑定/解绑终态必须形成“本轮下行 -> 本轮上行”的闭环。
+        // 不能只因为 childMac/slot 相同就让一个迟到/周期性 C5/01 或 C5/02 结束当前命令。
+        // BIND 的 C5/01 常见 logId != commandId，因此当终态不是严格 commandId 回显时，
+        // 必须先存在同一 commandNo 已匹配的 C3/02 F0/04 回显证据。
+        if (isDebugF004PhysicalSuccess(command, context)
+                && !mqttDebugF004RelationService.canAcceptTerminalAck(command, context)) {
+            log.warn("[LKL网关MQTT回执][F004终态拒绝-未形成本轮完整闭环][commandNo={}, action={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, actual={}/{}]",
+                    command.getCommandNo(), command.getAction(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), context.getLogTypeHex(), context.getLogSubTypeHex());
+            return null;
+        }
+
         LocalDateTime ackTime = LocalDateTime.now();
         int rows = mapper.markAckResult(command.getId(), success, ackTime, code,
                 context.getEventName(), resultJson);
@@ -140,6 +153,22 @@ public class CommandAckMatcher {
                 command.getCommandNo(), context.getGatewayMac(), context.getLogId(), command.getProtocolCommandId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
+    }
+
+    private boolean isDebugF004PhysicalSuccess(SelfIotCommandDO command, UplinkEventContext context) {
+        if (command == null || context == null
+                || !CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())) {
+            return false;
+        }
+        if ("bind_child".equals(command.getAction())) {
+            return Integer.valueOf(0xC5).equals(context.getLogType())
+                    && Integer.valueOf(0x01).equals(context.getLogSubType());
+        }
+        if ("unbind_child".equals(command.getAction())) {
+            return Integer.valueOf(0xC5).equals(context.getLogType())
+                    && Integer.valueOf(0x02).equals(context.getLogSubType());
+        }
+        return false;
     }
 
     /**
@@ -254,9 +283,28 @@ public class CommandAckMatcher {
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return null;
         int type = context.getLogType();
         int subType = context.getLogSubType();
+        // C3/02 是 F0/04 “配置已接受/回显”的过程事件。通常其 logId=下行 commandId，
+        // 但这里仍提供安全语义兜底：只有 parser 明确解析出 configuration=F0/04，
+        // 且 marker 能区分绑定/解绑时才进入候选集；最终仍由 policyResolver 对完整7B内容严格比对。
+        if (type == 0xC3 && subType == 0x02 && context.getPayload() != null) {
+            Object value = context.getPayload().get("configuration");
+            if (value instanceof java.util.Map) {
+                java.util.Map<?, ?> config = (java.util.Map<?, ?>) value;
+                String configType = String.valueOf(config.get("configType"));
+                String configSubType = String.valueOf(config.get("configSubType"));
+                if ("F0".equalsIgnoreCase(configType) && "04".equalsIgnoreCase(configSubType)) {
+                    Object markerValue = config.get("f004Marker");
+                    Integer marker = null;
+                    if (markerValue instanceof Number) marker = ((Number) markerValue).intValue();
+                    else if (markerValue != null) {
+                        try { marker = Integer.parseInt(String.valueOf(markerValue)); } catch (Exception ignored) { }
+                    }
+                    if (marker != null) return marker == 0 ? "unbind_child" : "bind_child";
+                }
+            }
+        }
+
         // 解绑终态只认 C5/02 BLE 直连断开事件。
-        // 下行已经改为 F0/04 + 00 + 真实门锁MAC，因此异步关联以 childMac 为核心，
-        // 不再把 C3/02 配置回读当成“物理链路已断开”的成功证据。
         if (type == 0xC5 && subType == 0x02) return "unbind_child";
         if ((type == 0xC5 && subType == 0x01)
                 || (type == 0xC3 && (subType == 0x05 || subType == 0x06))) return "bind_child";

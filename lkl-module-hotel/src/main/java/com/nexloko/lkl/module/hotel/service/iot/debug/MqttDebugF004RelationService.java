@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotMqttDebugF004R
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotMqttDebugF004RelationMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
@@ -54,6 +55,7 @@ public class MqttDebugF004RelationService {
 
     @Resource private SelfIotMqttDebugF004RelationMapper debugRelationMapper;
     @Resource private SelfIotCommandMapper commandMapper;
+    @Resource private SelfIotDeviceEventMapper eventMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private DeviceMapper deviceMapper;
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
@@ -70,40 +72,50 @@ public class MqttDebugF004RelationService {
     @Value("${lkl.iot.gateway.debug.f004-validation.reject-other-gateway-binding:false}")
     private boolean rejectOtherGatewayBinding;
 
-    /** 查询当前网关在“调试视图”里的有效关系；历史正式拓扑作为首次升级兼容来源。 */
+    /**
+     * 默认关闭“正式 topology 兼容展示”。测试平台必须以独立调试关系为准，
+     * 否则执行清空后，旧正式拓扑会再次被合并进页面，看起来像“历史数据没有清掉”。
+     */
+    @Value("${lkl.iot.gateway.debug.f004-validation.include-business-topology-compat:false}")
+    private boolean includeBusinessTopologyCompat;
+
+    /**
+     * 查询当前网关“已确认”的调试绑定关系。
+     *
+     * <p>F0/04 新语义：只有收到 C5/01 连接成功后才算 BOUND；发起绑定、等待回执、
+     * 下发失败、超时都不会出现在“当前已绑定关系”里。解绑同理，只有 C5/02 断开成功后
+     * 才从当前绑定视图移除。</p>
+     */
     public List<BindingView> listCurrentBindings(String gatewayMac) {
         String gateway = normalizeAndRequireMac(gatewayMac, "gatewayMac");
         List<SelfIotMqttDebugF004RelationDO> debugRows = debugRelationMapper.selectByGateway(gateway);
-        // 读修复：用于收敛升级前/多实例竞态遗留的“命令已C5成功，但关系仍PENDING”。
-        // 只依据该关系自己记录的 lastCommandNo，且只接受同 gateway/child/action 的明确终态，
-        // 不通过 h_device/酒店/房间做推断，因此不会改变当前调试平台的解耦原则。
-        if (reconcilePendingTerminalCommands(gateway, debugRows) > 0) {
+        if (normalizeLegacyRows(gateway, debugRows) > 0) {
             debugRows = debugRelationMapper.selectByGateway(gateway);
         }
-        Map<String, SelfIotMqttDebugF004RelationDO> debugByChild = new LinkedHashMap<>();
-        for (SelfIotMqttDebugF004RelationDO row : debugRows) {
-            String child = normalizeMac(row.getChildMac());
-            if (child != null) debugByChild.put(child, row);
-        }
 
+        Map<String, SelfIotMqttDebugF004RelationDO> debugByChild = new LinkedHashMap<>();
         List<BindingView> result = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (SelfIotMqttDebugF004RelationDO row : debugRows) {
-            if (!isActiveStatus(row.getStatus())) continue;
+            String child = normalizeMac(row.getChildMac());
+            if (child != null) debugByChild.put(child, row);
+            if (!isStrictlyConfirmedBound(row)) continue;
             BindingView view = fromDebug(row);
             result.add(view);
             seen.add(view.getChildMac());
         }
 
-        // 兼容升级前调试页已经写入 h_self_iot_gateway_topology 的关系。
-        // 一旦某 childMac 已有 debug 行（即使它已被调试解绑），debug 行就是覆盖层，不再把旧正式拓扑重新显示出来。
-        for (SelfIotGatewayTopologyDO topology : topologyMapper.selectActiveChildrenByGatewayMac(gateway)) {
-            String child = normalizeMac(topology.getChildMac());
-            if (child == null || debugByChild.containsKey(child) || seen.contains(child)) continue;
-            if (StrUtil.isNotBlank(topology.getLinkMode()) && !"BLE_DIRECT".equalsIgnoreCase(topology.getLinkMode())) continue;
-            BindingView view = fromBusinessTopology(topology);
-            result.add(view);
-            seen.add(child);
+        // 正式 topology 兼容展示默认关闭。仅 configuredFlag=1 的正式关系才属于“已确认绑定”。
+        if (includeBusinessTopologyCompat) {
+            for (SelfIotGatewayTopologyDO topology : topologyMapper.selectActiveChildrenByGatewayMac(gateway)) {
+                String child = normalizeMac(topology.getChildMac());
+                if (child == null || debugByChild.containsKey(child) || seen.contains(child)) continue;
+                if (!Integer.valueOf(1).equals(topology.getConfiguredFlag())) continue;
+                if (StrUtil.isNotBlank(topology.getLinkMode()) && !"BLE_DIRECT".equalsIgnoreCase(topology.getLinkMode())) continue;
+                BindingView view = fromBusinessTopology(topology);
+                result.add(view);
+                seen.add(child);
+            }
         }
 
         result.sort((a, b) -> {
@@ -112,6 +124,35 @@ public class MqttDebugF004RelationService {
             if (sa != sb) return Integer.compare(sa, sb);
             return a.getChildMac().compareTo(b.getChildMac());
         });
+        return result;
+    }
+
+    /**
+     * 清空指定网关的 F0/04 测试关系。
+     *
+     * <p>只清 h_self_iot_mqtt_debug_f004_relation，并把仍在等待回执的 DEBUG F0/04
+     * 命令收敛为 DEBUG_F004_HISTORY_RESET；命令流水和上行事件流水全部保留，便于日志复盘。
+     * 正式 h_self_iot_gateway_topology / h_room_device_bind / h_device 均不修改。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ResetResult resetGatewayHistory(String gatewayMac) {
+        String gateway = normalizeAndRequireMac(gatewayMac, "gatewayMac");
+        String reason = "人工清空MQTT测试平台F0/04关系；保留命令/上行事件历史";
+        int cancelledCommands = commandMapper.cancelPendingDebugF004ByGateway(gateway, reason);
+        int deletedRelations = debugRelationMapper.hardDeleteByGateway(gateway);
+
+        ResetResult result = new ResetResult();
+        result.setGatewayMac(gateway);
+        result.setPendingCommandsCancelled(cancelledCommands);
+        result.setRelationRowsDeleted(deletedRelations);
+        result.setCommandEventHistoryPreserved(true);
+        result.setFormalBusinessDataTouched(false);
+        result.setBusinessTopologyCompatEnabled(includeBusinessTopologyCompat);
+        result.setMessage(includeBusinessTopologyCompat
+                ? "调试关系已清空；当前配置仍开启正式拓扑兼容展示，旧正式BLE_DIRECT关系仍可能显示"
+                : "调试关系已清空；命令/事件日志保留，正式业务绑定未修改");
+        log.warn("[MQTT调试F004关系][人工清空][gatewayMac={}, cancelledPendingCommands={}, deletedRelations={}, businessTopologyCompat={}]",
+                gateway, cancelledCommands, deletedRelations, includeBusinessTopologyCompat);
         return result;
     }
 
@@ -141,17 +182,13 @@ public class MqttDebugF004RelationService {
         }
 
         if (unbind) {
-            if (current == null) {
-                result.setMessage("当前网关未记录该门锁绑定关系，无法做关系解绑验证");
-                return result;
-            }
-            if (current.getStatus() != null && current.getStatus() == STATUS_PENDING_BIND) {
-                result.setMessage("该门锁仍处于绑定待回执状态，请等待绑定结果后再解绑");
-                return result;
-            }
+            // MQTT 测试平台允许“强制解绑/清理”：即使当前没有已确认关系，也允许继续下发 00+MAC。
+            // 这样设备物理侧状态未知、后台刚清空测试关系、上一轮关系未建立等场景都能反复联调。
             result.setAvailable(true);
-            result.setSlotNo(current.getSlotNo());
-            result.setMessage("校验通过：该门锁属于当前网关的调试关系，可下发解绑");
+            result.setSlotNo(current == null ? null : current.getSlotNo());
+            result.setMessage(current == null
+                    ? "校验通过：当前没有已确认绑定关系；测试平台仍允许下发解绑清理，只有本轮C5/02严格匹配才确认解绑成功，未成功可继续重试"
+                    : "校验通过：当前存在已确认绑定关系；只有本轮C5/02严格匹配后才正式解除，失败/超时可继续重试解绑");
             return result;
         }
 
@@ -175,64 +212,144 @@ public class MqttDebugF004RelationService {
         }
 
         result.setAvailable(true);
-        result.setMessage("校验通过：当前网关尚无该门锁关系，可以下发绑定");
+        result.setMessage("校验通过：当前没有已确认绑定关系；只有收到C5/01后才正式建立，失败/超时可继续重试绑定");
         return result;
     }
 
+    /**
+     * 发起绑定：只登记“本轮操作意图”，不建立 BOUND 关系。
+     *
+     * <p>同一 gateway + child 可无限次重试。新一轮开始前旧 pending command 会被标记为
+     * DEBUG_F004_SUPERSEDED，避免 C5 异步语义匹配出现多个候选。</p>
+     */
     @Transactional(rollbackFor = Exception.class)
-    public void prepareBind(String gatewayMac, String childMac, Integer slotNo) {
+    public void prepareBind(String gatewayMac, String childMac, Integer slotNo, Long protocolCommandId) {
         PrecheckResult check = precheck(gatewayMac, childMac, slotNo, false);
         if (!check.isAvailable()) throw new IllegalStateException(check.getMessage());
-        try {
-            upsertPending(check.getGatewayMac(), check.getChildMac(), slotNo, STATUS_PENDING_BIND,
-                    "等待F0/04绑定真实回执");
-        } catch (DuplicateKeyException ex) {
-            throw new IllegalStateException("当前网关的门锁或槽位刚刚被其它绑定占用，请刷新关系列表后重试", ex);
-        }
+        if (protocolCommandId == null) throw new IllegalArgumentException("F0/04绑定commandId不能为空");
+
+        commandMapper.supersedePendingDebugF004ByTarget(check.getGatewayMac(), check.getChildMac(),
+                "新的F0/04绑定重试已发起，旧待回执命令停止参与ACK匹配");
+        registerAttemptIntent(check.getGatewayMac(), check.getChildMac(), STATUS_UNBOUND,
+                protocolCommandId, "debug_f004_bind_attempt", "F0/04绑定已下发/待真实C5/01", false);
     }
 
+    /**
+     * 发起解绑：已确认关系仍保持 BOUND，不提前改成“解绑中/已解绑”。
+     * 只有真实 C5/02 到达才把状态改成 UNBOUND；失败/超时后因此仍可继续重试。
+     */
     @Transactional(rollbackFor = Exception.class)
-    public Integer prepareUnbind(String gatewayMac, String childMac) {
+    public Integer prepareUnbind(String gatewayMac, String childMac, Long protocolCommandId) {
         PrecheckResult check = precheck(gatewayMac, childMac, null, true);
         if (!check.isAvailable()) throw new IllegalStateException(check.getMessage());
-        try {
-            upsertPending(check.getGatewayMac(), check.getChildMac(), check.getSlotNo(), STATUS_PENDING_UNBIND,
-                    "等待F0/04解绑真实回执");
-        } catch (DuplicateKeyException ex) {
-            throw new IllegalStateException("当前网关调试关系发生并发变化，请刷新关系列表后重试解绑", ex);
-        }
+        if (protocolCommandId == null) throw new IllegalArgumentException("F0/04解绑commandId不能为空");
+
+        commandMapper.supersedePendingDebugF004ByTarget(check.getGatewayMac(), check.getChildMac(),
+                "新的F0/04解绑重试已发起，旧待回执命令停止参与ACK匹配");
+        boolean hadConfirmedBound = check.isAlreadyBoundToCurrentGateway();
+        registerAttemptIntent(check.getGatewayMac(), check.getChildMac(),
+                hadConfirmedBound ? STATUS_BOUND : STATUS_UNBOUND,
+                protocolCommandId, "debug_f004_unbind_attempt",
+                hadConfirmedBound ? "F0/04解绑已下发/待真实C5/02" : "F0/04强制解绑清理已下发/待真实C5/02",
+                hadConfirmedBound);
         return check.getSlotNo();
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void attachCommand(String gatewayMac, String childMac, SelfIotCommandDO command) {
-        if (command == null) return;
-        // 这里只补充命令标识，不做 updateById 整行覆盖。设备可能在 publish 返回前已经极快回 ACK，
-        // 若拿着旧的 PENDING 行整行更新，会把已经落下的 C5/01/C5/02 真实终态覆盖回待回执。
-        debugRelationMapper.updateCommandMeta(
-                gatewayMac, childMac, command.getCommandNo(), command.getProtocolCommandId());
+        if (command == null || command.getProtocolCommandId() == null) return;
+        int updated = debugRelationMapper.attachCommandIfCurrent(
+                gatewayMac, childMac, command.getProtocolCommandId(), command.getCommandNo());
+        if (updated == 0) {
+            int superseded = commandMapper.markDebugF004Superseded(command.getId(),
+                    "F0/04命令创建期间已发起更新一轮重试，本命令已被取代，不再参与ACK匹配");
+            log.warn("[MQTT调试F004关系][命令挂载跳过-已有更新意图][gatewayMac={}, childMac={}, commandNo={}, protocolCommandId={}, superseded={}]",
+                    normalizeMac(gatewayMac), normalizeMac(childMac), command.getCommandNo(), command.getProtocolCommandId(), superseded);
+        }
     }
 
+    /** 下发失败只记录本轮结果，不改变最后一次已确认物理关系。 */
     @Transactional(rollbackFor = Exception.class)
-    public void markDispatchFailed(String gatewayMac, String childMac, boolean unbind, String message) {
-        debugRelationMapper.markDispatchFailed(
-                gatewayMac,
-                childMac,
-                unbind ? STATUS_PENDING_UNBIND : STATUS_PENDING_BIND,
-                unbind ? STATUS_UNBIND_FAILED : STATUS_BIND_FAILED,
-                !unbind,
+    public void markDispatchFailed(String gatewayMac, String childMac, Long protocolCommandId,
+                                   boolean unbind, String message) {
+        debugRelationMapper.recordAttemptResultIfCurrent(
+                gatewayMac, childMac, protocolCommandId, null,
+                "DISPATCH_FAILED", message,
                 unbind ? "debug_f004_unbind_dispatch_failed" : "debug_f004_bind_dispatch_failed",
-                unbind ? "F0/04解绑下发失败" : "F0/04绑定下发失败",
-                message);
+                unbind ? "F0/04解绑下发失败；已确认绑定关系保持不变" : "F0/04绑定下发失败；未建立绑定关系",
+                LocalDateTime.now());
     }
 
     /**
-     * 调试 F0/04 ACK 只更新调试关系，不改 h_room_device_bind / h_self_iot_gateway_topology。
-     * 这样即使测试 MAC 恰好也是正式酒店设备，也不会因调试动作改坏真实业务关系。
+     * F0/04 终态是否具备“本轮下行 -> 本轮上行”的完整闭环证据。
      *
-     * <p>终态更新使用“pending状态 + commandNo”条件 UPDATE，而不是 select 后整行 updateById。
-     * 这样重复 C5、多 MQTT consumer、多实例以及 ACK/attachCommand 乱序都只能做幂等收敛，
-     * 不会让旧回执覆盖下一轮新操作。</p>
+     * <p>这是本次修复最关键的 fail-closed 门禁。过去只要同一 gateway + child + slot
+     * 出现 C5/01，就可能通过异步语义匹配把当前 BIND 判成功；但 C5/01 的 logId 在实机上
+     * 可能与下行 commandId 不同，它也可能是迟到/周期性连接状态。现在必须满足：</p>
+     * <ol>
+     *   <li>relation 仍指向当前 commandId + commandNo；</li>
+     *   <li>当前已确认状态符合操作前置：BIND 前为 UNBOUND；UNBIND 可从 BOUND 或 UNBOUND 发起（测试平台允许强制清理）；</li>
+     *   <li>终态类型正确：BIND=C5/01，UNBIND=C5/02；</li>
+     *   <li>并且终态本身严格回显 commandId，或同一 commandNo 已经有 C3/02 F0/04 回显证据。</li>
+     * </ol>
+     *
+     * <p>因此“只有上行看起来像 C5/01”不再足以建关系；必须证明这条上行属于本轮真实下行。</p>
+     */
+    public boolean canAcceptTerminalAck(SelfIotCommandDO command, UplinkEventContext context) {
+        if (command == null
+                || !CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())
+                || command.getProtocolCommandId() == null) {
+            return false;
+        }
+        boolean bind = "bind_child".equals(command.getAction());
+        boolean unbind = "unbind_child".equals(command.getAction());
+        if (!bind && !unbind) return false;
+
+        String gateway = normalizeMac(command.getGatewayMac());
+        String child = normalizeMac(command.getDeviceMac());
+        if (!isMac(gateway) || !isMac(child)) return false;
+
+        String code = context == null
+                ? normalizeCode(command.getResultCode())
+                : context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
+        if (bind && !"C5/01".equals(code)) return false;
+        if (unbind && !"C5/02".equals(code)) return false;
+
+        SelfIotMqttDebugF004RelationDO row = debugRelationMapper.selectByGatewayChild(gateway, child);
+        if (row == null) return false;
+        row = normalizeLegacyRow(gateway, row);
+        if (row == null) return false;
+
+        int targetConfirmedState = bind ? STATUS_BOUND : STATUS_UNBOUND;
+        if (bind) {
+            if (!Objects.equals(row.getStatus(), STATUS_UNBOUND)
+                    && !Objects.equals(row.getStatus(), STATUS_BOUND)) return false;
+        } else {
+            // 测试平台允许从“已绑定”或“未绑定”发起强制解绑；无论起点如何，只有本轮C5/02闭环才算命令成功。
+            if (!Objects.equals(row.getStatus(), STATUS_BOUND)
+                    && !Objects.equals(row.getStatus(), STATUS_UNBOUND)) return false;
+        }
+        if (!Objects.equals(row.getLastProtocolCommandId(), command.getProtocolCommandId())) return false;
+        if (StrUtil.isBlank(row.getLastCommandNo())
+                || !Objects.equals(row.getLastCommandNo(), command.getCommandNo())) return false;
+
+        // 最强证据：终态本身 logId 就等于本轮 commandId。解绑设备通常走这一形态。
+        if (context != null && Objects.equals(context.getLogId(), command.getProtocolCommandId())) {
+            return true;
+        }
+
+        // 异步 C5（尤其 BIND 的 C5/01）必须先有同一 commandNo 的 C3/02 F0/04 回显。
+        // C3/02 是 CommandAckMatcher 已按完整 7B content 校验过后才会写 matchedCommandNo。
+        return eventMapper.existsMatchedCommandEvent(command.getCommandNo(), "C3", "02");
+    }
+
+    /**
+     * 调试 F0/04 ACK 只改变独立调试关系，不改正式酒店/房间拓扑。
+     *
+     * <p>核心状态机只有两个已确认状态：UNBOUND(3) 与 BOUND(1)。
+     * bind_child 只有 C5/01 才允许 UNBOUND -> BOUND；
+     * unbind_child 只有 C5/02 才允许 BOUND -> UNBOUND。
+     * C3/06、发布失败、超时都只更新命令/尝试结果，不能改变已确认关系。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void applyAck(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
@@ -243,18 +360,13 @@ public class MqttDebugF004RelationService {
 
         String gateway = normalizeMac(command.getGatewayMac());
         String child = normalizeMac(command.getDeviceMac());
-        if (!isMac(gateway) || !isMac(child)) {
-            log.warn("[MQTT调试F004关系][ACK无法更新] gatewayMac={}, childMac={}, commandNo={}",
-                    gateway, child, command.getCommandNo());
+        Long protocolCommandId = command.getProtocolCommandId();
+        if (!isMac(gateway) || !isMac(child) || protocolCommandId == null) {
+            log.warn("[MQTT调试F004关系][ACK无法更新][gatewayMac={}, childMac={}, commandNo={}, protocolCommandId={}]",
+                    gateway, child, command.getCommandNo(), protocolCommandId);
             return;
         }
 
-        int expectedPendingStatus = bind ? STATUS_PENDING_BIND : STATUS_PENDING_UNBIND;
-        int terminalStatus = bind
-                ? (success ? STATUS_BOUND : STATUS_BIND_FAILED)
-                : (success ? STATUS_UNBOUND : STATUS_UNBIND_FAILED);
-        boolean releaseSlot = (bind && !success) || (unbind && success);
-        Integer terminalSlotNo = bind && success ? extractSlot(command) : null;
         String resultCode = context == null
                 ? normalizeCode(command.getResultCode())
                 : context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
@@ -263,102 +375,197 @@ public class MqttDebugF004RelationService {
         String eventName = context == null ? terminalEventName(bind, success) : context.getEventName();
         LocalDateTime ackTime = LocalDateTime.now();
 
-        SelfIotMqttDebugF004RelationDO row = debugRelationMapper.selectByGatewayChild(gateway, child);
-        if (row == null) {
-            // 正常 publishService 会先 prepareBind/prepareUnbind；这里保留兜底，兼容 ACK 极快到达
-            // 或历史版本没有预建调试关系的情况。
-            SelfIotMqttDebugF004RelationDO created = new SelfIotMqttDebugF004RelationDO();
-            created.setGatewayMac(gateway);
-            created.setChildMac(child);
-            created.setSlotNo(releaseSlot ? null : terminalSlotNo);
-            created.setStatus(terminalStatus);
-            created.setRelationSource(SOURCE_DEBUG);
-            created.setLastCommandNo(command.getCommandNo());
-            created.setLastProtocolCommandId(command.getProtocolCommandId());
-            created.setLastResultCode(resultCode);
-            created.setLastResultMsg(resultMsg);
-            created.setLastEventType(eventType);
-            created.setLastEventName(eventName);
-            created.setLastAckTime(ackTime);
-            created.setDeleted(false);
-            try {
-                debugRelationMapper.insert(created);
-                log.info("[MQTT调试F004关系][ACK补建终态][gatewayMac={}, childMac={}, action={}, success={}, status={}, commandNo={}]",
-                        gateway, child, command.getAction(), success, statusName(terminalStatus), command.getCommandNo());
-                return;
-            } catch (DuplicateKeyException ignored) {
-                // 并发线程刚刚补建，继续走条件 UPDATE 做幂等收敛。
-            }
+        boolean physicalSuccess = success && ((bind && "C5/01".equals(resultCode))
+                || (unbind && "C5/02".equals(resultCode)));
+        if (physicalSuccess && !canAcceptTerminalAck(command, context)) {
+            log.warn("[MQTT调试F004关系][终态拒绝-下行上行未形成完整闭环][gatewayMac={}, childMac={}, action={}, commandNo={}, protocolCommandId={}, eventLogId={}, resultCode={}]",
+                    gateway, child, command.getAction(), command.getCommandNo(), protocolCommandId,
+                    context == null ? null : context.getLogId(), resultCode);
+            return;
+        }
+        if (!physicalSuccess) {
+            debugRelationMapper.recordAttemptResultIfCurrent(
+                    gateway, child, protocolCommandId, command.getCommandNo(), resultCode, resultMsg,
+                    eventType, eventName, ackTime);
+            log.info("[MQTT调试F004关系][ACK不改变确认关系][gatewayMac={}, childMac={}, action={}, success={}, resultCode={}, commandNo={}]",
+                    gateway, child, command.getAction(), success, resultCode, command.getCommandNo());
+            return;
         }
 
-        int updated = debugRelationMapper.applyTerminalResult(
-                gateway, child, expectedPendingStatus, terminalStatus, terminalSlotNo, releaseSlot,
-                command.getCommandNo(), command.getProtocolCommandId(), resultCode, resultMsg,
-                eventType, eventName, ackTime);
-        if (updated > 0) {
-            log.info("[MQTT调试F004关系][ACK更新][gatewayMac={}, childMac={}, action={}, success={}, status={}, commandNo={}]",
-                    gateway, child, command.getAction(), success, statusName(terminalStatus), command.getCommandNo());
+        SelfIotMqttDebugF004RelationDO row = debugRelationMapper.selectByGatewayChild(gateway, child);
+        if (row == null) {
+            // fail-closed：没有 prepare 阶段登记的“当前意图”，任何迟到/重复 C5 都不得凭空补建关系。
+            // 这同时保证“清空测试关系”以后旧 C5/01 不会把历史绑定重新复活。
+            log.warn("[MQTT调试F004关系][成功ACK忽略-不存在当前意图][gatewayMac={}, childMac={}, action={}, commandNo={}, protocolCommandId={}, resultCode={}]",
+                    gateway, child, command.getAction(), command.getCommandNo(), protocolCommandId, resultCode);
             return;
+        }
+        row = normalizeLegacyRow(gateway, row);
+        if (row == null) return;
+        int expectedState = bind ? STATUS_UNBOUND
+                : (Objects.equals(row.getStatus(), STATUS_BOUND) ? STATUS_BOUND : STATUS_UNBOUND);
+        int targetState = bind ? STATUS_BOUND : STATUS_UNBOUND;
+        boolean releaseSlot = unbind;
+        Integer slot = bind ? extractSlot(command) : null;
+
+        if (Objects.equals(row.getStatus(), targetState)
+                && Objects.equals(row.getLastProtocolCommandId(), protocolCommandId)
+                && Objects.equals(row.getLastCommandNo(), command.getCommandNo())
+                && Objects.equals(normalizeCode(row.getLastResultCode()), resultCode)) {
+            log.info("[MQTT调试F004关系][成功ACK幂等已收敛][gatewayMac={}, childMac={}, action={}, status={}, commandNo={}]",
+                    gateway, child, command.getAction(), statusName(targetState), command.getCommandNo());
+            return;
+        }
+        if (!Objects.equals(row.getStatus(), expectedState)
+                || !Objects.equals(row.getLastProtocolCommandId(), protocolCommandId)) {
+            log.warn("[MQTT调试F004关系][成功ACK忽略-非当前意图][gatewayMac={}, childMac={}, action={}, commandNo={}, ackProtocolId={}, currentProtocolId={}, currentStatus={}, expectedStatus={}]",
+                    gateway, child, command.getAction(), command.getCommandNo(), protocolCommandId,
+                    row.getLastProtocolCommandId(), statusName(row.getStatus()), statusName(expectedState));
+            return;
+        }
+
+        try {
+            int updated = debugRelationMapper.applyConfirmedState(
+                    gateway, child, expectedState, targetState, slot, releaseSlot,
+                    command.getCommandNo(), protocolCommandId, resultCode, resultMsg,
+                    eventType, eventName, ackTime);
+            if (updated > 0) {
+                log.info("[MQTT调试F004关系][真实成功回执确认关系][gatewayMac={}, childMac={}, action={}, from={}, to={}, slotNo={}, commandNo={}, resultCode={}]",
+                        gateway, child, command.getAction(), statusName(expectedState), statusName(targetState),
+                        releaseSlot ? null : slot, command.getCommandNo(), resultCode);
+                return;
+            }
+        } catch (DuplicateKeyException ex) {
+            log.error("[MQTT调试F004关系][确认关系唯一键冲突][gatewayMac={}, childMac={}, action={}, slotNo={}, commandNo={}]",
+                    gateway, child, command.getAction(), slot, command.getCommandNo(), ex);
+            throw ex;
         }
 
         SelfIotMqttDebugF004RelationDO latest = debugRelationMapper.selectByGatewayChild(gateway, child);
-        if (latest != null && Objects.equals(latest.getStatus(), terminalStatus)) {
-            log.info("[MQTT调试F004关系][ACK幂等已收敛][gatewayMac={}, childMac={}, action={}, status={}, commandNo={}, currentCommandNo={}]",
-                    gateway, child, command.getAction(), statusName(terminalStatus), command.getCommandNo(), latest.getLastCommandNo());
+        if (latest != null && Objects.equals(latest.getStatus(), targetState)
+                && Objects.equals(latest.getLastProtocolCommandId(), protocolCommandId)) {
+            log.info("[MQTT调试F004关系][成功ACK并发幂等命中][gatewayMac={}, childMac={}, action={}, status={}, commandNo={}]",
+                    gateway, child, command.getAction(), statusName(targetState), command.getCommandNo());
             return;
         }
-        log.warn("[MQTT调试F004关系][ACK忽略-关系已变化][gatewayMac={}, childMac={}, action={}, commandNo={}, expectedPending={}, targetStatus={}, currentStatus={}, currentCommandNo={}]",
-                gateway, child, command.getAction(), command.getCommandNo(), statusName(expectedPendingStatus),
-                statusName(terminalStatus), latest == null ? null : statusName(latest.getStatus()),
-                latest == null ? null : latest.getLastCommandNo());
+        log.error("[MQTT调试F004关系][严重异常-成功ACK未能推进确认状态][gatewayMac={}, childMac={}, action={}, commandNo={}, protocolCommandId={}, expected={}, target={}, currentStatus={}, currentProtocolId={}]",
+                gateway, child, command.getAction(), command.getCommandNo(), protocolCommandId,
+                statusName(expectedState), statusName(targetState),
+                latest == null ? null : statusName(latest.getStatus()), latest == null ? null : latest.getLastProtocolCommandId());
     }
 
     /**
-     * 修复历史/多实例竞态造成的投影缺口：命令表已经是明确终态，但 F0/04 独立关系表仍停在 PENDING。
-     * 这是调试关系的 read-repair，不依赖 h_device、房间或正式 topology。
+     * 兼容旧版本 PENDING/FAILED 数据，并收敛到“只保存已确认状态”的新语义。
+     * PENDING_BIND/BIND_FAILED：没有 C5/01 则视为 UNBOUND；
+     * PENDING_UNBIND/UNBIND_FAILED：没有 C5/02 则仍视为 BOUND。
      */
-    private int reconcilePendingTerminalCommands(String gateway, List<SelfIotMqttDebugF004RelationDO> rows) {
+    private int normalizeLegacyRows(String gateway, List<SelfIotMqttDebugF004RelationDO> rows) {
         if (rows == null || rows.isEmpty()) return 0;
-        int repaired = 0;
+        int changed = 0;
         for (SelfIotMqttDebugF004RelationDO row : rows) {
-            if (row == null || row.getStatus() == null
-                    || (row.getStatus() != STATUS_PENDING_BIND && row.getStatus() != STATUS_PENDING_UNBIND)
-                    || StrUtil.isBlank(row.getLastCommandNo())) {
-                continue;
-            }
-            SelfIotCommandDO command = commandMapper.selectByCommandNo(row.getLastCommandNo());
-            if (!isSameDebugRelationCommand(gateway, row, command)) continue;
-            if (command.getStatus() == null || (command.getStatus() != 2 && command.getStatus() != 3)) continue;
-
-            boolean bind = row.getStatus() == STATUS_PENDING_BIND;
-            String resultCode = normalizeCode(command.getResultCode());
-            boolean success = command.getStatus() == 2;
-            // 成功只接受真正物理终态：bind=C5/01，unbind=C5/02。C3/05 只是搜索过程事件。
-            if (success && bind && !"C5/01".equals(resultCode)) continue;
-            if (success && !bind && !"C5/02".equals(resultCode)) continue;
-
-            applyAck(command, success, null);
-            SelfIotMqttDebugF004RelationDO after = debugRelationMapper.selectByGatewayChild(gateway, row.getChildMac());
-            int expectedTerminal = bind
-                    ? (success ? STATUS_BOUND : STATUS_BIND_FAILED)
-                    : (success ? STATUS_UNBOUND : STATUS_UNBIND_FAILED);
-            if (after != null && Objects.equals(after.getStatus(), expectedTerminal)) {
-                repaired++;
-                log.warn("[MQTT调试F004关系][读修复完成][gatewayMac={}, childMac={}, commandNo={}, commandStatus={}, resultCode={}, relationStatus={}]",
-                        gateway, row.getChildMac(), command.getCommandNo(), command.getStatus(), resultCode, statusName(after.getStatus()));
-            }
+            Integer before = row == null ? null : row.getStatus();
+            SelfIotMqttDebugF004RelationDO normalized = normalizeLegacyRow(gateway, row);
+            if (normalized != null && !Objects.equals(before, normalized.getStatus())) changed++;
         }
-        return repaired;
+        return changed;
     }
 
-    private boolean isSameDebugRelationCommand(String gateway, SelfIotMqttDebugF004RelationDO row, SelfIotCommandDO command) {
-        if (row == null || command == null) return false;
-        if (!CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())) return false;
-        if (!Objects.equals(gateway, normalizeMac(command.getGatewayMac()))) return false;
-        if (!Objects.equals(normalizeMac(row.getChildMac()), normalizeMac(command.getDeviceMac()))) return false;
-        if (row.getStatus() == STATUS_PENDING_BIND) return "bind_child".equals(command.getAction());
-        if (row.getStatus() == STATUS_PENDING_UNBIND) return "unbind_child".equals(command.getAction());
-        return false;
+    private SelfIotMqttDebugF004RelationDO normalizeLegacyRow(String gateway, SelfIotMqttDebugF004RelationDO row) {
+        if (row == null || row.getStatus() == null
+                || row.getStatus() == STATUS_BOUND || row.getStatus() == STATUS_UNBOUND) return row;
+
+        int target;
+        SelfIotCommandDO command = StrUtil.isBlank(row.getLastCommandNo())
+                ? null : commandMapper.selectByCommandNo(row.getLastCommandNo());
+        String resultCode = command == null ? null : normalizeCode(command.getResultCode());
+        boolean commandSuccess = command != null && Integer.valueOf(2).equals(command.getStatus());
+        if (row.getStatus() == STATUS_PENDING_BIND || row.getStatus() == STATUS_BIND_FAILED) {
+            target = commandSuccess && "C5/01".equals(resultCode)
+                    && hasPersistedRoundTripProof(command, "C5", "01")
+                    ? STATUS_BOUND : STATUS_UNBOUND;
+        } else {
+            target = commandSuccess && "C5/02".equals(resultCode)
+                    && hasPersistedRoundTripProof(command, "C5", "02")
+                    ? STATUS_UNBOUND : STATUS_BOUND;
+        }
+
+        int beforeStatus = row.getStatus();
+        row.setStatus(target);
+        if (target == STATUS_UNBOUND) row.setSlotNo(null);
+        row.setLastResultMsg(StrUtil.blankToDefault(row.getLastResultMsg(),
+                target == STATUS_BOUND ? "旧状态已归一为已确认绑定" : "旧状态已归一为未绑定"));
+        debugRelationMapper.updateById(row);
+        log.warn("[MQTT调试F004关系][旧状态归一][gatewayMac={}, childMac={}, from={}, to={}, lastCommandNo={}, resultCode={}]",
+                gateway, row.getChildMac(), statusName(beforeStatus), statusName(target), row.getLastCommandNo(), resultCode);
+        return row;
+    }
+
+    /**
+     * 登记本轮意图。status 不表示“进行中”，只保留最后一次已确认状态；
+     * protocolCommandId 才是当前操作版本号。
+     */
+    private void registerAttemptIntent(String gateway, String child, int confirmedState,
+                                       Long protocolCommandId, String eventType,
+                                       String eventName, boolean keepSlot) {
+        SelfIotMqttDebugF004RelationDO row = debugRelationMapper.selectByGatewayChild(gateway, child);
+        if (row == null) {
+            row = new SelfIotMqttDebugF004RelationDO();
+            row.setGatewayMac(gateway);
+            row.setChildMac(child);
+            row.setRelationSource(SOURCE_DEBUG);
+            row.setDeleted(false);
+            row.setStatus(confirmedState);
+        } else {
+            row = normalizeLegacyRow(gateway, row);
+            if (row == null) throw new IllegalStateException("F0/04调试关系读取失败");
+            row.setStatus(confirmedState);
+        }
+        if (!keepSlot) row.setSlotNo(null);
+        row.setLastProtocolCommandId(protocolCommandId);
+        row.setLastCommandNo(null);
+        row.setLastResultCode("PENDING");
+        row.setLastResultMsg(eventName);
+        row.setLastEventType(eventType);
+        row.setLastEventName(eventName);
+        row.setLastAckTime(null);
+        if (row.getId() == null) {
+            try {
+                debugRelationMapper.insert(row);
+            } catch (DuplicateKeyException concurrentInsert) {
+                // 同一 gateway+child 并发点击重试：另一线程已创建意图行，当前请求继续覆盖为自己的 commandId。
+                SelfIotMqttDebugF004RelationDO current = debugRelationMapper.selectByGatewayChild(gateway, child);
+                if (current == null) throw concurrentInsert;
+                current = normalizeLegacyRow(gateway, current);
+                current.setStatus(confirmedState);
+                if (!keepSlot) current.setSlotNo(null);
+                current.setLastProtocolCommandId(protocolCommandId);
+                current.setLastCommandNo(null);
+                current.setLastResultCode("PENDING");
+                current.setLastResultMsg(eventName);
+                current.setLastEventType(eventType);
+                current.setLastEventName(eventName);
+                current.setLastAckTime(null);
+                debugRelationMapper.updateById(current);
+            }
+        } else {
+            debugRelationMapper.updateById(row);
+        }
+    }
+
+    /**
+     * 已落库历史命令的严格闭环证明：必须先有该 commandNo 的真实终态事件，且终态要么
+     * 自己用 commandId 回显，要么同 commandNo 之前已经有 C3/02 F0/04 回显。
+     */
+    private boolean hasPersistedRoundTripProof(SelfIotCommandDO command, String terminalType, String terminalSubType) {
+        if (command == null || StrUtil.isBlank(command.getCommandNo()) || command.getProtocolCommandId() == null) {
+            return false;
+        }
+        if (!eventMapper.existsMatchedCommandEvent(command.getCommandNo(), terminalType, terminalSubType)) {
+            return false;
+        }
+        return eventMapper.existsMatchedCommandEvent(
+                command.getCommandNo(), terminalType, terminalSubType, command.getProtocolCommandId())
+                || eventMapper.existsMatchedCommandEvent(command.getCommandNo(), "C3", "02");
     }
 
     private String terminalEventType(boolean bind, boolean success) {
@@ -375,31 +582,37 @@ public class MqttDebugF004RelationService {
         return code == null ? null : code.trim().toUpperCase();
     }
 
-    private void upsertPending(String gateway, String child, Integer slotNo, int status, String message) {
-        SelfIotMqttDebugF004RelationDO row = debugRelationMapper.selectByGatewayChild(gateway, child);
-        if (row == null) {
-            row = new SelfIotMqttDebugF004RelationDO();
-            row.setGatewayMac(gateway);
-            row.setChildMac(child);
-            row.setRelationSource(SOURCE_DEBUG);
-            row.setDeleted(false);
+    /**
+     * “已绑定”展示/校验必须由完整闭环证明，而不能只看 relation.status=1。
+     *
+     * <p>这样可以直接屏蔽旧版本已经误写成 BOUND、但实际上没有本轮下行回显 + C5/01
+     * 成功证据的脏数据。真正的 C5/01 在事件落库完成后会自然通过本校验。</p>
+     */
+    private boolean isStrictlyConfirmedBound(SelfIotMqttDebugF004RelationDO row) {
+        if (row == null || !Objects.equals(row.getStatus(), STATUS_BOUND) || StrUtil.isBlank(row.getLastCommandNo())) {
+            return false;
         }
-        row.setSlotNo(slotNo == null ? row.getSlotNo() : slotNo);
-        row.setStatus(status);
-        row.setLastResultCode("PENDING");
-        row.setLastResultMsg(message);
-        row.setLastEventType(status == STATUS_PENDING_BIND ? "debug_f004_bind_pending" : "debug_f004_unbind_pending");
-        row.setLastEventName(status == STATUS_PENDING_BIND ? "F0/04绑定待回执" : "F0/04解绑待回执");
-        row.setLastAckTime(null);
-        if (row.getId() == null) debugRelationMapper.insert(row);
-        else debugRelationMapper.updateById(row);
+        SelfIotCommandDO command = commandMapper.selectByCommandNo(row.getLastCommandNo());
+        if (command == null
+                || !CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())
+                || !"bind_child".equals(command.getAction())
+                || !Integer.valueOf(2).equals(command.getStatus())
+                || !"C5/01".equals(normalizeCode(command.getResultCode()))
+                || !Objects.equals(normalizeMac(command.getGatewayMac()), normalizeMac(row.getGatewayMac()))
+                || !Objects.equals(normalizeMac(command.getDeviceMac()), normalizeMac(row.getChildMac()))
+                || !Objects.equals(command.getProtocolCommandId(), row.getLastProtocolCommandId())) {
+            return false;
+        }
+        return hasPersistedRoundTripProof(command, "C5", "01");
     }
 
     private BindingView findCurrentBinding(String gateway, String child) {
         SelfIotMqttDebugF004RelationDO debug = debugRelationMapper.selectByGatewayChild(gateway, child);
         if (debug != null) {
-            return isActiveStatus(debug.getStatus()) ? fromDebug(debug) : null;
+            debug = normalizeLegacyRow(gateway, debug);
+            return debug != null && isStrictlyConfirmedBound(debug) ? fromDebug(debug) : null;
         }
+        if (!includeBusinessTopologyCompat) return null;
         SelfIotGatewayTopologyDO legacy = topologyMapper.selectActiveByGatewayChildMac(gateway, child);
         if (legacy == null) return null;
         if (StrUtil.isNotBlank(legacy.getLinkMode()) && !"BLE_DIRECT".equalsIgnoreCase(legacy.getLinkMode())) return null;
@@ -440,7 +653,7 @@ public class MqttDebugF004RelationService {
         view.setGatewayMac(normalizeMac(topology.getGatewayMac()));
         view.setChildMac(normalizeMac(topology.getChildMac()));
         view.setSlotNo(topology.getSlotNo());
-        int status = Integer.valueOf(1).equals(topology.getConfiguredFlag()) ? STATUS_BOUND : STATUS_PENDING_BIND;
+        int status = STATUS_BOUND;
         view.setStatus(status);
         view.setStatusName(statusName(status));
         view.setRelationSource(SOURCE_BUSINESS_TOPOLOGY);
@@ -520,9 +733,7 @@ public class MqttDebugF004RelationService {
     }
 
     private boolean isActiveStatus(Integer status) {
-        if (status == null) return false;
-        return status == STATUS_PENDING_BIND || status == STATUS_BOUND
-                || status == STATUS_PENDING_UNBIND || status == STATUS_UNBIND_FAILED;
+        return Objects.equals(status, STATUS_BOUND);
     }
 
     public static String statusName(Integer status) {
@@ -531,11 +742,22 @@ public class MqttDebugF004RelationService {
             case STATUS_PENDING_BIND: return "绑定待回执";
             case STATUS_BOUND: return "已绑定";
             case STATUS_PENDING_UNBIND: return "解绑待回执";
-            case STATUS_UNBOUND: return "已解绑";
+            case STATUS_UNBOUND: return "未绑定";
             case STATUS_BIND_FAILED: return "绑定失败";
             case STATUS_UNBIND_FAILED: return "解绑失败/关系保留";
             default: return "UNKNOWN(" + status + ")";
         }
+    }
+
+    @Data
+    public static class ResetResult {
+        private String gatewayMac;
+        private Integer pendingCommandsCancelled;
+        private Integer relationRowsDeleted;
+        private boolean commandEventHistoryPreserved;
+        private boolean formalBusinessDataTouched;
+        private boolean businessTopologyCompatEnabled;
+        private String message;
     }
 
     @Data

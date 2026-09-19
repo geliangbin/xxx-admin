@@ -34,7 +34,7 @@ public class SelfIotMqttEventRespVO {
     private String rawPayloadHex;
     private Boolean commandAckMatched;
     private String matchedCommandNo;
-    /** 调试查询时按 gatewayMac + logId 找到的正式命令，便于详情页展示完整关联链路。 */
+    /** 调试查询关联到的原下行 commandId；优先由 matchedCommandNo 反查，普通协议再按 gatewayMac + logId 兜底。 */
     private Long matchedProtocolCommandId;
     private Integer matchedCommandStatus;
     private String matchedCommandResultCode;

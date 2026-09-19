@@ -107,6 +107,24 @@ class CommandAckPolicyResolverTest {
     }
 
     @Test
+    void f004C302ShouldMatchExactConfigAndRemainProgressForBindAndUnbind() {
+        SelfIotCommandDO bind = command(0xF0, 0x04, "03EE13BCE17727");
+        bind.setAction("bind_child");
+        bind.setDeviceMac("EE13BCE17727");
+        UplinkEventContext bindAccepted = context(0xC3, 0x02, "F0040703EE13BCE17727");
+        assertTrue(resolver.matchesExpectedAck(bind, bindAccepted));
+        assertTrue(resolver.isProgressEvent(bind, bindAccepted));
+        assertFalse(resolver.matchesExpectedAck(bind, context(0xC3, 0x02, "F0040704EE13BCE17727")));
+
+        SelfIotCommandDO unbind = command(0xF0, 0x04, "00EE13BCE17727");
+        unbind.setAction("unbind_child");
+        unbind.setDeviceMac("EE13BCE17727");
+        UplinkEventContext unbindAccepted = context(0xC3, 0x02, "F0040700EE13BCE17727");
+        assertTrue(resolver.matchesExpectedAck(unbind, unbindAccepted));
+        assertTrue(resolver.isProgressEvent(unbind, unbindAccepted));
+    }
+
+    @Test
     void bindF004ShouldMatchChildMacAndSlotNotEventLogId() {
         SelfIotCommandDO command = command(0xF0, 0x04, "03EE13BCE17727");
         command.setAction("bind_child");
@@ -134,7 +152,11 @@ class CommandAckPolicyResolverTest {
         assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x02, "F00403AA13BCE1772700")));
         assertFalse(resolver.matchesExpectedAck(command, context(0xC5, 0x01, "F00403EE13BCE1772701")));
 
-        // C3/02 配置回读（包括旧 slot + FF6 清槽）只保留为诊断信息，不再作为解绑终态。
+        // C3/02 允许作为“配置已接受”的过程ACK，但必须与本次 00+真实MAC 完整一致；
+        // 历史 slot + FF6 清槽回读不能误关联到新解绑命令。
+        UplinkEventContext accepted = context(0xC3, 0x02, "F0040700EE13BCE17727");
+        assertTrue(resolver.matchesExpectedAck(command, accepted));
+        assertTrue(resolver.isProgressEvent(command, accepted));
         assertFalse(resolver.matchesExpectedAck(command, context(0xC3, 0x02, "F0040703FFFFFFFFFFFF")));
     }
 

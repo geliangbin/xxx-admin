@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.selfiot;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
@@ -7,6 +8,44 @@ import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
 public interface SelfIotDeviceEventMapper extends BaseMapperX<SelfIotDeviceEventDO> {
+
+
+    /**
+     * 判断某条命令是否已经收到并落库了指定的已匹配上行事件。
+     *
+     * <p>F0/04 绑定的 C5/01 可能使用新的异步 logId，不能只靠 C5/01 的 logId 与下行 commandId
+     * 做一一关联。为了避免周期性/迟到的 C5/01 把一个刚下发、但尚未完成真实下行回显的命令
+     * 误判为成功，绑定终态必须能回溯到同一 commandNo 的 C3/02 F0/04 回显证据。</p>
+     */
+    default boolean existsMatchedCommandEvent(String commandNo, String logType, String logSubType) {
+        if (commandNo == null || commandNo.trim().isEmpty()
+                || logType == null || logSubType == null) {
+            return false;
+        }
+        Long count = selectCount(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getMatchedCommandNo, commandNo.trim())
+                .eq(SelfIotDeviceEventDO::getCommandAckMatched, true)
+                .eq(SelfIotDeviceEventDO::getLogType, logType.trim().toUpperCase())
+                .eq(SelfIotDeviceEventDO::getLogSubType, logSubType.trim().toUpperCase())
+                .eq(SelfIotDeviceEventDO::getDeleted, false));
+        return count != null && count > 0;
+    }
+
+    /** 同一命令是否存在指定 logId 的已匹配事件。用于确认终态本身是否严格回显本轮 commandId。 */
+    default boolean existsMatchedCommandEvent(String commandNo, String logType, String logSubType, Long logId) {
+        if (commandNo == null || commandNo.trim().isEmpty()
+                || logType == null || logSubType == null || logId == null) {
+            return false;
+        }
+        Long count = selectCount(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getMatchedCommandNo, commandNo.trim())
+                .eq(SelfIotDeviceEventDO::getCommandAckMatched, true)
+                .eq(SelfIotDeviceEventDO::getLogType, logType.trim().toUpperCase())
+                .eq(SelfIotDeviceEventDO::getLogSubType, logSubType.trim().toUpperCase())
+                .eq(SelfIotDeviceEventDO::getLogId, logId)
+                .eq(SelfIotDeviceEventDO::getDeleted, false));
+        return count != null && count > 0;
+    }
 
     /**
      * QoS1 并发重复事件的“只升不降”修复：如果较早插入的重复副本尚未带上 ACK 关联信息，
