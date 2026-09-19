@@ -6,6 +6,7 @@ import com.nexloko.lkl.module.erp.controller.admin.installation.vo.ErpInstallati
 import com.nexloko.lkl.module.erp.dal.dataobject.installation.ErpInstallationDO;
 import com.nexloko.lkl.module.erp.dal.mysql.installation.ErpInstallationMapper;
 import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -35,6 +36,7 @@ public class ErpInstallationServiceImpl implements ErpInstallationService {
         ErpInstallationDO installation = ErpInstallationDO.builder()
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .installerId(createReqVO.getInstallerId())
                 .installerName(createReqVO.getInstallerName())
                 .installationDate(createReqVO.getInstallationDate())
@@ -88,12 +90,15 @@ public class ErpInstallationServiceImpl implements ErpInstallationService {
 
     @Override
     public PageResult<ErpInstallationDO> getInstallationPage(ErpInstallationPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return installationMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpInstallationDO> getInstallationList() {
-        return installationMapper.selectList();
+        return installationMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

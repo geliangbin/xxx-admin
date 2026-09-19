@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.infra.controller.admin.file;
 
+import com.nexloko.lkl.framework.common.exception.ServerException;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.infra.store.StorageService;
 import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
@@ -10,6 +11,14 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.UUID;
@@ -88,5 +97,51 @@ public class FileController {
         String time = new SimpleDateFormat("yyyyMMddHHmmss").format(new Date());
         String uuid = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         return time + uuid + suffix;
+    }
+
+    /**
+     * 下载文件（同源代理，规避浏览器跨域导致附件无法保存为下载文件）。
+     */
+    @GetMapping("/download")
+    @Operation(summary = "下载文件（同源代理）")
+    public void download(@RequestParam("url") String url,
+                         @RequestParam(value = "name", required = false) String name,
+                         HttpServletResponse response) throws IOException {
+        storageService.assertDownloadAllowed(url);
+        String fileName = StringUtils.isNotBlank(name) ? name : extractNameFromUrl(url);
+        String encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name()).replace("+", "%20");
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        conn.setInstanceFollowRedirects(true);
+        String contentType = conn.getContentType();
+        response.setContentType(StringUtils.isNotBlank(contentType) ? contentType : "application/octet-stream");
+        response.setHeader("Content-Disposition",
+                "attachment; filename=" + encodedName);
+        response.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+        try (InputStream in = conn.getInputStream(); OutputStream out = response.getOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+        } catch (Exception e) {
+            throw new ServerException(500, "文件下载失败");
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String extractNameFromUrl(String url) {
+        String clean = url;
+        int q = clean.indexOf('?');
+        if (q >= 0) {
+            clean = clean.substring(0, q);
+        }
+        int s = clean.lastIndexOf('/');
+        String name = s >= 0 ? clean.substring(s + 1) : clean;
+        return StringUtils.isNotBlank(name) ? name : "download";
     }
 }

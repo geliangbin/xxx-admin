@@ -33,6 +33,9 @@ public class ErpInstallationPageReqVO extends PageParam {
     @Schema(description = "安装状态", example = "1")
     private Integer status;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "安装日期", example = "[2022-07-01, 2022-07-31]")
     @DateTimeFormat(pattern = "yyyy-MM-dd")
     private LocalDate[] installationDate;

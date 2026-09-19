@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.erp.service.returnexchange;
 
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.erp.controller.admin.returnexchange.vo.ErpReturnExchangePageReqVO;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import com.nexloko.lkl.module.erp.controller.admin.returnexchange.vo.ErpReturnExchangeSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.returnexchange.ErpReturnExchangeDO;
 import com.nexloko.lkl.module.erp.dal.mysql.returnexchange.ErpReturnExchangeMapper;
@@ -31,6 +32,7 @@ public class ErpReturnExchangeServiceImpl implements ErpReturnExchangeService {
         ErpReturnExchangeDO returnExchange = ErpReturnExchangeDO.builder()
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .productId(createReqVO.getProductId())
                 .productName(createReqVO.getProductName())
                 .quantity(createReqVO.getQuantity())
@@ -82,12 +84,15 @@ public class ErpReturnExchangeServiceImpl implements ErpReturnExchangeService {
 
     @Override
     public PageResult<ErpReturnExchangeDO> getReturnExchangePage(ErpReturnExchangePageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return returnExchangeMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpReturnExchangeDO> getReturnExchangeList() {
-        return returnExchangeMapper.selectList();
+        return returnExchangeMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

@@ -32,7 +32,17 @@ public class ErpInstallerDO extends TenantBaseDO {
      * 师傅姓名
      */
     private String name;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 联系电话
      */

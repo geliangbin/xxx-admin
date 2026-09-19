@@ -20,11 +20,20 @@ public interface ErpFinancePaymentMapper extends BaseMapperX<ErpFinancePaymentDO
                 .likeIfPresent(ErpFinancePaymentDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpFinancePaymentDO::getSupplierId, reqVO.getSupplierId())
                 .eqIfPresent(ErpFinancePaymentDO::getPurchaseId, reqVO.getPurchaseId())
+                .eqIfPresent(ErpFinancePaymentDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(ErpFinancePaymentDO::getAccountId, reqVO.getAccountId())
                 .eqIfPresent(ErpFinancePaymentDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpFinancePaymentDO::getPaymentDate, reqVO.getPaymentDate())
                 .betweenIfPresent(ErpFinancePaymentDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpFinancePaymentDO::getId));
+    }
+
+    default java.util.List<ErpFinancePaymentDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinancePaymentDO>()
+                .eq(ErpFinancePaymentDO::getStoreId, storeId));
     }
 
 }

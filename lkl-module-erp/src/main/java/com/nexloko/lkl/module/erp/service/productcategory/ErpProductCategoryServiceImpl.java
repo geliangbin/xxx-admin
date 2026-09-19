@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.service.productcategory;
 import com.nexloko.lkl.module.erp.controller.admin.productcategory.vo.ErpProductCategorySaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.product.ErpProductCategoryDO;
 import com.nexloko.lkl.module.erp.dal.mysql.product.ErpProductCategoryMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -31,6 +32,7 @@ public class ErpProductCategoryServiceImpl implements ErpProductCategoryService 
                 .parentId(createReqVO.getParentId())
                 .sort(createReqVO.getSort())
                 .status(createReqVO.getStatus())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         productCategoryMapper.insert(category);
         return category.getId();
@@ -68,7 +70,7 @@ public class ErpProductCategoryServiceImpl implements ErpProductCategoryService 
 
     @Override
     public List<ErpProductCategoryDO> getProductCategoryList() {
-        return productCategoryMapper.selectList();
+        return productCategoryMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

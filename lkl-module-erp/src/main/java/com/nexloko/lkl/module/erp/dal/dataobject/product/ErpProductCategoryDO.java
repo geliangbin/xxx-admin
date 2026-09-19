@@ -32,7 +32,17 @@ public class ErpProductCategoryDO extends TenantBaseDO {
      * 分类名称
      */
     private String name;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 父分类编号
      */

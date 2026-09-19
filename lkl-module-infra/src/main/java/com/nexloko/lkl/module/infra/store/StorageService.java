@@ -15,6 +15,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
+import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 统一文件存储服务
@@ -133,5 +136,44 @@ public class StorageService {
         }
 
         throw new ServerException(-1, "未知云存储提供商: " + provider);
+    }
+
+    /**
+     * 校验下载代理来源，仅允许代理到配置的存储域名，避免 SSRF。
+     */
+    public void assertDownloadAllowed(String url) {
+        String provider = storageProperties.getProvider();
+        Set<String> allowedHosts = new HashSet<>();
+        if (StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider) && storageProperties.getMinio() != null) {
+            addHost(allowedHosts, storageProperties.getMinio().getEndpoint());
+            addHost(allowedHosts, storageProperties.getMinio().getPublicEndpoint());
+        } else if (StorageConstant.PROVIDER_OSS.equalsIgnoreCase(provider) && storageProperties.getOss() != null) {
+            addHost(allowedHosts, storageProperties.getOss().getEndpoint());
+            addHost(allowedHosts, storageProperties.getOss().getDomainUrl());
+        } else if (StorageConstant.PROVIDER_LOCAL.equalsIgnoreCase(provider) && storageProperties.getLocal() != null) {
+            addHost(allowedHosts, storageProperties.getLocal().getDomainUrl());
+        }
+        String host = extractHost(url);
+        if (host == null || !allowedHosts.contains(host)) {
+            throw new ServerException(500, "不允许下载该来源的文件: " + host);
+        }
+    }
+
+    private void addHost(Set<String> set, String endpoint) {
+        if (StringUtils.isBlank(endpoint)) {
+            return;
+        }
+        String host = extractHost(endpoint);
+        if (host != null) {
+            set.add(host);
+        }
+    }
+
+    private String extractHost(String endpoint) {
+        try {
+            return new URL(endpoint).getHost();
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

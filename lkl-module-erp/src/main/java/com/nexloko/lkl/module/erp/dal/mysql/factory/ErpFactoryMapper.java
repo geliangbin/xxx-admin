@@ -21,8 +21,17 @@ public interface ErpFactoryMapper extends BaseMapperX<ErpFactoryDO> {
                 .likeIfPresent(ErpFactoryDO::getContact, reqVO.getContact())
                 .likeIfPresent(ErpFactoryDO::getPhone, reqVO.getPhone())
                 .eqIfPresent(ErpFactoryDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpFactoryDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpFactoryDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpFactoryDO::getId));
+    }
+
+    default java.util.List<ErpFactoryDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFactoryDO>()
+                .eq(ErpFactoryDO::getStoreId, storeId));
     }
 
 }

@@ -3,13 +3,13 @@ package com.nexloko.lkl.module.erp.service.outbound;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundSaveReqVO;
-import com.nexloko.lkl.module.erp.dal.dataobject.order.ErpOrderDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.outbound.ErpOutboundDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.outbound.ErpOutboundItemDO;
 import com.nexloko.lkl.module.erp.dal.mysql.outbound.ErpOutboundItemMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.outbound.ErpOutboundMapper;
 import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
 import com.nexloko.lkl.module.erp.service.purchase.ErpPurchaseService;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -58,9 +58,10 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
                 .outboundDate(createReqVO.getOutboundDate())
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
+                .attachments(createReqVO.getAttachments())
                 .build();
-        // 从关联销售订单冗余门店信息，供按门店维度查询
-        fillStoreInfo(outbound, createReqVO.getOrderId());
+        // 门店归属取当前门店，避免列表按门店过滤时查不到
+        fillStoreInfo(outbound);
         outboundMapper.insert(outbound);
 
         if (createReqVO.getItems() != null) {
@@ -102,9 +103,10 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
                 .outboundDate(updateReqVO.getOutboundDate())
                 .status(updateReqVO.getStatus())
                 .remark(updateReqVO.getRemark())
+                .attachments(updateReqVO.getAttachments())
                 .build();
-        // 从关联销售订单冗余门店信息，供按门店维度查询
-        fillStoreInfo(updateObj, updateReqVO.getOrderId());
+        // 门店归属取当前门店
+        fillStoreInfo(updateObj);
         outboundMapper.updateById(updateObj);
 
         if (updateReqVO.getItems() != null) {
@@ -141,20 +143,10 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
     }
 
     /**
-     * 从关联销售订单填充门店信息
-     *
-     * @param outbound 出库单
-     * @param orderId 关联销售订单编号
+     * 设置出库单的门店归属：直接取当前门店上下文（X-Store-Id），不依赖关联销售订单。
      */
-    private void fillStoreInfo(ErpOutboundDO outbound, Long orderId) {
-        if (orderId == null) {
-            return;
-        }
-        ErpOrderDO order = orderService.getOrder(orderId);
-        if (order != null) {
-            outbound.setStoreId(order.getStoreId());
-            outbound.setStoreName(order.getStoreName());
-        }
+    private void fillStoreInfo(ErpOutboundDO outbound) {
+        outbound.setStoreId(ErpStoreContext.getStoreId());
     }
 
     private String generateOutboundNo() {
@@ -170,12 +162,15 @@ public class ErpOutboundServiceImpl implements ErpOutboundService {
 
     @Override
     public PageResult<ErpOutboundDO> getOutboundPage(ErpOutboundPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return outboundMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpOutboundDO> getOutboundList() {
-        return outboundMapper.selectList();
+        return outboundMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

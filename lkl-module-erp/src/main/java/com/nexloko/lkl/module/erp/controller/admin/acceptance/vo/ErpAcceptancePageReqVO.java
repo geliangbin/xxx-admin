@@ -24,6 +24,9 @@ public class ErpAcceptancePageReqVO extends PageParam {
     @Schema(description = "订单号", example = "ORD202301010001")
     private String orderNo;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "验收状态：1-待验收 2-验收通过 3-验收不通过", example = "1")
     private Integer status;
 

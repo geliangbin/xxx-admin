@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.erp.controller.admin.product.vo.ErpProductPageReqV
 import com.nexloko.lkl.module.erp.controller.admin.product.vo.ErpProductSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.product.ErpProductDO;
 import com.nexloko.lkl.module.erp.dal.mysql.product.ErpProductMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -36,6 +37,7 @@ public class ErpProductServiceImpl implements ErpProductService {
                 .salePrice(createReqVO.getSalePrice())
                 .status(createReqVO.getStatus())
                 .remark(createReqVO.getRemark())
+                .storeId(ErpStoreContext.getStoreId())
                 .build();
         productMapper.insert(product);
         return product.getId();
@@ -76,12 +78,15 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     public PageResult<ErpProductDO> getProductPage(ErpProductPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return productMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpProductDO> getProductList() {
-        return productMapper.selectList();
+        return productMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

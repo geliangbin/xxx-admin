@@ -20,6 +20,9 @@ public class ErpSupplierPageReqVO extends PageParam {
     @Schema(description = "供应商名称", example = "XX供应商")
     private String name;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "联系人", example = "张三")
     private String contact;
 

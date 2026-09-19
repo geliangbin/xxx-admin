@@ -49,7 +49,17 @@ public class ErpPurchaseDO extends TenantBaseDO {
      * 订单号
      */
     private String orderNo;
-    
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
     /**
      * 供应商（工厂）编号
      */

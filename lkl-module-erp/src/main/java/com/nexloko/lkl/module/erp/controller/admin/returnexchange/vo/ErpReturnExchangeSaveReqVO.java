@@ -20,8 +20,7 @@ public class ErpReturnExchangeSaveReqVO {
     @Schema(description = "订单号", example = "ORD202301010001")
     private String orderNo;
 
-    @Schema(description = "产品编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
-    @NotNull(message = "产品编号不能为空")
+    @Schema(description = "产品编号", example = "1")
     private Long productId;
 
     @Schema(description = "产品名称", example = "智能门锁")

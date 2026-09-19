@@ -46,6 +46,14 @@ public interface ErpAcceptanceService {
     List<ErpAcceptanceDO> getAcceptanceList();
 
     /**
+     * 按门店（酒店）获得验收记录列表
+     *
+     * @param storeId 门店编号，对应 h_store.id
+     * @return 该门店下的验收记录列表
+     */
+    List<ErpAcceptanceDO> getAcceptanceListByStoreId(Long storeId);
+
+    /**
      * 更新验收记录状态
      *
      * @param acceptanceId 验收记录编号

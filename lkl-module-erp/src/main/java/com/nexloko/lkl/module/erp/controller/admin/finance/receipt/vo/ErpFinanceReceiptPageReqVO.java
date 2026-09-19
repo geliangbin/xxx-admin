@@ -21,11 +21,11 @@ public class ErpFinanceReceiptPageReqVO extends PageParam {
     @Schema(description = "收款单号", example = "RK202301010001")
     private String no;
 
-    @Schema(description = "客户编号", example = "1")
-    private Long customerId;
-
     @Schema(description = "销售订单编号", example = "1")
     private Long orderId;
+
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
 
     @Schema(description = "收款账户编号", example = "1")
     private Long accountId;

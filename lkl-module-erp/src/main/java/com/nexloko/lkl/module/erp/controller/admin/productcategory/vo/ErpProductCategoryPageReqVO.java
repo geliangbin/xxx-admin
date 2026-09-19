@@ -20,6 +20,9 @@ public class ErpProductCategoryPageReqVO extends PageParam {
     @Schema(description = "分类名称", example = "床垫")
     private String name;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "状态：0-启用 1-禁用", example = "0")
     private Integer status;
 

@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.erp.controller.admin.order.vo.ErpOrderSaveReqVO;
 import com.nexloko.lkl.module.erp.dal.dataobject.order.ErpOrderDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.order.ErpOrderItemDO;
 import com.nexloko.lkl.module.erp.dal.mysql.order.ErpOrderItemMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import com.nexloko.lkl.module.erp.dal.mysql.order.ErpOrderMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,9 +41,7 @@ public class ErpOrderServiceImpl implements ErpOrderService {
     public Long createOrder(ErpOrderSaveReqVO createReqVO) {
         ErpOrderDO order = ErpOrderDO.builder()
                 .orderNo(generateOrderNo())
-                .customerId(createReqVO.getCustomerId())
-                .customerName(createReqVO.getCustomerName())
-                .storeId(createReqVO.getStoreId())
+                .storeId(createReqVO.getStoreId() != null ? createReqVO.getStoreId() : ErpStoreContext.getStoreId())
                 .storeName(createReqVO.getStoreName())
                 .orderDate(createReqVO.getOrderDate())
                 .expectedInstallDate(createReqVO.getExpectedInstallDate())
@@ -81,8 +80,6 @@ public class ErpOrderServiceImpl implements ErpOrderService {
         validateOrderExists(updateReqVO.getId());
         ErpOrderDO updateObj = ErpOrderDO.builder()
                 .id(updateReqVO.getId())
-                .customerId(updateReqVO.getCustomerId())
-                .customerName(updateReqVO.getCustomerName())
                 .storeId(updateReqVO.getStoreId())
                 .storeName(updateReqVO.getStoreName())
                 .orderDate(updateReqVO.getOrderDate())
@@ -142,12 +139,15 @@ public class ErpOrderServiceImpl implements ErpOrderService {
 
     @Override
     public PageResult<ErpOrderDO> getOrderPage(ErpOrderPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return orderMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpOrderDO> getOrderList() {
-        return orderMapper.selectList();
+        return orderMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

@@ -18,12 +18,20 @@ public interface ErpOrderMapper extends BaseMapperX<ErpOrderDO> {
     default PageResult<ErpOrderDO> selectPage(ErpOrderPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpOrderDO>()
                 .likeIfPresent(ErpOrderDO::getOrderNo, reqVO.getOrderNo())
-                .likeIfPresent(ErpOrderDO::getCustomerName, reqVO.getCustomerName())
                 .likeIfPresent(ErpOrderDO::getStoreName, reqVO.getStoreName())
+                .eqIfPresent(ErpOrderDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(ErpOrderDO::getStatus, reqVO.getStatus())
                 .eqIfPresent(ErpOrderDO::getPaymentStatus, reqVO.getPaymentStatus())
                 .betweenIfPresent(ErpOrderDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpOrderDO::getId));
+    }
+
+    default java.util.List<ErpOrderDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpOrderDO>()
+                .eq(ErpOrderDO::getStoreId, storeId));
     }
 
 }

@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.erp.dal.dataobject.finance.payment.ErpFinancePayme
 import com.nexloko.lkl.module.erp.dal.mysql.factory.ErpFactoryMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.finance.account.ErpFinanceAccountMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.finance.payment.ErpFinancePaymentMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -50,6 +51,7 @@ public class ErpFinancePaymentServiceImpl implements ErpFinancePaymentService {
                 .supplierId(createReqVO.getSupplierId())
                 .purchaseId(createReqVO.getPurchaseId())
                 .purchaseNo(createReqVO.getPurchaseNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .accountId(createReqVO.getAccountId())
                 .paymentDate(createReqVO.getPaymentDate())
                 .price(createReqVO.getPrice())
@@ -126,6 +128,9 @@ public class ErpFinancePaymentServiceImpl implements ErpFinancePaymentService {
 
     @Override
     public PageResult<ErpFinancePaymentRespVO> getFinancePaymentDetailPage(ErpFinancePaymentPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         PageResult<ErpFinancePaymentDO> pageResult = financePaymentMapper.selectPage(pageReqVO);
         List<ErpFinancePaymentRespVO> respList = ErpFinancePaymentConvert.INSTANCE.convertList(pageResult.getList());
         fillRelationNames(respList);
@@ -158,7 +163,7 @@ public class ErpFinancePaymentServiceImpl implements ErpFinancePaymentService {
 
     @Override
     public List<ErpFinancePaymentDO> getFinancePaymentList() {
-        return financePaymentMapper.selectList();
+        return financePaymentMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

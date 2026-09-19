@@ -55,6 +55,16 @@ public class ErpFinancePaymentDO extends TenantBaseDO {
     private String purchaseNo;
 
     /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
+
+    /**
      * 付款账户编号
      */
     private Long accountId;

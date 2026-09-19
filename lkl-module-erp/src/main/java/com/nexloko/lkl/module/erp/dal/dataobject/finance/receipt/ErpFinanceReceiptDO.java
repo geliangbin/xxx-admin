@@ -39,10 +39,6 @@ public class ErpFinanceReceiptDO extends TenantBaseDO {
      */
     private String no;
 
-    /**
-     * 客户编号
-     */
-    private Long customerId;
 
     /**
      * 销售订单编号
@@ -53,6 +49,16 @@ public class ErpFinanceReceiptDO extends TenantBaseDO {
      * 销售订单号
      */
     private String orderNo;
+
+    /**
+     * 所属酒店编号
+     */
+    private Long storeId;
+
+    /**
+     * 所属酒店名称
+     */
+    private String storeName;
 
     /**
      * 收款账户编号

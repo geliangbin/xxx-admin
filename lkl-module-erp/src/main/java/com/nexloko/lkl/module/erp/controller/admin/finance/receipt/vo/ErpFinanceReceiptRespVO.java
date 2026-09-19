@@ -19,12 +19,6 @@ public class ErpFinanceReceiptRespVO {
     @Schema(description = "收款单号", requiredMode = Schema.RequiredMode.REQUIRED, example = "RK202301010001")
     private String no;
 
-    @Schema(description = "客户编号", example = "1")
-    private Long customerId;
-
-    @Schema(description = "客户名称", example = "张三")
-    private String customerName;
-
     @Schema(description = "销售订单编号", example = "1")
     private Long orderId;
 

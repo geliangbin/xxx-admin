@@ -19,8 +19,17 @@ public interface ErpSignMapper extends BaseMapperX<ErpSignDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpSignDO>()
                 .likeIfPresent(ErpSignDO::getOrderNo, reqVO.getOrderNo())
                 .eqIfPresent(ErpSignDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpSignDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpSignDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpSignDO::getId));
+    }
+
+    default java.util.List<ErpSignDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpSignDO>()
+                .eq(ErpSignDO::getStoreId, storeId));
     }
 
 }

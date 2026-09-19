@@ -5,12 +5,11 @@ import com.nexloko.lkl.module.erp.controller.admin.finance.receipt.vo.ErpFinance
 import com.nexloko.lkl.module.erp.controller.admin.finance.receipt.vo.ErpFinanceReceiptRespVO;
 import com.nexloko.lkl.module.erp.controller.admin.finance.receipt.vo.ErpFinanceReceiptSaveReqVO;
 import com.nexloko.lkl.module.erp.convert.finance.receipt.ErpFinanceReceiptConvert;
-import com.nexloko.lkl.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.finance.account.ErpFinanceAccountDO;
 import com.nexloko.lkl.module.erp.dal.dataobject.finance.receipt.ErpFinanceReceiptDO;
-import com.nexloko.lkl.module.erp.dal.mysql.customer.ErpCustomerMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.finance.account.ErpFinanceAccountMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.finance.receipt.ErpFinanceReceiptMapper;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -40,17 +39,15 @@ public class ErpFinanceReceiptServiceImpl implements ErpFinanceReceiptService {
     @Resource
     private ErpFinanceReceiptMapper financeReceiptMapper;
     @Resource
-    private ErpCustomerMapper customerMapper;
-    @Resource
     private ErpFinanceAccountMapper financeAccountMapper;
 
     @Override
     public Long createFinanceReceipt(ErpFinanceReceiptSaveReqVO createReqVO) {
         ErpFinanceReceiptDO receipt = ErpFinanceReceiptDO.builder()
                 .no(generateReceiptNo())
-                .customerId(createReqVO.getCustomerId())
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .accountId(createReqVO.getAccountId())
                 .receiptDate(createReqVO.getReceiptDate())
                 .price(createReqVO.getPrice())
@@ -86,7 +83,6 @@ public class ErpFinanceReceiptServiceImpl implements ErpFinanceReceiptService {
         }
         ErpFinanceReceiptDO updateObj = ErpFinanceReceiptDO.builder()
                 .id(updateReqVO.getId())
-                .customerId(updateReqVO.getCustomerId())
                 .orderId(updateReqVO.getOrderId())
                 .orderNo(updateReqVO.getOrderNo())
                 .accountId(updateReqVO.getAccountId())
@@ -127,6 +123,9 @@ public class ErpFinanceReceiptServiceImpl implements ErpFinanceReceiptService {
 
     @Override
     public PageResult<ErpFinanceReceiptRespVO> getFinanceReceiptDetailPage(ErpFinanceReceiptPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         PageResult<ErpFinanceReceiptDO> pageResult = financeReceiptMapper.selectPage(pageReqVO);
         List<ErpFinanceReceiptRespVO> respList = ErpFinanceReceiptConvert.INSTANCE.convertList(pageResult.getList());
         fillRelationNames(respList);
@@ -137,20 +136,12 @@ public class ErpFinanceReceiptServiceImpl implements ErpFinanceReceiptService {
         if (list == null || list.isEmpty()) {
             return;
         }
-        List<Long> customerIds = list.stream().map(ErpFinanceReceiptRespVO::getCustomerId)
-                .filter(id -> id != null).distinct().collect(Collectors.toList());
-        Map<Long, String> customerMap = customerIds.isEmpty() ? Collections.emptyMap()
-                : customerMapper.selectBatchIds(customerIds).stream()
-                .collect(Collectors.toMap(ErpCustomerDO::getId, ErpCustomerDO::getName));
         List<Long> accountIds = list.stream().map(ErpFinanceReceiptRespVO::getAccountId)
                 .filter(id -> id != null).distinct().collect(Collectors.toList());
         Map<Long, String> accountMap = accountIds.isEmpty() ? Collections.emptyMap()
                 : financeAccountMapper.selectBatchIds(accountIds).stream()
                 .collect(Collectors.toMap(ErpFinanceAccountDO::getId, ErpFinanceAccountDO::getName));
         for (ErpFinanceReceiptRespVO vo : list) {
-            if (vo.getCustomerId() != null) {
-                vo.setCustomerName(customerMap.get(vo.getCustomerId()));
-            }
             if (vo.getAccountId() != null) {
                 vo.setAccountName(accountMap.get(vo.getAccountId()));
             }
@@ -159,7 +150,7 @@ public class ErpFinanceReceiptServiceImpl implements ErpFinanceReceiptService {
 
     @Override
     public List<ErpFinanceReceiptDO> getFinanceReceiptList() {
-        return financeReceiptMapper.selectList();
+        return financeReceiptMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
 }

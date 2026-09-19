@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.erp.dal.dataobject.delivery.ErpDeliveryDO;
 import com.nexloko.lkl.module.erp.dal.mysql.delivery.ErpDeliveryMapper;
 import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
 import com.nexloko.lkl.module.erp.service.outbound.ErpOutboundService;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -44,6 +45,7 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
                 .outboundNo(resolveOutboundNo(createReqVO.getOutboundId(), createReqVO.getOutboundNo()))
                 .orderId(createReqVO.getOrderId())
                 .orderNo(resolveOrderNo(createReqVO.getOrderId(), createReqVO.getOrderNo()))
+                .storeId(ErpStoreContext.getStoreId())
                 .logisticsCompany(createReqVO.getLogisticsCompany())
                 .logisticsNo(createReqVO.getLogisticsNo())
                 .deliveryDate(createReqVO.getDeliveryDate())
@@ -111,12 +113,15 @@ public class ErpDeliveryServiceImpl implements ErpDeliveryService {
 
     @Override
     public PageResult<ErpDeliveryDO> getDeliveryPage(ErpDeliveryPageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return deliveryMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpDeliveryDO> getDeliveryList() {
-        return deliveryMapper.selectList();
+        return deliveryMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

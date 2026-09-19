@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.erp.dal.dataobject.purchase.ErpPurchaseItemDO;
 import com.nexloko.lkl.module.erp.dal.mysql.purchase.ErpPurchaseItemMapper;
 import com.nexloko.lkl.module.erp.dal.mysql.purchase.ErpPurchaseMapper;
 import com.nexloko.lkl.module.erp.service.order.ErpOrderService;
+import com.nexloko.lkl.module.erp.util.ErpStoreContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -45,6 +46,7 @@ public class ErpPurchaseServiceImpl implements ErpPurchaseService {
                 .purchaseNo(generatePurchaseNo())
                 .orderId(createReqVO.getOrderId())
                 .orderNo(createReqVO.getOrderNo())
+                .storeId(ErpStoreContext.getStoreId())
                 .factoryId(createReqVO.getFactoryId())
                 .factoryName(createReqVO.getFactoryName())
                 .purchaseDate(createReqVO.getPurchaseDate())
@@ -140,12 +142,15 @@ public class ErpPurchaseServiceImpl implements ErpPurchaseService {
 
     @Override
     public PageResult<ErpPurchaseDO> getPurchasePage(ErpPurchasePageReqVO pageReqVO) {
+        if (pageReqVO.getStoreId() == null) {
+            pageReqVO.setStoreId(ErpStoreContext.getStoreId());
+        }
         return purchaseMapper.selectPage(pageReqVO);
     }
 
     @Override
     public List<ErpPurchaseDO> getPurchaseList() {
-        return purchaseMapper.selectList();
+        return purchaseMapper.selectListByStoreId(ErpStoreContext.getStoreId());
     }
 
     @Override

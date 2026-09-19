@@ -20,6 +20,9 @@ public class ErpFinanceAccountPageReqVO extends PageParam {
     @Schema(description = "账户名称", example = "工商银行")
     private String name;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "账户编号", example = "ICBC001")
     private String no;
 

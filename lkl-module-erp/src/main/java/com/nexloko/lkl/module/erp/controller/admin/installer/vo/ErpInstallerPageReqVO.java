@@ -20,6 +20,9 @@ public class ErpInstallerPageReqVO extends PageParam {
     @Schema(description = "师傅姓名", example = "张三")
     private String name;
 
+    @Schema(description = "所属酒店编号", example = "1")
+    private Long storeId;
+
     @Schema(description = "联系电话", example = "13800138000")
     private String phone;
 

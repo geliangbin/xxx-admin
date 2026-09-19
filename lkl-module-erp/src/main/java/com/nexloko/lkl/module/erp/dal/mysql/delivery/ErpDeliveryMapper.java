@@ -21,8 +21,17 @@ public interface ErpDeliveryMapper extends BaseMapperX<ErpDeliveryDO> {
                 .likeIfPresent(ErpDeliveryDO::getOrderNo, reqVO.getOrderNo())
                 .likeIfPresent(ErpDeliveryDO::getLogisticsNo, reqVO.getLogisticsNo())
                 .eqIfPresent(ErpDeliveryDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpDeliveryDO::getStoreId, reqVO.getStoreId())
                 .betweenIfPresent(ErpDeliveryDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpDeliveryDO::getId));
+    }
+
+    default java.util.List<ErpDeliveryDO> selectListByStoreId(Long storeId) {
+        if (storeId == null) {
+            return selectList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpDeliveryDO>()
+                .eq(ErpDeliveryDO::getStoreId, storeId));
     }
 
 }

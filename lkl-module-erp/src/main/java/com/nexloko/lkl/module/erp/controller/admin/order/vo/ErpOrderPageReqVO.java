@@ -21,12 +21,6 @@ public class ErpOrderPageReqVO extends PageParam {
     @Schema(description = "订单号", example = "ORD202301010001")
     private String orderNo;
 
-    @Schema(description = "客户编号", example = "1")
-    private Long customerId;
-
-    @Schema(description = "客户名称", example = "XX客户")
-    private String customerName;
-
     @Schema(description = "门店编号", example = "1")
     private Long storeId;
 
