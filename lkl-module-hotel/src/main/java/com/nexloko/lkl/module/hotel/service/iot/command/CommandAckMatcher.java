@@ -114,6 +114,19 @@ public class CommandAckMatcher {
         }
 
         boolean success = !policyResolver.isFailureEvent(context);
+
+        // DEBUG F0/04 的绑定/解绑终态必须形成“本轮下行 -> 本轮上行”的闭环。
+        // 不能只因为 childMac/slot 相同就让一个迟到/周期性 C5/01 或 C5/02 结束当前命令。
+        // BIND 的 C5/01 常见 logId != commandId，因此当终态不是严格 commandId 回显时，
+        // 必须先存在同一 commandNo 已匹配的 C3/02 F0/04 回显证据。
+        if (isDebugF004PhysicalSuccess(command, context)
+                && !mqttDebugF004RelationService.canAcceptTerminalAck(command, context)) {
+            log.warn("[LKL网关MQTT回执][F004终态拒绝-未形成本轮完整闭环][commandNo={}, action={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, actual={}/{}]",
+                    command.getCommandNo(), command.getAction(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), context.getLogTypeHex(), context.getLogSubTypeHex());
+            return null;
+        }
+
         LocalDateTime ackTime = LocalDateTime.now();
         int rows = mapper.markAckResult(command.getId(), success, ackTime, code,
                 context.getEventName(), resultJson);
@@ -140,6 +153,22 @@ public class CommandAckMatcher {
                 command.getCommandNo(), context.getGatewayMac(), context.getLogId(), command.getProtocolCommandId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
+    }
+
+    private boolean isDebugF004PhysicalSuccess(SelfIotCommandDO command, UplinkEventContext context) {
+        if (command == null || context == null
+                || !CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())) {
+            return false;
+        }
+        if ("bind_child".equals(command.getAction())) {
+            return Integer.valueOf(0xC5).equals(context.getLogType())
+                    && Integer.valueOf(0x01).equals(context.getLogSubType());
+        }
+        if ("unbind_child".equals(command.getAction())) {
+            return Integer.valueOf(0xC5).equals(context.getLogType())
+                    && Integer.valueOf(0x02).equals(context.getLogSubType());
+        }
+        return false;
     }
 
     /**

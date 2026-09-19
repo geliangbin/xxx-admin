@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -106,6 +107,7 @@ class CommandAckMatcherReadbackTest {
         when(mapper.selectLatestByGatewayMacAndProtocolCommandId(GATEWAY, 44L)).thenReturn(null);
         when(mapper.selectPendingByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
                 .thenReturn(List.of(command));
+        when(mqttDebugF004RelationService.canAcceptTerminalAck(command, context)).thenReturn(true);
         // 模拟另一个 consumer 已经先提交 command.status=2/C5/01。
         when(mapper.markAckResult(eq(command.getId()), eq(true), any(), eq("C5/01"),
                 eq("BLE直连门锁连接成功"), any())).thenReturn(0);
@@ -132,6 +134,7 @@ class CommandAckMatcherReadbackTest {
                 .thenReturn(List.of());
         when(mapper.selectRecentTerminalByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
                 .thenReturn(List.of(completed));
+        when(mqttDebugF004RelationService.canAcceptTerminalAck(completed, context)).thenReturn(true);
         when(mapper.markAckResult(eq(completed.getId()), eq(true), any(), eq("C5/01"),
                 eq("BLE直连门锁连接成功"), any())).thenReturn(0);
         when(mapper.confirmSameTerminalAck(eq(completed.getId()), eq(true), eq("C5/01"), any()))
@@ -142,6 +145,24 @@ class CommandAckMatcherReadbackTest {
         assertEquals(completed.getCommandNo(), matchedCommandNo);
         verify(mapper).selectRecentTerminalByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50));
         verify(mqttDebugF004RelationService).applyAck(completed, true, context);
+    }
+
+    @Test
+    void asynchronousF004C501WithoutCurrentRoundTripProofMustNotCloseCommandOrBindRelation() {
+        SelfIotCommandDO command = f004BindCommand();
+        UplinkEventContext context = f004ConnectedContext(99L);
+
+        when(mapper.selectPendingByGatewayMacAndProtocolCommandId(GATEWAY, 99L)).thenReturn(List.of());
+        when(mapper.selectLatestByGatewayMacAndProtocolCommandId(GATEWAY, 99L)).thenReturn(null);
+        when(mapper.selectPendingByGatewayMacAndAction(eq(GATEWAY), eq("bind_child"), any(), eq(50)))
+                .thenReturn(List.of(command));
+        when(mqttDebugF004RelationService.canAcceptTerminalAck(command, context)).thenReturn(false);
+
+        String matchedCommandNo = matcher.match(context, "{}");
+
+        assertNull(matchedCommandNo);
+        verify(mapper, never()).markAckResult(eq(command.getId()), eq(true), any(), eq("C5/01"), any(), any());
+        verify(mqttDebugF004RelationService, never()).applyAck(command, true, context);
     }
 
     @Test
