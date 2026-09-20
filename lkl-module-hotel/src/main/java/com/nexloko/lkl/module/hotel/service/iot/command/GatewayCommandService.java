@@ -133,6 +133,10 @@ public class GatewayCommandService {
         if (CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(request.getSourceType())) {
             payload.put("debug", true);
         }
+        if (request.getBusinessMetadata() != null && !request.getBusinessMetadata().isEmpty()) {
+            // 只做审计/上下文持久化，不参与 0x50 帧编码。
+            payload.put("businessMetadata", new LinkedHashMap<>(request.getBusinessMetadata()));
+        }
 
         SelfIotCommandDO command = buildCommand(request, gatewayMac, protocolCommandId, payload);
         SelfIotCommandDO persisted = commandRecordService.createAndDispatch(command);

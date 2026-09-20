@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandHistoryRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttEventRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -26,6 +27,7 @@ import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
+import com.nexloko.lkl.module.hotel.service.iot.debug.GatewayOtaFirmwareDebugService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
@@ -86,6 +88,7 @@ public class LklGatewayMqttDebugController {
     @Resource private SelfIotDeviceService selfIotDeviceService;
     @Resource private MqttDebugF004RelationService f004DebugRelationService;
     @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
+    @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
 
     @PermitAll
     @GetMapping("/connection-status")
@@ -101,6 +104,14 @@ public class LklGatewayMqttDebugController {
             @RequestParam("productKey") String productKey,
             @RequestParam("gatewayMac") String gatewayMac) {
         return success(gatewayOnlineGuardService.query(productKey, gatewayMac));
+    }
+
+    @PermitAll
+    @GetMapping("/ota/firmware-options")
+    @Operation(summary = "调试：查询当前网关 F1/09 可选择的版本管理固件")
+    public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptions(
+            @RequestParam("gatewayMac") String gatewayMac) {
+        return success(gatewayOtaFirmwareDebugService.listOptions(gatewayMac));
     }
 
     @PermitAll
@@ -195,6 +206,12 @@ public class LklGatewayMqttDebugController {
             );
 
             validateDebugTransport(reqVO);
+
+            // F1/09 OTA 是版本管理驱动的特殊调试命令：
+            // 浏览器只提交 firmwareId，服务端重新从 version 表读取并覆盖 contentHex。
+            // URL 作为固件下载来源/审计元数据保留，但不强行拼入当前 1B F1/09 wire content。
+            GatewayOtaFirmwareDebugService.ResolvedFirmware otaFirmware =
+                    resolveAndPrepareF109(reqVO, gatewayMac);
 
             log.debug(
                     "[LKL网关MQTT联调][传输参数校验][通过]"
@@ -462,9 +479,11 @@ public class LklGatewayMqttDebugController {
                 commandRequest.setGatewayDeviceId(deviceId);
                 commandRequest.setGatewayMac(gatewayMac);
 
-                commandRequest.setCommandType("mqtt_dynamic");
-                commandRequest.setCommandName("MQTT联调公共Service");
-                commandRequest.setAction("mqtt_dynamic");
+                commandRequest.setCommandType(otaFirmware == null ? "mqtt_dynamic" : "ota");
+                commandRequest.setCommandName(otaFirmware == null
+                        ? "MQTT联调公共Service"
+                        : "MQTT联调-F1/09网关OTA-" + otaFirmware.getFirmware().getVersion());
+                commandRequest.setAction(otaFirmware == null ? "mqtt_dynamic" : "upgrade");
 
                 log.info(
                         "[LKL网关MQTT联调][普通命令构造]"
@@ -510,6 +529,19 @@ public class LklGatewayMqttDebugController {
             commandRequest.setCmdSubTypeHex(reqVO.getCmdSubTypeHex());
             commandRequest.setContentHex(reqVO.getContentHex());
             commandRequest.setContentText(reqVO.getContentText());
+            if (otaFirmware != null) {
+                Map<String, Object> firmwareMetadata = new LinkedHashMap<>();
+                firmwareMetadata.put("firmwareId", otaFirmware.getFirmware().getId());
+                firmwareMetadata.put("firmwareVersion", otaFirmware.getFirmware().getVersion());
+                firmwareMetadata.put("protocolVersion", otaFirmware.getFirmware().getProtocol());
+                firmwareMetadata.put("hardwareVersion", otaFirmware.getFirmware().getDeviceModel());
+                firmwareMetadata.put("releaseType", otaFirmware.getFirmware().getReleaseType());
+                firmwareMetadata.put("fileUrl", otaFirmware.getFirmware().getUrl());
+                firmwareMetadata.put("fileMd5", otaFirmware.getFirmware().getFileMd5());
+                firmwareMetadata.put("fileSizeBytes", otaFirmware.getFirmware().getFileSizeBytes());
+                firmwareMetadata.put("otaContentHex", otaFirmware.getContentHex());
+                commandRequest.setBusinessMetadata(firmwareMetadata);
+            }
 
             log.info(
                     "[LKL网关MQTT联调][命令提交准备]"
@@ -915,6 +947,12 @@ public class LklGatewayMqttDebugController {
             );
 
             resp.setPayloadBytes(payload.length);
+            if (otaFirmware != null) {
+                resp.setFirmwareId(otaFirmware.getFirmware().getId());
+                resp.setFirmwareVersion(otaFirmware.getFirmware().getVersion());
+                resp.setFirmwareUrl(otaFirmware.getFirmware().getUrl());
+                resp.setOtaContentHex(otaFirmware.getContentHex());
+            }
             resp.setQos(qos);
             resp.setRetained(false);
 
@@ -1258,6 +1296,31 @@ public class LklGatewayMqttDebugController {
         private String childMac;
         private Integer slotNo;
         private boolean unbind;
+    }
+
+    /**
+     * F1/09 结构化请求的版本管理解析。
+     *
+     * <p>full payloadHex 模式继续作为底层协议调试逃生口；正常页面 F1/09 必须传 firmwareId。
+     * 服务端忽略浏览器传来的 contentHex，使用 version 表重新生成，避免固件选择与实际下发不一致。</p>
+     */
+    private GatewayOtaFirmwareDebugService.ResolvedFirmware resolveAndPrepareF109(
+            LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
+        if (StrUtil.isNotBlank(reqVO.getPayloadHex())) {
+            return null;
+        }
+        if (!"F1".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdTypeHex()))
+                || !"09".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdSubTypeHex()))) {
+            return null;
+        }
+        GatewayOtaFirmwareDebugService.ResolvedFirmware resolved =
+                gatewayOtaFirmwareDebugService.resolveForPublish(gatewayMac, reqVO.getFirmwareId());
+        reqVO.setContentText(null);
+        reqVO.setContentHex(resolved.getContentHex());
+        log.info("[LKL网关MQTT联调][F1/09固件解析][gatewayMac={}, firmwareId={}, firmwareVersion={}, protocolVersion={}, contentHex={}, url={}]",
+                gatewayMac, resolved.getFirmware().getId(), resolved.getFirmware().getVersion(),
+                resolved.getFirmware().getProtocol(), resolved.getContentHex(), resolved.getFirmware().getUrl());
+        return resolved;
     }
 
     private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {

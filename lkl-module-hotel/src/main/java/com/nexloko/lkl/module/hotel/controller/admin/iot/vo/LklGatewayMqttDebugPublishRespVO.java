@@ -24,4 +24,10 @@ public class LklGatewayMqttDebugPublishRespVO {
     private Boolean downlinkTrailerPresent;
     private String checkPasswordHex;
     private String checksumHex;
+
+    /** F1/09 固件选择解析结果；其它命令为空。 */
+    private Long firmwareId;
+    private String firmwareVersion;
+    private String firmwareUrl;
+    private String otaContentHex;
 }

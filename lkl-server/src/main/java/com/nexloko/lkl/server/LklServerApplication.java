@@ -15,10 +15,7 @@ public class LklServerApplication {
 
     public static void main(String[] args) {
 
-
         SpringApplication.run(LklServerApplication.class, args);
-
-
 
     }
 
