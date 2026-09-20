@@ -14,6 +14,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaManifestRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandHistoryRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttEventRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -32,6 +34,7 @@ import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
+import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotOtaManager;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -89,6 +92,7 @@ public class LklGatewayMqttDebugController {
     @Resource private MqttDebugF004RelationService f004DebugRelationService;
     @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
     @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
+    @Resource private SelfIotOtaManager selfIotOtaManager;
 
     @PermitAll
     @GetMapping("/connection-status")
@@ -112,6 +116,24 @@ public class LklGatewayMqttDebugController {
     public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptions(
             @RequestParam("gatewayMac") String gatewayMac) {
         return success(gatewayOtaFirmwareDebugService.listOptions(gatewayMac));
+    }
+
+    @PermitAll
+    @GetMapping("/ota/firmware-probe")
+    @Operation(summary = "调试：F1/09 下发前检测版本管理固件URL是否真实可下载")
+    public CommonResult<LklGatewayOtaFirmwareProbeRespVO> probeGatewayOtaFirmware(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("firmwareId") Long firmwareId) {
+        return success(gatewayOtaFirmwareDebugService.probeForDebug(gatewayMac, firmwareId));
+    }
+
+    @PermitAll
+    @GetMapping("/ota/manifest")
+    @Operation(summary = "调试：网关收到F1/09版本字节后获取真实固件URL")
+    public CommonResult<LklGatewayOtaManifestRespVO> getGatewayOtaManifest(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("versionHex") String versionHex) {
+        return success(gatewayOtaFirmwareDebugService.manifestForDevice(gatewayMac, versionHex));
     }
 
     @PermitAll
@@ -516,6 +538,11 @@ public class LklGatewayMqttDebugController {
                             DEBUG_RESPONSE_TIMEOUT_SECONDS,
                             reqVO.getExpireSeconds()
                     );
+            // OTA 不应沿用普通调试命令 120 秒超时：下载、校验、刷写、重启可能明显更久。
+            // 与正式 OTA 任务保持同一数量级，最低 30 分钟，避免设备实际升级中命令先被平台标超时。
+            if (otaFirmware != null) {
+                expireSeconds = Math.max(expireSeconds, 30 * 60);
+            }
 
             commandRequest.setExpireSeconds(expireSeconds);
 
@@ -666,6 +693,12 @@ public class LklGatewayMqttDebugController {
                                 ? null
                                 : persistedCommand.getAckMode()
                 );
+
+                // F1/09 DEBUG 同样建立轻量 OTA 跟踪任务：
+                // C2/04、C2/05 只推进过程，C2/07 失败；真实升级成功由重启后的 firmwareVersion 上报确认。
+                if (otaFirmware != null && persistedCommand != null) {
+                    selfIotOtaManager.ensureDebugTrackingTask(persistedCommand, gatewayDevice, otaFirmware.getFirmware());
+                }
 
                 // ====================================================
                 // 8. F0/04：仅把本轮 command 挂到“操作意图”；不提前建立/解除已确认关系
