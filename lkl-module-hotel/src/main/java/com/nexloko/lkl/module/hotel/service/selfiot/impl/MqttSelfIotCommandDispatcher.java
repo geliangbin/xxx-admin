@@ -75,12 +75,17 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         GatewayOnlineGuardService.GatewayOnlineSnapshot gatewayOnline =
                 gatewayOnlineGuardService.query(productKey, gatewayMac);
         if (!gatewayOnline.isOnline()) {
-            command.setResultCode("GATEWAY_OFFLINE");
-            command.setResultMsg("当前网关 " + gatewayMac + " 不在线（"
-                    + gatewayOnline.getStatusMessage() + "），已阻止 MQTT 下发");
+            if (!gatewayOnline.isDeviceFound()) {
+                command.setResultCode("GATEWAY_NOT_IN_STOCK");
+                command.setResultMsg("当前网关 " + gatewayMac + " 未入库或不存在，已阻止 MQTT 下发");
+            } else {
+                command.setResultCode("GATEWAY_OFFLINE");
+                command.setResultMsg("当前网关 " + gatewayMac + " 不在线（"
+                        + gatewayOnline.getStatusMessage() + "），已阻止 MQTT 下发");
+            }
             log.warn(
                     "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
-                            + "【当前网关】【Dispatcher下发阻断】【网关离线】"
+                            + "【当前网关】【Dispatcher下发阻断】【{}】"
                             + "[gatewayMac={}]"
                             + "[commandNo={}]"
                             + "[clientId={}]"
@@ -89,6 +94,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                             + "[statusCode={}]"
                             + "[statusMessage={}] "
                             + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                    gatewayOnline.isDeviceFound() ? "网关离线" : "网关未入库/不存在",
                     gatewayMac,
                     command.getCommandNo(),
                     gatewayOnline.getClientId(),

@@ -1,7 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.status;
 
 import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
 import lombok.Builder;
 import lombok.Data;
@@ -13,18 +15,20 @@ import java.time.LocalDateTime;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_DEVICE_MAC_INVALID;
+import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_GATEWAY_NOT_IN_STOCK;
 import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_GATEWAY_OFFLINE;
 import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_PRODUCT_KEY_EMPTY;
 
 /**
  * 网关 MQTT 在线状态守卫。
  *
- * <p>在线状态以 EMQX 上下线事件同步到 {@code iot_device_session} 的结果为准，
+ * <p>可用性判断分两层：先以 {@code h_device} 判断网关是否已入库/存在，
+ * 再以 EMQX 上下线事件同步到 {@code iot_device_session} 的结果判断是否在线。
  * 不使用 lkl-server 自身 MQTT 连接状态替代设备在线状态。</p>
  *
  * <p>使用原则：</p>
  * <ul>
- *     <li>Controller 在创建命令前做第一次校验，离线时不创建 h_self_iot_command；</li>
+ *     <li>Controller 在创建命令前做第一次校验：未入库或离线都不创建 h_self_iot_command；</li>
  *     <li>Dispatcher 在真正 publish 前再次校验，防止“前置校验通过后、publish 前掉线”的竞态窗口；</li>
  *     <li>查询不到会话时按“不在线”处理，采用 fail-close，避免把控制指令盲发给未知状态网关。</li>
  * </ul>
@@ -36,14 +40,30 @@ public class GatewayOnlineGuardService {
 
     private static final int ONLINE = 1;
 
+    private final DeviceMapper deviceMapper;
     private final IotDeviceSessionMapper iotDeviceSessionMapper;
 
     /**
-     * 查询当前网关在线状态，不抛“离线”异常。
+     * 查询当前网关“是否已入库 + 是否在线”的统一状态，不抛业务异常。
      */
     public GatewayOnlineSnapshot query(String productKey, String gatewayMac) {
         String normalizedProductKey = normalizeProductKey(productKey);
         String normalizedGatewayMac = normalizeMac(gatewayMac);
+
+        // 第一道判断必须是“后台设备库是否存在”。测试台只要输入一个完整 MAC，
+        // 就先以 h_device 为事实源确认已入库；不存在时不再把“查不到会话”误提示成普通离线。
+        DeviceDO device = deviceMapper.selectByDeviceMac(normalizedGatewayMac);
+        if (device == null) {
+            return GatewayOnlineSnapshot.builder()
+                    .productKey(normalizedProductKey)
+                    .gatewayMac(normalizedGatewayMac)
+                    .deviceFound(false)
+                    .sessionFound(false)
+                    .online(false)
+                    .statusCode("GATEWAY_NOT_FOUND")
+                    .statusMessage("后台设备库中不存在该网关，请先完成设备入库")
+                    .build();
+        }
 
         IotDeviceSessionDO session =
                 iotDeviceSessionMapper.selectByProductKeyAndDeviceMac(normalizedProductKey, normalizedGatewayMac);
@@ -55,18 +75,20 @@ public class GatewayOnlineGuardService {
         String statusMessage;
         if (!sessionFound) {
             statusCode = "SESSION_NOT_FOUND";
-            statusMessage = "未找到 EMQX 设备在线会话";
+            statusMessage = "网关已入库，但未找到 EMQX 在线会话";
         } else if (online) {
             statusCode = "ONLINE";
-            statusMessage = "当前网关在线";
+            statusMessage = "当前网关已入库且在线";
         } else {
             statusCode = "OFFLINE";
-            statusMessage = "EMQX 设备会话状态为离线";
+            statusMessage = "网关已入库，但当前不在线";
         }
 
         return GatewayOnlineSnapshot.builder()
                 .productKey(normalizedProductKey)
                 .gatewayMac(normalizedGatewayMac)
+                .deviceFound(true)
+                .deviceId(device.getId())
                 .sessionFound(sessionFound)
                 .online(online)
                 .onlineStatus(session == null ? null : session.getOnlineStatus())
@@ -80,12 +102,28 @@ public class GatewayOnlineGuardService {
     }
 
     /**
-     * 强制要求当前网关在线。
+     * 强制要求当前网关“已入库且在线”。
      *
-     * <p>离线时抛出系统业务异常码 IOT_GATEWAY_OFFLINE，供统一异常处理器返回给前端。</p>
+     * <p>未入库时抛 IOT_GATEWAY_NOT_IN_STOCK；已入库但离线时抛 IOT_GATEWAY_OFFLINE。</p>
      */
     public GatewayOnlineSnapshot requireOnline(String productKey, String gatewayMac) {
         GatewayOnlineSnapshot snapshot = query(productKey, gatewayMac);
+        if (!snapshot.isDeviceFound()) {
+            log.warn(
+                    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! "
+                            + "【当前网关】【入库校验失败】【禁止下发】"
+                            + "[productKey={}]"
+                            + "[gatewayMac={}]"
+                            + "[statusCode={}]"
+                            + "[statusMessage={}] "
+                            + "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+                    snapshot.getProductKey(),
+                    snapshot.getGatewayMac(),
+                    snapshot.getStatusCode(),
+                    snapshot.getStatusMessage()
+            );
+            throw exception(IOT_GATEWAY_NOT_IN_STOCK, snapshot.getGatewayMac());
+        }
         if (snapshot.isOnline()) {
             return snapshot;
         }
@@ -138,6 +176,10 @@ public class GatewayOnlineGuardService {
     public static class GatewayOnlineSnapshot {
         private String productKey;
         private String gatewayMac;
+        /** h_device 中是否存在该网关。 */
+        private boolean deviceFound;
+        /** h_device.id，未入库时为空。 */
+        private Long deviceId;
         private boolean sessionFound;
         private boolean online;
         private Integer onlineStatus;
