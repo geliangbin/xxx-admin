@@ -71,23 +71,29 @@ public enum DeviceTypeEnum {
      * 根据设备类型和子类型获取 hardware_version 列表
      * @param subType 子类型：BLE 或 WIFI
      * @return hardware_version 列表，如果不需要转换则返回 null
-     * 
+     *
      */
     public List<String> getHardwareVersions(String subType) {
         String subTypeUpper = subType != null ? subType.toUpperCase() : null;
-        
+
         if (this == GATEWAY && "BLE".equals(subTypeUpper)) {
-            // 蓝牙网关
             return Arrays.asList("51");
-        } else if (this == POWER_SWITCH && "BLE".equals(subTypeUpper)) {
-            // 蓝牙取电开关
-            return Arrays.asList("11", "12");
-        } else if (this == POWER_SWITCH && "WIFI".equals(subTypeUpper)) {
-            // 联网取电开关
-            return Arrays.asList("10");
         } else if (this == GATEWAY && "WIFI".equals(subTypeUpper)) {
-            // wifi网关
             return Arrays.asList("50");
+        } else if (this == POWER_SWITCH && "WIFI".equals(subTypeUpper)) {
+            return Arrays.asList("10");
+        } else if (this == POWER_SWITCH && "BLE".equals(subTypeUpper)) {
+            return Arrays.asList("11", "12");
+        } else if (this == DRY_CONTACT) {
+            return Arrays.asList("05");
+        } else if (this == DOOR_LOCK_MODULE) {
+            return Arrays.asList("06");
+        } else if (this == BLE_485) {
+            return Arrays.asList("20");
+        } else if (this == ELEVATOR) {
+            return Arrays.asList("70");
+        } else if (this == ACCESS_CONTROL) {
+            return Arrays.asList("80");
         }
         return null;
     }

@@ -23,6 +23,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -549,10 +550,13 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (deviceType == null) {
             return null;
         }
-        DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(deviceType.intValue());
-        String deviceTypeStr = deviceTypeEnum.getTypeStr();
+        RoomDeviceBindRoleEnum bindRoleEnum = RoomDeviceBindRoleEnum.ofDeviceType(deviceType.intValue());
+        if (bindRoleEnum == null) {
+            return null;
+        }
+        String bindRole = bindRoleEnum.getRole();
 
-        RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectDevcieByRoomId(storeId, roomId, deviceTypeStr);
+        RoomDeviceBindDO deviceBindDo = roomDeviceBindMapper.selectDevcieByRoomId(storeId, roomId, bindRole);
         if (deviceBindDo == null) {
             return null;
         }
@@ -563,6 +567,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         
         // 如果传了 subType，需要校验设备的 hardware_version 是否匹配
         if (StrUtil.isNotBlank(subType)) {
+            DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(deviceType.intValue());
             List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(subType);
             if (hardwareVersions != null && !hardwareVersions.isEmpty()) {
                 // 设备的 hardware_version 不在预期范围内，返回 null

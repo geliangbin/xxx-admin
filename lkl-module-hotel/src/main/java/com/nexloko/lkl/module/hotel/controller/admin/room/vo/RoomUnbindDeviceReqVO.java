@@ -16,4 +16,7 @@ public class RoomUnbindDeviceReqVO {
     @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "35")
     @NotNull(message = "门店ID不能为空")
     private Long storeId;
+
+    @Schema(description = "绑定关系ID（精确解绑指定绑定记录）", example = "1001")
+    private Long bindId;
 }

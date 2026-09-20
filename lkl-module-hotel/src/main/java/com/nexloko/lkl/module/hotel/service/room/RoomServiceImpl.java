@@ -32,12 +32,13 @@ import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
+import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -2607,10 +2608,15 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         newReqVO.setRoomId(reqVO.getRoomId() == null ? reqVO.getId() : reqVO.getRoomId());
         newReqVO.setStoreId(reqVO.getStoreId());
         newReqVO.setDeviceMac(mac);
+        //deviceType为空默认门锁
         newReqVO.setBindRole("MASTER_LOCK");
         if (deviceDO != null && deviceDO.getDeviceType() != null) {
-            if (deviceDO.getDeviceType() == 7) {
-                newReqVO.setBindRole("GETWAY");
+            int deviceType = deviceDO.getDeviceType();
+            for (RoomDeviceBindRoleEnum bindRoleEnum : RoomDeviceBindRoleEnum.values()) {
+                if (bindRoleEnum.getDeviceType().equals(deviceType)) {
+                    newReqVO.setBindRole(bindRoleEnum.getRole());
+                    break;
+                }
             }
         }
         newReqVO.setPositionNo(1);
@@ -2618,7 +2624,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         newReqVO.setForceRebind(Boolean.TRUE.equals(reqVO.getForceRebind()));
         newReqVO.setRemark(StrUtil.blankToDefault(
                 reqVO.getRemark(),
-                Boolean.TRUE.equals(reqVO.getForceRebind()) ? "B端小程序换绑网关" : "B端小程序管理绑定网关"
+                Boolean.TRUE.equals(reqVO.getForceRebind()) ? "B端小程序换绑" : "B端小程序管理绑定"
         ));
         roomDeviceBindService.bindDevice(newReqVO);
     }
@@ -2657,11 +2663,21 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
         newReqVO.setStoreId(reqVO.getStoreId());
         newReqVO.setRoomId(reqVO.getId());
-        newReqVO.setPositionNo(1);
-        // 默认解绑门锁
-        newReqVO.setBindRole("MASTER_LOCK");
-        newReqVO.setRemark("房间管理解绑主门锁");
         
+        // 优先使用 bindId 解绑（最精确）
+        if (reqVO.getBindId() != null) {
+            newReqVO.setBindId(reqVO.getBindId());
+        } else {
+            // 无 bindId 时，查询房间绑定设备，取第一个
+            List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectActiveListByRoomId(reqVO.getStoreId(), reqVO.getId());
+            if (CollUtil.isNotEmpty(bindList)) {
+                RoomDeviceBindDO firstBind = bindList.get(0);
+                newReqVO.setBindId(firstBind.getId());
+            }
+        }
+        
+        newReqVO.setRemark("房间管理解绑设备");
+
         roomDeviceBindService.unbindDevice(newReqVO);
     }
 
@@ -2859,7 +2875,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Override
     public RoomStatusStatsRespVO getRoomStatusStats(Long storeId, String period) {
         RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
-        
+
         if (storeId == null) {
             return result;
         }
@@ -2881,7 +2897,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     private RoomStatusStatsRespVO calculateRealtimeStats(List<RoomStatusJoinRespVO> roomList) {
         RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
-        
+
         long totalRooms = roomList.size();
         long occupiedRooms = 0;
         long vacantRooms = 0;
@@ -2972,12 +2988,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     private RoomStatusStatsRespVO calculateHistoricalStats(Long storeId, List<RoomStatusJoinRespVO> roomList, String period) {
         RoomStatusStatsRespVO result = new RoomStatusStatsRespVO();
-        
+
         long totalRooms = roomList.size();
-        
+
         java.time.LocalDateTime startDate = getStartDateByPeriod(period);
         java.time.LocalDateTime endDate = getEndDateByPeriod(period);
-        
+
         if (startDate == null || endDate == null) {
             result.setTotalRooms(totalRooms);
             return result;
@@ -2993,11 +3009,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         Set<Long> occupiedRoomIds = new HashSet<>();
         Map<Long, Long> roomOccupiedDays = new HashMap<>();
-        
+
         for (LiveOrderDO order : orders) {
             if (order.getRoomId() != null) {
                 occupiedRoomIds.add(order.getRoomId());
-                
+
                 long days = calculateDaysBetween(order.getLiveInAt(), order.getLiveOutAt());
                 roomOccupiedDays.merge(order.getRoomId(), days, Long::sum);
             }
@@ -3005,10 +3021,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         long occupiedRooms = occupiedRoomIds.size();
         long vacantRooms = totalRooms - occupiedRooms;
-        
+
         long totalRoomDays = totalRooms * calculateDaysBetween(startDate, endDate);
         long totalOccupiedDays = roomOccupiedDays.values().stream().mapToLong(Long::longValue).sum();
-        
+
         String avgOccupancyRate = totalRoomDays > 0 ? calculatePercentage(totalOccupiedDays, totalRoomDays) : "0.0";
 
         List<RoomStatusStatsRespVO.DailyStatsVO> dailyStats = calculateDailyStats(
@@ -3041,7 +3057,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             );
 
             building.setTotal(building.getTotal() + 1);
-            
+
             boolean wasOccupied = occupiedRoomIds.contains(room.getRoomId());
             if (wasOccupied) {
                 building.setOccupied(building.getOccupied() + 1);
@@ -3091,13 +3107,13 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     private boolean isHistoricalPeriod(String period) {
-        return "last7days".equals(period) || "last30days".equals(period) 
+        return "last7days".equals(period) || "last30days".equals(period)
                 || "thisMonth".equals(period) || "lastMonth".equals(period);
     }
 
     private java.time.LocalDateTime getStartDateByPeriod(String period) {
         java.time.LocalDate now = java.time.LocalDate.now();
-        
+
         switch (period) {
             case "today":
                 return now.atStartOfDay();
@@ -3118,7 +3134,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     private java.time.LocalDateTime getEndDateByPeriod(String period) {
         java.time.LocalDate now = java.time.LocalDate.now();
-        
+
         switch (period) {
             case "today":
                 return now.atTime(23, 59, 59);
@@ -3181,19 +3197,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     private List<RoomStatusStatsRespVO.DailyStatsVO> calculateDailyStats(
-            Long storeId, long totalRooms, 
+            Long storeId, long totalRooms,
             java.time.LocalDateTime startDate, java.time.LocalDateTime endDate,
             List<LiveOrderDO> orders) {
-        
+
         List<RoomStatusStatsRespVO.DailyStatsVO> dailyStats = new ArrayList<>();
-        
+
         java.time.LocalDate currentDate = startDate.toLocalDate();
         java.time.LocalDate endLocalDate = endDate.toLocalDate();
-        
+
         while (!currentDate.isAfter(endLocalDate)) {
             java.time.LocalDateTime dayStart = currentDate.atStartOfDay();
             java.time.LocalDateTime dayEnd = currentDate.atTime(23, 59, 59);
-            
+
             long occupiedRooms = 0;
             for (LiveOrderDO order : orders) {
                 if (order.getLiveInAt() != null && order.getLiveOutAt() != null) {
@@ -3202,17 +3218,17 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     }
                 }
             }
-            
+
             RoomStatusStatsRespVO.DailyStatsVO dayStat = new RoomStatusStatsRespVO.DailyStatsVO();
             dayStat.setDate(currentDate.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
             dayStat.setOccupiedRooms(occupiedRooms);
             dayStat.setTotalRooms(totalRooms);
             dayStat.setOccupancyRate(calculatePercentage(occupiedRooms, totalRooms));
-            
+
             dailyStats.add(dayStat);
             currentDate = currentDate.plusDays(1);
         }
-        
+
         return dailyStats;
     }
 

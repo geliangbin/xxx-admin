@@ -46,4 +46,16 @@ public enum RoomDeviceBindRoleEnum {
     public static boolean isMasterLock(String role) {
         return MASTER_LOCK.role.equalsIgnoreCase(role);
     }
+
+    public static RoomDeviceBindRoleEnum ofDeviceType(Integer deviceType) {
+        if (deviceType == null) {
+            return null;
+        }
+        for (RoomDeviceBindRoleEnum item : values()) {
+            if (item.deviceType.equals(deviceType)) {
+                return item;
+            }
+        }
+        return null;
+    }
 }
