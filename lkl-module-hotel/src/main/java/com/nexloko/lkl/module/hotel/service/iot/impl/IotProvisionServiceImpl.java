@@ -60,6 +60,8 @@ public class IotProvisionServiceImpl implements IotProvisionService {
     public AppIotProvisionRespVO provisionByDeviceMac(String rawDeviceMac, String requestIp) {
         String deviceMac = IotMacUtils.normalize(rawDeviceMac);
 
+        log.info("[MQTT三元组][取证请求][deviceMac={}, requestIp={}]", deviceMac, requestIp);
+
         DeviceDO device = checkAndGetDevice(deviceMac);
         DeviceModelDO model = checkAndGetDeviceModel(device);
         IotProductDO product = checkAndGetIotProduct(model);
@@ -100,6 +102,7 @@ public class IotProvisionServiceImpl implements IotProvisionService {
     private DeviceDO checkAndGetDevice(String deviceMac) {
         DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
         if (device == null) {
+            log.warn("[MQTT三元组][拒绝取证][deviceMac={}][reason=设备未入库或不存在]", deviceMac);
             throw exception(IOT_DEVICE_NOT_IN_STOCK);
         }
         if (Boolean.TRUE.equals(device.getDeleted())) {

@@ -34,6 +34,14 @@ public class LklGatewayMqttDebugPublishReqVO {
     /** 指令子类型，例如 01。payloadHex 为空时必填。 */
     private String cmdSubTypeHex;
 
+    /**
+     * F1/09 网关OTA目标版本ID。
+     *
+     * <p>只信任 versionId；服务端会重新读取 version 表并覆盖 contentHex，
+     * 防止浏览器手工篡改版本字节或下载地址。</p>
+     */
+    private Long firmwareId;
+
     /** 指令内容 HEX。contentHex 和 contentText 二选一；都为空时内容长度为0。 */
     private String contentHex;
 

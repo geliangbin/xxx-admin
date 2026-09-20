@@ -11,7 +11,7 @@ public interface IotMqttErrorCodeConstants {
 
     ErrorCode IOT_DEVICE_MAC_EMPTY = new ErrorCode(1_002_025_001, "device_mac不能为空");
     ErrorCode IOT_DEVICE_MAC_INVALID = new ErrorCode(1_002_025_002, "device_mac格式错误，必须是12位HEX");
-    ErrorCode IOT_DEVICE_NOT_IN_STOCK = new ErrorCode(1_002_025_003, "DEVICE_NOT_IN_STOCK：设备未入库，禁止生成MQTT三元组");
+    ErrorCode IOT_DEVICE_NOT_IN_STOCK = new ErrorCode(1_002_025_003, "设备未入库或不存在，请先完成设备入库后再获取MQTT三元组");
     ErrorCode IOT_DEVICE_DELETED = new ErrorCode(1_002_025_004, "DEVICE_DELETED：设备已删除，禁止生成MQTT三元组");
     ErrorCode IOT_DEVICE_DISABLED = new ErrorCode(1_002_025_005, "DEVICE_DISABLED：设备已禁用，禁止生成MQTT三元组");
     ErrorCode IOT_DEVICE_MODEL_MISSING = new ErrorCode(1_002_025_006, "DEVICE_MODEL_MISSING：设备未绑定型号，禁止生成MQTT三元组");
@@ -59,6 +59,7 @@ public interface IotMqttErrorCodeConstants {
     ErrorCode IOT_MANAGE_PRODUCT_NAME_EMPTY = new ErrorCode(1_002_025_047, "产品名称不能为空");
     ErrorCode IOT_MANAGE_PRODUCT_DEVICE_LEVEL_INVALID = new ErrorCode(1_002_025_048, "新增设备类型时必须选择设备层级：1主设备、2子设备、3独立设备");
     ErrorCode IOT_GATEWAY_OFFLINE = new ErrorCode(1_002_025_049, "GATEWAY_OFFLINE：当前网关 {} 不在线（{}），禁止下发指令");
+    ErrorCode IOT_GATEWAY_NOT_IN_STOCK = new ErrorCode(1_002_025_050, "当前网关 {} 未入库或不存在，请先在设备管理中完成入库后再操作");
 
 }
 
