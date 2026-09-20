@@ -12,6 +12,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishEventRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
@@ -60,6 +62,7 @@ import java.util.List;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
@@ -166,6 +169,83 @@ public class LklGatewayMqttDebugController {
             @RequestParam(value = "operation", defaultValue = "BIND") String operation) {
         boolean unbind = "UNBIND".equalsIgnoreCase(operation);
         return success(f004DebugRelationService.precheck(gatewayMac, childMac, slotNo, unbind));
+    }
+
+    @PermitAll
+    @PostMapping("/publish-wifi-config")
+    @Operation(summary = "调试：WiFi名称+密码组合下发（按F0/01 -> F0/02拆成两条真实协议命令）")
+    public CommonResult<LklGatewayMqttDebugWifiConfigRespVO> publishWifiConfig(
+            @Valid @RequestBody LklGatewayMqttDebugWifiConfigReqVO reqVO) {
+
+        String gatewayMac = normalizeMac(reqVO.getGatewayMac());
+        validateWifiConfigPairRequest(reqVO, gatewayMac);
+
+        String batchId = "WIFI-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
+        int wifiNameBytes = reqVO.getWifiName().getBytes(StandardCharsets.UTF_8).length;
+        int wifiPasswordBytes = reqVO.getWifiPassword().getBytes(StandardCharsets.UTF_8).length;
+
+        log.info(
+                "[LKL网关MQTT联调][WiFi组合下发][开始]"
+                        + "[batchId={}]"
+                        + "[gatewayMac={}]"
+                        + "[order=F0/01->F0/02]"
+                        + "[wifiNameBytes={}]"
+                        + "[wifiPasswordBytes={}]",
+                batchId, gatewayMac, wifiNameBytes, wifiPasswordBytes
+        );
+
+        LklGatewayMqttDebugWifiConfigRespVO resp = new LklGatewayMqttDebugWifiConfigRespVO();
+        resp.setBatchId(batchId);
+        resp.setComplete(false);
+        resp.setSuccessCount(0);
+        resp.setDispatchOrder("F0/01 -> F0/02");
+
+        // 第 1 帧：F0/01 WiFi 名称。
+        LklGatewayMqttDebugPublishReqVO wifiNameReq = buildWifiConfigChildRequest(
+                reqVO, gatewayMac, batchId, "WIFI_NAME", "01", reqVO.getWifiName());
+        LklGatewayMqttDebugPublishRespVO wifiNameResp = publishService(wifiNameReq).getCheckedData();
+        resp.setWifiNameCommand(wifiNameResp);
+        resp.setSuccessCount(1);
+
+        // 第 2 帧：F0/02 WiFi 密码。
+        // 必须紧跟 F0/01 下发；设备可能在应用 F0/02 后立即切换 WiFi/MQTT，会话随后断开属于预期现象。
+        try {
+            LklGatewayMqttDebugPublishReqVO wifiPasswordReq = buildWifiConfigChildRequest(
+                    reqVO, gatewayMac, batchId, "WIFI_PASSWORD", "02", reqVO.getWifiPassword());
+            LklGatewayMqttDebugPublishRespVO wifiPasswordResp = publishService(wifiPasswordReq).getCheckedData();
+            resp.setWifiPasswordCommand(wifiPasswordResp);
+            resp.setSuccessCount(2);
+            resp.setComplete(true);
+
+            log.info(
+                    "[LKL网关MQTT联调][WiFi组合下发][完成]"
+                            + "[batchId={}]"
+                            + "[gatewayMac={}]"
+                            + "[successCount=2]"
+                            + "[nameCommandNo={}]"
+                            + "[passwordCommandNo={}]",
+                    batchId, gatewayMac,
+                    wifiNameResp == null ? null : wifiNameResp.getCommandNo(),
+                    wifiPasswordResp == null ? null : wifiPasswordResp.getCommandNo()
+            );
+            return success(resp);
+        } catch (RuntimeException ex) {
+            // 物理 MQTT 发布不可回滚：F0/01 既然已投递，就不能伪装成“整批从未执行”。
+            // 返回可识别的部分失败结果，让前端明确告知用户可单独重试 F0/02。
+            resp.setFailedStep("F0/02");
+            resp.setErrorMessage("F0/01已下发，但F0/02下发失败：" + safeErrorMessage(ex));
+
+            log.error(
+                    "[LKL网关MQTT联调][WiFi组合下发][部分失败]"
+                            + "[batchId={}]"
+                            + "[gatewayMac={}]"
+                            + "[successCount=1]"
+                            + "[failedStep=F0/02]"
+                            + "[error={}]",
+                    batchId, gatewayMac, safeErrorMessage(ex), ex
+            );
+            return success(resp);
+        }
     }
 
     @PermitAll
@@ -556,18 +636,26 @@ public class LklGatewayMqttDebugController {
             commandRequest.setCmdSubTypeHex(reqVO.getCmdSubTypeHex());
             commandRequest.setContentHex(reqVO.getContentHex());
             commandRequest.setContentText(reqVO.getContentText());
+            Map<String, Object> businessMetadata = new LinkedHashMap<>();
+            if (StrUtil.isNotBlank(reqVO.getBatchId())) {
+                businessMetadata.put("batchId", reqVO.getBatchId().trim());
+            }
+            if (StrUtil.isNotBlank(reqVO.getBatchStep())) {
+                businessMetadata.put("batchStep", reqVO.getBatchStep().trim());
+            }
             if (otaFirmware != null) {
-                Map<String, Object> firmwareMetadata = new LinkedHashMap<>();
-                firmwareMetadata.put("firmwareId", otaFirmware.getFirmware().getId());
-                firmwareMetadata.put("firmwareVersion", otaFirmware.getFirmware().getVersion());
-                firmwareMetadata.put("protocolVersion", otaFirmware.getFirmware().getProtocol());
-                firmwareMetadata.put("hardwareVersion", otaFirmware.getFirmware().getDeviceModel());
-                firmwareMetadata.put("releaseType", otaFirmware.getFirmware().getReleaseType());
-                firmwareMetadata.put("fileUrl", otaFirmware.getFirmware().getUrl());
-                firmwareMetadata.put("fileMd5", otaFirmware.getFirmware().getFileMd5());
-                firmwareMetadata.put("fileSizeBytes", otaFirmware.getFirmware().getFileSizeBytes());
-                firmwareMetadata.put("otaContentHex", otaFirmware.getContentHex());
-                commandRequest.setBusinessMetadata(firmwareMetadata);
+                businessMetadata.put("firmwareId", otaFirmware.getFirmware().getId());
+                businessMetadata.put("firmwareVersion", otaFirmware.getFirmware().getVersion());
+                businessMetadata.put("protocolVersion", otaFirmware.getFirmware().getProtocol());
+                businessMetadata.put("hardwareVersion", otaFirmware.getFirmware().getDeviceModel());
+                businessMetadata.put("releaseType", otaFirmware.getFirmware().getReleaseType());
+                businessMetadata.put("fileUrl", otaFirmware.getFirmware().getUrl());
+                businessMetadata.put("fileMd5", otaFirmware.getFirmware().getFileMd5());
+                businessMetadata.put("fileSizeBytes", otaFirmware.getFirmware().getFileSizeBytes());
+                businessMetadata.put("otaContentHex", otaFirmware.getContentHex());
+            }
+            if (!businessMetadata.isEmpty()) {
+                commandRequest.setBusinessMetadata(businessMetadata);
             }
 
             log.info(
@@ -1130,6 +1218,72 @@ public class LklGatewayMqttDebugController {
 
             throw ex;
         }
+    }
+
+    private void validateWifiConfigPairRequest(LklGatewayMqttDebugWifiConfigReqVO reqVO, String gatewayMac) {
+        if (gatewayMac == null || !gatewayMac.matches("^[0-9A-F]{12}$")) {
+            throw new IllegalArgumentException("gatewayMac必须为12位HEX");
+        }
+        String configuredProductKey = configuredProductKey();
+        if (!configuredProductKey.equals(reqVO.getProductKey().trim())) {
+            throw new IllegalArgumentException("WiFi组合下发必须与真实业务使用同一个productKey: configured="
+                    + configuredProductKey + ", request=" + reqVO.getProductKey());
+        }
+        int configuredQos = configuredQos();
+        if (reqVO.getQos() != null && reqVO.getQos() != configuredQos) {
+            throw new IllegalArgumentException("WiFi组合下发QoS必须与真实业务一致: configured="
+                    + configuredQos + ", request=" + reqVO.getQos());
+        }
+        if (Boolean.TRUE.equals(reqVO.getRetained())) {
+            throw new IllegalArgumentException("WiFi组合下发必须使用retained=false");
+        }
+
+        validateUtf8ProtocolText("WIFI名称", reqVO.getWifiName(), 1, 32);
+        validateUtf8ProtocolText("WIFI密码", reqVO.getWifiPassword(), 8, 32);
+    }
+
+    private void validateUtf8ProtocolText(String fieldName, String value, int minChars, int maxBytes) {
+        if (StrUtil.isBlank(value)) {
+            throw new IllegalArgumentException(fieldName + "不能为空");
+        }
+        if (value.length() < minChars) {
+            throw new IllegalArgumentException(fieldName + "长度不能小于" + minChars + "个字符");
+        }
+        int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
+        if (utf8Bytes > maxBytes) {
+            throw new IllegalArgumentException(fieldName + "UTF-8长度不能超过" + maxBytes
+                    + "B，当前=" + utf8Bytes + "B");
+        }
+    }
+
+    private LklGatewayMqttDebugPublishReqVO buildWifiConfigChildRequest(
+            LklGatewayMqttDebugWifiConfigReqVO source,
+            String gatewayMac,
+            String batchId,
+            String batchStep,
+            String cmdSubTypeHex,
+            String contentText) {
+        LklGatewayMqttDebugPublishReqVO child = new LklGatewayMqttDebugPublishReqVO();
+        child.setProductKey(source.getProductKey());
+        child.setGatewayMac(gatewayMac);
+        child.setCmdTypeHex("F0");
+        child.setCmdSubTypeHex(cmdSubTypeHex);
+        child.setContentText(contentText);
+        child.setQos(source.getQos());
+        child.setRetained(false);
+        child.setExpireSeconds(source.getExpireSeconds());
+        child.setBatchId(batchId);
+        child.setBatchStep(batchStep);
+        // commandId 故意不复用：两条真实协议帧必须各有独立4B关联ID，便于C3/02一一匹配。
+        child.setCommandId(null);
+        return child;
+    }
+
+    private String safeErrorMessage(Throwable ex) {
+        if (ex == null || StrUtil.isBlank(ex.getMessage())) return "未知异常";
+        String message = ex.getMessage();
+        // 这里只返回异常文本，不拼接请求 content；同时限制长度，避免异常链污染前端。
+        return message.length() > 300 ? message.substring(0, 300) : message;
     }
 
     /**
