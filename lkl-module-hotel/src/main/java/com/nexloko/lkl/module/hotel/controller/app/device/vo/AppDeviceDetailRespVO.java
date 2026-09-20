@@ -27,6 +27,9 @@ public class AppDeviceDetailRespVO {
     @Schema(description = "设备类型：1门锁，2干接点模块，3门锁模块，4取电开关，5蓝牙485模块，6发卡器，7网关，8梯禁，9门禁，99未知", example = "1")
     private Integer deviceType;
 
+    @Schema(description = "绑定ID，对应 h_room_device_bind.id", example = "1")
+    private Long bindId;
+
     @Schema(description = "绑定角色：MASTER_LOCK主门锁，POWER_SWITCH取电开关，GATEWAY网关，ACCESS_CONTROL门禁，ELEVATOR梯禁，BLE_485蓝牙485模块，DRY_CONTACT干接点模块，DOOR_LOCK_MODULE门锁模块，OTHER其他")
     private String bindRole;
 

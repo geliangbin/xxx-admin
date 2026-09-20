@@ -526,6 +526,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
         RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
         AppLockDetailRespVO respVO = new AppLockDetailRespVO();
+        respVO.setBindId(lockBind.getId());
         respVO.setDeviceId(device.getId());
         respVO.setDeviceMac(device.getDeviceMac());
         respVO.setDeviceSn(device.getDeviceSn());
@@ -579,6 +580,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         
         RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
         AppLockDetailRespVO respVO = new AppLockDetailRespVO();
+        respVO.setBindId(deviceBindDo.getId());
         respVO.setDeviceId(device.getId());
         respVO.setDeviceMac(device.getDeviceMac());
         respVO.setDeviceSn(device.getDeviceSn());
@@ -587,6 +589,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setDeviceType(device.getDeviceType());
         respVO.setBindRole(deviceBindDo.getBindRole());
         respVO.setLockStatus(device.getLockStatus());
+        respVO.setFirmwareVersion(device.getFirmwareVersion());
         //电量取room表
         respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower() : Integer.valueOf(roomDO.getPower()));
         respVO.setOnlineStatus(device.getOnlineStatus());

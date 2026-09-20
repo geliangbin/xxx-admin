@@ -50,4 +50,7 @@ public class AppLockDetailRespVO {
 
     @Schema(description = "固件版本", example = "V1.0.0")
     private String firmwareVersion;
+
+    @Schema(description = "绑定Id", example = "1")
+    private Long bindId;
 }

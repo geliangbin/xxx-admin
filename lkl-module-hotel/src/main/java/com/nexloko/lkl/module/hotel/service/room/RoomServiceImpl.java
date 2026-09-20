@@ -2602,6 +2602,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         String mac = normalizeDeviceMac(StrUtil.blankToDefault(reqVO.getDeviceMac(), reqVO.getDeviceId()));
         DeviceDO deviceDO = deviceMapper.selectByDeviceMac(mac);
 
+        log.info("[bindDeviceNew] mac={}, deviceDO={}, deviceType={}", mac, deviceDO, deviceDO != null ? deviceDO.getDeviceType() : null);
 
         com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO newReqVO =
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO();
@@ -2612,13 +2613,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         newReqVO.setBindRole("MASTER_LOCK");
         if (deviceDO != null && deviceDO.getDeviceType() != null) {
             int deviceType = deviceDO.getDeviceType();
+            log.info("[bindDeviceNew] 开始匹配 deviceType={}", deviceType);
             for (RoomDeviceBindRoleEnum bindRoleEnum : RoomDeviceBindRoleEnum.values()) {
+                log.info("[bindDeviceNew] 枚举项: role={}, deviceType={}, 匹配={}", bindRoleEnum.getRole(), bindRoleEnum.getDeviceType(), bindRoleEnum.getDeviceType().equals(deviceType));
                 if (bindRoleEnum.getDeviceType().equals(deviceType)) {
                     newReqVO.setBindRole(bindRoleEnum.getRole());
+                    log.info("[bindDeviceNew] 匹配成功, bindRole={}", bindRoleEnum.getRole());
                     break;
                 }
             }
+        } else {
+            log.info("[bindDeviceNew] deviceDO 或 deviceType 为空, 使用默认 MASTER_LOCK");
         }
+        log.info("[bindDeviceNew] 最终 bindRole={}", newReqVO.getBindRole());
         newReqVO.setPositionNo(1);
         newReqVO.setPrimaryFlag(1);
         newReqVO.setForceRebind(Boolean.TRUE.equals(reqVO.getForceRebind()));
