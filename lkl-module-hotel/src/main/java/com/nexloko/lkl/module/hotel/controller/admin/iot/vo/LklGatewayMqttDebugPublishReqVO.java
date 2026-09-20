@@ -48,6 +48,15 @@ public class LklGatewayMqttDebugPublishReqVO {
     /** 指令内容文本，后台按 UTF-8 转 byte[]；仅调试配置 WIFI 名称/密码等文本内容时使用。 */
     private String contentText;
 
+    /**
+     * 调试组合动作批次号。仅用于审计关联，不参与 0x50 帧编码。
+     * 例如 WiFi 名称+密码组合下发时，两条 F0 命令共用同一 batchId。
+     */
+    private String batchId;
+
+    /** 调试组合动作步骤，例如 WIFI_NAME / WIFI_PASSWORD；仅用于审计，不参与协议编码。 */
+    private String batchStep;
+
     /** 已废弃：新版MQTT下行协议已确认不需要校验密码。传入会被后台拒绝。 */
     private String checkPasswordHex;
 

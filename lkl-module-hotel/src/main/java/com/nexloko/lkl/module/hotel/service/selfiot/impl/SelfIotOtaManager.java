@@ -203,6 +203,58 @@ public class SelfIotOtaManager {
     }
 
     /**
+     * MQTT 调试台 F1/09 创建轻量 OTA 跟踪任务。
+     *
+     * <p>调试命令过去只创建 h_self_iot_command，不创建 h_self_iot_ota_task，
+     * 因此 C2/04~07 会出现“event回执未找到任务”，而真实升级成功后也无法利用
+     * 网关重新上报 firmwareVersion 来把命令收敛为成功。这里补齐同一套事件驱动状态机。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SelfIotOtaTaskDO ensureDebugTrackingTask(SelfIotCommandDO command, DeviceDO gatewayDevice, VersionDO firmware) {
+        if (command == null || StrUtil.isBlank(command.getCommandNo()) || firmware == null) return null;
+        SelfIotOtaTaskDO existing = otaTaskMapper.selectByCommandNo(command.getCommandNo());
+        if (existing != null) return existing;
+
+        SelfIotOtaTaskDO task = new SelfIotOtaTaskDO();
+        task.setTaskNo("DBGOTA" + IdUtil.getSnowflakeNextIdStr());
+        task.setFirmwareId(firmware.getId());
+        task.setDeviceId(command.getDeviceId());
+        task.setDeviceMac(command.getDeviceMac());
+        task.setStoreId(command.getStoreId());
+        task.setRoomId(command.getRoomId());
+        task.setBindId(command.getBindId());
+        task.setUpgradeMode("debug");
+        task.setStatus(STATUS_SENT);
+        task.setProgress(0);
+        task.setOldVersion(gatewayDevice == null ? null : gatewayDevice.getFirmwareVersion());
+        task.setTargetVersion(firmware.getVersion());
+        task.setCommandNo(command.getCommandNo());
+        task.setStartTime(LocalDateTime.now());
+        task.setResultMsg("MQTT调试台F1/09已建立OTA跟踪；等待C2/04~07及重启后的目标版本上报");
+        task.setDeleted(false);
+        otaTaskMapper.insert(task);
+
+        // submitDynamic 内部已经同步发布 MQTT。极端情况下设备过程/失败回执可能在本方法插入 task 前到达，
+        // 因此创建后立即用 command 当前 resultCode 补偿一次，避免“命令已C2/07失败但task仍停在SENT”。
+        SelfIotCommandDO latest = commandMapper.selectByCommandNo(command.getCommandNo());
+        String latestCode = latest == null ? null : latest.getResultCode();
+        if ("C2/04".equalsIgnoreCase(latestCode)) {
+            otaTaskMapper.updateProgress(task.getId(), STATUS_DOWNLOADING, 10, "OTA准备成功，固件下载/准备中");
+        } else if ("C2/05".equalsIgnoreCase(latestCode)) {
+            otaTaskMapper.updateProgress(task.getId(), STATUS_UPGRADING, 60, "设备已进入OTA升级阶段，等待重启后版本上报");
+        } else if ("C2/06".equalsIgnoreCase(latestCode)) {
+            otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100, "版本一致，无需重复升级");
+            updateTargetFirmwareVersion(task);
+        } else if ("C2/07".equalsIgnoreCase(latestCode)) {
+            otaTaskMapper.markTerminal(task.getId(), STATUS_FAILED, 0, "设备上报OTA升级失败");
+        }
+
+        log.info("[SelfIotOTA][DEBUG跟踪任务已创建][taskNo={}, commandNo={}, gatewayMac={}, targetVersion={}, initialResultCode={}]",
+                task.getTaskNo(), command.getCommandNo(), command.getGatewayMac(), firmware.getVersion(), latestCode);
+        return otaTaskMapper.selectById(task.getId());
+    }
+
+    /**
      * 处理既有 thing/event 上的 OTA C2/04~07 事件。
      * UplinkEventLogService 已完成 logId -> commandNo 严格匹配，不按 MAC 猜测任务。
      */
@@ -212,6 +264,15 @@ public class SelfIotOtaManager {
         }
         SelfIotOtaTaskDO task = otaTaskMapper.selectByCommandNo(context.getMatchedCommandNo());
         if (task == null) {
+            // MQTT 调试台 F1/09 会创建 h_self_iot_command，但不会创建正式 h_self_iot_ota_task。
+            // 这种情况下 C2/04~07 已由 CommandAckMatcher 正确更新命令状态，不应误报警“OTA任务丢失”。
+            SelfIotCommandDO debugCommand = commandMapper.selectByCommandNo(context.getMatchedCommandNo());
+            if (debugCommand != null
+                    && CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(debugCommand.getSourceType())) {
+                log.debug("[SelfIotOTA][DEBUG回执无需OTA任务][commandNo={}, type={}/{}]",
+                        context.getMatchedCommandNo(), context.getLogTypeHex(), context.getLogSubTypeHex());
+                return;
+            }
             log.warn("[SelfIotOTA][event回执未找到任务][commandNo={}, type={}/{}]",
                     context.getMatchedCommandNo(), context.getLogTypeHex(), context.getLogSubTypeHex());
             return;
