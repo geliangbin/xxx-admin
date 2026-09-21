@@ -206,6 +206,9 @@ public class LklGatewayMqttDebugController {
         resp.setComplete(false);
         resp.setSuccessCount(0);
         resp.setDispatchOrder("F0/01 -> F0/02");
+        List<Long> replyCommandIds = new ArrayList<>(2);
+        resp.setReplyCommandIds(replyCommandIds);
+        resp.setExpectedReplyCount(0);
 
         // 第 1 帧：F0/01 WiFi 名称。
         LklGatewayMqttDebugPublishReqVO wifiNameReq = buildWifiConfigChildRequest(
@@ -213,6 +216,10 @@ public class LklGatewayMqttDebugController {
         LklGatewayMqttDebugPublishRespVO wifiNameResp = publishService(wifiNameReq).getCheckedData();
         resp.setWifiNameCommand(wifiNameResp);
         resp.setSuccessCount(1);
+        if (wifiNameResp != null && wifiNameResp.getCommandId() != null) {
+            replyCommandIds.add(wifiNameResp.getCommandId());
+        }
+        resp.setExpectedReplyCount(replyCommandIds.size());
 
         // 第 2 帧：F0/02 WiFi 密码。
         // 必须紧跟 F0/01 下发；设备可能在应用 F0/02 后立即切换 WiFi/MQTT，会话随后断开属于预期现象。
@@ -222,6 +229,11 @@ public class LklGatewayMqttDebugController {
             LklGatewayMqttDebugPublishRespVO wifiPasswordResp = publishService(wifiPasswordReq).getCheckedData();
             resp.setWifiPasswordCommand(wifiPasswordResp);
             resp.setSuccessCount(2);
+            if (wifiPasswordResp != null && wifiPasswordResp.getCommandId() != null
+                    && !replyCommandIds.contains(wifiPasswordResp.getCommandId())) {
+                replyCommandIds.add(wifiPasswordResp.getCommandId());
+            }
+            resp.setExpectedReplyCount(replyCommandIds.size());
             resp.setComplete(true);
 
             log.info(
@@ -241,6 +253,7 @@ public class LklGatewayMqttDebugController {
             // 返回可识别的部分失败结果，让前端明确告知用户可单独重试 F0/02。
             resp.setFailedStep("F0/02");
             resp.setErrorMessage("F0/01已下发，但F0/02下发失败：" + safeErrorMessage(ex));
+            resp.setExpectedReplyCount(replyCommandIds.size());
 
             log.error(
                     "[LKL网关MQTT联调][WiFi组合下发][部分失败]"
