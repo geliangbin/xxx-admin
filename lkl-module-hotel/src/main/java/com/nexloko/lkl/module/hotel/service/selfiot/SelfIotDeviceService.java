@@ -30,6 +30,16 @@ public interface SelfIotDeviceService {
     SelfIotMqttCommandRespVO sendMqttCommand(SelfIotMqttCommandReqVO reqVO);
     List<SelfIotMqttEventRespVO> listRecentMqttEvents(Long storeId, String gatewayMac, Long logId, Long afterId, Integer limit);
     List<SelfIotMqttEventRespVO> listRecentMqttEventsForDebug(String gatewayMac, Long logId, Long afterId, Integer limit);
+
+    /**
+     * 调试台查询网关主动上报。
+     *
+     * <p>只返回 debug 读模型判定为 DEVICE_REPORT 的事件，不把其它指令的历史回复混入主动上报列表。
+     * afterId 仍用于实时增量轮询；实现会扩大候选查询窗口后再按 sourceType 过滤，避免大量命令回复把
+     * 真正主动上报挤出当前页。</p>
+     */
+    List<SelfIotMqttEventRespVO> listRecentMqttReportsForDebug(String gatewayMac, Long afterId, Integer limit);
+
     /**
      * 调试台按一组 commandId 精确补偿查询设备回复。
      * 普通回复按 logId=commandId 关联；F0/04 异步 C5 终态按 matchedCommandNo 反查原 commandId。

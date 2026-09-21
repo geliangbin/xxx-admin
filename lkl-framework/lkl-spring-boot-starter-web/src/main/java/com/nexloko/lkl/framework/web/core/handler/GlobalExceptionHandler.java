@@ -312,6 +312,15 @@ public class GlobalExceptionHandler {
             return serviceExceptionHandler((ServiceException) ex.getCause());
         }
 
+        // 客户端主动取消/关闭请求：例如页面切换、浏览器刷新、前端取消旧请求。
+        // 此时响应通道已经不可写，继续返回 CommonResult 只会再次触发 ServletOutputStream 异常；
+        // 也不应写入系统异常表。根因仍应由上层查询性能/轮询策略解决，这里只做正确降级。
+        if (isClientAbortException(ex)) {
+            log.debug("[clientAbort][客户端已断开，不再写响应][uri={}][exception={}]",
+                    req == null ? null : req.getRequestURI(), ex.getClass().getSimpleName());
+            return null;
+        }
+
         // 情况一：处理表不存在的异常
         CommonResult<?> tableNotExistsResult = handleTableNotExists(ex);
         if (tableNotExistsResult != null) {
@@ -324,6 +333,38 @@ public class GlobalExceptionHandler {
         createExceptionLog(req, ex);
         // 返回 ERROR CommonResult
         return CommonResult.error(INTERNAL_SERVER_ERROR.getCode(), INTERNAL_SERVER_ERROR.getMsg());
+    }
+
+
+    /**
+     * 判断是否属于“客户端已经断开 HTTP 连接”的异常。
+     *
+     * 不直接 import Tomcat/Spring 特定异常类，避免 starter 对容器实现产生额外编译依赖；
+     * 同时沿 cause 链识别 ClientAbortException / AsyncRequestNotUsableException / 常见 socket 文案。
+     */
+    private boolean isClientAbortException(Throwable ex) {
+        Throwable current = ex;
+        int depth = 0;
+        while (current != null && depth++ < 12) {
+            String className = current.getClass().getName();
+            if ("org.apache.catalina.connector.ClientAbortException".equals(className)
+                    || className.endsWith("AsyncRequestNotUsableException")) {
+                return true;
+            }
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase();
+                if (lower.contains("broken pipe")
+                        || lower.contains("connection reset by peer")
+                        || lower.contains("software caused connection abort")
+                        || message.contains("中止了一个已建立的连接")
+                        || message.contains("远程主机强迫关闭了一个现有的连接")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private void createExceptionLog(HttpServletRequest req, Throwable e) {

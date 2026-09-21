@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugCommandTraceRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
@@ -58,6 +59,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -74,6 +80,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
  * <p>只在 lkl.iot.gateway.debug.enabled=true 时注册，用于 mqtt.fx / EMQX 联调。</p>
  */
 @Tag(name = "管理后台 - LKL网关MQTT联调")
+@PermitAll
 @Slf4j
 @RestController
 @RequestMapping("/iot/mqtt-gateway/debug")
@@ -1105,6 +1112,25 @@ public class LklGatewayMqttDebugController {
             resp.setCheckPasswordHex(null);
             resp.setChecksumHex(null);
 
+            // 主页面只展示业务动态参数；完整协议字段保留在 HTTP 响应中，供浏览器 F12 / Network 查看。
+            // 这样既不牺牲联调可观测性，也不让 Raw / 协议解析占据操作界面。
+            Map<String, Object> protocolDebug = new LinkedHashMap<>();
+            protocolDebug.put("frameHeadHex", frame.getFrameHeadHex());
+            protocolDebug.put("direction", frame.getDirection() == null ? null : frame.getDirection().name());
+            protocolDebug.put("gatewayMac", frame.getGatewayMac());
+            protocolDebug.put("commandId", frame.getCommandId());
+            protocolDebug.put("commandIdHex", frame.getCommandIdHex());
+            protocolDebug.put("cmdTypeHex", frame.getCommandTypeHex());
+            protocolDebug.put("cmdSubTypeHex", frame.getCommandSubTypeHex());
+            protocolDebug.put("contentLength", frame.getContentLength());
+            protocolDebug.put("contentHex", frame.getContentHex());
+            protocolDebug.put("payloadBytes", payload.length);
+            protocolDebug.put("payloadHex", LklHexUtils.toHex(payload));
+            protocolDebug.put("topic", topic);
+            protocolDebug.put("qos", qos);
+            protocolDebug.put("retained", false);
+            resp.setProtocolDebug(protocolDebug);
+
             // ========================================================
             // 13. 结构化日志
             // ========================================================
@@ -1321,8 +1347,19 @@ public class LklGatewayMqttDebugController {
     }
 
     @PermitAll
+    @GetMapping("/events/reports")
+    @Operation(summary = "调试：查询网关主动上报；严格排除任何已关联下行命令的回复")
+    public CommonResult<List<SelfIotMqttEventRespVO>> listDebugDirectReports(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam(value = "afterId", required = false) Long afterId,
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+        return success(selfIotDeviceService.listRecentMqttReportsForDebug(
+                gatewayMac, afterId, limit));
+    }
+
+    @PermitAll
     @GetMapping("/events/replies")
-    @Operation(summary = "调试：按commandId批量精确补偿设备回复；兼容F0/04异步logId，通过matchedCommandNo一一关联")
+    @Operation(summary = "调试：按commandId批量精确补偿设备回复；严格只返回当前commandIds相关回复，兼容F0/04异步logId")
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugReplies(
             @RequestParam("gatewayMac") String gatewayMac,
             @RequestParam("commandIds") String commandIds,
@@ -1341,6 +1378,81 @@ public class LklGatewayMqttDebugController {
                 .limit(100)
                 .collect(Collectors.toList());
         return success(selfIotDeviceService.listMqttRepliesForDebug(gatewayMac, ids, limit));
+    }
+
+    @PermitAll
+    @GetMapping("/command-traces")
+    @Operation(summary = "调试：按commandId返回一条下发关联的0..N条真实设备上报")
+    public CommonResult<List<LklGatewayMqttDebugCommandTraceRespVO>> listDebugCommandTraces(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("commandIds") String commandIds,
+            @RequestParam(value = "limit", defaultValue = "500") Integer limit) {
+        List<Long> ids = Arrays.stream(commandIds == null ? new String[0] : commandIds.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .map(value -> {
+                    try {
+                        return Long.parseUnsignedLong(value);
+                    } catch (NumberFormatException ex) {
+                        throw new IllegalArgumentException("commandIds包含非法uint32值: " + value);
+                    }
+                })
+                .distinct()
+                .limit(100)
+                .collect(Collectors.toList());
+        if (ids.isEmpty()) {
+            return success(new ArrayList<>());
+        }
+
+        int safeLimit = limit == null ? 500 : Math.max(1, Math.min(limit, 500));
+        List<SelfIotMqttEventRespVO> events = selfIotDeviceService.listMqttRepliesForDebug(
+                gatewayMac, ids, safeLimit);
+        List<SelfIotMqttCommandHistoryRespVO> commands = selfIotDeviceService.listRecentMqttCommandsForDebug(
+                gatewayMac, null, null, 200);
+
+        Set<Long> requested = new HashSet<>(ids);
+        Map<Long, SelfIotMqttCommandHistoryRespVO> commandMap = new HashMap<>();
+        for (SelfIotMqttCommandHistoryRespVO command : commands) {
+            if (command.getProtocolCommandId() != null && requested.contains(command.getProtocolCommandId())) {
+                commandMap.putIfAbsent(command.getProtocolCommandId(), command);
+            }
+        }
+
+        Map<Long, LklGatewayMqttDebugCommandTraceRespVO> traces = new LinkedHashMap<>();
+        for (Long id : ids) {
+            SelfIotMqttCommandHistoryRespVO command = commandMap.get(id);
+            LklGatewayMqttDebugCommandTraceRespVO trace = new LklGatewayMqttDebugCommandTraceRespVO();
+            trace.setCommandId(id);
+            if (command != null) {
+                trace.setCommandNo(command.getCommandNo());
+                trace.setCmdType(command.getCmdType());
+                trace.setCmdSubType(command.getCmdSubType());
+                trace.setCommandName(command.getCommandName());
+                trace.setPayloadHex(command.getPayloadHex());
+                trace.setStatus(command.getStatus());
+                trace.setStatusName(command.getStatusName());
+                trace.setSendTime(command.getSendTime());
+            }
+            traces.put(id, trace);
+        }
+
+        for (SelfIotMqttEventRespVO event : events) {
+            Long relatedCommandId = event.getMatchedProtocolCommandId();
+            if (relatedCommandId == null && event.getLogId() != null && requested.contains(event.getLogId())) {
+                relatedCommandId = event.getLogId();
+            }
+            LklGatewayMqttDebugCommandTraceRespVO trace = traces.get(relatedCommandId);
+            if (trace != null) {
+                trace.getReports().add(event);
+            }
+        }
+
+        for (LklGatewayMqttDebugCommandTraceRespVO trace : traces.values()) {
+            trace.getReports().sort(Comparator.comparing(
+                    SelfIotMqttEventRespVO::getId, Comparator.nullsLast(Long::compareTo)));
+            trace.setReportCount(trace.getReports().size());
+        }
+        return success(new ArrayList<>(traces.values()));
     }
 
     @PermitAll

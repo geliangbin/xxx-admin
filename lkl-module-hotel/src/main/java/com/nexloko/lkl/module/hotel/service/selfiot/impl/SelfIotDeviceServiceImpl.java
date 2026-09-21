@@ -135,6 +135,73 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     }
 
     @Override
+    public List<SelfIotMqttEventRespVO> listRecentMqttReportsForDebug(
+            String gatewayMac, Long afterId, Integer limit) {
+        String mac = normalizeMac(gatewayMac);
+        if (StrUtil.isBlank(mac)) {
+            throw new IllegalArgumentException("gatewayMac不能为空");
+        }
+
+        int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
+        // 主动上报列表首先在 SQL 层排除“已经明确匹配到下行命令”的事件，避免每次轮询先捞
+        // 500~1000 条命令回复再在 Java 中丢弃。剩余候选仍会通过 buildMqttEventResp 做一次
+        // commandId/logId 关联校验，因此不会把“未写 matchedCommandNo 但实际属于命令终态”的事件误当上报。
+        // 候选窗口保留 3 倍用于兼容历史数据，但硬上限收紧到 300。
+        int candidateLimit = Math.min(300, Math.max(safeLimit * 3, safeLimit));
+        LambdaQueryWrapper<SelfIotDeviceEventDO> reportQuery = new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getGatewayMac, mac)
+                .gt(afterId != null, SelfIotDeviceEventDO::getId, afterId)
+                .eq(SelfIotDeviceEventDO::getDeleted, false)
+                .and(wrapper -> wrapper
+                        .isNull(SelfIotDeviceEventDO::getCommandAckMatched)
+                        .or()
+                        .eq(SelfIotDeviceEventDO::getCommandAckMatched, false))
+                .and(wrapper -> wrapper
+                        .isNull(SelfIotDeviceEventDO::getMatchedCommandNo)
+                        .or()
+                        .eq(SelfIotDeviceEventDO::getMatchedCommandNo, ""))
+                .orderByDesc(SelfIotDeviceEventDO::getId)
+                .last("LIMIT " + candidateLimit);
+        List<SelfIotDeviceEventDO> events = eventMapper.selectList(reportQuery);
+
+        if (events.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> eventLogIds = new HashSet<>();
+        Set<String> matchedCommandNos = new LinkedHashSet<>();
+        for (SelfIotDeviceEventDO event : events) {
+            if (event.getLogId() != null) {
+                eventLogIds.add(event.getLogId());
+            }
+            if (StrUtil.isNotBlank(event.getMatchedCommandNo())) {
+                matchedCommandNos.add(event.getMatchedCommandNo().trim());
+            }
+        }
+
+        Map<Long, SelfIotCommandDO> relatedCommands = eventLogIds.isEmpty()
+                ? Collections.emptyMap()
+                : loadDebugCommandMap(mac, eventLogIds);
+        Map<String, SelfIotCommandDO> relatedCommandsByNo = matchedCommandNos.isEmpty()
+                ? Collections.emptyMap()
+                : loadDebugCommandNoMap(mac, matchedCommandNos);
+
+        List<SelfIotMqttEventRespVO> reports = new ArrayList<>(safeLimit);
+        for (SelfIotDeviceEventDO event : events) {
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(
+                    event, true, relatedCommands, relatedCommandsByNo);
+            if (!"DEVICE_REPORT".equals(vo.getSourceType())) {
+                continue;
+            }
+            reports.add(vo);
+            if (reports.size() >= safeLimit) {
+                break;
+            }
+        }
+        return reports;
+    }
+
+    @Override
     public List<SelfIotMqttEventRespVO> listMqttRepliesForDebug(
             String gatewayMac, List<Long> commandIds, Integer limit) {
         String mac = normalizeMac(gatewayMac);
@@ -192,7 +259,21 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
         List<SelfIotMqttEventRespVO> result = new ArrayList<>(events.size());
         for (SelfIotDeviceEventDO event : events) {
-            result.add(buildMqttEventResp(event, true, commandsByProtocolId, commandsByCommandNo));
+            SelfIotMqttEventRespVO vo = buildMqttEventResp(
+                    event, true, commandsByProtocolId, commandsByCommandNo);
+
+            // /events/replies 的契约必须严格：这里只允许“当前 commandIds 的真实命令回复”。
+            // 即使某条主动上报碰巧复用了同一个 logId，也不能因为 SQL 候选命中就混进当前指令回复区。
+            Long relatedCommandId = vo.getMatchedProtocolCommandId();
+            if (relatedCommandId == null && vo.getLogId() != null && ids.contains(vo.getLogId())) {
+                relatedCommandId = vo.getLogId();
+            }
+            if (!"COMMAND_RESPONSE".equals(vo.getSourceType())
+                    || relatedCommandId == null
+                    || !ids.contains(relatedCommandId)) {
+                continue;
+            }
+            result.add(vo);
         }
         return result;
     }
@@ -655,9 +736,10 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         String expectedSubType = normalizeProtocolByte(cmdSubType);
         int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
 
-        // 调试指令共享同一 gatewayMac。最多预取 1000 条再按协议类型筛选，
-        // 避免依赖数据库 JSON 方言，同时保证常规联调历史足够完整。
-        int queryLimit = Math.max(200, Math.min(1000, safeLimit * 20));
+        // 调试指令共享同一 gatewayMac，cmdType/cmdSubType 当前仍保存在 payloadJson 中。
+        // 为了兼容历史数据暂不强依赖 MySQL JSON_EXTRACT，但将候选窗口从最高 1000 条收紧到 300，
+        // 配合前端“仅切换指令/下发后/手工刷新时查询”，避免历史查询成为常驻热点。
+        int queryLimit = Math.min(300, Math.max(100, safeLimit * 3));
         List<SelfIotCommandDO> commands = commandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
                 .eq(!debugQuery && storeId != null, SelfIotCommandDO::getStoreId, storeId)
                 .eq(SelfIotCommandDO::getGatewayMac, mac)
