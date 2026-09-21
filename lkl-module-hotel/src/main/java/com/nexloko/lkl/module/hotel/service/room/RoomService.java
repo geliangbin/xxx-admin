@@ -197,4 +197,15 @@ public interface RoomService {
      */
     RoomStatusStatsRespVO getRoomStatusStats(Long storeId, String period);
 
+    /**
+     * 按设备类型统计房间绑定情况
+     *
+     * 返回 5 种设备类型（门锁 / 取电开关 / 网关 / 蓝牙485模块 / 干接点模块）各自的
+     * 已绑定房间列表、未绑定房间列表及计数，均限定当前门店。
+     *
+     * @param storeId 门店 ID
+     * @return 各设备类型绑定统计
+     */
+    List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId);
+
 }
