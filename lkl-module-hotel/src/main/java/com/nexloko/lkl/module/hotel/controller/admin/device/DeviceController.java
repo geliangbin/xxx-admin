@@ -25,8 +25,12 @@ import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
 
 import com.nexloko.lkl.module.hotel.controller.admin.device.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomBindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomUnbindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
+import com.nexloko.lkl.module.hotel.service.room.RoomService;
 
 @Tag(name = "管理后台 - 设备管理")
 @RestController
@@ -36,6 +40,9 @@ public class DeviceController {
 
     @Resource
     private DeviceService deviceService;
+
+    @Resource
+    private RoomService roomService;
 
     @PostMapping("/create")
     @Operation(summary = "创建设备管理")
@@ -111,6 +118,30 @@ public class DeviceController {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<DeviceDO> list = deviceService.getAvailableDeviceList(pageReqVO);
         return success(BeanUtils.toBean(list, DeviceRespVO.class));
+    }
+
+    @PostMapping("/bind")
+    @Operation(summary = "房间绑定设备")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:room:update', 'hotel:room:create')")
+    public CommonResult<Boolean> bindDevice(@Valid @RequestBody RoomBindDeviceReqVO reqVO) {
+        roomService.bindDeviceNew(reqVO);
+        return success(true);
+    }
+
+    @PostMapping("/unbind")
+    @Operation(summary = "房间解绑设备")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:room:update', 'hotel:room:create')")
+    public CommonResult<Boolean> unbindDevice(@Valid @RequestBody RoomUnbindDeviceReqVO reqVO) {
+        roomService.unbindDeviceNew(reqVO);
+        return success(true);
+    }
+
+    @GetMapping("/bind-option-list")
+    @Operation(summary = "查询设备绑定选项列表（可绑定 + 已绑定）")
+    // 设备统计页绑定/换绑门锁时需要读取设备绑定选项；只给房间管理权限的用户不一定拥有设备管理菜单权限。
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:device:query', 'hotel:room:query', 'hotel:room:create', 'hotel:room:update')")
+    public CommonResult<DeviceBindOptionRespVO> getDeviceBindOptionList(@Valid DevicePageReqVO pageReqVO) {
+        return success(deviceService.getDeviceBindOptionList(pageReqVO));
     }
 
     @GetMapping("/export-excel")
