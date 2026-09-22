@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugP
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugCommandTraceRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugDeviceIdentityRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
@@ -32,6 +33,7 @@ import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
+import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugDeviceIdentityService;
 import com.nexloko.lkl.module.hotel.service.iot.debug.GatewayOtaFirmwareDebugService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
@@ -100,6 +102,7 @@ public class LklGatewayMqttDebugController {
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
     @Resource private SelfIotDeviceService selfIotDeviceService;
     @Resource private MqttDebugF004RelationService f004DebugRelationService;
+    @Resource private MqttDebugDeviceIdentityService mqttDebugDeviceIdentityService;
     @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
     @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
     @Resource private SelfIotOtaManager selfIotOtaManager;
@@ -118,6 +121,16 @@ public class LklGatewayMqttDebugController {
             @RequestParam("productKey") String productKey,
             @RequestParam("gatewayMac") String gatewayMac) {
         return success(gatewayOnlineGuardService.query(productKey, gatewayMac));
+    }
+
+    @PermitAll
+    @GetMapping("/device-identity")
+    @Operation(summary = "调试：按 MAC 动态识别网关/门锁及具体产品型号")
+    public CommonResult<LklGatewayMqttDebugDeviceIdentityRespVO> deviceIdentity(
+            @RequestParam("mac") String mac,
+            @RequestParam(value = "expectedType", required = false) String expectedType) {
+        // 输入阶段返回结构化识别结果，不把“门锁误填网关”当成 HTTP 异常，方便页面实时渲染明确提示。
+        return success(mqttDebugDeviceIdentityService.identify(mac, expectedType));
     }
 
     @PermitAll
@@ -329,6 +342,10 @@ public class LklGatewayMqttDebugController {
 
             validateDebugTransport(reqVO);
 
+            // 先识别并锁定当前网关身份，再执行在线校验和命令构造。
+            // 这样即使门锁 MAC 被填入 gatewayMac，也不会进入 EMQX 下发链路。
+            mqttDebugDeviceIdentityService.requireGateway(gatewayMac);
+
             // F1/09 OTA 是版本管理驱动的特殊调试命令：
             // 浏览器只提交 firmwareId，服务端重新从 version 表读取并覆盖 contentHex。
             // URL 作为固件下载来源/审计元数据保留，但不强行拼入当前 1B F1/09 wire content。
@@ -388,6 +405,9 @@ public class LklGatewayMqttDebugController {
             // F0/04 必须先识别：
             // 该命令走“纯调试关系”，连 h_device / 房间绑定查询都不作为前置。
             // ========================================================
+            // F0/04 与 F3/01 的目标 MAC 必须是门锁；仍不校验房间绑定/其它网关归属。
+            // 该校验放在 prepareBind/prepareUnbind 之前，避免错误设备先写入调试关系。
+            validateReferencedLock(reqVO);
             F004DebugContext f004 = resolveAndPrepareF004(reqVO, gatewayMac);
 
             if (f004 != null) {
@@ -1569,9 +1589,10 @@ public class LklGatewayMqttDebugController {
 
 
     /**
-     * F0/04 调试命令只维护“调试网关 -> 门锁”关系，不要求门锁已入库、已绑定酒店/房间，
-     * 也不检查它在正式业务里是否属于其它网关。MAC 格式、F0/04 7B 格式、槽位范围以及
-     * “当前网关不能重复绑定同一门锁”仍属于调试协议/关系层硬约束。
+     * F0/04 调试命令只维护“调试网关 -> 门锁”关系；如果 h_device 已匹配到设备，
+     * 则必须确认 device_type=1；如果门锁尚未入库，不因缺少 h_device 记录而阻断。
+     * 不要求已绑定酒店/房间，也不检查它在正式业务里是否属于其它网关。MAC 格式、
+     * F0/04 7B 格式、槽位范围以及“当前网关不能重复绑定同一门锁”仍属于调试协议/关系层硬约束。
      */
     private F004DebugContext resolveAndPrepareF004(LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
         if (!"F0".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdTypeHex()))
@@ -1602,6 +1623,48 @@ public class LklGatewayMqttDebugController {
             f004DebugRelationService.prepareBind(gatewayMac, childMac, marker, reqVO.getCommandId());
         }
         return ctx;
+    }
+
+    /**
+     * 校验所有已定义“携带门锁 MAC”的调试报文。
+     *
+     * <p>当前明确需要门锁身份的协议为：</p>
+     * <ul>
+     *     <li>F0/04：content = 槽位/解绑标记 + 6B 门锁 MAC；</li>
+     *     <li>F3/01：content 前 6B 为目标门锁 MAC，后面是门锁内部透传指令。</li>
+     * </ul>
+     * <p>完整 payloadHex 也必须经过解析，不能因为使用 Raw 模式绕过类型校验。</p>
+     */
+    private void validateReferencedLock(LklGatewayMqttDebugPublishReqVO reqVO) {
+        String commandType = StrUtil.trim(reqVO.getCmdTypeHex());
+        String commandSubType = StrUtil.trim(reqVO.getCmdSubTypeHex());
+        String contentHex = reqVO.getContentHex();
+
+        if (StrUtil.isNotBlank(reqVO.getPayloadHex())) {
+            LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(
+                    LklHexUtils.fromHex(reqVO.getPayloadHex()));
+            commandType = frame.getCommandTypeHex();
+            commandSubType = frame.getCommandSubTypeHex();
+            contentHex = frame.getContentHex();
+        }
+
+        String type = commandType == null ? "" : commandType.trim().replace("0x", "")
+                .replace("0X", "").toUpperCase();
+        String subType = commandSubType == null ? "" : commandSubType.trim().replace("0x", "")
+                .replace("0X", "").toUpperCase();
+        String normalizedContent = contentHex == null ? "" : LklHexUtils.toHex(LklHexUtils.fromHex(contentHex));
+
+        String childMac = null;
+        if ("F0".equals(type) && ("04".equals(subType) || "05".equals(subType))
+                && normalizedContent.length() >= 14) {
+            childMac = normalizeMac(normalizedContent.substring(2, 14));
+        } else if ("F3".equals(type) && "01".equals(subType) && normalizedContent.length() >= 12) {
+            childMac = normalizeMac(normalizedContent.substring(0, 12));
+        }
+
+        if (StrUtil.isNotBlank(childMac)) {
+            mqttDebugDeviceIdentityService.requireLock(childMac);
+        }
     }
 
     private static final class F004DebugContext {

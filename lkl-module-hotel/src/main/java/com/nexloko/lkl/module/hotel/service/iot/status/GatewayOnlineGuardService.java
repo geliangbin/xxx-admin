@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -53,7 +54,7 @@ public class GatewayOnlineGuardService {
         // 第一道判断必须是“后台设备库是否存在”。测试台只要输入一个完整 MAC，
         // 就先以 h_device 为事实源确认已入库；不存在时不再把“查不到会话”误提示成普通离线。
         DeviceDO device = deviceMapper.selectByDeviceMac(normalizedGatewayMac);
-        if (device == null) {
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
             return GatewayOnlineSnapshot.builder()
                     .productKey(normalizedProductKey)
                     .gatewayMac(normalizedGatewayMac)
@@ -62,6 +63,24 @@ public class GatewayOnlineGuardService {
                     .online(false)
                     .statusCode("GATEWAY_NOT_FOUND")
                     .statusMessage("后台设备库中不存在该网关，请先完成设备入库")
+                    .build();
+        }
+
+        // 在线状态只能对网关有意义。这里必须先校验 device_type，
+        // 否则把门锁 MAC 填入“当前网关”输入框时，后续查不到网关会话，
+        // 页面就会错误地显示“当前网关不在线”。
+        if (!DeviceTypeEnum.GATEWAY.getType().equals(device.getDeviceType())) {
+            return GatewayOnlineSnapshot.builder()
+                    .productKey(normalizedProductKey)
+                    .gatewayMac(normalizedGatewayMac)
+                    .deviceFound(true)
+                    .deviceId(device.getId())
+                    .sessionFound(false)
+                    .online(false)
+                    .statusCode("DEVICE_NOT_GATEWAY")
+                    .statusMessage("当前设备不是网关（云端匹配为"
+                            + DeviceTypeEnum.ofType(device.getDeviceType()).getName()
+                            + "），请重新输入正确的网关 MAC")
                     .build();
         }
 
@@ -123,6 +142,11 @@ public class GatewayOnlineGuardService {
                     snapshot.getStatusMessage()
             );
             throw exception(IOT_GATEWAY_NOT_IN_STOCK, snapshot.getGatewayMac());
+        }
+        if ("DEVICE_NOT_GATEWAY".equals(snapshot.getStatusCode())) {
+            log.warn("[网关在线校验][类型错误][禁止下发][gatewayMac={}, statusMessage={}]",
+                    snapshot.getGatewayMac(), snapshot.getStatusMessage());
+            throw new IllegalArgumentException(snapshot.getStatusMessage());
         }
         if (snapshot.isOnline()) {
             return snapshot;
