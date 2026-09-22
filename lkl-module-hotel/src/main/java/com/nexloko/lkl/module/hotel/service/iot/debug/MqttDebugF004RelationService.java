@@ -12,6 +12,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotMqttDebugF004RelationMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
@@ -35,9 +36,10 @@ import java.util.Set;
 /**
  * MQTT 调试台 F0/04 关系服务。
  *
- * <p>核心原则：调试平台只校验“当前 gatewayMac 与 childMac 的调试关系”，默认不把
- * h_device 入库、酒店/房间、正式拓扑、其它网关归属当作下发前置条件。相关正式校验入口
- * 仍保留为配置项，后续需要收紧时只打开开关，不需要重写协议逻辑。</p>
+ * <p>核心原则：调试平台只校验“当前 gatewayMac 与 childMac 的调试关系”，门锁是否
+ * 已入库不作为下发前置条件；但只要云端已经匹配到 childMac，就必须确认它的设备类型
+ * 是门锁，防止把网关/取电等设备写入 F0/04 关系。酒店/房间、正式拓扑、其它网关归属
+ * 默认不作为下发前置条件，相关正式校验入口仍保留为配置项。</p>
  */
 @Slf4j
 @Service
@@ -174,6 +176,21 @@ public class MqttDebugF004RelationService {
         result.setRelationStatus(current == null ? null : current.getStatus());
         result.setRelationStatusName(current == null ? null : current.getStatusName());
         result.setRelationSource(current == null ? null : current.getRelationSource());
+
+        // 类型校验与“是否入库”必须分离：
+        // 1. h_device 中没有记录，允许继续，门锁可能尚未入库；
+        // 2. h_device 中明确匹配到其它设备类型，必须阻止，避免把网关/取电等
+        //    设备 MAC 当成门锁写入 F0/04 绑定或解绑关系；
+        // 3. 逻辑删除记录按未入库处理，不作为强校验失败。
+        DeviceDO childDevice = deviceMapper.selectByDeviceMac(child);
+        if (childDevice != null
+                && !Boolean.TRUE.equals(childDevice.getDeleted())
+                && !DeviceTypeEnum.isDoorLock(childDevice.getDeviceType())) {
+            result.setMessage("当前设备不是门锁：MAC " + child
+                    + " 云端匹配为" + DeviceTypeEnum.ofType(childDevice.getDeviceType()).getName()
+                    + "，请重新输入正确的门锁 MAC");
+            return result;
+        }
 
         String reservedValidationError = reservedBusinessValidationError(gateway, child);
         if (reservedValidationError != null) {
