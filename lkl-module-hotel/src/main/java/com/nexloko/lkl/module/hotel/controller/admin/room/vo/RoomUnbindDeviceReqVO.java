@@ -19,4 +19,10 @@ public class RoomUnbindDeviceReqVO {
 
     @Schema(description = "绑定关系ID（精确解绑指定绑定记录）", example = "1001")
     private Long bindId;
+
+    @Schema(description = "绑定角色，不传默认 MASTER_LOCK。取电开关=POWER_SWITCH，网关=GATEWAY，蓝牙485=BLE_485，干接点=DRY_CONTACT", example = "MASTER_LOCK")
+    private String bindRole;
+
+    @Schema(description = "同角色位置序号，默认 1", example = "1")
+    private Integer positionNo;
 }
