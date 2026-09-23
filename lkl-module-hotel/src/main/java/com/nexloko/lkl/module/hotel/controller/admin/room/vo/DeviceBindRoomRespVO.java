@@ -27,4 +27,7 @@ public class DeviceBindRoomRespVO {
 
     @Schema(description = "已绑定设备MAC，多个用、分隔", example = "C51EFC2C8902")
     private String deviceMac;
+
+    @Schema(description = "已绑定设备硬件版本，多个用、分隔；未知则空", example = "11")
+    private String hardwareVersion;
 }

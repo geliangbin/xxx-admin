@@ -2669,20 +2669,18 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO newReqVO =
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
         newReqVO.setStoreId(reqVO.getStoreId());
-        newReqVO.setRoomId(reqVO.getId());
-        
-        // 优先使用 bindId 解绑（最精确）
+        Long roomId = reqVO.getId();
+        newReqVO.setRoomId(roomId);
+
+        // 优先使用 bindId 精确解绑；否则按 bindRole + roomId 定位到具体设备类型的绑定，
+        // 避免房间内绑定多种设备时误删其它类型（如房间同时绑了门锁与干接点，解绑干接点不应误删门锁）。
         if (reqVO.getBindId() != null) {
             newReqVO.setBindId(reqVO.getBindId());
         } else {
-            // 无 bindId 时，查询房间绑定设备，取第一个
-            List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectActiveListByRoomId(reqVO.getStoreId(), reqVO.getId());
-            if (CollUtil.isNotEmpty(bindList)) {
-                RoomDeviceBindDO firstBind = bindList.get(0);
-                newReqVO.setBindId(firstBind.getId());
-            }
+            newReqVO.setBindRole(StrUtil.trimToNull(reqVO.getBindRole()));
+            newReqVO.setPositionNo(reqVO.getPositionNo() != null ? reqVO.getPositionNo() : 1);
         }
-        
+
         newReqVO.setRemark("房间管理解绑设备");
 
         roomDeviceBindService.unbindDevice(newReqVO);
@@ -2773,20 +2771,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
         }
 
-        // 4.1 预取 取电开关(4)/网关(7) 绑定设备的 hardware_version，用于推导子类型 BLE/WIFI
+        // 4.1 预取全部已绑定设备的 hardware_version：取电开关(4)/网关(7) 用于推导子类型 BLE/WIFI，同时为所有类型展示「硬件版本」字段
         Set<Long> needDeviceIds = new HashSet<>();
         Set<String> needDeviceMacs = new HashSet<>();
         for (RoomDeviceBindDO b : binds) {
             if (b.getDeviceType() == null || b.getRoomId() == null) {
                 continue;
             }
-            if (b.getDeviceType() == 4 || b.getDeviceType() == 7) {
-                if (b.getDeviceId() != null) {
-                    needDeviceIds.add(b.getDeviceId());
-                }
-                if (b.getDeviceMac() != null) {
-                    needDeviceMacs.add(normalizeDeviceMac(b.getDeviceMac()));
-                }
+            // 预取全部设备类型的 hardware_version，供已绑定列表展示「硬件版本」字段（未知则前端展示 -）
+            if (b.getDeviceId() != null) {
+                needDeviceIds.add(b.getDeviceId());
+            }
+            if (b.getDeviceMac() != null) {
+                needDeviceMacs.add(normalizeDeviceMac(b.getDeviceMac()));
             }
         }
         Map<Long, String> deviceIdHwMap = new HashMap<>();
@@ -2865,7 +2862,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 roomVO.setRoomNum(room.getNum());
                 roomVO.setRoomStatus(room.getStatus());
                 if (boundRoomIds.contains(roomId)) {
-                    roomVO.setDeviceMac(CollUtil.join(roomMacMap.get(roomId), "、"));
+                    List<String> macList = roomMacMap.get(roomId);
+                    roomVO.setDeviceMac(CollUtil.join(macList, "、"));
+                    // 硬件版本：按各绑定设备 MAC 反查 h_device.hardware_version，多个用、分隔；未知则空串（前端展示 -）
+                    List<String> hwList = new ArrayList<>();
+                    if (macList != null) {
+                        for (String mac : macList) {
+                            String hw = deviceMacHwMap.get(normalizeDeviceMac(mac));
+                            if (hw != null) {
+                                hwList.add(hw);
+                            }
+                        }
+                    }
+                    roomVO.setHardwareVersion(CollUtil.join(hwList, "、"));
                     boundRooms.add(roomVO);
                 } else {
                     unboundRooms.add(roomVO);
