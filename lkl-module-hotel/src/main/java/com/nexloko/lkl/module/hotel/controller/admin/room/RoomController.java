@@ -321,6 +321,13 @@ public class RoomController {
         return success(roomService.getGlobalBoundDeviceList());
     }
 
+    @GetMapping("/device/bind-stat")
+    @Operation(summary = "按设备类型统计房间绑定情况（已绑定/未绑定房间列表）")
+    @Parameter(name = "storeId", description = "门店ID", required = true, example = "1")
+    public CommonResult<List<DeviceBindStatRespVO>> getDeviceBindStat(@RequestParam("storeId") Long storeId) {
+        return success(roomService.getDeviceBindStat(storeId));
+    }
+
     @PostMapping("/cleaned")
     @Operation(summary = "切换房间清洁状态")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")

@@ -143,6 +143,16 @@ public final class LklGatewayBleProtocol {
                 gatewayMac, commandId, 0xF3, 0x01, concat(macBytes(childMac), command));
     }
 
+    /** F3/01 wire content = 6B lock MAC + 1..249B full lock command. */
+    public static void validateBlePassthroughContent(byte[] content) {
+        if (content == null || content.length < 7) {
+            throw new IllegalArgumentException("F3/01必须包含目标门锁MAC(6B)和完整门锁内部指令，不能只发送MAC");
+        }
+        if (content.length > 255) {
+            throw new IllegalArgumentException("F3/01 content不能超过255字节");
+        }
+    }
+
     /**
      * F004 绑定 content 为 1B 槽位 + 6B MAC。业务侧将一个网关的门锁直连容量扩展为 20，
      * 因而开放槽位 1~20；序号 10~20 仍按单字节数值编码（0A~14），不是 ASCII 十进制。

@@ -1672,6 +1672,10 @@ public class LklGatewayMqttDebugController {
                 .replace("0X", "").toUpperCase();
         String normalizedContent = contentHex == null ? "" : LklHexUtils.toHex(LklHexUtils.fromHex(contentHex));
 
+        if ("F3".equals(type) && "01".equals(subType)) {
+            LklGatewayBleProtocol.validateBlePassthroughContent(LklHexUtils.fromHex(normalizedContent));
+        }
+
         String childMac = null;
         if ("F0".equals(type) && ("04".equals(subType) || "05".equals(subType))
                 && normalizedContent.length() >= 14) {

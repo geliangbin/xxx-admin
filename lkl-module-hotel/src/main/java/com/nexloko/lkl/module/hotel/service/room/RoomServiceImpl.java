@@ -2669,20 +2669,18 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO newReqVO =
                 new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
         newReqVO.setStoreId(reqVO.getStoreId());
-        newReqVO.setRoomId(reqVO.getId());
-        
-        // 优先使用 bindId 解绑（最精确）
+        Long roomId = reqVO.getId();
+        newReqVO.setRoomId(roomId);
+
+        // 优先使用 bindId 精确解绑；否则按 bindRole + roomId 定位到具体设备类型的绑定，
+        // 避免房间内绑定多种设备时误删其它类型（如房间同时绑了门锁与干接点，解绑干接点不应误删门锁）。
         if (reqVO.getBindId() != null) {
             newReqVO.setBindId(reqVO.getBindId());
         } else {
-            // 无 bindId 时，查询房间绑定设备，取第一个
-            List<RoomDeviceBindDO> bindList = roomDeviceBindMapper.selectActiveListByRoomId(reqVO.getStoreId(), reqVO.getId());
-            if (CollUtil.isNotEmpty(bindList)) {
-                RoomDeviceBindDO firstBind = bindList.get(0);
-                newReqVO.setBindId(firstBind.getId());
-            }
+            newReqVO.setBindRole(StrUtil.trimToNull(reqVO.getBindRole()));
+            newReqVO.setPositionNo(reqVO.getPositionNo() != null ? reqVO.getPositionNo() : 1);
         }
-        
+
         newReqVO.setRemark("房间管理解绑设备");
 
         roomDeviceBindService.unbindDevice(newReqVO);
@@ -2728,6 +2726,226 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             respVO.setFloorNumber(floor.getFloorNumber());
         }
         return respVO;
+    }
+
+    @Override
+    public List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId) {
+        // 1. 校验门店
+        StoreDO store = storeMapper.selectById(storeId);
+        if (store == null) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+
+        // 2. 当前门店全部房间
+        List<RoomDO> allRooms = roomMapper.selectListByStoreId(storeId);
+
+        // 3. 楼栋 / 楼层 名称映射
+        Map<Long, String> buildNameMap = buildMapper.selectList(
+                        new LambdaQueryWrapperX<BuildDO>().eq(BuildDO::getStoreId, storeId).eq(BuildDO::getDeleted, false))
+                .stream().collect(Collectors.toMap(BuildDO::getId, BuildDO::getName, (a, b) -> a));
+        Map<Long, String> floorNameMap = floorMapper.selectList(
+                        new LambdaQueryWrapperX<FloorDO>().eq(FloorDO::getStoreId, storeId).eq(FloorDO::getDeleted, false))
+                .stream().collect(Collectors.toMap(FloorDO::getId, FloorDO::getName, (a, b) -> a));
+
+        // 4. 当前门店全部生效绑定：先取门店房间ID集合，再据房间归属查询绑定
+        //    （不依赖绑定表自身的 store_id，兼容历史绑定数据该字段为空的情况）
+        Set<Long> storeRoomIds = allRooms.stream().map(RoomDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        List<RoomDeviceBindDO> binds;
+        if (CollUtil.isNotEmpty(storeRoomIds)) {
+            binds = roomDeviceBindMapper.selectList(new LambdaQueryWrapperX<RoomDeviceBindDO>()
+                    .in(RoomDeviceBindDO::getRoomId, storeRoomIds)
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .orderByAsc(RoomDeviceBindDO::getRoomId));
+        } else {
+            binds = Collections.emptyList();
+        }
+        Map<Integer, Map<Long, List<String>>> bindMap = new HashMap<>();
+        for (RoomDeviceBindDO b : binds) {
+            if (b.getDeviceType() == null || b.getRoomId() == null) {
+                continue;
+            }
+            Map<Long, List<String>> roomMap = bindMap.computeIfAbsent(b.getDeviceType(), k -> new HashMap<>());
+            List<String> macList = roomMap.computeIfAbsent(b.getRoomId(), k -> new ArrayList<>());
+            if (b.getDeviceMac() != null) {
+                macList.add(b.getDeviceMac());
+            }
+        }
+
+        // 4.1 预取全部已绑定设备的 hardware_version：取电开关(4)/网关(7) 用于推导子类型 BLE/WIFI，同时为所有类型展示「硬件版本」字段
+        Set<Long> needDeviceIds = new HashSet<>();
+        Set<String> needDeviceMacs = new HashSet<>();
+        for (RoomDeviceBindDO b : binds) {
+            if (b.getDeviceType() == null || b.getRoomId() == null) {
+                continue;
+            }
+            // 预取全部设备类型的 hardware_version，供已绑定列表展示「硬件版本」字段（未知则前端展示 -）
+            if (b.getDeviceId() != null) {
+                needDeviceIds.add(b.getDeviceId());
+            }
+            if (b.getDeviceMac() != null) {
+                needDeviceMacs.add(normalizeDeviceMac(b.getDeviceMac()));
+            }
+        }
+        Map<Long, String> deviceIdHwMap = new HashMap<>();
+        Map<String, String> deviceMacHwMap = new HashMap<>();
+        if (!needDeviceIds.isEmpty() || !needDeviceMacs.isEmpty()) {
+            // 按需求过滤已删除设备(deleted=false)，仅读取 hardware_version 用于子类型(BLE/WIFI)归类
+            LambdaQueryWrapperX<DeviceDO> devWrapper = new LambdaQueryWrapperX<DeviceDO>()
+                    .eq(DeviceDO::getDeleted, false);
+            if (!needDeviceIds.isEmpty() && !needDeviceMacs.isEmpty()) {
+                devWrapper.and(w -> w.in(DeviceDO::getId, needDeviceIds).or().in(DeviceDO::getDeviceMac, needDeviceMacs));
+            } else if (!needDeviceIds.isEmpty()) {
+                devWrapper.in(DeviceDO::getId, needDeviceIds);
+            } else {
+                devWrapper.in(DeviceDO::getDeviceMac, needDeviceMacs);
+            }
+            log.info("[设备统计] 门店={} 待查设备 deviceIds={} macs={}", storeId, needDeviceIds.size(), needDeviceMacs.size());
+            List<DeviceDO> devList = deviceMapper.selectList(devWrapper);
+            log.info("[设备统计] 门店={} 命中设备数={} 样例(id:hw)={}", storeId, devList.size(),
+                    devList.stream().limit(5).map(d -> d.getId() + ":" + d.getHardwareVersion()).collect(Collectors.toList()));
+            for (DeviceDO d : devList) {
+                if (d.getId() != null) {
+                    deviceIdHwMap.put(d.getId(), d.getHardwareVersion());
+                }
+                if (d.getDeviceMac() != null) {
+                    deviceMacHwMap.put(normalizeDeviceMac(d.getDeviceMac()), d.getHardwareVersion());
+                }
+            }
+        }
+        // 按 设备类型 -> 子类型(BLE/WIFI) -> 已绑定房间ID集合 聚合
+        Map<Integer, Map<String, Set<Long>>> subTypeRoomMap = new HashMap<>();
+        for (RoomDeviceBindDO b : binds) {
+            if (b.getDeviceType() == null || b.getRoomId() == null) {
+                continue;
+            }
+            if (b.getDeviceType() != 4 && b.getDeviceType() != 7) {
+                continue;
+            }
+            String hw = null;
+            if (b.getDeviceId() != null) {
+                hw = deviceIdHwMap.get(b.getDeviceId());
+            }
+            if (hw == null && b.getDeviceMac() != null) {
+                hw = deviceMacHwMap.get(normalizeDeviceMac(b.getDeviceMac()));
+            }
+            // hardware_version 为空（设备未填版本 / 未注册 / 已软删）：不归入任何子类型，仅计入总已绑定数
+            if (hw == null) {
+                continue;
+            }
+            String subType = resolveSubType(b.getDeviceType(), hw);
+            // hardware_version 为空或与枚举不匹配：不展示子类型，仅计入总已绑定数
+            if (subType == null) {
+                continue;
+            }
+            Map<String, Set<Long>> subMap = subTypeRoomMap.computeIfAbsent(b.getDeviceType(), k -> new HashMap<>());
+            Set<Long> roomSet = subMap.computeIfAbsent(subType, k -> new HashSet<>());
+            roomSet.add(b.getRoomId());
+        }
+
+        // 5. 组装 5 个设备类型统计：门锁 / 取电开关 / 网关 / 蓝牙485模块 / 干接点模块
+        Integer[] types = {1, 4, 7, 5, 2};
+        List<DeviceBindStatRespVO> result = new ArrayList<>();
+        for (Integer dt : types) {
+            DeviceTypeEnum typeEnum = DeviceTypeEnum.ofType(dt);
+            Map<Long, List<String>> roomMacMap = bindMap.getOrDefault(dt, Collections.emptyMap());
+            Set<Long> boundRoomIds = roomMacMap.keySet();
+
+            List<DeviceBindRoomRespVO> boundRooms = new ArrayList<>();
+            List<DeviceBindRoomRespVO> unboundRooms = new ArrayList<>();
+            for (RoomDO room : allRooms) {
+                Long roomId = room.getId();
+                DeviceBindRoomRespVO roomVO = new DeviceBindRoomRespVO();
+                roomVO.setRoomId(roomId);
+                roomVO.setBuildName(buildNameMap.getOrDefault(room.getBuildId(), ""));
+                roomVO.setFloorName(floorNameMap.getOrDefault(room.getFloorId(), ""));
+                roomVO.setRoomNickNum(room.getNickNum());
+                roomVO.setRoomNum(room.getNum());
+                roomVO.setRoomStatus(room.getStatus());
+                if (boundRoomIds.contains(roomId)) {
+                    List<String> macList = roomMacMap.get(roomId);
+                    roomVO.setDeviceMac(CollUtil.join(macList, "、"));
+                    // 硬件版本：按各绑定设备 MAC 反查 h_device.hardware_version，多个用、分隔；未知则空串（前端展示 -）
+                    List<String> hwList = new ArrayList<>();
+                    if (macList != null) {
+                        for (String mac : macList) {
+                            String hw = deviceMacHwMap.get(normalizeDeviceMac(mac));
+                            if (hw != null) {
+                                hwList.add(hw);
+                            }
+                        }
+                    }
+                    roomVO.setHardwareVersion(CollUtil.join(hwList, "、"));
+                    boundRooms.add(roomVO);
+                } else {
+                    unboundRooms.add(roomVO);
+                }
+            }
+
+            DeviceBindStatRespVO stat = new DeviceBindStatRespVO();
+            stat.setDeviceType(dt);
+            stat.setDeviceTypeName(typeEnum.getName());
+            stat.setBoundCount(boundRooms.size());
+            stat.setUnboundCount(unboundRooms.size());
+            stat.setBoundRooms(boundRooms);
+            stat.setUnboundRooms(unboundRooms);
+            // 取电开关(4)/网关(7) 补充子类型(BLE/WIFI)已绑定房间数
+            if (dt == 4 || dt == 7) {
+                Map<String, Set<Long>> subMap = subTypeRoomMap.get(dt);
+                log.info("[设备统计] 门店={} 设备类型={} 子类型聚合 subMap={}", storeId, dt, subMap);
+                List<DeviceBindSubTypeStatRespVO> subTypeStats = new ArrayList<>();
+                if (subMap != null) {
+                    // 仅展示已识别子类型 BLE / WIFI；hardware_version 为空或与枚举不匹配的绑定不展示子类型
+                    String[] subTypes = {"BLE", "WIFI"};
+                    for (String st : subTypes) {
+                        Set<Long> roomSet = subMap.get(st);
+                        if (roomSet != null && !roomSet.isEmpty()) {
+                            DeviceBindSubTypeStatRespVO subVO = new DeviceBindSubTypeStatRespVO();
+                            subVO.setSubType(st);
+                            subVO.setSubTypeName(subTypeNameOf(dt, st));
+                            subVO.setBoundCount(roomSet.size());
+                            subTypeStats.add(subVO);
+                        }
+                    }
+                }
+                stat.setSubTypeStats(subTypeStats);
+            }
+            result.add(stat);
+        }
+        return result;
+    }
+
+    /**
+     * 根据设备类型与硬件版本推导子类型：BLE 蓝牙 / WIFI 联网；仅取电开关、网关有子类型。
+     */
+    private String resolveSubType(Integer deviceType, String hardwareVersion) {
+        if (hardwareVersion == null) {
+            return null;
+        }
+        DeviceTypeEnum typeEnum = DeviceTypeEnum.ofType(deviceType);
+        if (DeviceTypeEnum.POWER_SWITCH.equals(typeEnum) || DeviceTypeEnum.GATEWAY.equals(typeEnum)) {
+            List<String> ble = typeEnum.getHardwareVersions("BLE");
+            List<String> wifi = typeEnum.getHardwareVersions("WIFI");
+            if (ble != null && ble.contains(hardwareVersion)) {
+                return "BLE";
+            }
+            if (wifi != null && wifi.contains(hardwareVersion)) {
+                return "WIFI";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 子类型中文名：取电开关 BLE->蓝牙取电开关 / WIFI->联网取电开关；网关 BLE->蓝牙网关 / WIFI->WiFi网关。
+     */
+    private String subTypeNameOf(Integer deviceType, String subType) {
+        if (deviceType == 4) {
+            return "BLE".equals(subType) ? "蓝牙取电开关" : "联网取电开关";
+        }
+        if (deviceType == 7) {
+            return "BLE".equals(subType) ? "蓝牙网关" : "WiFi网关";
+        }
+        return subType;
     }
 
     @Override

@@ -88,7 +88,9 @@ public class CommandAckMatcher {
         if (logType != 0xC2 && logType != 0xC3 && logType != 0xC4 && logType != 0xC5) return null;
 
         SelfIotCommandDO command = resolveCandidate(context);
-        if (command == null) return null;
+        if (command == null) {
+            return null;
+        }
         String ackMode = command.getAckMode();
         if (ackMode == null) ackMode = policyResolver.resolveAckMode(command);
         if (!policyResolver.acceptsCorrelatedResponse(ackMode)) {

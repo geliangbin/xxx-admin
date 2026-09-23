@@ -40,6 +40,10 @@ public class CommandAckPolicyResolver {
             // 无法识别的历史/HTTP命令保持原行为：等待显式ACK/超时，避免静默改变现网语义。
             return ACK_MODE_STRICT;
         }
+        // DEBUG F3/01 的 C4/01 是按门锁 MAC 上报的独立日志，logId 不回显下发 commandId。
+        // Broker 接受即结束调试命令的投递状态，不能把异步门锁日志强行关联或判为超时。
+        if (signature.type == 0xF3 && signature.subType == 0x01
+                && SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType())) return ACK_MODE_NONE;
         // 当前下行解析器/OTA实现已统一：F1/08=语音，F1/09=网关OTA。
         if (signature.type == 0xF1 && signature.subType == 0x09) return ACK_MODE_PROGRESS;
         if ((signature.type == 0xF2 && (signature.subType == 0x10 || signature.subType == 0x11

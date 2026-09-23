@@ -114,6 +114,10 @@ public class GatewayCommandService {
             frame = LklGatewayMqttFrameCodec.parseDownlink(frameBytes);
         }
 
+        if (frame.getCommandType() == 0xF3 && frame.getCommandSubType() == 0x01) {
+            LklGatewayBleProtocol.validateBlePassthroughContent(frame.getContent());
+        }
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("cmdType", frame.getCommandTypeHex());
         payload.put("cmdSubType", frame.getCommandSubTypeHex());
