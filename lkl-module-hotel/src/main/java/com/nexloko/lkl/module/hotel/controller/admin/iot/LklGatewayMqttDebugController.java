@@ -60,6 +60,8 @@ import javax.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -97,6 +99,22 @@ public class LklGatewayMqttDebugController {
     @Resource private LklMqttTemplate lklMqttTemplate;
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;
+
+    @PermitAll
+    @GetMapping("/server-time")
+    @Operation(summary = "调试：获取服务器权威时间，供浏览器校时并消除客户端时钟/时区偏差")
+    public CommonResult<Map<String, Object>> getServerTime() {
+        Instant now = Instant.now();
+        ZoneId zoneId = ZoneId.systemDefault();
+        ZoneOffset offset = zoneId.getRules().getOffset(now);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("serverEpochMillis", now.toEpochMilli());
+        result.put("serverEpochSeconds", now.getEpochSecond());
+        result.put("serverTimeIso", now.toString());
+        result.put("serverZoneId", zoneId.getId());
+        result.put("serverZoneOffset", offset.getId());
+        return success(result);
+    }
     @Resource private DeviceMapper deviceMapper;
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
