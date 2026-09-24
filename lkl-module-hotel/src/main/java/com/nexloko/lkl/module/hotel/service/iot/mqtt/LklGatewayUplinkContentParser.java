@@ -58,8 +58,8 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         fields.put("contentLength", content.length);
-        // 先保留协议 content；仅在解析确认内部确实包含敏感 F0/02、F0/09 时移除。
-        // F0/01 WiFi 名称属于非敏感配置，必须保留真实 HEX 供调试与 READBACK 精确匹配。
+        // 先保留协议 content。F0/02 WiFi 密码允许在 MQTT debug API 中查看，但普通日志必须脱敏；
+        // F0/09 读卡A密钥属于不可暴露配置，解析确认包含 F0/09 后再移除外层 contentHex。
         fields.put("contentHex", LklHexUtils.toHex(content));
 
         if (logType == 0xC1 && logSubType == 0x01) {
@@ -68,9 +68,18 @@ public final class LklGatewayUplinkContentParser {
             parseSystemResult(logSubType, content, fields, warnings);
         } else if (logType == 0xC3) {
             parseConfigOrBroadcast(logSubType, content, fields, warnings);
-            if ((logSubType == 0x01 || logSubType == 0x02) && containsSensitiveF0Configuration(fields)) {
-                fields.put("sensitive", true);
-                fields.remove("contentHex");
+            if (logSubType == 0x01 || logSubType == 0x02) {
+                if (containsF0Configuration(fields, 0x02)) {
+                    fields.put("containsWifiPassword", true);
+                    fields.put("sensitive", true);
+                }
+                if (containsF0Configuration(fields, 0x09)) {
+                    // F0/09 是读卡 A 密钥：结构化字段继续保留“已隐藏”，同时不在持久化/API 视图暴露
+                    // 外层 contentHex，避免密钥通过整段配置链反向泄露。
+                    fields.put("containsReadCardKey", true);
+                    fields.put("sensitive", true);
+                    fields.remove("contentHex");
+                }
             }
         } else if (logType == 0xC4 && logSubType == 0x01) {
             parseLockPassthrough(content, fields, warnings);
@@ -226,16 +235,23 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("configType", "F0");
         config.put("configSubType", hexByte(subType));
+        config.put("configName", resolveF0ConfigurationName(subType));
         config.put("valueLength", value.length);
         boolean sensitive = subType == 0x02 || subType == 0x09;
         config.put("sensitive", sensitive);
         if (subType != 0x09) {
             config.put("valueHex", LklHexUtils.toHex(value));
         }
-        if (subType == 0x02) {
-            // MQTT 联调台要求展示设备真实回读的 WiFi 密码。
-            // 这里保留 sensitive=true 作为字段属性，但不再把业务值替换成固定文案；
-            // 日志层由 UplinkEventContext#toSafeLogMap() 单独脱敏，避免密码进入 INFO 日志。
+
+        if (subType == 0x01) {
+            String ssid = printableUtf8(value);
+            if (ssid != null) {
+                config.put("wifiName", ssid);
+                config.put("decodedValue", ssid);
+            }
+        } else if (subType == 0x02) {
+            // MQTT 联调台允许查看设备真实回读的 WiFi 密码；普通 INFO/WARN 日志由
+            // UplinkEventContext#toSafeLogMap() 统一脱敏。
             String wifiPassword = printableUtf8(value);
             if (wifiPassword != null) {
                 config.put("wifiPassword", wifiPassword);
@@ -243,13 +259,12 @@ public final class LklGatewayUplinkContentParser {
             } else {
                 config.put("decodedValue", LklHexUtils.toHex(value));
             }
-        } else if (subType == 0x09) {
-            // 读卡 A 密钥继续保留原有脱敏策略，避免扩大敏感数据暴露面。
-            config.put("decodedValue", "读卡A密钥已隐藏");
-        }
-        if (subType == 0x01) {
-            String ssid = printableUtf8(value);
-            if (ssid != null) config.put("wifiName", ssid);
+        } else if (subType == 0x03) {
+            String endpoint = printableUtf8(value);
+            if (endpoint != null) {
+                config.put("internalServerEndpoint", endpoint);
+                config.put("decodedValue", endpoint);
+            }
         } else if (subType == 0x04 && value.length >= 7) {
             int marker = unsigned(value[0]);
             String childMac = mac(value, 1);
@@ -260,6 +275,7 @@ public final class LklGatewayUplinkContentParser {
                 config.put("operation", "解绑/删除BLE直连门锁配置");
                 config.put("unbind", true);
                 config.put("markerInterpretation", "00=解绑/删除配置");
+                config.put("decodedValue", "解绑门锁 " + childMac);
             } else if (marker >= 1 && marker <= MAX_F004_SLOT) {
                 config.put("slotIndex", marker);
                 config.put("slotHex", hexByte(value[0]));
@@ -267,15 +283,125 @@ public final class LklGatewayUplinkContentParser {
                 if ("FFFFFFFFFFFF".equals(childMac)) {
                     config.put("operation", "旧版清槽回读（仅兼容解析）");
                     config.put("legacyClearSlot", true);
+                    config.put("decodedValue", "槽位" + marker + "：空/旧版清槽");
                 } else {
                     config.put("operation", "配置BLE直连门锁");
+                    config.put("decodedValue", "槽位" + marker + "：" + childMac);
                 }
             } else {
                 config.put("markerInterpretation", "非法/未支持F004标记");
+                config.put("decodedValue", "marker=" + marker + "，MAC=" + childMac);
             }
             if (value.length > 7) config.put("trailingHex", hex(value, 7, value.length));
+        } else if (subType == 0x05 && value.length >= 7) {
+            int searchIndex = unsigned(value[0]);
+            String deviceMac = mac(value, 1);
+            config.put("searchIndex", searchIndex);
+            config.put("searchIndexHex", hexByte(value[0]));
+            config.put("deviceMac", deviceMac);
+            config.put("decodedValue", "搜索位" + searchIndex + "：" + deviceMac);
+            if (value.length > 7) config.put("trailingHex", hex(value, 7, value.length));
+        } else if (subType == 0x06 && value.length >= 1) {
+            int mode = unsigned(value[0]);
+            String text = mode == 0xFF ? "廊灯模式" : mode == 0x01 ? "跟随L1模式" : "未知模式";
+            config.put("mode", mode);
+            config.put("modeHex", hexByte(value[0]));
+            config.put("decodedValue", text);
+        } else if (subType == 0x07 && value.length >= 1) {
+            int mode = unsigned(value[0]);
+            String text = mode == 0xFF ? "任意卡可以取电" : mode == 0x01 ? "加密房卡取电" : "未知模式";
+            config.put("mode", mode);
+            config.put("modeHex", hexByte(value[0]));
+            config.put("decodedValue", text);
+        } else if (subType == 0x08 && value.length >= 1) {
+            int sector = unsigned(value[0]);
+            config.put("readCardSector", sector);
+            config.put("readCardSectorHex", hexByte(value[0]));
+            config.put("decodedValue", "扇区 " + sector);
+            // PDF 同一页“指令内容=0x05(默认)”与“解释=默认0x02”互相矛盾，因此只解释实发字节。
+            config.put("protocolNote", "协议文档默认值存在0x05/0x02两种描述，当前仅按实发字节解析");
+        } else if (subType == 0x09) {
+            config.put("decodedValue", "读卡A密钥已隐藏");
+        } else if (subType >= 0x0A && subType <= 0x0D && value.length >= 1) {
+            int count = unsigned(value[0]);
+            config.put("thresholdCount", count);
+            config.put("unit", "次");
+            config.put("decodedValue", count + " 次");
+        } else if (subType >= 0x0E && subType <= 0x10 && value.length >= 1) {
+            int seconds = unsigned(value[0]);
+            config.put("delaySeconds", seconds);
+            config.put("unit", "秒");
+            config.put("decodedValue", seconds + " 秒");
+        } else if (subType == 0x11 && value.length >= 1) {
+            int mode = unsigned(value[0]);
+            String text = mode == 0xFF ? "指示灯正常工作" : mode == 0x01 ? "关闭指示灯" : "未知模式";
+            config.put("indicatorMode", mode);
+            config.put("indicatorModeHex", hexByte(value[0]));
+            config.put("decodedValue", text);
+        } else if (subType == 0x12 && value.length >= 1) {
+            int mode = unsigned(value[0]);
+            String text = mode == 0xFF ? "本地取电正常工作" : mode == 0x01 ? "关闭本地取电" : "未知模式";
+            config.put("localPowerMode", mode);
+            config.put("localPowerModeHex", hexByte(value[0]));
+            config.put("decodedValue", text);
+        } else if (subType == 0x13 && value.length >= 4) {
+            long energy = unsignedInt32(value, 0);
+            config.put("accumulatedEnergyWh", energy);
+            config.put("unit", "Wh");
+            config.put("decodedValue", energy + " Wh");
+            if (value.length > 4) config.put("trailingHex", hex(value, 4, value.length));
+        } else if (subType == 0x14 && value.length >= 4) {
+            long power = unsignedInt32(value, 0);
+            config.put("powerThresholdW", power);
+            config.put("unit", "W");
+            config.put("decodedValue", power + " W");
+            if (value.length > 4) config.put("trailingHex", hex(value, 4, value.length));
+        } else if (subType == 0x15) {
+            config.put("storeIdentifierHex", LklHexUtils.toHex(value));
+            config.put("decodedValue", LklHexUtils.toHex(value));
+        } else if (subType == 0x16) {
+            config.put("meshCommandHex", LklHexUtils.toHex(value));
+            config.put("decodedValue", "MESH透传 " + value.length + "B");
+        } else if (subType >= 0x17 && subType <= 0x1A) {
+            config.put("sceneContentHex", LklHexUtils.toHex(value));
+            config.put("decodedValue", "场景配置 " + value.length + "B");
+        } else if (value.length > 0 && subType != 0x09) {
+            String text = printableUtf8(value);
+            config.put("decodedValue", text != null ? text : LklHexUtils.toHex(value));
         }
         return config;
+    }
+
+    private static String resolveF0ConfigurationName(int subType) {
+        switch (subType & 0xFF) {
+            case 0x01: return "配置WIFI名称";
+            case 0x02: return "配置WIFI密码";
+            case 0x03: return "内容服务器IP端口号";
+            case 0x04: return "配置BLE直连门锁";
+            case 0x05: return "配置搜索从机广播";
+            case 0x06: return "L2工作模式";
+            case 0x07: return "有效卡读卡模式";
+            case 0x08: return "配置读卡扇区";
+            case 0x09: return "配置读卡A密钥";
+            case 0x0A: return "有效M1卡取电标识归零阈值";
+            case 0x0B: return "身份证取电标识归零阈值";
+            case 0x0C: return "门锁取电标识归零阈值";
+            case 0x0D: return "人体存在感应取电标识归零阈值";
+            case 0x0E: return "欢迎模式廊灯亮阈值";
+            case 0x0F: return "延时播报即将断电语音";
+            case 0x10: return "执行L1断电延时阈值";
+            case 0x11: return "联网指示灯工作模式";
+            case 0x12: return "本地取电工作模式";
+            case 0x13: return "累计用电量";
+            case 0x14: return "用电功率阈值";
+            case 0x15: return "店标识";
+            case 0x16: return "MESH配置透传";
+            case 0x17: return "插卡取电场景";
+            case 0x18: return "拔卡断电场景";
+            case 0x19: return "卫浴场景开";
+            case 0x1A: return "卫浴场景关";
+            default: return "未知F0配置";
+        }
     }
 
     private static void parseDeviceBroadcast(boolean expectedFound, byte[] content, Map<String, Object> fields,
@@ -426,17 +552,19 @@ public final class LklGatewayUplinkContentParser {
     }
 
     @SuppressWarnings("unchecked")
-    private static boolean containsSensitiveF0Configuration(Map<String, Object> fields) {
+    private static boolean containsF0Configuration(Map<String, Object> fields, int targetSubType) {
+        String target = hexByte(targetSubType);
         Object single = fields.get("configuration");
-        if (single instanceof Map && Boolean.TRUE.equals(((Map<String, Object>) single).get("sensitive"))) {
-            return true;
+        if (single instanceof Map) {
+            Object subType = ((Map<String, Object>) single).get("configSubType");
+            if (subType != null && target.equalsIgnoreCase(String.valueOf(subType))) return true;
         }
         Object multiple = fields.get("configurations");
         if (multiple instanceof List) {
             for (Object item : (List<?>) multiple) {
-                if (item instanceof Map && Boolean.TRUE.equals(((Map<String, Object>) item).get("sensitive"))) {
-                    return true;
-                }
+                if (!(item instanceof Map)) continue;
+                Object subType = ((Map<String, Object>) item).get("configSubType");
+                if (subType != null && target.equalsIgnoreCase(String.valueOf(subType))) return true;
             }
         }
         return false;

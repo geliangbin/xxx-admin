@@ -66,10 +66,10 @@ public class UplinkEventContext {
         context.eventName = decoded.getEventName();
         context.payload = decoded.getFields();
         context.warnings = decoded.getWarnings();
-        // 调试台需要看到设备真实回读的 F0/02 WiFi 密码，所以该配置保留原始 0x51/contentHex。
-        // 其它敏感配置（当前 F0/09 读卡A密钥）继续沿用旧策略，不允许通过调试API暴露原始值。
-        if (context.payload != null && Boolean.TRUE.equals(context.payload.get("sensitive"))
-                && !context.isF002WifiPasswordReadback()) {
+        // MQTT 联调台需要保留设备真实 C3/01 全量配置原包，否则 F2/01 回复会被重建成 C3/01 + len=0。
+        // WiFi 密码(F0/02)允许在 debug API 中查看，但 INFO/WARN 日志必须脱敏；
+        // 读卡A密钥(F0/09)仍属于不可暴露配置，一旦配置链包含它则不保留原始 content/rawPayload。
+        if (context.containsF0Configuration("09")) {
             context.contentHex = null;
             context.rawPayloadHex = null;
         }
@@ -101,17 +101,16 @@ public class UplinkEventContext {
      */
     public Map<String, Object> toSafeLogMap() {
         Map<String, Object> result = baseMap();
-        boolean wifiPassword = isF002WifiPasswordReadback();
+        boolean wifiPassword = containsF0Configuration("02");
         result.put("contentHex", wifiPassword ? "<REDACTED:SENSITIVE_F0_02>" : contentHex);
         Map<String, Object> decoded = payload == null ? new LinkedHashMap<>() : deepCopyMap(payload);
         if (wifiPassword) {
-            Object configurationObject = decoded.get("configuration");
-            if (configurationObject instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> configuration = (Map<String, Object>) configurationObject;
-                configuration.put("wifiPassword", "<REDACTED>");
-                configuration.put("decodedValue", "<WIFI密码已脱敏>");
-                configuration.put("valueHex", "<REDACTED>");
+            redactWifiPassword(decoded.get("configuration"));
+            Object configurations = decoded.get("configurations");
+            if (configurations instanceof List) {
+                for (Object item : (List<?>) configurations) {
+                    redactWifiPassword(item);
+                }
             }
         }
         result.put("decoded", decoded);
@@ -147,14 +146,35 @@ public class UplinkEventContext {
         return result;
     }
 
-    private boolean isF002WifiPasswordReadback() {
-        if (!Integer.valueOf(0xC3).equals(logType) || !Integer.valueOf(0x02).equals(logSubType) || payload == null) {
-            return false;
+    private boolean containsF0Configuration(String targetSubType) {
+        if (payload == null || targetSubType == null) return false;
+        Object single = payload.get("configuration");
+        if (matchesF0Configuration(single, targetSubType)) return true;
+        Object multiple = payload.get("configurations");
+        if (multiple instanceof List) {
+            for (Object item : (List<?>) multiple) {
+                if (matchesF0Configuration(item, targetSubType)) return true;
+            }
         }
-        Object configurationObject = payload.get("configuration");
-        if (!(configurationObject instanceof Map)) return false;
-        Object subType = ((Map<?, ?>) configurationObject).get("configSubType");
-        return subType != null && "02".equalsIgnoreCase(String.valueOf(subType));
+        return false;
+    }
+
+    private static boolean matchesF0Configuration(Object value, String targetSubType) {
+        if (!(value instanceof Map)) return false;
+        Object type = ((Map<?, ?>) value).get("configType");
+        Object subType = ((Map<?, ?>) value).get("configSubType");
+        return type != null && "F0".equalsIgnoreCase(String.valueOf(type))
+                && subType != null && targetSubType.equalsIgnoreCase(String.valueOf(subType));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void redactWifiPassword(Object value) {
+        if (!(value instanceof Map)) return;
+        Map<String, Object> configuration = (Map<String, Object>) value;
+        if (!matchesF0Configuration(configuration, "02")) return;
+        configuration.put("wifiPassword", "<REDACTED>");
+        configuration.put("decodedValue", "<WIFI密码已脱敏>");
+        configuration.put("valueHex", "<REDACTED>");
     }
 
     @SuppressWarnings("unchecked")

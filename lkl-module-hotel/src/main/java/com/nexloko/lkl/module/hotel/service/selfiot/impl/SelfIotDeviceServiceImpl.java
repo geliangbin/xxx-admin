@@ -28,6 +28,7 @@ import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
@@ -456,6 +457,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setSourceName(sourceName);
         String responsePayloadJson = event.getPayloadJson();
         if (debugQuery) {
+            enrichDebugF0ConfigurationChain(vo, event, persisted);
             enrichDebugF0Reply(vo, event, persisted, relatedCommand);
             // 只改 debug API 的响应视图，不回写 h_self_iot_device_event.payload_json。
             // 这样详情 JSON 中 decoded.configuration.decodedValue/wifiPassword 也能直接看到真实值，
@@ -466,6 +468,63 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setReportTime(event.getReportTime());
         vo.setReceiveTime(event.getReceiveTime());
         return vo;
+    }
+
+    /**
+     * C3/01 “上传全部F0配置”直接展开成有序数组，供调试台逐条展示。
+     *
+     * <p>优先读取入库时的 decoded.configurations；历史数据如果 payload_json 缺少该数组，
+     * 但 content_hex 仍存在，则仅在读侧重新按 C3/01 解析一次。不会回写事件表，也不会伪造
+     * 设备没有上报的配置项。</p>
+     */
+    @SuppressWarnings("unchecked")
+    private void enrichDebugF0ConfigurationChain(SelfIotMqttEventRespVO vo,
+                                                  SelfIotDeviceEventDO event,
+                                                  Map<String, Object> persisted) {
+        if (vo == null || event == null
+                || !"C3".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogType(), ""))
+                || !"01".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogSubType(), ""))) {
+            return;
+        }
+
+        List<Map<String, Object>> configurations = new ArrayList<>();
+        if (persisted != null) {
+            Object decodedObj = persisted.get("decoded");
+            if (decodedObj instanceof Map) {
+                Object configurationsObj = ((Map<String, Object>) decodedObj).get("configurations");
+                if (configurationsObj instanceof List) {
+                    for (Object item : (List<?>) configurationsObj) {
+                        if (item instanceof Map) {
+                            configurations.add(new LinkedHashMap<>((Map<String, Object>) item));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (configurations.isEmpty()) {
+            String contentHex = firstUsableProtocolHex(
+                    event.getContentHex(), persisted == null ? null : persisted.get("contentHex"));
+            if (StrUtil.isNotBlank(contentHex)) {
+                try {
+                    LklGatewayUplinkContentParser.DecodedContent decoded = LklGatewayUplinkContentParser.parse(
+                            0xC3, 0x01, LklHexUtils.fromHex(contentHex));
+                    Object reparsed = decoded.getFields().get("configurations");
+                    if (reparsed instanceof List) {
+                        for (Object item : (List<?>) reparsed) {
+                            if (item instanceof Map) {
+                                configurations.add(new LinkedHashMap<>((Map<String, Object>) item));
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                    // 调试读侧兜底失败不影响原事件返回；详情仍可查看原始0x51。
+                }
+            }
+        }
+
+        vo.setF0ConfigurationCount(configurations.size());
+        vo.setF0Configurations(configurations);
     }
 
     /**
