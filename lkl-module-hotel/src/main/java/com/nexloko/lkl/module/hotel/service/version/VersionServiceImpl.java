@@ -19,6 +19,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductCategoryMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotProductMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
 import com.nexloko.lkl.module.hotel.enums.version.VersionFileTypeEnum;
+import com.nexloko.lkl.module.infra.store.StorageService;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +49,7 @@ public class VersionServiceImpl implements VersionService {
     @Resource private IotProductCategoryMapper categoryMapper;
     @Resource private DeviceModelMapper modelMapper;
     @Resource private Environment environment;
+    @Resource private StorageService storageService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -60,6 +62,7 @@ public class VersionServiceImpl implements VersionService {
             ProductContext context = resolveProductContext(reqVO);
             validateVersionUnique(reqVO, context);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            applyGatewayFirmwareStableUrl(reqVO, context.model.getDeviceType(), context.product.getProductName());
             version = BeanUtils.toBean(reqVO, VersionDO.class);
             fillContext(version, context);
         } else {
@@ -68,11 +71,13 @@ public class VersionServiceImpl implements VersionService {
             reqVO.setDeviceModel(context.hardwareVersion);
             validateLegacyVersionUnique(reqVO);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            applyGatewayFirmwareStableUrl(reqVO, context.deviceType, context.productName);
             version = BeanUtils.toBean(reqVO, VersionDO.class);
             fillHardwareContext(version, context);
         }
 
         versionMapper.insert(version);
+        deactivateOtherSpecialGatewayVersions(version);
         return version.getId();
     }
 
@@ -90,6 +95,7 @@ public class VersionServiceImpl implements VersionService {
             ProductContext context = resolveProductContext(reqVO);
             validateVersionUnique(reqVO, context);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            applyGatewayFirmwareStableUrl(reqVO, context.model.getDeviceType(), context.product.getProductName());
             updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
             fillContext(updateObj, context);
         } else {
@@ -97,11 +103,13 @@ public class VersionServiceImpl implements VersionService {
             reqVO.setDeviceModel(context.hardwareVersion);
             validateLegacyVersionUnique(reqVO);
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
+            applyGatewayFirmwareStableUrl(reqVO, context.deviceType, context.productName);
             updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
             fillHardwareContext(updateObj, context);
         }
 
         versionMapper.updateById(updateObj);
+        deactivateOtherSpecialGatewayVersions(updateObj);
     }
 
     @Override
@@ -151,6 +159,7 @@ public class VersionServiceImpl implements VersionService {
         return result;
     }
 
+
     @Override
     public VersionHardwareMatchRespVO matchHardwareModel(String deviceModel) {
         String hardwareVersion = normalizeVersion(deviceModel);
@@ -180,6 +189,7 @@ public class VersionServiceImpl implements VersionService {
         resp.setModelId(context.model.getId());
         resp.setProductName(context.productName);
         resp.setDeviceType(context.deviceType);
+        resp.setGatewayFirmwareSlot(resolveGatewayFirmwareSlot(context.deviceType, context.productName));
         return resp;
     }
 
@@ -344,6 +354,56 @@ public class VersionServiceImpl implements VersionService {
         if (context.category != null) {
             version.setCategoryName(StrUtil.trim(context.category.getName()));
         }
+    }
+
+    /**
+     * WiFi 网关 / 蓝牙网关是硬件特殊 OTA 通道：版本记录 URL 不能由浏览器决定，
+     * 必须固定指向对应 MinIO 稳定对象。这样每次替换文件后数据库 URL、设备下载 URL 都不变化。
+     */
+    private void applyGatewayFirmwareStableUrl(VersionSaveReqVO reqVO, Integer deviceType, String productName) {
+        String slot = resolveGatewayFirmwareSlot(deviceType, productName);
+        if (slot == null) {
+            return;
+        }
+        reqVO.setUrl(storageService.getFixedGatewayFirmwareUrl(slot));
+        reqVO.setOriginal(storageService.getFixedGatewayFirmwareFileName(slot));
+    }
+
+    private String resolveGatewayFirmwareSlot(Integer deviceType, String productName) {
+        if (!Integer.valueOf(7).equals(deviceType) || StrUtil.isBlank(productName)) {
+            return null;
+        }
+        String normalized = productName.toLowerCase(Locale.ROOT)
+                .replace(" ", "")
+                .replace("_", "")
+                .replace("-", "");
+        if (normalized.contains("蓝牙网关") || normalized.contains("bluetoothgateway") || normalized.contains("blegateway")) {
+            return "bluetooth";
+        }
+        if (normalized.contains("wifi网关") || normalized.contains("无线网关") || normalized.contains("wifigateway")) {
+            return "wifi";
+        }
+        return null;
+    }
+
+    /**
+     * 固定文件只有一个，因此同一特殊网关产品不能同时存在多个 status=1 版本。
+     * 否则旧 deviceModel 记录会指向已经被新包覆盖的同一 URL，存在误刷风险。
+     * 历史记录保留，但自动置为禁用。
+     */
+    private void deactivateOtherSpecialGatewayVersions(VersionDO current) {
+        String slot = resolveGatewayFirmwareSlot(current.getDeviceType(), current.getProductName());
+        if (slot == null || current.getId() == null || StrUtil.isBlank(current.getProductName())) {
+            return;
+        }
+        VersionDO update = new VersionDO();
+        update.setStatus(0);
+        versionMapper.update(update, new LambdaQueryWrapper<VersionDO>()
+                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+                .eq(VersionDO::getDeviceType, current.getDeviceType())
+                .eq(VersionDO::getProductName, current.getProductName())
+                .eq(VersionDO::getStatus, 1)
+                .ne(VersionDO::getId, current.getId()));
     }
 
     /**

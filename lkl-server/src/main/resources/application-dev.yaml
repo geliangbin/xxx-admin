@@ -210,6 +210,7 @@ lkl:
       endpoint: http://47.107.62.167:9001
       # 前端图片预览访问地址，前缀改成 /minio
       publicEndpoint: https://test-backend.nexloko.com/minio
+      firmwarePublicEndpoint: http://test-backend.nexloko.com/minio
       key: nexloko
       secret: NexLoko@2026
       bucketName: test

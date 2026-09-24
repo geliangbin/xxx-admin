@@ -133,8 +133,8 @@ public interface VersionMapper extends BaseMapperX<VersionDO> {
     /**
      * 网关 OTA 候选包。
      *
-     * <p>网关 F1/09 实际下发的是目标固件记录的 version.protocol，因此 protocol 是“目标值”，
-     * 不能再拿设备当前 protocolVersion 去过滤目标包，否则 24 -> 25 这类跨协议版本升级永远查不到。
+     * <p>网关 F1/09 实际下发的是目标固件记录 version.version 转换后的 1Byte 固件版本码，
+     * protocol 不再作为 F1/09 的 payload，也不能拿设备当前 protocolVersion 去过滤目标包。
      * 兼容性只按 modelId 优先；历史设备无 modelId 时按 deviceType + hardwareVersion 兜底。</p>
      */
     default List<VersionDO> selectGatewayOtaEnabledList(Long modelId, Integer deviceType, String hardwareVersion) {

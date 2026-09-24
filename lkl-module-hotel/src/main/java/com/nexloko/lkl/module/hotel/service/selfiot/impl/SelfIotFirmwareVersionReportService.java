@@ -9,7 +9,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.version.VersionMapper;
-import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayOtaProtocolVersionCodec;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayFirmwareVersionCodec;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +26,7 @@ public class SelfIotFirmwareVersionReportService {
     @Resource private VersionMapper versionMapper;
 
     /**
-     * 网关 C1/01 上报的是一字节协议/固件选择码时，按 version.protocol 反查对应固件记录，
+     * 网关 C1/01 上报的是一字节固件版本码时，按 version.version 的 1Byte 编码反查对应固件记录，
      * 将 h_device.firmware_version 写成业务固件版本 version.version，同时保留 wifi_firmware_version 原始字节值。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -40,13 +40,13 @@ public class SelfIotFirmwareVersionReportService {
         if (StrUtil.isNotBlank(wifiFirmwareVersion)) {
             Integer reportedCode = parseVersionCode(wifiFirmwareVersion);
             if (reportedCode != null) {
-                // 不再依赖 otaVersionCode。实际下发与设备上报的 1B 都对应 version.protocol，
-                // 因此回执反查也必须比较协议版本，命中后再把业务展示版本写成 version.version。
+                // 不再依赖 otaVersionCode。实际下发与设备上报的 1B 都由 version.version 转换得到，
+                // 因此回执反查也必须用同一个固件版本编码器，命中后写回业务展示版本 version.version。
                 for (VersionDO candidate : versionMapper.selectGatewayOtaEnabledList(
                         device.getModelId(), device.getDeviceType(), normalizeVersion(device.getHardwareVersion()))) {
-                    if (StrUtil.isBlank(candidate.getProtocol())) continue;
+                    if (StrUtil.isBlank(candidate.getVersion())) continue;
                     try {
-                        if (GatewayOtaProtocolVersionCodec.toProtocolByte(candidate.getProtocol()) == reportedCode) {
+                        if (GatewayFirmwareVersionCodec.toFirmwareVersionByte(candidate.getVersion()) == reportedCode) {
                             businessVersion = StrUtil.isNotBlank(candidate.getVersion())
                                     ? candidate.getVersion() : wifiFirmwareVersion;
                             break;

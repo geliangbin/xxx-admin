@@ -12,7 +12,7 @@ import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
-import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayOtaProtocolVersionCodec;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayFirmwareVersionCodec;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -44,8 +44,7 @@ public class SelfIotOtaDirectService {
 
     public SelfIotUpgradeRespVO publishGateway(DeviceDO device, VersionDO release) {
         String gatewayMac = normalizeMac(device.getDeviceMac());
-        int targetProtocolVersionByte = GatewayOtaProtocolVersionCodec.toProtocolByte(release.getProtocol());
-        String targetProtocolVersionHex = String.format("%02X", targetProtocolVersionByte);
+        String targetFirmwareVersionHex = GatewayFirmwareVersionCodec.toFirmwareVersionHex(release.getVersion());
 
         GatewayDynamicCommandRequest request = baseRequest(device, gatewayMac, device.getId());
         request.setCommandType("ota");
@@ -53,7 +52,7 @@ public class SelfIotOtaDirectService {
         request.setAction("upgrade");
         request.setCmdTypeHex("F1");
         request.setCmdSubTypeHex("09");
-        request.setContentHex(targetProtocolVersionHex);
+        request.setContentHex(targetFirmwareVersionHex);
         request.setExpireSeconds(60);
         request.setResultMsg("网关OTA已进入公共GatewayCommandService，等待统一Dispatcher投递");
         GatewayDynamicCommandResult submitted = gatewayCommandService.submitDynamic(request);
@@ -63,12 +62,12 @@ public class SelfIotOtaDirectService {
         resp.setTargetType("gateway");
         resp.setGatewayDeviceId(device.getId());
         resp.setTopic(LklMqttTopicBuilder.service(productKey(), gatewayMac));
-        resp.setProtocol("F1/09 + 1B protocolVersion（统一GatewayCommandService）");
+        resp.setProtocol("F1/09 + 1B firmwareVersionHex（统一GatewayCommandService）");
         resp.setMessage("网关 OTA 命令已进入公共Service；commandNo=" + resp.getRequestNo()
-                + "，下发协议版本=0x" + targetProtocolVersionHex
-                + "，固件版本=" + release.getVersion() + "，等待设备完成升级并回报实际版本");
-        log.info("[SelfIotOTA][gateway-common-service][commandNo={}, gatewayMac={}, firmwareVersion={}, protocolVersion={}, protocolVersionHex={}, url={}]",
-                resp.getRequestNo(), gatewayMac, release.getVersion(), release.getProtocol(), targetProtocolVersionHex, release.getUrl());
+                + "，下发固件版本字节=0x" + targetFirmwareVersionHex
+                + "（固件版本=" + release.getVersion() + "），等待设备完成升级并回报实际版本");
+        log.info("[SelfIotOTA][gateway-common-service][commandNo={}, gatewayMac={}, firmwareVersion={}, firmwareVersionHex={}, protocolVersion={}, url={}]",
+                resp.getRequestNo(), gatewayMac, release.getVersion(), targetFirmwareVersionHex, release.getProtocol(), release.getUrl());
         return resp;
     }
 

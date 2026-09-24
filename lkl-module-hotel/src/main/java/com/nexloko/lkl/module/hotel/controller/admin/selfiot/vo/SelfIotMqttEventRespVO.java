@@ -3,6 +3,8 @@ package com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 管理后台 MQTT 上行事件查询结果。
@@ -65,6 +67,13 @@ public class SelfIotMqttEventRespVO {
     private Boolean deviceReturnedF0Value;
     /** F0/02 时直接给调试页展示的 WiFi 密码；普通非 debug 查询不会填充。 */
     private String wifiPassword;
+
+    /**
+     * C3/01 “上传全部F0配置”专用的逐项解析结果。
+     * 每一项对应一条 F0/subType/len/value 记录，顺序与设备原始 content 完全一致。
+     */
+    private Integer f0ConfigurationCount;
+    private List<Map<String, Object>> f0Configurations;
 
     private String payloadJson;
     private LocalDateTime reportTime;

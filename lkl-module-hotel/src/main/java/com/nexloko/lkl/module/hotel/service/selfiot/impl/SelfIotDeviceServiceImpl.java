@@ -28,9 +28,11 @@ import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayFirmwareVersionCodec;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
@@ -153,13 +155,14 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .gt(afterId != null, SelfIotDeviceEventDO::getId, afterId)
                 .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .and(wrapper -> wrapper
-                        .isNull(SelfIotDeviceEventDO::getCommandAckMatched)
-                        .or()
-                        .eq(SelfIotDeviceEventDO::getCommandAckMatched, false))
-                .and(wrapper -> wrapper
-                        .isNull(SelfIotDeviceEventDO::getMatchedCommandNo)
-                        .or()
-                        .eq(SelfIotDeviceEventDO::getMatchedCommandNo, ""))
+                        .and(report -> report
+                                .and(ack -> ack.isNull(SelfIotDeviceEventDO::getCommandAckMatched)
+                                        .or().eq(SelfIotDeviceEventDO::getCommandAckMatched, false))
+                                .and(no -> no.isNull(SelfIotDeviceEventDO::getMatchedCommandNo)
+                                        .or().eq(SelfIotDeviceEventDO::getMatchedCommandNo, "")))
+                        // 历史C4曾被写入matchedCommandNo也要保留在MAC日志流，不再误认为唯一回复。
+                        .or(ble -> ble.eq(SelfIotDeviceEventDO::getLogType, "C4")
+                                .eq(SelfIotDeviceEventDO::getLogSubType, "01")))
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + candidateLimit);
         List<SelfIotDeviceEventDO> events = eventMapper.selectList(reportQuery);
@@ -396,13 +399,29 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (StrUtil.isNotBlank(event.getMatchedCommandNo()) && relatedDebugCommandsByNo != null) {
                 relatedCommand = relatedDebugCommandsByNo.get(event.getMatchedCommandNo().trim());
             }
-            if (relatedCommand == null && event.getLogId() != null && relatedDebugCommands != null) {
+            if (relatedCommand == null && StrUtil.isBlank(event.getMatchedCommandNo())
+                    && event.getLogId() != null && relatedDebugCommands != null) {
                 relatedCommand = relatedDebugCommands.get(event.getLogId());
             }
         }
-        boolean inferredTerminalAck = isSameTerminalDebugAck(relatedCommand, event);
-        boolean effectiveAckMatched = Boolean.TRUE.equals(event.getCommandAckMatched()) || inferredTerminalAck;
-        String effectiveCommandNo = StrUtil.isNotBlank(event.getMatchedCommandNo())
+        // 查询层不能仅凭相同logId把心跳/别的指令/别的门锁归入本条下发。
+        // 持久化matchedCommandNo必须指向实际命令；无持久化证据时再要求服务器接收时间窗。
+        boolean verifiedDebugRelation = false;
+        if (debugQuery && relatedCommand != null) {
+            MqttCommandFrameView signature = resolveMqttCommandFrame(
+                    relatedCommand, safeParseMap(relatedCommand.getPayloadJson()));
+            boolean durableRelation = StrUtil.isNotBlank(event.getMatchedCommandNo())
+                    && Objects.equals(event.getMatchedCommandNo().trim(), relatedCommand.getCommandNo());
+            boolean sameTransportId = Objects.equals(event.getLogId(), relatedCommand.getProtocolCommandId())
+                    && MqttDebugReplyGuard.inWindow(relatedCommand.getSendTime(), event.getReceiveTime(), relatedCommand.getExpireTime());
+            verifiedDebugRelation = MqttDebugReplyGuard.matches(signature.cmdType, signature.cmdSubType,
+                    signature.contentHex, event.getLogType(), event.getLogSubType(), vo.getContentHex())
+                    && (durableRelation || sameTransportId);
+            if (!verifiedDebugRelation) relatedCommand = null;
+        }
+        boolean inferredTerminalAck = verifiedDebugRelation && isSameTerminalDebugAck(relatedCommand, event);
+        boolean effectiveAckMatched = (Boolean.TRUE.equals(event.getCommandAckMatched()) && (!debugQuery || verifiedDebugRelation)) || inferredTerminalAck;
+        String effectiveCommandNo = (!debugQuery || verifiedDebugRelation) && StrUtil.isNotBlank(event.getMatchedCommandNo())
                 ? event.getMatchedCommandNo()
                 : inferredTerminalAck && relatedCommand != null ? relatedCommand.getCommandNo() : null;
         vo.setCommandAckMatched(effectiveAckMatched);
@@ -419,7 +438,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
 
         boolean transportCommandMatched = debugQuery
-                && relatedCommand != null
+                && verifiedDebugRelation && relatedCommand != null
                 && MqttDebugEventSourcePolicy.isDebugRelatedCommandStatus(relatedCommand.getStatus());
         boolean commandResponse = MqttDebugEventSourcePolicy.isCommandResponse(
                 effectiveAckMatched, effectiveCommandNo, transportCommandMatched);
@@ -434,11 +453,13 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         } else if (StrUtil.isNotBlank(event.getMatchedCommandNo())) {
             sourceName = "下发响应（commandNo已匹配）";
         } else {
-            sourceName = "下发响应（当前待回复commandId关联）";
+            sourceName = "下发响应（指令ID、类型、内容及接收时间已核对）";
         }
         vo.setSourceName(sourceName);
         String responsePayloadJson = event.getPayloadJson();
         if (debugQuery) {
+            enrichDebugF0ConfigurationChain(vo, event, persisted);
+            recoverDebugC301ProtocolPayload(vo, event, persisted);
             enrichDebugF0Reply(vo, event, persisted, relatedCommand);
             // 只改 debug API 的响应视图，不回写 h_self_iot_device_event.payload_json。
             // 这样详情 JSON 中 decoded.configuration.decodedValue/wifiPassword 也能直接看到真实值，
@@ -449,6 +470,188 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setReportTime(event.getReportTime());
         vo.setReceiveTime(event.getReceiveTime());
         return vo;
+    }
+
+    /**
+     * C3/01 “上传全部F0配置”直接展开成有序数组，供调试台逐条展示。
+     *
+     * <p>优先读取入库时的 decoded.configurations；历史数据如果 payload_json 缺少该数组，
+     * 但 content_hex 仍存在，则仅在读侧重新按 C3/01 解析一次。不会回写事件表，也不会伪造
+     * 设备没有上报的配置项。</p>
+     */
+    @SuppressWarnings("unchecked")
+    private void enrichDebugF0ConfigurationChain(SelfIotMqttEventRespVO vo,
+                                                  SelfIotDeviceEventDO event,
+                                                  Map<String, Object> persisted) {
+        if (vo == null || event == null
+                || !"C3".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogType(), ""))
+                || !"01".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogSubType(), ""))) {
+            return;
+        }
+
+        List<Map<String, Object>> configurations = new ArrayList<>();
+        if (persisted != null) {
+            Object decodedObj = persisted.get("decoded");
+            if (decodedObj instanceof Map) {
+                Object configurationsObj = ((Map<String, Object>) decodedObj).get("configurations");
+                if (configurationsObj instanceof List) {
+                    for (Object item : (List<?>) configurationsObj) {
+                        if (item instanceof Map) {
+                            configurations.add(new LinkedHashMap<>((Map<String, Object>) item));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (configurations.isEmpty()) {
+            String contentHex = firstUsableProtocolHex(
+                    event.getContentHex(), persisted == null ? null : persisted.get("contentHex"));
+            if (StrUtil.isNotBlank(contentHex)) {
+                try {
+                    LklGatewayUplinkContentParser.DecodedContent decoded = LklGatewayUplinkContentParser.parse(
+                            0xC3, 0x01, LklHexUtils.fromHex(contentHex));
+                    Object reparsed = decoded.getFields().get("configurations");
+                    if (reparsed instanceof List) {
+                        for (Object item : (List<?>) reparsed) {
+                            if (item instanceof Map) {
+                                configurations.add(new LinkedHashMap<>((Map<String, Object>) item));
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                    // 调试读侧兜底失败不影响原事件返回；详情仍可查看原始0x51。
+                }
+            }
+        }
+
+        vo.setF0ConfigurationCount(configurations.size());
+        vo.setF0Configurations(configurations);
+    }
+
+
+    /**
+     * C3/01 调试视图兜底恢复完整协议 HEX。
+     *
+     * <p>历史版本/并发首副本可能已经保存 decoded.configurations，却没有保存 content_hex/raw_payload_hex，
+     * 前端过去只能用空 content 重建出 C3/01 + 00。这里仅在 debug 查询读侧，根据“设备已经落库的结构化配置”
+     * 逐条恢复 F0 + subType + len + value，并在 UTC/logId/gatewayMac 等固定字段都可靠时恢复完整 0x51。
+     * 该逻辑不回写数据库；一旦包含 F0/09 读卡 A 密钥，绝不恢复原始 HEX。</p>
+     */
+    private void recoverDebugC301ProtocolPayload(SelfIotMqttEventRespVO vo,
+                                                 SelfIotDeviceEventDO event,
+                                                 Map<String, Object> persisted) {
+        if (vo == null || event == null
+                || !"C3".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogType(), ""))
+                || !"01".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogSubType(), ""))) {
+            return;
+        }
+
+        String contentHex = normalizeStoredHex(vo.getContentHex());
+        if (contentHex == null) {
+            contentHex = buildF0ConfigurationChainHex(vo.getF0Configurations());
+            if (contentHex != null) {
+                vo.setContentHex(contentHex);
+            }
+        }
+        if (contentHex == null || normalizeStoredHex(vo.getRawPayloadHex()) != null) {
+            return;
+        }
+
+        Long utcSeconds = longValue(persisted == null ? null : persisted.get("utcSeconds"));
+        Long logId = event.getLogId();
+        Integer logType = protocolByteValue(event.getLogType());
+        Integer logSubType = protocolByteValue(event.getLogSubType());
+        String gatewayMac = normalizeMac(event.getGatewayMac());
+        if (utcSeconds == null || logId == null || logType == null || logSubType == null
+                || StrUtil.isBlank(gatewayMac)) {
+            return;
+        }
+        try {
+            vo.setRawPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
+                    gatewayMac, utcSeconds, logId, logType, logSubType, LklHexUtils.fromHex(contentHex)));
+        } catch (Exception ex) {
+            log.debug("[MQTT调试][C3/01原始帧恢复失败][eventId={}][gatewayMac={}]", event.getId(), gatewayMac, ex);
+        }
+    }
+
+    private String buildF0ConfigurationChainHex(List<Map<String, Object>> configurations) {
+        if (configurations == null || configurations.isEmpty()) return null;
+        StringBuilder chain = new StringBuilder();
+        for (Map<String, Object> configuration : configurations) {
+            if (configuration == null) return null;
+            String type = normalizeProtocolByte(valueString(configuration, "configType", "configTypeHex"));
+            String subType = normalizeProtocolByte(valueString(configuration, "configSubType", "configSubTypeHex"));
+            if (!"F0".equals(type) || subType == null || "09".equals(subType)) {
+                return null;
+            }
+
+            String recordHex = normalizeStoredHex(valueString(configuration, "recordHex"));
+            if (recordHex != null && recordHex.startsWith("F0" + subType) && recordHex.length() >= 6) {
+                chain.append(recordHex);
+                continue;
+            }
+
+            String valueHex = normalizeStoredHex(valueString(configuration, "valueHex"));
+            if (valueHex == null) {
+                valueHex = deriveF0ValueHex(configuration, subType);
+            }
+            if (valueHex == null || valueHex.length() / 2 > 0xFF) {
+                return null;
+            }
+            String canonicalRecord = "F0" + subType + String.format("%02X", valueHex.length() / 2) + valueHex;
+            configuration.put("recordHex", canonicalRecord);
+            configuration.put("recordLength", valueHex.length() / 2 + 3);
+            chain.append(canonicalRecord);
+        }
+        return chain.toString();
+    }
+
+    private String deriveF0ValueHex(Map<String, Object> configuration, String subType) {
+        if ("01".equals(subType) || "02".equals(subType)) {
+            String text = "01".equals(subType)
+                    ? valueString(configuration, "wifiName", "decodedValue")
+                    : valueString(configuration, "wifiPassword", "decodedValue");
+            if (StrUtil.isBlank(text) || text.toUpperCase(Locale.ROOT).contains("REDACTED")
+                    || text.contains("已隐藏") || text.contains("已脱敏")) {
+                return null;
+            }
+            return LklHexUtils.toHex(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if ("04".equals(subType)) {
+            Integer marker = integerValue(configuration.get("f004Marker"));
+            if (marker == null) marker = integerValue(configuration.get("slotIndex"));
+            String mac = normalizeMac(valueString(configuration, "childMac"));
+            if (marker == null || marker < 0 || marker > 0xFF || StrUtil.isBlank(mac)) return null;
+            return String.format("%02X", marker) + mac;
+        }
+        if ("05".equals(subType)) {
+            Integer index = integerValue(configuration.get("searchIndex"));
+            String mac = normalizeMac(valueString(configuration, "deviceMac"));
+            if (index == null || index < 0 || index > 0xFF || StrUtil.isBlank(mac)) return null;
+            return String.format("%02X", index) + mac;
+        }
+        return null;
+    }
+
+    private Long longValue(Object value) {
+        if (value instanceof Number) return ((Number) value).longValue();
+        if (value == null) return null;
+        try {
+            return Long.valueOf(String.valueOf(value));
+        } catch (NumberFormatException ignore) {
+            return null;
+        }
+    }
+
+    private Integer protocolByteValue(String value) {
+        String normalized = normalizeProtocolByte(value);
+        if (normalized == null) return null;
+        try {
+            return Integer.valueOf(normalized, 16);
+        } catch (NumberFormatException ignore) {
+            return null;
+        }
     }
 
     /**
@@ -1335,7 +1538,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         VersionDO firmware = resolveUpgradeFirmware(device, reqVO.getVersionId());
 
         if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            // 不再依赖 version.otaVersionCode；F1/09 的 1B 值直接取目标固件的 version.protocol（协议版本）。
+            // 不再依赖 version.otaVersionCode；F1/09 的 1B 值由目标固件 version.version 转换得到（例如 v2.3 -> 0x23）。
             // 列表层面所有网关都展示“升级”；真正下发时仍必须保证 MQTT 网关在线，
             // 避免把离线设备误报成“已触发升级”。
             assertGatewayMqttOnline(device);
@@ -1420,8 +1623,13 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (StrUtil.isBlank(firmware.getVersion())) {
             throw new IllegalArgumentException("固件未配置固件版本: versionId=" + firmware.getId());
         }
-        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(firmware.getProtocol())) {
-            throw new IllegalArgumentException("网关固件未配置协议版本，F1/09 无法下发: versionId=" + firmware.getId());
+        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            try {
+                GatewayFirmwareVersionCodec.toFirmwareVersionByte(firmware.getVersion());
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalArgumentException("网关固件版本无法转换为F1/09的1Byte HEX: versionId="
+                        + firmware.getId() + ", version=" + firmware.getVersion() + "; " + ex.getMessage(), ex);
+            }
         }
     }
 
@@ -1433,7 +1641,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 && !Objects.equals(firmware.getModelId(), device.getModelId())) return false;
         if (StrUtil.isNotBlank(firmware.getDeviceModel()) && StrUtil.isNotBlank(device.getHardwareVersion())
                 && !Objects.equals(normalizeVersion(firmware.getDeviceModel()), normalizeVersion(device.getHardwareVersion()))) return false;
-        // 网关的 version.protocol 是 F1/09 要下发的“目标协议版本”，不是当前设备兼容键，不能要求与当前值相等。
+        // 网关 F1/09 已改为使用 version.version 的固件版本编码；version.protocol 仅保留为固件元数据，不能拿当前协议版本阻断网关升级。
         if (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
                 && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
                 && !Objects.equals(normalizeVersion(firmware.getProtocol()), normalizeVersion(device.getProtocolVersion()))) return false;

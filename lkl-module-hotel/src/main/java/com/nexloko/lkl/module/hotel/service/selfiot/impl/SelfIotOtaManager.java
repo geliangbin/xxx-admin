@@ -46,7 +46,7 @@ import java.util.Objects;
  *   <li>不创建任何 OTA 后台调度任务，不扫描等待在线任务。</li>
  *   <li>管理员点击升级时即时检查父网关在线状态；离线直接拒绝本次 OTA。</li>
  *   <li>固件元数据（含下载URL）统一从 version 表读取，不接受前端直接传 URL。</li>
- *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 协议版本；该字节直接取 version.protocol，不再单独维护 OTA 版本码。</li>
+ *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 固件版本；该字节由 version.version 转换为 1Byte HEX（例如 v2.3 -> 0x23）。</li>
  *   <li>OTA 过程由 C2/04~07 事件驱动；设备重新上报目标 firmwareVersion 时即时收敛为成功。</li>
  * </ul>
  */
@@ -184,8 +184,8 @@ public class SelfIotOtaManager {
         payload.put("fileMd5", firmware.getFileMd5());
         payload.put("fileSize", firmware.getFileSizeBytes());
 
-        // 当前 PDF 模式的实际 MQTT 帧发送 F1/09 + 1B 协议版本。
-        // 该字节必须直接取 version.protocol，不能从 version.version（固件展示版本）推导。
+        // 当前 PDF 模式的实际 MQTT 帧发送 F1/09 + 1B 固件版本。
+        // 该字节必须由 version.version（固件版本）转换得到，例如 v2.3 -> 0x23；version.protocol 仅作为固件元数据。
         // URL 的唯一可信来源仍是 version.url，绝不接受前端在升级请求中直接指定 filepath。
         payload.put("productId", targetProductKey);
         payload.put("deviceId", targetMac);

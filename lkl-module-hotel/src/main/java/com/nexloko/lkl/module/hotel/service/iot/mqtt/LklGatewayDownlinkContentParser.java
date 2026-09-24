@@ -308,14 +308,11 @@ public final class LklGatewayDownlinkContentParser {
             case 0x09:
                 requireExactLength(content, 1, "F1/09", warnings);
                 if (content.length >= 1) {
-                    int protocolVersionByte = unsigned(content[0]);
-                    String protocolVersionHex = hexByte(content[0]);
-                    fields.put("targetProtocolVersionByte", protocolVersionByte);
-                    fields.put("targetProtocolVersionHex", protocolVersionHex);
-                    // 兼容旧调试页面字段名，值的真实语义已经明确为协议版本。
-                    fields.put("targetFirmwareVersionByte", protocolVersionByte);
-                    fields.put("targetFirmwareVersionHex", protocolVersionHex);
-                    fields.put("note", "F1/09的1B直接取version.protocol（版本管理的协议版本），例如25->0x25；固件URL不在该帧中传输");
+                    int firmwareVersionByte = unsigned(content[0]);
+                    String firmwareVersionHex = hexByte(content[0]);
+                    fields.put("targetFirmwareVersionByte", firmwareVersionByte);
+                    fields.put("targetFirmwareVersionHex", firmwareVersionHex);
+                    fields.put("note", "F1/09的1B由version.version固件版本转换，例如v2.3->0x23；version.protocol不作为该帧payload，固件URL也不在该帧中传输");
                 }
                 break;
             case 0x0A:
