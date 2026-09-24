@@ -52,6 +52,13 @@ public class FileController {
         return success(retVo.getUrl());
     }
 
+    @PostMapping("/upload-gateway-firmware")
+    @Operation(summary = "上传固定路径的网关 WiFi 或蓝牙固件")
+    public CommonResult<UploadRetVo> uploadGatewayFirmware(@RequestParam("file") MultipartFile file,
+                                                            @RequestParam("slot") String slot) {
+        return success(storageService.uploadFixedGatewayFirmware(file, slot));
+    }
+
     /**
      * 替换文件：覆盖旧下载地址对应的存储对象，返回的下载地址保持不变。
      *
@@ -122,7 +129,15 @@ public class FileController {
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(60000);
-        conn.setInstanceFollowRedirects(true);
+        // 不跟随跳转，避免存储域名将后台下载代理重定向到未校验的主机。
+        conn.setInstanceFollowRedirects(false);
+        int status = conn.getResponseCode();
+        if (status != HttpURLConnection.HTTP_OK) {
+            conn.disconnect();
+            response.sendError(status >= 400 && status <= 599 ? status : HttpServletResponse.SC_BAD_GATEWAY,
+                    "存储对象下载失败");
+            return;
+        }
         String contentType = conn.getContentType();
         response.setContentType(StringUtils.isNotBlank(contentType) ? contentType : "application/octet-stream");
         response.setHeader("Content-Disposition",

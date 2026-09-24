@@ -40,7 +40,8 @@ public class StorageService {
 
     @PostConstruct
     public void init() {
-        log.info("init... storageProperties = {}", storageProperties);
+        // StorageProperties includes MinIO credentials; never print the whole object.
+        log.info("初始化文件存储 provider={}", storageProperties.getProvider());
 
         String provider = storageProperties.getProvider();
         if (StringUtils.isBlank(provider)) {
@@ -147,6 +148,13 @@ public class StorageService {
         return minioService.getFixedGatewayFirmwareFileName(slot);
     }
 
+    public void assertFixedGatewayFirmwareExists(String slot) {
+        if (!StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(storageProperties.getProvider())) {
+            throw new ServerException(500, "固定网关固件当前只支持 MinIO 存储");
+        }
+        minioService.assertFixedGatewayFirmwareExists(slot);
+    }
+
     /**
      * 删除文件
      */
@@ -173,6 +181,7 @@ public class StorageService {
         if (StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider) && storageProperties.getMinio() != null) {
             addHost(allowedHosts, storageProperties.getMinio().getEndpoint());
             addHost(allowedHosts, storageProperties.getMinio().getPublicEndpoint());
+            addHost(allowedHosts, storageProperties.getMinio().getFirmwarePublicEndpoint());
         } else if (StorageConstant.PROVIDER_OSS.equalsIgnoreCase(provider) && storageProperties.getOss() != null) {
             addHost(allowedHosts, storageProperties.getOss().getEndpoint());
             addHost(allowedHosts, storageProperties.getOss().getDomainUrl());

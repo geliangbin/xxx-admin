@@ -5,6 +5,7 @@ import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionHardwareMatchRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.version.vo.VersionPageReqVO;
@@ -365,7 +366,12 @@ public class VersionServiceImpl implements VersionService {
         if (slot == null) {
             return;
         }
-        reqVO.setUrl(storageService.getFixedGatewayFirmwareUrl(slot));
+        String expectedUrl = storageService.getFixedGatewayFirmwareUrl(slot);
+        if (!expectedUrl.equals(reqVO.getUrl())) {
+            throw new ServiceException(400, "请先在当前版本表单上传网关 .bin 固件；网关固件只能使用固定下载地址");
+        }
+        storageService.assertFixedGatewayFirmwareExists(slot);
+        reqVO.setUrl(expectedUrl);
         reqVO.setOriginal(storageService.getFixedGatewayFirmwareFileName(slot));
     }
 
@@ -393,17 +399,23 @@ public class VersionServiceImpl implements VersionService {
      */
     private void deactivateOtherSpecialGatewayVersions(VersionDO current) {
         String slot = resolveGatewayFirmwareSlot(current.getDeviceType(), current.getProductName());
-        if (slot == null || current.getId() == null || StrUtil.isBlank(current.getProductName())) {
+        if (slot == null || current.getId() == null) {
             return;
         }
-        VersionDO update = new VersionDO();
-        update.setStatus(0);
-        versionMapper.update(update, new LambdaQueryWrapper<VersionDO>()
+        // Different product names and hardware models can still point to the SAME fixed object.
+        // Disable every competing record in this slot before another OTA can use stale metadata.
+        List<VersionDO> active = versionMapper.selectList(new LambdaQueryWrapper<VersionDO>()
                 .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
-                .eq(VersionDO::getDeviceType, current.getDeviceType())
-                .eq(VersionDO::getProductName, current.getProductName())
+                .eq(VersionDO::getDeviceType, 7)
                 .eq(VersionDO::getStatus, 1)
                 .ne(VersionDO::getId, current.getId()));
+        for (VersionDO competing : active) {
+            if (!slot.equals(resolveGatewayFirmwareSlot(competing.getDeviceType(), competing.getProductName()))) continue;
+            VersionDO update = new VersionDO();
+            update.setId(competing.getId());
+            update.setStatus(0);
+            versionMapper.updateById(update);
+        }
     }
 
     /**
@@ -494,7 +506,7 @@ public class VersionServiceImpl implements VersionService {
         reqVO.setRemark(trimToNull(reqVO.getRemark()));
 
         if (oldVersion != null) {
-            if (StrUtil.isNotBlank(oldVersion.getUrl())) {
+            if (StrUtil.isNotBlank(oldVersion.getUrl()) && !isFixedGatewayUploadUrl(reqVO.getUrl())) {
                 reqVO.setUrl(oldVersion.getUrl());
             }
             if (StrUtil.isBlank(reqVO.getOriginal())) reqVO.setOriginal(oldVersion.getOriginal());
@@ -510,6 +522,12 @@ public class VersionServiceImpl implements VersionService {
             reqVO.setFileSize(formatFileSize(reqVO.getFileSizeBytes()));
         }
         if (reqVO.getStatus() == null) reqVO.setStatus(1);
+    }
+
+    private boolean isFixedGatewayUploadUrl(String url) {
+        if (StrUtil.isBlank(url)) return false;
+        return url.equals(storageService.getFixedGatewayFirmwareUrl("wifi"))
+                || url.equals(storageService.getFixedGatewayFirmwareUrl("bluetooth"));
     }
 
     private void normalizePageReq(VersionPageReqVO reqVO) {

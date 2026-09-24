@@ -32,4 +32,8 @@ public class UploadRetVo {
      */
     private String provider;
 
+    /** 固定固件上传后的实际字节数和 MD5，供 OTA 版本记录更新。 */
+    private Long size;
+    private String md5;
+
 }
