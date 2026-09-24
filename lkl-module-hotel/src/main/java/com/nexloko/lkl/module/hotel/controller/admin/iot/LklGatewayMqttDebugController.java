@@ -1433,7 +1433,7 @@ public class LklGatewayMqttDebugController {
 
     @PermitAll
     @GetMapping("/command-traces")
-    @Operation(summary = "调试：按commandId返回一条下发关联的0..N条真实设备上报")
+    @Operation(summary = "调试：按commandId返回一条下发关联的0..N条真实设备回复（不含主动上报）")
     public CommonResult<List<LklGatewayMqttDebugCommandTraceRespVO>> listDebugCommandTraces(
             @RequestParam("gatewayMac") String gatewayMac,
             @RequestParam("commandIds") String commandIds,
@@ -1501,7 +1501,8 @@ public class LklGatewayMqttDebugController {
         for (LklGatewayMqttDebugCommandTraceRespVO trace : traces.values()) {
             trace.getReports().sort(Comparator.comparing(
                     SelfIotMqttEventRespVO::getId, Comparator.nullsLast(Long::compareTo)));
-            trace.setReportCount(trace.getReports().size());
+            trace.setReplyCount(trace.getReports().size());
+            trace.setReportCount(trace.getReports().size()); // 兼容旧前端字段
         }
         return success(new ArrayList<>(traces.values()));
     }

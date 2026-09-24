@@ -153,13 +153,14 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 .gt(afterId != null, SelfIotDeviceEventDO::getId, afterId)
                 .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .and(wrapper -> wrapper
-                        .isNull(SelfIotDeviceEventDO::getCommandAckMatched)
-                        .or()
-                        .eq(SelfIotDeviceEventDO::getCommandAckMatched, false))
-                .and(wrapper -> wrapper
-                        .isNull(SelfIotDeviceEventDO::getMatchedCommandNo)
-                        .or()
-                        .eq(SelfIotDeviceEventDO::getMatchedCommandNo, ""))
+                        .and(report -> report
+                                .and(ack -> ack.isNull(SelfIotDeviceEventDO::getCommandAckMatched)
+                                        .or().eq(SelfIotDeviceEventDO::getCommandAckMatched, false))
+                                .and(no -> no.isNull(SelfIotDeviceEventDO::getMatchedCommandNo)
+                                        .or().eq(SelfIotDeviceEventDO::getMatchedCommandNo, "")))
+                        // 历史C4曾被写入matchedCommandNo也要保留在MAC日志流，不再误认为唯一回复。
+                        .or(ble -> ble.eq(SelfIotDeviceEventDO::getLogType, "C4")
+                                .eq(SelfIotDeviceEventDO::getLogSubType, "01")))
                 .orderByDesc(SelfIotDeviceEventDO::getId)
                 .last("LIMIT " + candidateLimit);
         List<SelfIotDeviceEventDO> events = eventMapper.selectList(reportQuery);
@@ -396,13 +397,29 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             if (StrUtil.isNotBlank(event.getMatchedCommandNo()) && relatedDebugCommandsByNo != null) {
                 relatedCommand = relatedDebugCommandsByNo.get(event.getMatchedCommandNo().trim());
             }
-            if (relatedCommand == null && event.getLogId() != null && relatedDebugCommands != null) {
+            if (relatedCommand == null && StrUtil.isBlank(event.getMatchedCommandNo())
+                    && event.getLogId() != null && relatedDebugCommands != null) {
                 relatedCommand = relatedDebugCommands.get(event.getLogId());
             }
         }
-        boolean inferredTerminalAck = isSameTerminalDebugAck(relatedCommand, event);
-        boolean effectiveAckMatched = Boolean.TRUE.equals(event.getCommandAckMatched()) || inferredTerminalAck;
-        String effectiveCommandNo = StrUtil.isNotBlank(event.getMatchedCommandNo())
+        // 查询层不能仅凭相同logId把心跳/别的指令/别的门锁归入本条下发。
+        // 持久化matchedCommandNo必须指向实际命令；无持久化证据时再要求服务器接收时间窗。
+        boolean verifiedDebugRelation = false;
+        if (debugQuery && relatedCommand != null) {
+            MqttCommandFrameView signature = resolveMqttCommandFrame(
+                    relatedCommand, safeParseMap(relatedCommand.getPayloadJson()));
+            boolean durableRelation = StrUtil.isNotBlank(event.getMatchedCommandNo())
+                    && Objects.equals(event.getMatchedCommandNo().trim(), relatedCommand.getCommandNo());
+            boolean sameTransportId = Objects.equals(event.getLogId(), relatedCommand.getProtocolCommandId())
+                    && MqttDebugReplyGuard.inWindow(relatedCommand.getSendTime(), event.getReceiveTime(), relatedCommand.getExpireTime());
+            verifiedDebugRelation = MqttDebugReplyGuard.matches(signature.cmdType, signature.cmdSubType,
+                    signature.contentHex, event.getLogType(), event.getLogSubType(), vo.getContentHex())
+                    && (durableRelation || sameTransportId);
+            if (!verifiedDebugRelation) relatedCommand = null;
+        }
+        boolean inferredTerminalAck = verifiedDebugRelation && isSameTerminalDebugAck(relatedCommand, event);
+        boolean effectiveAckMatched = (Boolean.TRUE.equals(event.getCommandAckMatched()) && (!debugQuery || verifiedDebugRelation)) || inferredTerminalAck;
+        String effectiveCommandNo = (!debugQuery || verifiedDebugRelation) && StrUtil.isNotBlank(event.getMatchedCommandNo())
                 ? event.getMatchedCommandNo()
                 : inferredTerminalAck && relatedCommand != null ? relatedCommand.getCommandNo() : null;
         vo.setCommandAckMatched(effectiveAckMatched);
@@ -419,7 +436,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
 
         boolean transportCommandMatched = debugQuery
-                && relatedCommand != null
+                && verifiedDebugRelation && relatedCommand != null
                 && MqttDebugEventSourcePolicy.isDebugRelatedCommandStatus(relatedCommand.getStatus());
         boolean commandResponse = MqttDebugEventSourcePolicy.isCommandResponse(
                 effectiveAckMatched, effectiveCommandNo, transportCommandMatched);
@@ -434,7 +451,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         } else if (StrUtil.isNotBlank(event.getMatchedCommandNo())) {
             sourceName = "下发响应（commandNo已匹配）";
         } else {
-            sourceName = "下发响应（当前待回复commandId关联）";
+            sourceName = "下发响应（指令ID、类型、内容及接收时间已核对）";
         }
         vo.setSourceName(sourceName);
         String responsePayloadJson = event.getPayloadJson();
