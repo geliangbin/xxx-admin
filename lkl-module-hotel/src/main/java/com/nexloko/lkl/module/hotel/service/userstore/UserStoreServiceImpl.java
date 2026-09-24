@@ -598,6 +598,7 @@ public class UserStoreServiceImpl implements UserStoreService {
                     respVO.setId(store.getId());
                     respVO.setName(store.getName());
                     respVO.setCode(store.getCode());
+                    respVO.setDeptId(store.getDeptId());
                     return respVO;
                 })
                 .collect(Collectors.toList());
