@@ -35,6 +35,10 @@ public final class LklGatewayUplinkContentParserTest {
         check(Integer.valueOf(1).equals(configs.get(2).get("slotIndex")), "F0/04 槽位");
         check("FFFFFFFFFFFF".equals(configs.get(3).get("deviceMac")), "F0/05 搜索设备MAC");
         check("配置搜索从机广播".equals(configs.get(3).get("configName")), "F0/05 配置名称");
+        check("F001076E65786C6F6B6F".equals(configs.get(0).get("recordHex")), "F0/01 应保留完整协议记录HEX");
+        check("F002083132333435363738".equals(configs.get(1).get("recordHex")), "F0/02 应保留完整协议记录HEX");
+        check("F0040701CDC4D63D55E0".equals(configs.get(2).get("recordHex")), "F0/04 应保留完整协议记录HEX");
+        check(Integer.valueOf(10).equals(configs.get(2).get("recordLength")), "F0/04 完整记录长度=3B头+7B值");
 
         LklGatewayUplinkContentParser.DecodedContent keyDecoded = LklGatewayUplinkContentParser.parse(
                 0xC3, 0x01, LklHexUtils.fromHex("F00906112233445566"));
@@ -42,6 +46,7 @@ public final class LklGatewayUplinkContentParserTest {
         check(!keyFields.containsKey("contentHex"), "F0/09 A密钥链不得暴露外层contentHex");
         List<Map<String, Object>> keyConfigs = (List<Map<String, Object>>) keyFields.get("configurations");
         check(!keyConfigs.get(0).containsKey("valueHex"), "F0/09 A密钥不得暴露valueHex");
+        check(!keyConfigs.get(0).containsKey("recordHex"), "F0/09 A密钥不得暴露recordHex");
         check("读卡A密钥已隐藏".equals(keyConfigs.get(0).get("decodedValue")), "F0/09 应输出脱敏语义");
 
         System.out.println("PASS " + count + " F2/01 -> C3/01 F0 parser checks");

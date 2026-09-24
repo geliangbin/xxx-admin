@@ -196,6 +196,12 @@ public final class LklGatewayUplinkContentParser {
             Map<String, Object> item = decodeF0Configuration(configSubType, value);
             item.put("hasF0TypePrefix", hasTypePrefix);
             item.put("declaredLength", length);
+            item.put("recordLength", length + 3);
+            // 调试台“F0 配置明细”需要看到每一条配置对应的协议 HEX。
+            // F0/09 是读卡 A 密钥，仍然禁止通过 recordHex 反向暴露。
+            if (configSubType != 0x09) {
+                item.put("recordHex", "F0" + hexByte(configSubType) + hexByte(length) + LklHexUtils.toHex(value));
+            }
             configurations.add(item);
         }
         fields.put("configurations", configurations);
@@ -228,6 +234,11 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> config = decodeF0Configuration(configSubType, value);
         config.put("hasF0TypePrefix", hasTypePrefix);
         if (nestedLength != null) config.put("declaredLength", nestedLength);
+        int canonicalLength = nestedLength != null ? nestedLength : value.length;
+        if (configSubType != 0x09 && canonicalLength == value.length) {
+            config.put("recordLength", canonicalLength + 3);
+            config.put("recordHex", "F0" + hexByte(configSubType) + hexByte(canonicalLength) + LklHexUtils.toHex(value));
+        }
         fields.put("configuration", config);
     }
 

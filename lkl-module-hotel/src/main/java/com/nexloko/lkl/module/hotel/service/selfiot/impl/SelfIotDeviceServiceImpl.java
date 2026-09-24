@@ -458,6 +458,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         String responsePayloadJson = event.getPayloadJson();
         if (debugQuery) {
             enrichDebugF0ConfigurationChain(vo, event, persisted);
+            recoverDebugC301ProtocolPayload(vo, event, persisted);
             enrichDebugF0Reply(vo, event, persisted, relatedCommand);
             // 只改 debug API 的响应视图，不回写 h_self_iot_device_event.payload_json。
             // 这样详情 JSON 中 decoded.configuration.decodedValue/wifiPassword 也能直接看到真实值，
@@ -525,6 +526,131 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
         vo.setF0ConfigurationCount(configurations.size());
         vo.setF0Configurations(configurations);
+    }
+
+
+    /**
+     * C3/01 调试视图兜底恢复完整协议 HEX。
+     *
+     * <p>历史版本/并发首副本可能已经保存 decoded.configurations，却没有保存 content_hex/raw_payload_hex，
+     * 前端过去只能用空 content 重建出 C3/01 + 00。这里仅在 debug 查询读侧，根据“设备已经落库的结构化配置”
+     * 逐条恢复 F0 + subType + len + value，并在 UTC/logId/gatewayMac 等固定字段都可靠时恢复完整 0x51。
+     * 该逻辑不回写数据库；一旦包含 F0/09 读卡 A 密钥，绝不恢复原始 HEX。</p>
+     */
+    private void recoverDebugC301ProtocolPayload(SelfIotMqttEventRespVO vo,
+                                                 SelfIotDeviceEventDO event,
+                                                 Map<String, Object> persisted) {
+        if (vo == null || event == null
+                || !"C3".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogType(), ""))
+                || !"01".equalsIgnoreCase(StrUtil.blankToDefault(event.getLogSubType(), ""))) {
+            return;
+        }
+
+        String contentHex = normalizeStoredHex(vo.getContentHex());
+        if (contentHex == null) {
+            contentHex = buildF0ConfigurationChainHex(vo.getF0Configurations());
+            if (contentHex != null) {
+                vo.setContentHex(contentHex);
+            }
+        }
+        if (contentHex == null || normalizeStoredHex(vo.getRawPayloadHex()) != null) {
+            return;
+        }
+
+        Long utcSeconds = longValue(persisted == null ? null : persisted.get("utcSeconds"));
+        Long logId = event.getLogId();
+        Integer logType = protocolByteValue(event.getLogType());
+        Integer logSubType = protocolByteValue(event.getLogSubType());
+        String gatewayMac = normalizeMac(event.getGatewayMac());
+        if (utcSeconds == null || logId == null || logType == null || logSubType == null
+                || StrUtil.isBlank(gatewayMac)) {
+            return;
+        }
+        try {
+            vo.setRawPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
+                    gatewayMac, utcSeconds, logId, logType, logSubType, LklHexUtils.fromHex(contentHex)));
+        } catch (Exception ex) {
+            log.debug("[MQTT调试][C3/01原始帧恢复失败][eventId={}][gatewayMac={}]", event.getId(), gatewayMac, ex);
+        }
+    }
+
+    private String buildF0ConfigurationChainHex(List<Map<String, Object>> configurations) {
+        if (configurations == null || configurations.isEmpty()) return null;
+        StringBuilder chain = new StringBuilder();
+        for (Map<String, Object> configuration : configurations) {
+            if (configuration == null) return null;
+            String type = normalizeProtocolByte(valueString(configuration, "configType", "configTypeHex"));
+            String subType = normalizeProtocolByte(valueString(configuration, "configSubType", "configSubTypeHex"));
+            if (!"F0".equals(type) || subType == null || "09".equals(subType)) {
+                return null;
+            }
+
+            String recordHex = normalizeStoredHex(valueString(configuration, "recordHex"));
+            if (recordHex != null && recordHex.startsWith("F0" + subType) && recordHex.length() >= 6) {
+                chain.append(recordHex);
+                continue;
+            }
+
+            String valueHex = normalizeStoredHex(valueString(configuration, "valueHex"));
+            if (valueHex == null) {
+                valueHex = deriveF0ValueHex(configuration, subType);
+            }
+            if (valueHex == null || valueHex.length() / 2 > 0xFF) {
+                return null;
+            }
+            String canonicalRecord = "F0" + subType + String.format("%02X", valueHex.length() / 2) + valueHex;
+            configuration.put("recordHex", canonicalRecord);
+            configuration.put("recordLength", valueHex.length() / 2 + 3);
+            chain.append(canonicalRecord);
+        }
+        return chain.toString();
+    }
+
+    private String deriveF0ValueHex(Map<String, Object> configuration, String subType) {
+        if ("01".equals(subType) || "02".equals(subType)) {
+            String text = "01".equals(subType)
+                    ? valueString(configuration, "wifiName", "decodedValue")
+                    : valueString(configuration, "wifiPassword", "decodedValue");
+            if (StrUtil.isBlank(text) || text.toUpperCase(Locale.ROOT).contains("REDACTED")
+                    || text.contains("已隐藏") || text.contains("已脱敏")) {
+                return null;
+            }
+            return LklHexUtils.toHex(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if ("04".equals(subType)) {
+            Integer marker = integerValue(configuration.get("f004Marker"));
+            if (marker == null) marker = integerValue(configuration.get("slotIndex"));
+            String mac = normalizeMac(valueString(configuration, "childMac"));
+            if (marker == null || marker < 0 || marker > 0xFF || StrUtil.isBlank(mac)) return null;
+            return String.format("%02X", marker) + mac;
+        }
+        if ("05".equals(subType)) {
+            Integer index = integerValue(configuration.get("searchIndex"));
+            String mac = normalizeMac(valueString(configuration, "deviceMac"));
+            if (index == null || index < 0 || index > 0xFF || StrUtil.isBlank(mac)) return null;
+            return String.format("%02X", index) + mac;
+        }
+        return null;
+    }
+
+    private Long longValue(Object value) {
+        if (value instanceof Number) return ((Number) value).longValue();
+        if (value == null) return null;
+        try {
+            return Long.valueOf(String.valueOf(value));
+        } catch (NumberFormatException ignore) {
+            return null;
+        }
+    }
+
+    private Integer protocolByteValue(String value) {
+        String normalized = normalizeProtocolByte(value);
+        if (normalized == null) return null;
+        try {
+            return Integer.valueOf(normalized, 16);
+        } catch (NumberFormatException ignore) {
+            return null;
+        }
     }
 
     /**

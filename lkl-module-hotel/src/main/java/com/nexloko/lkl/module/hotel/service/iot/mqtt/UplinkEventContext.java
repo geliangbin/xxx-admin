@@ -175,6 +175,7 @@ public class UplinkEventContext {
         configuration.put("wifiPassword", "<REDACTED>");
         configuration.put("decodedValue", "<WIFI密码已脱敏>");
         configuration.put("valueHex", "<REDACTED>");
+        configuration.put("recordHex", "<REDACTED>");
     }
 
     @SuppressWarnings("unchecked")
