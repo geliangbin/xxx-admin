@@ -52,7 +52,7 @@ public enum DeviceTypeEnum {
 
     /**
      * 获取设备类型字符串（用于数据库查询）
-     * @return MASTER_LOCK / POWER_SWITCH / GETWAY
+     * @return MASTER_LOCK / POWER_SWITCH / GETEWAY
      */
     public String getTypeStr() {
         switch (this) {
@@ -61,7 +61,7 @@ public enum DeviceTypeEnum {
             case POWER_SWITCH:
                 return "POWER_SWITCH";
             case GATEWAY:
-                return "GETWAY";
+                return "GATEWAY";
             default:
                 return "MASTER_LOCK";
         }
