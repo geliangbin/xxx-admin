@@ -38,7 +38,15 @@ public class FileController {
 
     @PostMapping("/upload")
     @Operation(summary = "上传文件")
-    public CommonResult<String> upload(@RequestParam("file") MultipartFile file) {
+    public CommonResult<String> upload(@RequestParam("file") MultipartFile file,
+                                       @RequestParam(value = "directory", required = false) String directory) {
+        // 版本管理中的两类网关固件使用固定 MinIO 对象，URL 永久不变。
+        // 前端只允许传 gateway-firmware/wifi 或 gateway-firmware/bluetooth，后端再次白名单校验。
+        if (StringUtils.startsWithIgnoreCase(StringUtils.defaultString(directory), "gateway-firmware/")) {
+            String slot = directory.substring("gateway-firmware/".length());
+            UploadRetVo retVo = storageService.uploadFixedGatewayFirmware(file, slot);
+            return success(retVo.getUrl());
+        }
         String fileName = buildFileName(file.getOriginalFilename());
         UploadRetVo retVo = storageService.uploadFile(file, fileName);
         return success(retVo.getUrl());

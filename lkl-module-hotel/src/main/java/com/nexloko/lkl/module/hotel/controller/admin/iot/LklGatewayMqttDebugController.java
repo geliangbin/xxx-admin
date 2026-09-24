@@ -155,8 +155,35 @@ public class LklGatewayMqttDebugController {
     @GetMapping("/ota/firmware-options")
     @Operation(summary = "调试：查询当前网关 F1/09 可选择的版本管理固件")
     public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptions(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("deviceModel") String deviceModel) {
+        return success(gatewayOtaFirmwareDebugService.listOptions(gatewayMac, deviceModel));
+    }
+
+    /**
+     * F1/09 当前主查询入口：仅根据 gatewayMac 自动匹配当前网关硬件型号，
+     * 返回版本管理中所有可升级固件；每条记录的 contentHex 由固件版本 version.version 转换得到。
+     */
+    @PermitAll
+    @GetMapping("/ota/firmware-options-by-gateway")
+    @Operation(summary = "调试：按当前网关查询 F1/09 可升级固件，content取固件版本HEX")
+    public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptionsByGateway(
             @RequestParam("gatewayMac") String gatewayMac) {
-        return success(gatewayOtaFirmwareDebugService.listOptions(gatewayMac));
+        return success(gatewayOtaFirmwareDebugService.listOptionsByGateway(gatewayMac));
+    }
+
+    /**
+     * 旧版 protocol 查询入口，仅为兼容旧浏览器保留。
+     * 新版页面使用 /ota/firmware-options-by-gateway，F1/09 content 改为固件版本 version.version 的 1B HEX。
+     */
+    @Deprecated
+    @PermitAll
+    @GetMapping("/ota/firmware-options-by-protocol")
+    @Operation(summary = "调试：兼容旧版按protocol查询F1/09固件（新版不再使用）")
+    public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptionsByProtocol(
+            @RequestParam("gatewayMac") String gatewayMac,
+            @RequestParam("protocol") String protocol) {
+        return success(gatewayOtaFirmwareDebugService.listOptionsByProtocol(gatewayMac, protocol));
     }
 
     @PermitAll
@@ -1700,7 +1727,8 @@ public class LklGatewayMqttDebugController {
      * F1/09 结构化请求的版本管理解析。
      *
      * <p>full payloadHex 模式继续作为底层协议调试逃生口；正常页面 F1/09 必须传 firmwareId。
-     * 服务端忽略浏览器传来的 contentHex，使用 version 表重新生成，避免固件选择与实际下发不一致。</p>
+     * 服务端忽略浏览器传来的 contentHex/otaProtocolHex，重新读取 version.version 并转换为 1B HEX，
+     * 避免页面字段与真实固件版本不一致。</p>
      */
     private GatewayOtaFirmwareDebugService.ResolvedFirmware resolveAndPrepareF109(
             LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
@@ -1711,13 +1739,17 @@ public class LklGatewayMqttDebugController {
                 || !"09".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdSubTypeHex()))) {
             return null;
         }
+        // F1/09 的 1B 字节固定来自目标固件 version.version 转换结果。
+        // 浏览器只提交 firmwareId；旧 otaProtocolHex / otaDeviceModelHex 字段不再参与实际组帧。
         GatewayOtaFirmwareDebugService.ResolvedFirmware resolved =
-                gatewayOtaFirmwareDebugService.resolveForPublish(gatewayMac, reqVO.getFirmwareId());
+                gatewayOtaFirmwareDebugService.resolveForPublishByFirmwareVersion(
+                        gatewayMac, reqVO.getFirmwareId());
         reqVO.setContentText(null);
         reqVO.setContentHex(resolved.getContentHex());
-        log.info("[LKL网关MQTT联调][F1/09固件解析][gatewayMac={}, firmwareId={}, firmwareVersion={}, protocolVersion={}, contentHex={}, url={}]",
+        log.info("[LKL网关MQTT联调][F1/09固件解析][gatewayMac={}, firmwareId={}, firmwareVersion={}, protocolVersion={}, deviceModel={}, contentHex={}, url={}]",
                 gatewayMac, resolved.getFirmware().getId(), resolved.getFirmware().getVersion(),
-                resolved.getFirmware().getProtocol(), resolved.getContentHex(), resolved.getFirmware().getUrl());
+                resolved.getFirmware().getProtocol(), resolved.getFirmware().getDeviceModel(),
+                resolved.getContentHex(), resolved.getFirmware().getUrl());
         return resolved;
     }
 

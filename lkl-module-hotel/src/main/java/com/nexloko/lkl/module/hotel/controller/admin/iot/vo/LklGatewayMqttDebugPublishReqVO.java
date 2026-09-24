@@ -37,10 +37,24 @@ public class LklGatewayMqttDebugPublishReqVO {
     /**
      * F1/09 网关OTA目标版本ID。
      *
-     * <p>只信任 versionId；服务端会重新读取 version 表并覆盖 contentHex，
-     * 防止浏览器手工篡改版本字节或下载地址。</p>
+     * <p>只信任 versionId；服务端会重新读取 version 表，以 version.version（固件版本）
+     * 转换出 F1/09 的 1B content 并覆盖 contentHex，防止浏览器手工篡改。</p>
      */
     private Long firmwareId;
+
+    /**
+     * @deprecated 旧版页面手工输入的目标协议版本。
+     * 新版 F1/09 不再使用该字段，实际 content 只由 firmwareId 对应的 version.version 转换生成。
+     */
+    @Deprecated
+    private String otaProtocolHex;
+
+    /**
+     * @deprecated 更早版本把 F1/09 的 1B 字节命名为 deviceModel。
+     * 仅为兼容历史请求保留；新版页面只提交 firmwareId。
+     */
+    @Deprecated
+    private String otaDeviceModelHex;
 
     /** 指令内容 HEX。contentHex 和 contentText 二选一；都为空时内容长度为0。 */
     private String contentHex;

@@ -215,6 +215,7 @@ lkl:
       endpoint: http://47.106.197.206:9001
       # 前端图片预览访问地址，前缀改成 /minio
       publicEndpoint: https://www.nexloko.com/minio
+      firmwarePublicEndpoint: http://www.nexloko.com/minio
       key: nexloko_minio_root
       secret: NxLk-MinIO-2026@Q8m#R7z!T2p
       bucketName: prod

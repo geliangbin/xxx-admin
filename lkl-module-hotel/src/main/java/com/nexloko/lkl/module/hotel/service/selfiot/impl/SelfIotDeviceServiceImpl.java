@@ -32,6 +32,7 @@ import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentPars
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.GatewayFirmwareVersionCodec;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
@@ -1537,7 +1538,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         VersionDO firmware = resolveUpgradeFirmware(device, reqVO.getVersionId());
 
         if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            // 不再依赖 version.otaVersionCode；F1/09 的 1B 值直接取目标固件的 version.protocol（协议版本）。
+            // 不再依赖 version.otaVersionCode；F1/09 的 1B 值由目标固件 version.version 转换得到（例如 v2.3 -> 0x23）。
             // 列表层面所有网关都展示“升级”；真正下发时仍必须保证 MQTT 网关在线，
             // 避免把离线设备误报成“已触发升级”。
             assertGatewayMqttOnline(device);
@@ -1622,8 +1623,13 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (StrUtil.isBlank(firmware.getVersion())) {
             throw new IllegalArgumentException("固件未配置固件版本: versionId=" + firmware.getId());
         }
-        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(firmware.getProtocol())) {
-            throw new IllegalArgumentException("网关固件未配置协议版本，F1/09 无法下发: versionId=" + firmware.getId());
+        if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
+            try {
+                GatewayFirmwareVersionCodec.toFirmwareVersionByte(firmware.getVersion());
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalArgumentException("网关固件版本无法转换为F1/09的1Byte HEX: versionId="
+                        + firmware.getId() + ", version=" + firmware.getVersion() + "; " + ex.getMessage(), ex);
+            }
         }
     }
 
@@ -1635,7 +1641,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 && !Objects.equals(firmware.getModelId(), device.getModelId())) return false;
         if (StrUtil.isNotBlank(firmware.getDeviceModel()) && StrUtil.isNotBlank(device.getHardwareVersion())
                 && !Objects.equals(normalizeVersion(firmware.getDeviceModel()), normalizeVersion(device.getHardwareVersion()))) return false;
-        // 网关的 version.protocol 是 F1/09 要下发的“目标协议版本”，不是当前设备兼容键，不能要求与当前值相等。
+        // 网关 F1/09 已改为使用 version.version 的固件版本编码；version.protocol 仅保留为固件元数据，不能拿当前协议版本阻断网关升级。
         if (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
                 && StrUtil.isNotBlank(firmware.getProtocol()) && StrUtil.isNotBlank(device.getProtocolVersion())
                 && !Objects.equals(normalizeVersion(firmware.getProtocol()), normalizeVersion(device.getProtocolVersion()))) return false;

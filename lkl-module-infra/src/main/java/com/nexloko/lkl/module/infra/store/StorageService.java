@@ -121,6 +121,32 @@ public class StorageService {
         throw new ServerException(-1, "未知云存储提供商: " + provider);
     }
 
+    /** 固定网关 OTA 固件上传，仅 MinIO 支持该稳定对象语义。 */
+    public UploadRetVo uploadFixedGatewayFirmware(MultipartFile file, String slot) {
+        FileUploadUtils.validateFile(file);
+        String provider = storageProperties.getProvider();
+        if (!StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider)) {
+            throw new ServerException(500, "固定网关固件当前只支持 MinIO 存储");
+        }
+        return minioService.uploadFixedGatewayFirmware(file, slot);
+    }
+
+    public String getFixedGatewayFirmwareUrl(String slot) {
+        String provider = storageProperties.getProvider();
+        if (!StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider)) {
+            throw new ServerException(500, "固定网关固件当前只支持 MinIO 存储");
+        }
+        return minioService.getFixedGatewayFirmwareUrl(slot);
+    }
+
+    public String getFixedGatewayFirmwareFileName(String slot) {
+        String provider = storageProperties.getProvider();
+        if (!StorageConstant.PROVIDER_MINIO.equalsIgnoreCase(provider)) {
+            throw new ServerException(500, "固定网关固件当前只支持 MinIO 存储");
+        }
+        return minioService.getFixedGatewayFirmwareFileName(slot);
+    }
+
     /**
      * 删除文件
      */

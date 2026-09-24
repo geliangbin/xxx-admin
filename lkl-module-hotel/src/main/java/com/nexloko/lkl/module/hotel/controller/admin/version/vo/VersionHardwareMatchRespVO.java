@@ -24,4 +24,7 @@ public class VersionHardwareMatchRespVO {
 
     @Schema(description = "设备类型")
     private Integer deviceType;
+
+    @Schema(description = "网关固定固件槽位：wifi/bluetooth；非特殊网关为空")
+    private String gatewayFirmwareSlot;
 }

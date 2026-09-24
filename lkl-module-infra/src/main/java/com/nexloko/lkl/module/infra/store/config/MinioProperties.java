@@ -13,6 +13,12 @@ public class MinioProperties {
      */
     private String publicEndpoint;
 
+    /**
+     * 固件设备直连下载地址。网关固件因硬件限制必须使用 HTTP，不复用管理后台 HTTPS publicEndpoint。
+     * 例如：http://test-backend.nexloko.com/minio
+     */
+    private String firmwarePublicEndpoint;
+
     private String key;
     private String secret;
 

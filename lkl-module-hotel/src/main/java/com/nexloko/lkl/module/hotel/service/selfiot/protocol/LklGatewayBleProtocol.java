@@ -105,7 +105,7 @@ public final class LklGatewayBleProtocol {
         }
         if ("upgrade".equals(action)) {
             // 协议 PDF 明确定义：F1/08 是“播报语音”，F1/09 才是“wifi升级对应版本固件”，
-            // 且 F1/09 content 长度固定为 1B（版本号）。因此禁止继续发送 F1/08 + JSON 的混合帧。
+            // 且 F1/09 content 长度固定为 1B（固件版本转换字节）。因此禁止继续发送 F1/08 + JSON 的混合帧。
             String gateway = normalizeMac(gatewayMac);
             String target = normalizeMac(firstText(
                     payloadMap == null ? null : payloadMap.get("targetMac"), targetMac));
@@ -173,23 +173,23 @@ public final class LklGatewayBleProtocol {
     }
 
     /**
-     * 构建协议 PDF 定义的 OTA content：F1/09 + 1B 协议版本。
+     * 构建协议 PDF 定义的 OTA content：F1/09 + 1B 固件版本。
      *
-     * <p>这里的 1B 必须来自版本管理的 version.protocol（页面“协议版本”），
-     * 不能从 version.version（页面“固件版本”）推导。比如协议版本填写 25，实际 content=0x25。
+     * <p>这里的 1B 必须来自版本管理的 version.version（页面“固件版本”），
+     * 例如 v2.3 -> 0x23。version.protocol 仅作为协议兼容元数据，不再作为 F1/09 content。
      * 固件 URL 仍只保存在 version.url/审计数据中，F1/09 本身不携带 URL。</p>
      */
     private static byte[] buildOtaVersionContent(Map<String, Object> payloadMap) {
-        String protocolVersion = firstText(
-                payloadMap == null ? null : payloadMap.get("protocolVersion"),
-                payloadMap == null ? null : payloadMap.get("protocol"),
-                payloadMap == null ? null : payloadMap.get("otaProtocolVersion"));
-        if (StrUtil.isNotBlank(protocolVersion)) {
-            int versionByte = GatewayOtaProtocolVersionCodec.toProtocolByte(protocolVersion);
+        String firmwareVersion = firstText(
+                payloadMap == null ? null : payloadMap.get("firmwareVersion"),
+                payloadMap == null ? null : payloadMap.get("softwareversion"),
+                payloadMap == null ? null : payloadMap.get("version"));
+        if (StrUtil.isNotBlank(firmwareVersion)) {
+            int versionByte = GatewayFirmwareVersionCodec.toFirmwareVersionByte(firmwareVersion);
             return new byte[]{(byte) (versionByte & 0xFF)};
         }
 
-        throw new IllegalArgumentException("OTA缺少协议版本：F1/09 的 1B content 必须取 version.protocol，例如 25 -> 0x25");
+        throw new IllegalArgumentException("OTA缺少固件版本：F1/09 的 1B content 必须由 version.version 转换，例如 v2.3 -> 0x23");
     }
 
     private static Integer integerValue(Object value) {
