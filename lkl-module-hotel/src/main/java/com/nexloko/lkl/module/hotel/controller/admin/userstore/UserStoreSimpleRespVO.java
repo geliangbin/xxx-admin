@@ -28,4 +28,15 @@ public class UserStoreSimpleRespVO {
     @Schema(description = "门店编码", example = "SZNS001")
     private String code;
 
+    /**
+     * 关联系统部门 ID
+     *
+     * 说明：
+     * 1. 每个门店在创建时都会同步创建一个 system_dept；
+     * 2. h_store.dept_id 保存该门店对应的部门 ID；
+     * 3. 后台用户 system_users.dept_id（归属门店）应选择该部门。
+     */
+    @Schema(description = "关联系统部门ID（门店归属部门）", example = "1")
+    private Long deptId;
+
 }
