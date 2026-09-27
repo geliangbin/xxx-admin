@@ -312,7 +312,7 @@ public final class LklGatewayDownlinkContentParser {
                     String firmwareVersionHex = hexByte(content[0]);
                     fields.put("targetFirmwareVersionByte", firmwareVersionByte);
                     fields.put("targetFirmwareVersionHex", firmwareVersionHex);
-                    fields.put("note", "F1/09的1B由version.version固件版本转换，例如v2.3->0x23；version.protocol不作为该帧payload，固件URL也不在该帧中传输");
+                    fields.put("note", "F1/09正常值可由version.version固件版本转换（例如v2.3->0x23）；调试台允许手工发送其它合法1B HEX做异常测试；version.protocol和固件URL均不在该帧payload中传输");
                 }
                 break;
             case 0x0A:

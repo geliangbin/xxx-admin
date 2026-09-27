@@ -30,8 +30,8 @@ import java.util.Objects;
  *
  * <p>设计原则：</p>
  * <ol>
- *   <li>固件版本、协议版本、URL 全部从 version 表读取，浏览器提交值不作为可信来源；</li>
- *   <li>F1/09 的 1B 内容固定由 version.version（固件版本）转换，例如 v2.3 -> 0x23；</li>
+ *   <li>固件版本、协议版本、URL 全部从 version 表读取，作为固件兼容性与下载地址的可信来源；</li>
+ *   <li>version.version 转换出的 1B 值（例如 v2.3 -> 0x23）作为 F1/09 正确参考值；调试台可手工改成其它合法 1B HEX 做异常测试；</li>
  *   <li>后台根据 gatewayMac 自动取得当前网关 hardwareVersion/deviceModel（例如 51），按硬件型号查询可升级固件；</li>
  *   <li>网关未入库时仍只返回启用的网关产品固件，供纯 MQTT 联调；</li>
  *   <li>version.url 用于升级文件来源、审计和网关侧下载，不把 URL 强行拼进 1B F1/09 content。</li>
@@ -143,7 +143,8 @@ public class GatewayOtaFirmwareDebugService {
     }
 
     /**
-     * F1/09 新主流程下发前最终解析：浏览器只提交 firmwareId。
+     * F1/09 新主流程下发前固件解析：firmwareId 用于验证网关/固件兼容性并得到正确 1B 参考值。
+     * 真正下发的手工 contentHex 由 Controller 校验为合法 1B HEX 后保留，不在这里覆盖。
      * 服务端重新读取 version 表，校验网关硬件型号/产品家族，并把 version.version 转换成 1B HEX。
      */
     public ResolvedFirmware resolveForPublishByFirmwareVersion(String gatewayMac, Long versionId) {
@@ -239,7 +240,7 @@ public class GatewayOtaFirmwareDebugService {
     }
 
     /**
-     * 旧版手工 deviceModel 下发入口；即使前端已经生成 contentHex，这里仍按 versionId 重新取库并覆盖，
+     * 旧版手工 deviceModel 下发入口；这里仍按 versionId 重新取库计算参考 contentHex，
      * wire content 统一使用固件版本编码。
      *
      * @deprecated 新版使用 {@link #resolveForPublishByFirmwareVersion(String, Long)}

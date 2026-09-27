@@ -58,10 +58,14 @@ public class VersionServiceImpl implements VersionService {
         normalizeSaveReqVO(reqVO, null);
 
         VersionDO version;
+        String gatewaySlot;
         if (hasProductContext(reqVO)) {
             // OTA 专用入口：保留原有产品/型号主数据严格校验。
             ProductContext context = resolveProductContext(reqVO);
-            validateVersionUnique(reqVO, context);
+            gatewaySlot = resolveGatewayFirmwareSlot(context.model.getDeviceType(), context.product.getProductName());
+            if (gatewaySlot == null) {
+                validateVersionUnique(reqVO, context);
+            }
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             applyGatewayFirmwareStableUrl(reqVO, context.model.getDeviceType(), context.product.getProductName());
             version = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -70,15 +74,23 @@ public class VersionServiceImpl implements VersionService {
             // 版本管理：协议可变，但硬件型号必须先在 h_device_model 中匹配到唯一产品。
             HardwareContext context = resolveHardwareContext(reqVO.getDeviceModel());
             reqVO.setDeviceModel(context.hardwareVersion);
-            validateLegacyVersionUnique(reqVO);
+            gatewaySlot = resolveGatewayFirmwareSlot(context.deviceType, context.productName);
+            if (gatewaySlot == null) {
+                validateLegacyVersionUnique(reqVO);
+            }
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             applyGatewayFirmwareStableUrl(reqVO, context.deviceType, context.productName);
             version = BeanUtils.toBean(reqVO, VersionDO.class);
             fillHardwareContext(version, context);
         }
 
+        // WiFi/蓝牙网关使用固定 MinIO 对象，因此数据库也必须采用“固定槽位单记录”模型。
+        // 再次新增同一槽位时不 INSERT 新行，而是覆盖当前唯一行，并清理历史重复行。
+        if (gatewaySlot != null) {
+            return upsertSpecialGatewayVersion(version, gatewaySlot);
+        }
+
         versionMapper.insert(version);
-        deactivateOtherSpecialGatewayVersions(version);
         return version.getId();
     }
 
@@ -92,9 +104,13 @@ public class VersionServiceImpl implements VersionService {
         normalizeSaveReqVO(reqVO, oldVersion);
 
         VersionDO updateObj;
+        String gatewaySlot;
         if (hasProductContext(reqVO)) {
             ProductContext context = resolveProductContext(reqVO);
-            validateVersionUnique(reqVO, context);
+            gatewaySlot = resolveGatewayFirmwareSlot(context.model.getDeviceType(), context.product.getProductName());
+            if (gatewaySlot == null) {
+                validateVersionUnique(reqVO, context);
+            }
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             applyGatewayFirmwareStableUrl(reqVO, context.model.getDeviceType(), context.product.getProductName());
             updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -102,7 +118,10 @@ public class VersionServiceImpl implements VersionService {
         } else {
             HardwareContext context = resolveHardwareContext(reqVO.getDeviceModel());
             reqVO.setDeviceModel(context.hardwareVersion);
-            validateLegacyVersionUnique(reqVO);
+            gatewaySlot = resolveGatewayFirmwareSlot(context.deviceType, context.productName);
+            if (gatewaySlot == null) {
+                validateLegacyVersionUnique(reqVO);
+            }
             switchReleaseVersion(reqVO.getId(), context.hardwareVersion, reqVO.getReleaseType());
             applyGatewayFirmwareStableUrl(reqVO, context.deviceType, context.productName);
             updateObj = BeanUtils.toBean(reqVO, VersionDO.class);
@@ -110,21 +129,46 @@ public class VersionServiceImpl implements VersionService {
         }
 
         versionMapper.updateById(updateObj);
-        deactivateOtherSpecialGatewayVersions(updateObj);
+        if (gatewaySlot != null) {
+            deleteOtherSpecialGatewayVersions(gatewaySlot, updateObj.getId());
+        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteVersion(Long id) {
         if (id == null) throw exception(VERSION_ID_REQUIRED);
-        validateVersionExists(id);
+        VersionDO version = validateVersionExists(id);
+        String gatewaySlot = resolveGatewayFirmwareSlot(version.getDeviceType(), version.getProductName());
+        if (gatewaySlot != null) {
+            // 特殊网关是“槽位记录”，删除任一历史重复行时一并清空该槽位的全部未删除记录。
+            deleteSpecialGatewayVersions(gatewaySlot);
+            return;
+        }
         versionMapper.deleteById(id);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteVersionListByIds(List<Long> ids) {
         if (CollUtil.isEmpty(ids)) throw exception(VERSION_IDS_REQUIRED);
-        for (Long id : ids) validateVersionExists(id);
-        versionMapper.deleteByIds(ids);
+        List<Long> normalIds = new ArrayList<>();
+        List<String> gatewaySlots = new ArrayList<>();
+        for (Long id : ids) {
+            VersionDO version = validateVersionExists(id);
+            String slot = resolveGatewayFirmwareSlot(version.getDeviceType(), version.getProductName());
+            if (slot == null) {
+                normalIds.add(id);
+            } else if (!gatewaySlots.contains(slot)) {
+                gatewaySlots.add(slot);
+            }
+        }
+        if (!normalIds.isEmpty()) {
+            versionMapper.deleteByIds(normalIds);
+        }
+        for (String slot : gatewaySlots) {
+            deleteSpecialGatewayVersions(slot);
+        }
     }
 
     @Override
@@ -393,28 +437,66 @@ public class VersionServiceImpl implements VersionService {
     }
 
     /**
-     * 固定文件只有一个，因此同一特殊网关产品不能同时存在多个 status=1 版本。
-     * 否则旧 deviceModel 记录会指向已经被新包覆盖的同一 URL，存在误刷风险。
-     * 历史记录保留，但自动置为禁用。
+     * WiFi / 蓝牙网关的固定 MinIO 对象与 version 表采用同一个“槽位单记录”模型。
+     *
+     * <p>如果数据库已经存在该槽位记录：覆盖最新一条，不再 INSERT；
+     * 同时逻辑删除其余历史重复行。这样后台页面始终只看到一条 WiFi 记录和一条蓝牙记录。</p>
      */
-    private void deactivateOtherSpecialGatewayVersions(VersionDO current) {
-        String slot = resolveGatewayFirmwareSlot(current.getDeviceType(), current.getProductName());
-        if (slot == null || current.getId() == null) {
-            return;
+    private Long upsertSpecialGatewayVersion(VersionDO version, String slot) {
+        List<VersionDO> existing = selectSpecialGatewayVersions(slot);
+        if (CollUtil.isEmpty(existing)) {
+            versionMapper.insert(version);
+            return version.getId();
         }
-        // Different product names and hardware models can still point to the SAME fixed object.
-        // Disable every competing record in this slot before another OTA can use stale metadata.
-        List<VersionDO> active = versionMapper.selectList(new LambdaQueryWrapper<VersionDO>()
-                .eq(VersionDO::getFileType, VersionFileTypeEnum.PRODUCT_FIRMWARE.getType())
+
+        // 保留当前最新记录 ID，避免部署补丁后第一次保存时突然回退到很早的历史 ID。
+        VersionDO canonical = existing.stream()
+                .max(Comparator.comparing(VersionDO::getId, Comparator.nullsLast(Long::compareTo)))
+                .orElse(existing.get(0));
+        version.setId(canonical.getId());
+        versionMapper.updateById(version);
+        deleteOtherSpecialGatewayVersions(slot, canonical.getId());
+        return canonical.getId();
+    }
+
+    /** 查询某个固定固件槽位的全部未删除记录，包含启用和禁用历史行。 */
+    private List<VersionDO> selectSpecialGatewayVersions(String slot) {
+        if (StrUtil.isBlank(slot)) {
+            return java.util.Collections.emptyList();
+        }
+        List<VersionDO> candidates = versionMapper.selectList(new LambdaQueryWrapper<VersionDO>()
                 .eq(VersionDO::getDeviceType, 7)
-                .eq(VersionDO::getStatus, 1)
-                .ne(VersionDO::getId, current.getId()));
-        for (VersionDO competing : active) {
-            if (!slot.equals(resolveGatewayFirmwareSlot(competing.getDeviceType(), competing.getProductName()))) continue;
-            VersionDO update = new VersionDO();
-            update.setId(competing.getId());
-            update.setStatus(0);
-            versionMapper.updateById(update);
+                .orderByDesc(VersionDO::getId));
+        List<VersionDO> result = new ArrayList<>();
+        for (VersionDO candidate : candidates) {
+            if (slot.equals(resolveGatewayFirmwareSlot(candidate.getDeviceType(), candidate.getProductName()))) {
+                result.add(candidate);
+            }
+        }
+        return result;
+    }
+
+    /** 删除同一固定槽位除 canonicalId 之外的所有历史重复记录。 */
+    private void deleteOtherSpecialGatewayVersions(String slot, Long canonicalId) {
+        List<Long> duplicateIds = new ArrayList<>();
+        for (VersionDO candidate : selectSpecialGatewayVersions(slot)) {
+            if (canonicalId == null || !ObjUtil.equal(canonicalId, candidate.getId())) {
+                duplicateIds.add(candidate.getId());
+            }
+        }
+        if (!duplicateIds.isEmpty()) {
+            versionMapper.deleteByIds(duplicateIds);
+        }
+    }
+
+    /** 删除一个固定固件槽位对应的全部未删除 version 记录。 */
+    private void deleteSpecialGatewayVersions(String slot) {
+        List<Long> ids = new ArrayList<>();
+        for (VersionDO candidate : selectSpecialGatewayVersions(slot)) {
+            ids.add(candidate.getId());
+        }
+        if (!ids.isEmpty()) {
+            versionMapper.deleteByIds(ids);
         }
     }
 

@@ -391,9 +391,9 @@ public class LklGatewayMqttDebugController {
             // 这样即使门锁 MAC 被填入 gatewayMac，也不会进入 EMQX 下发链路。
             mqttDebugDeviceIdentityService.requireGateway(gatewayMac);
 
-            // F1/09 OTA 是版本管理驱动的特殊调试命令：
-            // 浏览器只提交 firmwareId，服务端重新从 version 表读取并覆盖 contentHex。
-            // URL 作为固件下载来源/审计元数据保留，但不强行拼入当前 1B F1/09 wire content。
+            // F1/09 OTA 是“版本管理参考 + 手工 1B HEX”的特殊调试命令：
+            // firmwareId 仍用于校验当前网关、固件文件与下载地址；contentHex 则保留用户手工输入。
+            // 当手工值与 version.version 计算出的正确值不一致时只记录告警，不拦截，以支持异常值联调。
             GatewayOtaFirmwareDebugService.ResolvedFirmware otaFirmware =
                     resolveAndPrepareF109(reqVO, gatewayMac);
 
@@ -1726,9 +1726,10 @@ public class LklGatewayMqttDebugController {
     /**
      * F1/09 结构化请求的版本管理解析。
      *
-     * <p>full payloadHex 模式继续作为底层协议调试逃生口；正常页面 F1/09 必须传 firmwareId。
-     * 服务端忽略浏览器传来的 contentHex/otaProtocolHex，重新读取 version.version 并转换为 1B HEX，
-     * 避免页面字段与真实固件版本不一致。</p>
+     * <p>full payloadHex 模式继续作为底层协议调试逃生口。正常页面仍需要 firmwareId，
+     * 用于校验目标网关、固件文件和下载 URL；但 wire contentHex 由测试人员手工输入。
+     * 服务端只要求它是合法 1B HEX，不再强制与 version.version 计算值相同。
+     * 这样测试阶段可以故意发送错误版本字节，观察网关的容错与回包。</p>
      */
     private GatewayOtaFirmwareDebugService.ResolvedFirmware resolveAndPrepareF109(
             LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
@@ -1739,18 +1740,48 @@ public class LklGatewayMqttDebugController {
                 || !"09".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdSubTypeHex()))) {
             return null;
         }
-        // F1/09 的 1B 字节固定来自目标固件 version.version 转换结果。
-        // 浏览器只提交 firmwareId；旧 otaProtocolHex / otaDeviceModelHex 字段不再参与实际组帧。
+
+        String requestedContentHex = normalizeF109ManualContentHex(reqVO.getContentHex());
+
+        // firmwareId 仍然是固件文件/兼容性关联键：服务端必须重新读取 version 表并做 URL 可下载校验。
+        // resolved.contentHex 初始值是 version.version 计算出的“正确参考值”。
         GatewayOtaFirmwareDebugService.ResolvedFirmware resolved =
                 gatewayOtaFirmwareDebugService.resolveForPublishByFirmwareVersion(
                         gatewayMac, reqVO.getFirmwareId());
+        String expectedContentHex = resolved.getContentHex();
+
         reqVO.setContentText(null);
-        reqVO.setContentHex(resolved.getContentHex());
-        log.info("[LKL网关MQTT联调][F1/09固件解析][gatewayMac={}, firmwareId={}, firmwareVersion={}, protocolVersion={}, deviceModel={}, contentHex={}, url={}]",
-                gatewayMac, resolved.getFirmware().getId(), resolved.getFirmware().getVersion(),
-                resolved.getFirmware().getProtocol(), resolved.getFirmware().getDeviceModel(),
-                resolved.getContentHex(), resolved.getFirmware().getUrl());
+        reqVO.setContentHex(requestedContentHex);
+        // 下游命令审计/响应必须记录“实际发出去的值”，不能继续记录参考值。
+        resolved.setContentHex(requestedContentHex);
+
+        if (!requestedContentHex.equalsIgnoreCase(expectedContentHex)) {
+            log.warn("[LKL网关MQTT联调][F1/09手工版本字节不一致][允许测试下发]"
+                            + "[gatewayMac={}, firmwareId={}, firmwareVersion={}, expectedContentHex={}, actualContentHex={}]",
+                    gatewayMac, resolved.getFirmware().getId(), resolved.getFirmware().getVersion(),
+                    expectedContentHex, requestedContentHex);
+        } else {
+            log.info("[LKL网关MQTT联调][F1/09手工版本字节校验通过]"
+                            + "[gatewayMac={}, firmwareId={}, firmwareVersion={}, contentHex={}, url={}]",
+                    gatewayMac, resolved.getFirmware().getId(), resolved.getFirmware().getVersion(),
+                    requestedContentHex, resolved.getFirmware().getUrl());
+        }
         return resolved;
+    }
+
+    private String normalizeF109ManualContentHex(String contentHex) {
+        if (StrUtil.isBlank(contentHex)) {
+            throw new IllegalArgumentException("F1/09 请手工输入 1B HEX，例如 23");
+        }
+        String value = StrUtil.trim(contentHex)
+                .replace("0x", "")
+                .replace("0X", "")
+                .replaceAll("\\s+", "")
+                .toUpperCase();
+        if (!value.matches("^[0-9A-F]{2}$")) {
+            throw new IllegalArgumentException("F1/09 contentHex 必须为 1B HEX（2个十六进制字符），例如 23；当前=" + contentHex);
+        }
+        return value;
     }
 
     private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {

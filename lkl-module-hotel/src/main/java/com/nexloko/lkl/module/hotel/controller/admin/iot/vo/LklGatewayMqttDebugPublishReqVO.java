@@ -35,10 +35,11 @@ public class LklGatewayMqttDebugPublishReqVO {
     private String cmdSubTypeHex;
 
     /**
-     * F1/09 网关OTA目标版本ID。
+     * F1/09 网关OTA参考固件ID。
      *
-     * <p>只信任 versionId；服务端会重新读取 version 表，以 version.version（固件版本）
-     * 转换出 F1/09 的 1B content 并覆盖 contentHex，防止浏览器手工篡改。</p>
+     * <p>服务端会用它重新读取 version 表，校验当前网关兼容性、固件文件与下载URL。
+     * 真正的 F1/09 1B wire content 使用 contentHex 手工值；当手工值与 version.version
+     * 计算出的正确值不一致时只告警、不拦截，用于测试设备异常值处理。</p>
      */
     private Long firmwareId;
 
@@ -56,7 +57,7 @@ public class LklGatewayMqttDebugPublishReqVO {
     @Deprecated
     private String otaDeviceModelHex;
 
-    /** 指令内容 HEX。contentHex 和 contentText 二选一；都为空时内容长度为0。 */
+    /** 指令内容 HEX。contentHex 和 contentText 二选一；F1/09 时必须手工提供 1B HEX。 */
     private String contentHex;
 
     /** 指令内容文本，后台按 UTF-8 转 byte[]；仅调试配置 WIFI 名称/密码等文本内容时使用。 */
