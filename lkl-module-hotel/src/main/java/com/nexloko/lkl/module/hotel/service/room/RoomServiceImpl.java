@@ -2686,6 +2686,57 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         roomDeviceBindService.unbindDevice(newReqVO);
     }
 
+    /**
+     * 房间换绑设备：先解绑当前房间该角色位置的现有设备，再绑定目标设备。
+     * 等价于 unbind + bind 合二为一，避免房间槽位已被占用时 bind 直接报错
+     * （ROOM_ROLE_POSITION_ALREADY_BIND：当前房间该设备角色位置已绑定其它设备）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void rebindDeviceNew(RoomBindDeviceReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(ROOM_PARAM_REQUIRED);
+        }
+        String mac = normalizeDeviceMac(StrUtil.blankToDefault(reqVO.getDeviceMac(), reqVO.getDeviceId()));
+        DeviceDO deviceDO = deviceMapper.selectByDeviceMac(mac);
+
+        // 与目标设备类型一致的角色（同 bindDeviceNew 推导逻辑）
+        String bindRole = "MASTER_LOCK";
+        if (deviceDO != null && deviceDO.getDeviceType() != null) {
+            for (RoomDeviceBindRoleEnum bindRoleEnum : RoomDeviceBindRoleEnum.values()) {
+                if (bindRoleEnum.getDeviceType().equals(deviceDO.getDeviceType())) {
+                    bindRole = bindRoleEnum.getRole();
+                    break;
+                }
+            }
+        }
+
+        Long roomId = reqVO.getRoomId() == null ? reqVO.getId() : reqVO.getRoomId();
+
+        // 1) 先解绑当前房间该角色位置的现有设备（无绑定则为 no-op）
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO unbindReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO();
+        unbindReqVO.setStoreId(reqVO.getStoreId());
+        unbindReqVO.setRoomId(roomId);
+        unbindReqVO.setBindRole(bindRole);
+        unbindReqVO.setPositionNo(1);
+        unbindReqVO.setRemark("B端小程序换绑-先解绑原设备");
+        roomDeviceBindService.unbindDevice(unbindReqVO);
+
+        // 2) 再绑定目标设备（forceRebind=true 处理目标设备绑在其它房间的情况）
+        com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO bindReqVO =
+                new com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO();
+        bindReqVO.setRoomId(roomId);
+        bindReqVO.setStoreId(reqVO.getStoreId());
+        bindReqVO.setDeviceMac(mac);
+        bindReqVO.setBindRole(bindRole);
+        bindReqVO.setPositionNo(1);
+        bindReqVO.setPrimaryFlag(1);
+        bindReqVO.setForceRebind(true);
+        bindReqVO.setRemark("B端小程序换绑");
+        roomDeviceBindService.bindDevice(bindReqVO);
+    }
+
     private RoomDeviceBindInfoRespVO buildRoomDeviceBindInfoRespVO(RoomDeviceBindDO bind) {
         if (bind == null) {
             return null;

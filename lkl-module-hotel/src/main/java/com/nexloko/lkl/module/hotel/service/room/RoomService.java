@@ -172,6 +172,13 @@ public interface RoomService {
      */
     void unbindDeviceNew(RoomUnbindDeviceReqVO reqVO);
 
+    /**
+     * 房间换绑设备（先解绑当前房间该角色位置的现有设备，再绑定目标设备）
+     *
+     * @param reqVO 绑定请求
+     */
+    void rebindDeviceNew(RoomBindDeviceReqVO reqVO);
+
 
 
     /**

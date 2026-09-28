@@ -82,6 +82,13 @@ public class AppRoomDeviceController {
         return success(true);
     }
 
+    @PostMapping("/rebind")
+    @Operation(summary = "房间换绑设备（先解绑当前房间设备再绑定目标）")
+    public CommonResult<Boolean> rebindDevice(@Valid @RequestBody RoomBindDeviceReqVO reqVO) {
+        roomService.rebindDeviceNew(reqVO);
+        return success(true);
+    }
+
 
     @GetMapping("/get-by-mac")
     @Operation(summary = "根据设备MAC全局查询已绑定房间")
