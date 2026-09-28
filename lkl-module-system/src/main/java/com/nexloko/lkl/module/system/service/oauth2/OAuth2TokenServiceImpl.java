@@ -154,7 +154,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         if (accessTokenDO == null || accessTokenDO.getUserId() == null || accessTokenDO.getUserType() == null) {
             return;
         }
-        if (!accessTokenDO.getUserType().equals(UserTypeEnum.ADMIN.getValue())) {
+        if (!accessTokenDO.getUserType().equals(UserTypeEnum.ADMIN.getValue())
+                && !accessTokenDO.getUserType().equals(UserTypeEnum.MEMBER.getValue())) {
             return;
         }
         if (StrUtil.isNotBlank(MapUtil.getStr(accessTokenDO.getUserInfo(), LoginUser.INFO_KEY_USERNAME))) {
@@ -256,7 +257,7 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         if (userId == null || userId <= 0) {
             return Collections.emptyMap();
         }
-        if (userType.equals(UserTypeEnum.ADMIN.getValue())) {
+        if (userType.equals(UserTypeEnum.ADMIN.getValue()) || userType.equals(UserTypeEnum.MEMBER.getValue())) {
             AdminUserDO user = adminUserService.getUser(userId);
             if (user == null) {
                 return Collections.emptyMap();
