@@ -181,7 +181,8 @@ public class UplinkEventLogService {
         int logSubType = context.getLogSubType() == null ? -1 : context.getLogSubType();
 
         if (logType == 0xC1 && logSubType == 0x01) {
-            // 网关MQTT在线只由EMQX connected/disconnected链路负责；C1仅更新业务活跃/心跳。
+            // C1/01 的网关在线融合、3周期超时判离线由 GatewayHeartbeatService/Watchdog 负责；
+            // 这里保留设备运行快照与 BLE 子设备 bitmask 投影，避免把通用 lastSeen 当作“心跳专用时间”。
             updateDeviceAndStatus(resolution.gatewayDevice, resolution.gatewayBind, null,
                     null, "heartbeat", null, json, true, reportTime);
             updateGatewayChildrenByStateMask(context, json, reportTime);

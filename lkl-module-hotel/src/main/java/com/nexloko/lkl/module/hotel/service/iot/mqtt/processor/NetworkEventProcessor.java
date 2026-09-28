@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.iot.mqtt.processor;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventLogService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventProcessor;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatService;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotFirmwareVersionReportService;
 import org.springframework.stereotype.Component;
 
@@ -17,6 +18,7 @@ public class NetworkEventProcessor implements UplinkEventProcessor {
 
     @Resource private UplinkEventLogService eventLogService;
     @Resource private SelfIotFirmwareVersionReportService firmwareVersionReportService;
+    @Resource private GatewayHeartbeatService gatewayHeartbeatService;
 
     @Override
     public boolean support(UplinkEventContext context) {
@@ -28,6 +30,15 @@ public class NetworkEventProcessor implements UplinkEventProcessor {
         eventLogService.write(context);
         if (context == null || context.getLogType() == null || context.getLogSubType() == null) return;
         if ((context.getLogType() & 0xFF) != 0xC1 || (context.getLogSubType() & 0xFF) != 0x01) return;
+
+        // C1/01 同时承担“网关业务状态 + 应用层在线心跳”。
+        // 先提交心跳状态，再发布固定 ACK；ACK 失败会抛异常，由上层短重试再次发布，
+        // 而事件表/心跳状态均为幂等更新，不会因为 QoS1 或重试产生错误状态。
+        boolean validHeartbeat = gatewayHeartbeatService.recordHeartbeat(context);
+        if (validHeartbeat) {
+            gatewayHeartbeatService.publishAck(context);
+        }
+
         if (context.getPayload() == null) return;
         Object wifiVersion = context.getPayload().get("wifiFirmwareVersionHex");
         Object bluetoothVersion = context.getPayload().get("meshFirmwareVersionHex");

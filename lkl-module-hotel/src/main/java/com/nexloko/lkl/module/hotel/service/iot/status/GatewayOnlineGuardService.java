@@ -24,7 +24,8 @@ import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.IOT_P
  * 网关 MQTT 在线状态守卫。
  *
  * <p>可用性判断分两层：先以 {@code h_device} 判断网关是否已入库/存在，
- * 再以 EMQX 上下线事件同步到 {@code iot_device_session} 的结果判断是否在线。
+ * 再以 {@code iot_device_session} 的融合结果判断是否在线：EMQX connected/disconnected 提供
+ * 传输层即时事件，C1/01 心跳提供应用层存活证据与连续 3 周期超时兜底。
  * 不使用 lkl-server 自身 MQTT 连接状态替代设备在线状态。</p>
  *
  * <p>使用原则：</p>
@@ -94,7 +95,7 @@ public class GatewayOnlineGuardService {
         String statusMessage;
         if (!sessionFound) {
             statusCode = "SESSION_NOT_FOUND";
-            statusMessage = "网关已入库，但未找到 EMQX 在线会话";
+            statusMessage = "网关已入库，但未找到 MQTT/心跳在线会话";
         } else if (online) {
             statusCode = "ONLINE";
             statusMessage = "当前网关已入库且在线";
@@ -115,6 +116,9 @@ public class GatewayOnlineGuardService {
                 .connectedAt(session == null ? null : session.getConnectedAt())
                 .disconnectedAt(session == null ? null : session.getDisconnectedAt())
                 .lastSeenAt(session == null ? null : session.getLastSeenAt())
+                .heartbeatLastSeenAt(session == null ? null : session.getHeartbeatLastSeenAt())
+                .heartbeatDeadlineAt(session == null ? null : session.getHeartbeatDeadlineAt())
+                .onlineSource(session == null ? null : session.getOnlineSource())
                 .statusCode(statusCode)
                 .statusMessage(statusMessage)
                 .build();
@@ -211,6 +215,9 @@ public class GatewayOnlineGuardService {
         private LocalDateTime connectedAt;
         private LocalDateTime disconnectedAt;
         private LocalDateTime lastSeenAt;
+        private LocalDateTime heartbeatLastSeenAt;
+        private LocalDateTime heartbeatDeadlineAt;
+        private String onlineSource;
         private String statusCode;
         private String statusMessage;
     }

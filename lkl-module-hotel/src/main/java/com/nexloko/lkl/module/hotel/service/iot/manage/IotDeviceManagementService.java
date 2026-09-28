@@ -2040,6 +2040,9 @@ public class IotDeviceManagementService {
             if (session != null) {
                 r.setOnlineTime(session.getConnectedAt());
                 r.setOfflineTime(session.getDisconnectedAt());
+                r.setHeartbeatLastSeenAt(session.getHeartbeatLastSeenAt());
+                r.setHeartbeatDeadlineAt(session.getHeartbeatDeadlineAt());
+                r.setOnlineSource(session.getOnlineSource());
                 r.setIp(session.getPeerHost());
                 if (session.getOnlineStatus() != null) {
                     r.setOnlineStatus(normalizeOnlineStatus(session.getOnlineStatus()));
@@ -2159,6 +2162,9 @@ public class IotDeviceManagementService {
             if (session != null) {
                 r.setOnlineTime(session.getConnectedAt());
                 r.setOfflineTime(session.getDisconnectedAt());
+                r.setHeartbeatLastSeenAt(session.getHeartbeatLastSeenAt());
+                r.setHeartbeatDeadlineAt(session.getHeartbeatDeadlineAt());
+                r.setOnlineSource(session.getOnlineSource());
                 r.setIp(session.getPeerHost());
                 if (session.getOnlineStatus() != null) {
                     r.setOnlineStatus(normalizeOnlineStatus(session.getOnlineStatus()));
