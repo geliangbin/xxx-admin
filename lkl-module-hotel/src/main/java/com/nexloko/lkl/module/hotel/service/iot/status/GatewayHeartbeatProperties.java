@@ -35,6 +35,15 @@ public class GatewayHeartbeatProperties {
     /** Redis 心跳租约 Key 前缀。 */
     private String leaseKeyPrefix = "hotel:self-iot:heartbeat:lease:";
 
+    /**
+     * 当前环境预期使用的 MQTT5 shared subscription group。
+     * dev/test 共用同一 EMQX 时必须不同，否则 Broker 会把同一上行消息在两个环境之间负载均衡。
+     */
+    private String expectedSharedGroup;
+
+    /** shared group 与当前环境预期不一致时是否阻止应用启动。联调环境建议开启。 */
+    private Boolean failOnSharedGroupMismatch = false;
+
     /** 启动时是否做一次 DB 超时状态补偿；用于弥补 Redis Pub/Sub 在服务停机期间不保留 expired 事件。 */
     private Boolean startupRecoveryEnabled = true;
 

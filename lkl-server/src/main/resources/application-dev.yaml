@@ -273,6 +273,8 @@ hotel:
       ack-qos: 1
       ack-publish-timeout-millis: 3000
       lease-key-prefix: 'hotel:self-iot:heartbeat:lease:'
+      expected-shared-group: lkl-dev
+      fail-on-shared-group-mismatch: true
       startup-recovery-enabled: true
       startup-recovery-batch-size: 1000
       startup-recovery-max-batches: 50
@@ -348,7 +350,7 @@ lkl:
       subscriptions:
         # 业务上行：网关 -> 云端。shared group 必须按环境隔离；
         # 否则 dev/test 同连一套 EMQX 时会互相抢同一条 thing/event，表现为硬件已 publish 但当前后台偶发收不到。
-        - topic-filter: $share/${LKL_MQTT5_SHARED_GROUP:lkl-dev}/sys/+/+/thing/event
+        - topic-filter: $share/${LKL_MQTT5_SHARED_GROUP_DEV:lkl-dev}/sys/+/+/thing/event
           qos: 1
           # 共享订阅不能开启 no-local，否则 MQTT5 协议会认为订阅选项非法。
           no-local: false

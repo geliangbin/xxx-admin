@@ -33,6 +33,11 @@ public class UplinkEventContext {
     private Integer contentLength;
     private String contentHex;
     private String rawPayloadHex;
+    /** MQTT 传输层实际 QoS；发布端 QoS0 时，即使订阅端配置 QoS1，实际仍按 QoS0 交付。 */
+    private Integer mqttQos;
+    private Boolean mqttRetained;
+    /** 当前 lkl-server MQTT 客户端真正收到该消息的时间，用于区分“设备打印publish”与“后台已入站”。 */
+    private String mqttReceivedAt;
     private Map<String, Object> payload;
     private List<String> warnings;
     private Boolean commandAckMatched;
@@ -60,6 +65,10 @@ public class UplinkEventContext {
         context.contentLength = frame.getContentLength();
         context.contentHex = frame.getContentHex();
         context.rawPayloadHex = frame.getRawPayloadHex();
+        context.mqttQos = message == null ? null : message.getQos();
+        context.mqttRetained = message == null ? null : message.isRetained();
+        context.mqttReceivedAt = message == null || message.getReceivedAt() == null
+                ? null : message.getReceivedAt().toString();
 
         LklGatewayUplinkContentParser.DecodedContent decoded =
                 LklGatewayUplinkContentParser.parse(context.logType, context.logSubType, frame.getContent());
@@ -142,6 +151,9 @@ public class UplinkEventContext {
         result.put("warnings", warnings == null ? new ArrayList<>() : new ArrayList<>(warnings));
         result.put("commandAckMatched", commandAckMatched);
         result.put("matchedCommandNo", matchedCommandNo);
+        result.put("mqttQos", mqttQos);
+        result.put("mqttRetained", mqttRetained);
+        result.put("mqttReceivedAt", mqttReceivedAt);
         result.put("receiveTime", reportTime);
         return result;
     }

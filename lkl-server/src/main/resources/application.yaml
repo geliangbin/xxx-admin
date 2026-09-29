@@ -3,7 +3,7 @@ spring:
     name: lkl-server
 
   profiles:
-    active: dev
+    active: test
 
   main:
     allow-circular-references: true # 允许循环依赖

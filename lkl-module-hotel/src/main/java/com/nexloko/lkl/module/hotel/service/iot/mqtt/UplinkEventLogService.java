@@ -5,12 +5,14 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
@@ -47,6 +49,9 @@ public class UplinkEventLogService {
 
     @Resource
     private SelfIotDeviceEventMapper eventMapper;
+
+    @Resource
+    private IotDeviceSessionMapper deviceSessionMapper;
 
     @Resource
     private SelfIotDeviceStatusMapper statusMapper;
@@ -138,6 +143,12 @@ public class UplinkEventLogService {
         event.setRawPayloadHex(context.getRawPayloadHex());
         event.setCommandAckMatched(Boolean.TRUE.equals(context.getCommandAckMatched()));
         event.setMatchedCommandNo(context.getMatchedCommandNo());
+        // 设备端 logId 是“单次 MQTT 连接生命周期内”的流水号，设备重启/重连后会从小值重新开始。
+        // 旧唯一键只按 gatewayMac + logId + type + subType 去重，会把新会话的正常 5 分钟 C1/01
+        // 误判成历史重复事件。这里把当前 EMQX 连接时间投影成 session epoch，作为数据库幂等作用域。
+        // 同一会话内 QoS1 重投仍然命中唯一键；设备重连后则允许相同 logId 再次正常入库。
+        long mqttSessionEpoch = resolveMqttSessionEpoch(context);
+        event.setMqttSessionEpoch(mqttSessionEpoch);
         event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now());
@@ -152,15 +163,42 @@ public class UplinkEventLogService {
             int promoted = 0;
             if (Boolean.TRUE.equals(context.getCommandAckMatched()) && context.getMatchedCommandNo() != null) {
                 promoted = eventMapper.promoteCommandAckMatch(
-                        context.getGatewayMac(), context.getLogId(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                        context.getGatewayMac(), mqttSessionEpoch, context.getLogId(),
+                        context.getLogTypeHex(), context.getLogSubTypeHex(),
                         context.getMatchedCommandNo(), JsonUtils.toJsonString(context.toPersistenceMap()),
                         context.getContentHex(), context.getRawPayloadHex());
             }
-            log.warn("[LKL网关MQTT上行][重复事件][ACK已幂等收敛][gatewayMac={}, logId={}, type={}, subType={}, matched={}, promotedRows={}]",
-                    context.getGatewayMac(), context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+            log.warn("[LKL网关MQTT上行][同会话重复事件][ACK已幂等收敛][gatewayMac={}, sessionEpoch={}, logId={}, type={}, subType={}, matched={}, promotedRows={}]",
+                    context.getGatewayMac(), mqttSessionEpoch, context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex(),
                     context.getCommandAckMatched(), promoted);
             return null;
         }
+    }
+
+    /**
+     * 当前上行事件的 MQTT 会话代号。
+     *
+     * <p>优先使用 iot_device_session.connected_at 的 epochMillis；EMQX 每次真实设备重连都会推进 connected_at，
+     * 因而可以把设备端会重置的 logId 限定在“本次连接”内做幂等。历史数据统一为 0，新版本第一次收到
+     * 已建立会话的上行时会写入大于 0 的 epoch，从而不会继续与历史小流水号冲突。</p>
+     *
+     * <p>如果会话尚未建立或 connected_at 暂时为空，使用“服务器当前分钟起点”作为临时作用域，
+     * 避免再次退化成跨天永久去重。正常情况下 client.connected 会早于设备 publish 到达。
+     * 这里不使用设备 UTC，避免硬件时间异常破坏幂等作用域。</p>
+     */
+    private long resolveMqttSessionEpoch(UplinkEventContext context) {
+        if (context == null || StrUtil.isBlank(context.getProductKey()) || StrUtil.isBlank(context.getGatewayMac())) {
+            return 0L;
+        }
+        IotDeviceSessionDO session = deviceSessionMapper.selectByProductKeyAndDeviceMac(
+                context.getProductKey(), context.getGatewayMac());
+        if (session == null || session.getConnectedAt() == null) {
+            long fallbackEpoch = (System.currentTimeMillis() / 60_000L) * 60_000L;
+            log.warn("[LKL网关MQTT上行][会话作用域缺失][productKey={}, gatewayMac={}, logId={}]，本条按服务器分钟窗口幂等 sessionEpoch={}",
+                    context.getProductKey(), context.getGatewayMac(), context.getLogIdHex(), fallbackEpoch);
+            return fallbackEpoch;
+        }
+        return session.getConnectedAt().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 
     private boolean isAuthorizedGateway(UplinkEventContext context, DeviceResolution resolution) {
