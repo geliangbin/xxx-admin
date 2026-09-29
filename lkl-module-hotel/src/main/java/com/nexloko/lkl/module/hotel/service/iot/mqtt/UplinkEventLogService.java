@@ -148,6 +148,7 @@ public class UplinkEventLogService {
         // 误判成历史重复事件。这里把当前 EMQX 连接时间投影成 session epoch，作为数据库幂等作用域。
         // 同一会话内 QoS1 重投仍然命中唯一键；设备重连后则允许相同 logId 再次正常入库。
         long mqttSessionEpoch = resolveMqttSessionEpoch(context);
+        context.setMqttSessionEpoch(mqttSessionEpoch);
         event.setMqttSessionEpoch(mqttSessionEpoch);
         event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));

@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
@@ -47,6 +48,7 @@ public class GatewayHeartbeatService {
     private final IotDeviceAuthMapper authMapper;
     private final IotDeviceSessionMapper sessionMapper;
     private final DeviceMapper deviceMapper;
+    private final SelfIotDeviceStatusMapper statusMapper;
     private final IotDeviceProjectionService projectionService;
     private final LklMqttTemplate mqttTemplate;
     private final GatewayHeartbeatLeaseService leaseService;
@@ -143,6 +145,10 @@ public class GatewayHeartbeatService {
             }
         }
 
+        // C1/01 是应用层存活的强证据：同步 h_self_iot_device_status 在线态。
+        // 只更新 online_status/last_seen，避免整行快照覆盖其它并发字段。
+        statusMapper.updateOnlineStatusByDeviceId(device.getId(), ONLINE, receivedAt);
+
         boolean hDeviceWasOnline = Integer.valueOf(ONLINE).equals(device.getOnlineStatus());
         if (!wasOnline || !hDeviceWasOnline) {
             deviceMapper.markMqttConnectedById(device.getId(), SYSTEM_OPERATOR);
@@ -169,14 +175,24 @@ public class GatewayHeartbeatService {
         if (productKey == null || gatewayMac == null) {
             throw new IllegalArgumentException("心跳ACK缺少 productKey/gatewayMac");
         }
+        Long sessionEpoch = context == null ? null : context.getMqttSessionEpoch();
+        String logIdHex = context == null ? null : context.getLogIdHex();
+        if (!leaseService.tryAcquireAckGuard(productKey, gatewayMac, sessionEpoch, logIdHex)) {
+            log.info("[网关心跳][ACK已幂等跳过] productKey={}, gatewayMac={}, sessionEpoch={}, logId={}",
+                    productKey, gatewayMac, sessionEpoch, logIdHex);
+            return;
+        }
+
         String payload = properties.getAckPayload() == null ? "nexloko" : properties.getAckPayload();
         String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
         try {
             mqttTemplate.publish(topic, payload, properties.effectiveAckQos())
                     .get(properties.effectivePublishTimeoutMillis(), TimeUnit.MILLISECONDS);
-            log.info("[网关心跳][ACK成功] productKey={}, gatewayMac={}, topic={}, qos={}, payload={}",
-                    productKey, gatewayMac, topic, properties.effectiveAckQos(), payload);
+            log.info("[网关心跳][ACK成功] productKey={}, gatewayMac={}, sessionEpoch={}, logId={}, topic={}, qos={}, payload={}",
+                    productKey, gatewayMac, sessionEpoch, logIdHex, topic, properties.effectiveAckQos(), payload);
         } catch (Exception ex) {
+            // 失败必须释放幂等锁，否则上层 dispatchWithTransientRetry 无法再次发送 ACK。
+            leaseService.releaseAckGuard(productKey, gatewayMac, sessionEpoch, logIdHex);
             throw new IllegalStateException("心跳ACK发布失败: gatewayMac=" + gatewayMac + ", topic=" + topic, ex);
         }
     }
@@ -220,6 +236,7 @@ public class GatewayHeartbeatService {
             return false;
         }
         deviceMapper.updateOnlineStatusById(session.getDeviceDbId(), OFFLINE, SYSTEM_OPERATOR);
+        statusMapper.updateOnlineStatusByDeviceId(session.getDeviceDbId(), OFFLINE, now);
         projectionService.reportOnline(session.getDeviceDbId(), false, now, SOURCE_HEARTBEAT_TIMEOUT);
         log.warn("[网关心跳][连续{}个周期未收到][判定离线] productKey={}, gatewayMac={}, deviceId={}, "
                         + "lastHeartbeatAt={}, oldDeadlineAt={}, offlineAt={}",

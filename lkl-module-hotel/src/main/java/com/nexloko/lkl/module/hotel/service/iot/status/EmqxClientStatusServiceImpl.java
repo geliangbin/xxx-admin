@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +45,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
     private final IotDeviceAuthMapper iotDeviceAuthMapper;
     private final IotDeviceSessionMapper iotDeviceSessionMapper;
     private final DeviceMapper deviceMapper;
+    private final SelfIotDeviceStatusMapper statusMapper;
     private final IotDeviceProjectionService projectionService;
     private final GatewayHeartbeatProperties heartbeatProperties;
     private final GatewayHeartbeatLeaseService heartbeatLeaseService;
@@ -111,6 +113,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             markDeviceConnectedAndActivated(auth, eventTime);
+            statusMapper.updateOnlineStatusByDeviceId(auth.getDeviceDbId(), ONLINE, eventTime);
             projectionService.reportOnline(auth.getDeviceDbId(), true, eventTime, "EMQX");
             if (isGateway(auth)) {
                 afterCommit(() -> heartbeatLeaseService.refreshLease(auth.getProductKey(), auth.getDeviceMac()));
@@ -177,6 +180,7 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             updateDeviceOnlineStatus(auth, OFFLINE);
+            statusMapper.updateOnlineStatusByDeviceId(auth.getDeviceDbId(), OFFLINE, eventTime);
             projectionService.reportOnline(auth.getDeviceDbId(), false, eventTime, "EMQX");
             if (isGateway(auth)) {
                 afterCommit(() -> heartbeatLeaseService.cancelLease(auth.getProductKey(), auth.getDeviceMac()));

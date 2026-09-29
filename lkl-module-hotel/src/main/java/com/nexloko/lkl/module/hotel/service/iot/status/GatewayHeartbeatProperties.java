@@ -35,6 +35,12 @@ public class GatewayHeartbeatProperties {
     /** Redis 心跳租约 Key 前缀。 */
     private String leaseKeyPrefix = "hotel:self-iot:heartbeat:lease:";
 
+    /** 心跳 ACK 幂等 Key 前缀；用于同一 MQTT 会话内同一 C1/01 只下发一次 ACK。 */
+    private String ackDedupKeyPrefix = "hotel:self-iot:heartbeat:ack:";
+
+    /** ACK 幂等标记保留秒数。只需覆盖 Broker 重投/并发重复消费窗口，不需要覆盖整个心跳超时时间。 */
+    private Integer ackDedupSeconds = 120;
+
     /**
      * 当前环境预期使用的 MQTT5 shared subscription group。
      * dev/test 共用同一 EMQX 时必须不同，否则 Broker 会把同一上行消息在两个环境之间负载均衡。
@@ -82,6 +88,15 @@ public class GatewayHeartbeatProperties {
     public String effectiveLeaseKeyPrefix() {
         return leaseKeyPrefix == null || leaseKeyPrefix.trim().isEmpty()
                 ? "hotel:self-iot:heartbeat:lease:" : leaseKeyPrefix.trim();
+    }
+
+    public String effectiveAckDedupKeyPrefix() {
+        return ackDedupKeyPrefix == null || ackDedupKeyPrefix.trim().isEmpty()
+                ? "hotel:self-iot:heartbeat:ack:" : ackDedupKeyPrefix.trim();
+    }
+
+    public int effectiveAckDedupSeconds() {
+        return ackDedupSeconds == null ? 120 : Math.max(10, Math.min(ackDedupSeconds, 3600));
     }
 
     public int effectiveStartupRecoveryBatchSize() {

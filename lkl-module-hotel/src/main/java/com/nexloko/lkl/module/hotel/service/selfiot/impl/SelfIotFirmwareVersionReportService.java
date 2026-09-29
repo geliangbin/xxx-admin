@@ -92,18 +92,19 @@ public class SelfIotFirmwareVersionReportService {
     private DeviceDO updateExisting(DeviceDO device, String firmwareVersion, String wifiFirmwareVersion,
                                     String bluetoothFirmwareVersion, LocalDateTime reportTime) {
         if (StrUtil.isNotBlank(firmwareVersion)) {
-            device.setFirmwareVersion(firmwareVersion.trim());
-            deviceMapper.updateById(device);
+            String normalizedFirmwareVersion = firmwareVersion.trim();
+            device.setFirmwareVersion(normalizedFirmwareVersion);
+            deviceMapper.updateFirmwareVersionById(device.getId(), normalizedFirmwareVersion, "mqtt-firmware-report");
         }
 
         SelfIotDeviceStatusDO status = statusMapper.selectByDeviceId(device.getId());
         if (status != null) {
-            if (StrUtil.isNotBlank(firmwareVersion)) status.setFirmwareVersion(firmwareVersion.trim());
-            if (StrUtil.isNotBlank(wifiFirmwareVersion)) status.setWifiFirmwareVersion(wifiFirmwareVersion.trim());
-            if (StrUtil.isNotBlank(bluetoothFirmwareVersion)) status.setBluetoothFirmwareVersion(bluetoothFirmwareVersion.trim());
-            status.setLastSeenTime(LocalDateTime.now());
-            status.setLastReportTime(reportTime == null ? LocalDateTime.now() : reportTime);
-            statusMapper.updateById(status);
+            statusMapper.updateFirmwareVersionsByDeviceId(
+                    device.getId(),
+                    StrUtil.isBlank(firmwareVersion) ? null : firmwareVersion.trim(),
+                    StrUtil.isBlank(wifiFirmwareVersion) ? null : wifiFirmwareVersion.trim(),
+                    StrUtil.isBlank(bluetoothFirmwareVersion) ? null : bluetoothFirmwareVersion.trim(),
+                    reportTime == null ? LocalDateTime.now() : reportTime);
         }
         return device;
     }

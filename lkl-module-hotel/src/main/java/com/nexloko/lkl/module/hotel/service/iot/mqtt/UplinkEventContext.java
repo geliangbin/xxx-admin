@@ -36,6 +36,8 @@ public class UplinkEventContext {
     /** MQTT 传输层实际 QoS；发布端 QoS0 时，即使订阅端配置 QoS1，实际仍按 QoS0 交付。 */
     private Integer mqttQos;
     private Boolean mqttRetained;
+    /** 当前 MQTT 连接会话作用域，用于同一会话内心跳 ACK 幂等。由落库服务按 connected_at 计算。 */
+    private Long mqttSessionEpoch;
     /** 当前 lkl-server MQTT 客户端真正收到该消息的时间，用于区分“设备打印publish”与“后台已入站”。 */
     private String mqttReceivedAt;
     private Map<String, Object> payload;
@@ -153,6 +155,7 @@ public class UplinkEventContext {
         result.put("matchedCommandNo", matchedCommandNo);
         result.put("mqttQos", mqttQos);
         result.put("mqttRetained", mqttRetained);
+        result.put("mqttSessionEpoch", mqttSessionEpoch);
         result.put("mqttReceivedAt", mqttReceivedAt);
         result.put("receiveTime", reportTime);
         return result;

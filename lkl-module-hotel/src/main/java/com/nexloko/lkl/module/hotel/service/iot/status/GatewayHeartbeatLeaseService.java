@@ -43,6 +43,61 @@ public class GatewayHeartbeatLeaseService {
         }
     }
 
+
+    /**
+     * 抢占一次心跳 ACK 发送权。
+     *
+     * <p>同一 MQTT 会话内，同一 gatewayMac + logId + C1/01 只允许一个业务线程真正 publish。
+     * 发布失败时由调用方释放该 Key，允许上层重试重新抢占；发布成功则保留短 TTL 抑制并发副本和 QoS 重投。</p>
+     */
+    public boolean tryAcquireAckGuard(String productKey, String gatewayMac, Long sessionEpoch, String logIdHex) {
+        String key = buildAckGuardKey(productKey, gatewayMac, sessionEpoch, logIdHex);
+        if (key == null) {
+            // 作用域信息不完整时不做“猜测式”去重，避免误吞合法 ACK。
+            return true;
+        }
+        try {
+            Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
+                    key, "1", Duration.ofSeconds(properties.effectiveAckDedupSeconds()));
+            if (Boolean.FALSE.equals(acquired)) {
+                log.info("[网关心跳][ACK重复抑制] key={}, ttl={}s", key, properties.effectiveAckDedupSeconds());
+                return false;
+            }
+            if (acquired == null) {
+                log.warn("[网关心跳][ACK幂等锁结果为空][降级放行] key={}", key);
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            // Redis 短时异常不能阻断设备心跳 ACK：降级为允许发送，最多带来重复 ACK，不应造成设备收不到 ACK。
+            log.error("[网关心跳][ACK幂等锁Redis异常][降级放行] key={}", key, ex);
+            return true;
+        }
+    }
+
+    /** ACK publish 失败时释放发送权，确保上层短重试仍有机会再次下发。 */
+    public void releaseAckGuard(String productKey, String gatewayMac, Long sessionEpoch, String logIdHex) {
+        String key = buildAckGuardKey(productKey, gatewayMac, sessionEpoch, logIdHex);
+        if (key != null) {
+            try {
+                stringRedisTemplate.delete(key);
+                log.warn("[网关心跳][ACK发送失败已释放幂等锁] key={}", key);
+            } catch (RuntimeException ex) {
+                log.error("[网关心跳][ACK幂等锁释放失败] key={}", key, ex);
+            }
+        }
+    }
+
+    public String buildAckGuardKey(String productKey, String gatewayMac, Long sessionEpoch, String logIdHex) {
+        String pk = trim(productKey);
+        String mac = normalizeMac(gatewayMac);
+        String logId = trim(logIdHex);
+        if (pk == null || mac == null || sessionEpoch == null || sessionEpoch <= 0 || logId == null) {
+            return null;
+        }
+        return properties.effectiveAckDedupKeyPrefix()
+                + pk + ":" + mac + ":" + sessionEpoch + ":" + logId.toUpperCase(Locale.ROOT) + ":C1:01";
+    }
+
     public String buildLeaseKey(String productKey, String gatewayMac) {
         String pk = trim(productKey);
         String mac = normalizeMac(gatewayMac);
