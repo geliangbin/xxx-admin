@@ -46,6 +46,7 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     private final LklMqtt5ConnectionState connectionState;
     private final List<LklMqttConnectionListener> listeners;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean publishCallbackRegistered = new AtomicBoolean(false);
     private final ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
             2, 8, 60L, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(2048), new MqttBusinessThreadFactory(),
@@ -100,6 +101,10 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     }
 
     private void registerPublishCallback() {
+        if (!publishCallbackRegistered.compareAndSet(false, true)) {
+            log.warn("【MQTT5全局接收回调已注册，跳过重复注册】clientId={}", properties.getClientId());
+            return;
+        }
         client.publishes(MqttGlobalPublishFilter.ALL, publish -> {
             Map<String, String> userProperties = new LinkedHashMap<>();
             publish.getUserProperties().asList()

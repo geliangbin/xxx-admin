@@ -33,6 +33,8 @@ public class SelfIotDeviceEventDO extends BaseDO {
     private String eventCategory;
     private Long logId;
     private String logIdHex;
+    /** MQTT 设备当前连接的 connected_at epochMillis；用于把会重置的 logId 限定在单次会话内幂等。 */
+    private Long mqttSessionEpoch;
     private String logType;
     private String logSubType;
     private String contentHex;

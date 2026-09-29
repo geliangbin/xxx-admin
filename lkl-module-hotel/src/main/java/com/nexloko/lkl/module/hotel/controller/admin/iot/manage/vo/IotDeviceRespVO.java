@@ -39,6 +39,12 @@ public class IotDeviceRespVO {
     private Integer state;
     private LocalDateTime onlineTime;
     private LocalDateTime offlineTime;
+    /** 网关最近一次 C1/01 心跳后台接收时间。 */
+    private LocalDateTime heartbeatLastSeenAt;
+    /** 当前心跳离线判定截止时间。 */
+    private LocalDateTime heartbeatDeadlineAt;
+    /** 当前在线状态最近证据来源。 */
+    private String onlineSource;
     private LocalDateTime activeTime;
     private LocalDateTime createTime;
     private String ip;

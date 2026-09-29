@@ -52,10 +52,10 @@ public interface SelfIotDeviceEventMapper extends BaseMapperX<SelfIotDeviceEvent
      * 后续已经确认关联的副本只允许把 false/null 提升为 true，并同步 commandNo/payloadJson。
      * 绝不允许反向把 true 覆盖成 false。
      */
-    default int promoteCommandAckMatch(String gatewayMac, Long logId, String logType, String logSubType,
+    default int promoteCommandAckMatch(String gatewayMac, Long mqttSessionEpoch, Long logId, String logType, String logSubType,
                                        String matchedCommandNo, String payloadJson,
                                        String contentHex, String rawPayloadHex) {
-        if (gatewayMac == null || gatewayMac.trim().isEmpty() || logId == null
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || mqttSessionEpoch == null || logId == null
                 || logType == null || logSubType == null || matchedCommandNo == null) {
             return 0;
         }
@@ -68,6 +68,7 @@ public interface SelfIotDeviceEventMapper extends BaseMapperX<SelfIotDeviceEvent
                 .set(contentHex != null && !contentHex.trim().isEmpty(), SelfIotDeviceEventDO::getContentHex, contentHex)
                 .set(rawPayloadHex != null && !rawPayloadHex.trim().isEmpty(), SelfIotDeviceEventDO::getRawPayloadHex, rawPayloadHex)
                 .eq(SelfIotDeviceEventDO::getGatewayMac, gatewayMac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase())
+                .eq(SelfIotDeviceEventDO::getMqttSessionEpoch, mqttSessionEpoch)
                 .eq(SelfIotDeviceEventDO::getLogId, logId)
                 .eq(SelfIotDeviceEventDO::getLogType, logType)
                 .eq(SelfIotDeviceEventDO::getLogSubType, logSubType)

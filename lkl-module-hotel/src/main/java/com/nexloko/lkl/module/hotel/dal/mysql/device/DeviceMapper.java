@@ -188,6 +188,18 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
     }
 
 
+    /** 仅更新固件展示版本，避免携带旧 DeviceDO 整行回写覆盖在线态。 */
+    default int updateFirmwareVersionById(Long deviceId, String firmwareVersion, String updater) {
+        if (deviceId == null || StrUtil.isBlank(firmwareVersion)) {
+            return 0;
+        }
+        return update(null, new LambdaUpdateWrapper<DeviceDO>()
+                .set(DeviceDO::getFirmwareVersion, firmwareVersion.trim())
+                .set(DeviceDO::getUpdater, updater)
+                .eq(DeviceDO::getId, deviceId)
+                .eq(DeviceDO::getDeleted, false));
+    }
+
     /**
      * MQTT 在线状态同步：只更新 h_device.online_status，EMQX 运行时详情写入 iot_device_session。
      */

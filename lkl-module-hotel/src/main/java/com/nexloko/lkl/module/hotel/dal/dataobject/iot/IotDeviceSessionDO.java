@@ -47,6 +47,15 @@ public class IotDeviceSessionDO extends BaseDO {
 
     private LocalDateTime lastSeenAt;
 
+    /** 最近一次收到 C1/01 网关定时心跳的后台接收时间。 */
+    private LocalDateTime heartbeatLastSeenAt;
+
+    /** 当前心跳离线判定截止时间：超过该时间仍未收到新心跳则允许 Redis 租约过期事件判离线。 */
+    private LocalDateTime heartbeatDeadlineAt;
+
+    /** 当前在线状态的最近证据来源：EMQX_CONNECTED/EMQX_DISCONNECTED/HEARTBEAT/HEARTBEAT_TIMEOUT。 */
+    private String onlineSource;
+
     private String nodeName;
 
     private String peerHost;

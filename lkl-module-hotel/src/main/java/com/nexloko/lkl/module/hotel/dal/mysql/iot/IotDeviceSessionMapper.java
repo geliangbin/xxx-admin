@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * MQTT 设备在线会话 Mapper。
@@ -63,6 +64,8 @@ public interface IotDeviceSessionMapper extends BaseMapperX<IotDeviceSessionDO> 
                 .set(IotDeviceSessionDO::getConnectedAt, session.getConnectedAt())
                 .set(IotDeviceSessionDO::getDisconnectedAt, null)
                 .set(IotDeviceSessionDO::getLastSeenAt, eventTime)
+                .set(IotDeviceSessionDO::getHeartbeatDeadlineAt, session.getHeartbeatDeadlineAt())
+                .set(IotDeviceSessionDO::getOnlineSource, session.getOnlineSource())
                 .set(IotDeviceSessionDO::getNodeName, session.getNodeName())
                 .set(IotDeviceSessionDO::getPeerHost, session.getPeerHost())
                 .set(IotDeviceSessionDO::getSockHost, session.getSockHost())
@@ -129,6 +132,8 @@ public interface IotDeviceSessionMapper extends BaseMapperX<IotDeviceSessionDO> 
                 .set(IotDeviceSessionDO::getOnlineStatus, 0)
                 .set(IotDeviceSessionDO::getDisconnectedAt, session.getDisconnectedAt())
                 .set(IotDeviceSessionDO::getLastSeenAt, eventTime)
+                .set(IotDeviceSessionDO::getHeartbeatDeadlineAt, null)
+                .set(IotDeviceSessionDO::getOnlineSource, session.getOnlineSource())
                 .set(IotDeviceSessionDO::getNodeName, session.getNodeName())
                 .set(IotDeviceSessionDO::getPeerHost, session.getPeerHost())
                 .set(IotDeviceSessionDO::getSockHost, session.getSockHost())
@@ -136,6 +141,77 @@ public interface IotDeviceSessionMapper extends BaseMapperX<IotDeviceSessionDO> 
                 .set(IotDeviceSessionDO::getUpdater, session.getUpdater())
                 .eq(IotDeviceSessionDO::getClientId, session.getClientId().trim())
                 .eq(IotDeviceSessionDO::getDeleted, false);
+    }
+
+    /**
+     * 收到有效 C1/01 心跳后原子刷新会话。
+     *
+     * <p>不伪造 connected_at：心跳只能证明应用层活着，不能代替 EMQX 的真实连接建立时间。</p>
+     */
+    default int updateHeartbeatAlive(Long sessionId, LocalDateTime receivedAt, LocalDateTime deadlineAt,
+                                     String onlineSource, String updater) {
+        if (sessionId == null || receivedAt == null || deadlineAt == null) {
+            return 0;
+        }
+        return update(null, new LambdaUpdateWrapper<IotDeviceSessionDO>()
+                .set(IotDeviceSessionDO::getOnlineStatus, 1)
+                .set(IotDeviceSessionDO::getDisconnectedAt, null)
+                .set(IotDeviceSessionDO::getDisconnectReason, null)
+                .set(IotDeviceSessionDO::getLastSeenAt, receivedAt)
+                .set(IotDeviceSessionDO::getHeartbeatLastSeenAt, receivedAt)
+                .set(IotDeviceSessionDO::getHeartbeatDeadlineAt, deadlineAt)
+                .set(IotDeviceSessionDO::getOnlineSource, onlineSource)
+                .set(IotDeviceSessionDO::getUpdater, updater)
+                .eq(IotDeviceSessionDO::getId, sessionId)
+                .eq(IotDeviceSessionDO::getDeleted, false));
+    }
+
+    /**
+     * 分页抓取已经超过 3 个心跳周期的在线网关会话。
+     *
+     * <p>heartbeat_deadline_at 为新版本字段；升级前已有在线会话没有该值时，
+     * 以 last_seen_at 作为一次性兼容兜底，避免部署后永久保持“在线”。</p>
+     */
+    default List<IotDeviceSessionDO> selectHeartbeatTimeoutCandidates(LocalDateTime now,
+                                                                       LocalDateTime fallbackCutoff,
+                                                                       int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 5000));
+        return selectList(new LambdaQueryWrapper<IotDeviceSessionDO>()
+                .eq(IotDeviceSessionDO::getOnlineStatus, 1)
+                .eq(IotDeviceSessionDO::getDeleted, false)
+                .inSql(IotDeviceSessionDO::getDeviceDbId,
+                        "SELECT id FROM h_device WHERE deleted = 0 AND device_type = 7")
+                .and(w -> w.le(IotDeviceSessionDO::getHeartbeatDeadlineAt, now)
+                        .or(n -> n.isNull(IotDeviceSessionDO::getHeartbeatDeadlineAt)
+                                .isNotNull(IotDeviceSessionDO::getLastSeenAt)
+                                .le(IotDeviceSessionDO::getLastSeenAt, fallbackCutoff)))
+                .orderByAsc(IotDeviceSessionDO::getHeartbeatDeadlineAt)
+                .last("LIMIT " + safeLimit));
+    }
+
+    /**
+     * 心跳超时离线 CAS。只有记录在执行瞬间仍在线且仍然超时才允许改离线，
+     * 多实例 expired 监听或“心跳与超时事件同时发生”时最多一个实例成功。
+     */
+    default int markOfflineByHeartbeatTimeout(Long sessionId, LocalDateTime now, LocalDateTime fallbackCutoff,
+                                              String reason, String onlineSource, String updater) {
+        if (sessionId == null || now == null || fallbackCutoff == null) {
+            return 0;
+        }
+        return update(null, new LambdaUpdateWrapper<IotDeviceSessionDO>()
+                .set(IotDeviceSessionDO::getOnlineStatus, 0)
+                .set(IotDeviceSessionDO::getDisconnectedAt, now)
+                .set(IotDeviceSessionDO::getHeartbeatDeadlineAt, null)
+                .set(IotDeviceSessionDO::getDisconnectReason, reason)
+                .set(IotDeviceSessionDO::getOnlineSource, onlineSource)
+                .set(IotDeviceSessionDO::getUpdater, updater)
+                .eq(IotDeviceSessionDO::getId, sessionId)
+                .eq(IotDeviceSessionDO::getOnlineStatus, 1)
+                .eq(IotDeviceSessionDO::getDeleted, false)
+                .and(w -> w.le(IotDeviceSessionDO::getHeartbeatDeadlineAt, now)
+                        .or(n -> n.isNull(IotDeviceSessionDO::getHeartbeatDeadlineAt)
+                                .isNotNull(IotDeviceSessionDO::getLastSeenAt)
+                                .le(IotDeviceSessionDO::getLastSeenAt, fallbackCutoff))));
     }
 
     private boolean isBlank(String value) {

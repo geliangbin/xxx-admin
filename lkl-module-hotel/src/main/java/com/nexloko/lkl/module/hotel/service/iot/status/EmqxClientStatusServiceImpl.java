@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceSessionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +13,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -42,7 +45,10 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
     private final IotDeviceAuthMapper iotDeviceAuthMapper;
     private final IotDeviceSessionMapper iotDeviceSessionMapper;
     private final DeviceMapper deviceMapper;
+    private final SelfIotDeviceStatusMapper statusMapper;
     private final IotDeviceProjectionService projectionService;
+    private final GatewayHeartbeatProperties heartbeatProperties;
+    private final GatewayHeartbeatLeaseService heartbeatLeaseService;
 
     /**
      * 平台自身 MQTT Client 白名单：这些 clientId 只用于 lkl-server 订阅平台管理 Topic，不能当成设备上下线。
@@ -85,6 +91,8 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
         session.setConnectedAt(connectedAt);
         session.setDisconnectedAt(null);
         session.setLastSeenAt(eventTime);
+        session.setHeartbeatDeadlineAt(isGateway(auth) ? heartbeatProperties.deadlineFrom(eventTime) : null);
+        session.setOnlineSource(GatewayHeartbeatService.SOURCE_EMQX_CONNECTED);
         session.setDisconnectReason(null);
 
         int updated = iotDeviceSessionMapper.updateConnectedGuarded(session, eventTime);
@@ -105,7 +113,11 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             markDeviceConnectedAndActivated(auth, eventTime);
+            statusMapper.updateOnlineStatusByDeviceId(auth.getDeviceDbId(), ONLINE, eventTime);
             projectionService.reportOnline(auth.getDeviceDbId(), true, eventTime, "EMQX");
+            if (isGateway(auth)) {
+                afterCommit(() -> heartbeatLeaseService.refreshLease(auth.getProductKey(), auth.getDeviceMac()));
+            }
             log.info("[设备MQTT上线][完成] clientId={}, productKey={}, deviceMac={}, deviceDbId={}, connectedAt={}, eventTime={}",
                     clientId, auth.getProductKey(), auth.getDeviceMac(), auth.getDeviceDbId(), connectedAt, eventTime);
         } else {
@@ -137,6 +149,8 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
         session.setConnectedAt(connectedAt);
         session.setDisconnectedAt(disconnectedAt);
         session.setLastSeenAt(eventTime);
+        session.setHeartbeatDeadlineAt(null);
+        session.setOnlineSource(GatewayHeartbeatService.SOURCE_EMQX_DISCONNECTED);
         session.setDisconnectReason(limit(trim(event.getReason()), 255));
 
         int updated;
@@ -166,7 +180,11 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
 
         if (updated > 0) {
             updateDeviceOnlineStatus(auth, OFFLINE);
+            statusMapper.updateOnlineStatusByDeviceId(auth.getDeviceDbId(), OFFLINE, eventTime);
             projectionService.reportOnline(auth.getDeviceDbId(), false, eventTime, "EMQX");
+            if (isGateway(auth)) {
+                afterCommit(() -> heartbeatLeaseService.cancelLease(auth.getProductKey(), auth.getDeviceMac()));
+            }
             log.info("[设备MQTT离线][完成] clientId={}, productKey={}, deviceMac={}, deviceDbId={}, reason={}, connectedAt={}, disconnectedAt={}, eventTime={}",
                     clientId, auth.getProductKey(), auth.getDeviceMac(), auth.getDeviceDbId(), event.getReason(), connectedAt, disconnectedAt, eventTime);
         } else {
@@ -175,6 +193,19 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
         }
     }
 
+
+    private void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
 
     /**
      * 根据 EMQX 事件反查设备认证记录。
@@ -298,6 +329,14 @@ public class EmqxClientStatusServiceImpl implements EmqxClientStatusService {
                 log.warn("[设备MQTT上线][认证激活状态未更新] authId={}, clientId={}", auth.getId(), auth.getClientId());
             }
         }
+    }
+
+    private boolean isGateway(IotDeviceAuthDO auth) {
+        if (auth == null || auth.getDeviceDbId() == null) {
+            return false;
+        }
+        com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO device = deviceMapper.selectById(auth.getDeviceDbId());
+        return device != null && com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum.GATEWAY.getType().equals(device.getDeviceType());
     }
 
     private void updateDeviceOnlineStatus(IotDeviceAuthDO auth, int onlineStatus) {

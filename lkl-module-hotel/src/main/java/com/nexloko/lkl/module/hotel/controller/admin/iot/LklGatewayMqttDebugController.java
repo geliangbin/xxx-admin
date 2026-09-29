@@ -42,11 +42,13 @@ import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchP
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotOtaManager;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatProperties;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -56,6 +58,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
 import javax.annotation.security.PermitAll;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -97,6 +100,8 @@ public class LklGatewayMqttDebugController {
     private static final int DEBUG_RESPONSE_TIMEOUT_SECONDS = 120;
 
     @Resource private LklMqttTemplate lklMqttTemplate;
+    @Resource private Environment environment;
+    @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;
 
@@ -1430,7 +1435,12 @@ public class LklGatewayMqttDebugController {
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugDirectReports(
             @RequestParam("gatewayMac") String gatewayMac,
             @RequestParam(value = "afterId", required = false) Long afterId,
-            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
+            @RequestParam(value = "limit", defaultValue = "50") Integer limit,
+            HttpServletResponse response) {
+        // 调试台要求始终拿数据库最新主动上报，显式禁止浏览器/反向代理复用旧 GET 响应。
+        response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        response.setHeader("Pragma", "no-cache");
+        response.setDateHeader("Expires", 0L);
         return success(selfIotDeviceService.listRecentMqttReportsForDebug(
                 gatewayMac, afterId, limit));
     }
@@ -1620,7 +1630,12 @@ public class LklGatewayMqttDebugController {
         LklGatewayMqttDebugSubscribeInfoRespVO resp = new LklGatewayMqttDebugSubscribeInfoRespVO();
         resp.setServiceTopic(LklMqttTopicBuilder.service(productKey, mac));
         resp.setEventTopic(LklMqttTopicBuilder.event(productKey, mac));
-        resp.setServerSharedEventTopic(LklMqttTopicBuilder.sharedEvent());
+        String configuredEventSubscription = resolveConfiguredEventSubscription();
+        resp.setServerSharedEventTopic(StrUtil.isBlank(configuredEventSubscription)
+                ? LklMqttTopicBuilder.sharedEvent() : configuredEventSubscription);
+        resp.setServerSharedGroup(resolveSharedGroup(resp.getServerSharedEventTopic()));
+        resp.setHeartbeatIntervalSeconds(gatewayHeartbeatProperties.effectiveIntervalSeconds());
+        resp.setHeartbeatMissThreshold(gatewayHeartbeatProperties.effectiveMissThreshold());
         resp.setMqttFxGatewaySubscribeTopic(resp.getServiceTopic());
         resp.setMqttFxGatewayPublishTopic(resp.getEventTopic());
         resp.setExampleDownlinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForDownlink(
@@ -1631,6 +1646,23 @@ public class LklGatewayMqttDebugController {
         resp.setExampleUplinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
                 mac, 0x65D46A20L, 1, 0xC1, 0x01, LklHexUtils.fromHex(gatewaySnapshot)));
         return success(resp);
+    }
+
+    private String resolveConfiguredEventSubscription() {
+        for (int i = 0; i < 16; i++) {
+            String value = environment.getProperty("lkl.iot.mqtt5.subscriptions[" + i + "].topic-filter");
+            if (StrUtil.isNotBlank(value) && value.contains("/thing/event")) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String resolveSharedGroup(String topicFilter) {
+        if (StrUtil.isBlank(topicFilter) || !topicFilter.startsWith("$share/")) return null;
+        String remain = topicFilter.substring("$share/".length());
+        int slash = remain.indexOf('/');
+        return slash <= 0 ? null : remain.substring(0, slash);
     }
 
 

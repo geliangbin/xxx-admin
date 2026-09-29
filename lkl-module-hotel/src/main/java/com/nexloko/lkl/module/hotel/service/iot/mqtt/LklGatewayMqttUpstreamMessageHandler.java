@@ -49,6 +49,17 @@ public class LklGatewayMqttUpstreamMessageHandler
         for (int i = 0; i < frames.size(); i++) {
             LklGatewayMqttFrame frame = frames.get(i);
             UplinkEventContext context = UplinkEventContext.from(message, frame, categoryResolver);
+            if ((frame.getCommandType() & 0xFF) == 0xC1 && (frame.getCommandSubType() & 0xFF) == 0x01) {
+                // 这条日志是“Java MQTT消费者真正收到心跳”的边界证据。
+                // 设备串口出现 publish 只能证明设备调用过发送；只有这里出现才证明消息已经到达当前后台实例。
+                log.info("[网关心跳][MQTT入口已收到] topic={}, gatewayMac={}, logId={}, qos={}, retained={}, mqttReceivedAt={}",
+                        message.getTopic(), frame.getGatewayMac(), frame.getLogIdHex(), message.getQos(),
+                        message.isRetained(), message.getReceivedAt());
+                if (message.getQos() == 0) {
+                    log.warn("[网关心跳][上行QoS0风险] gatewayMac={}, logId={}, topic={}，QoS0无PUBACK/重传保证；订阅端配置QoS1不会把发布端QoS0升级成QoS1",
+                            frame.getGatewayMac(), frame.getLogIdHex(), message.getTopic());
+                }
+            }
             if (asciiHexCompatibility) {
                 context.getWarnings().add("MQTT payload以ASCII HEX文本发送，后台已兼容解码；正式设备和mqtt.fx应发送原始二进制");
             }
