@@ -34,6 +34,9 @@ public class CommandAckPolicyResolver {
     public static final String SOURCE_DEBUG = "DEBUG";
     public static final String SOURCE_SYSTEM = "SYSTEM";
 
+    /** F0/05 调试命令专用 action：一个从机对应一条独立命令。 */
+    public static final String ACTION_SEARCH_CHILD_BROADCAST = "search_child_broadcast";
+
     public String resolveAckMode(SelfIotCommandDO command) {
         ProtocolSignature signature = resolveExpectedSignature(command);
         if (signature == null) {
@@ -55,7 +58,10 @@ public class CommandAckPolicyResolver {
         // F0/04 不是“Broker接受即完成”：网关会搜索目标BLE设备，随后通过C3/05~06、C5/01上报业务结果。
         // 因此把它定义为有过程事件的终态ACK命令，关系提交必须等设备业务回执。
         if (signature.type == 0xF0 && signature.subType == 0x04) return ACK_MODE_PROGRESS;
-        if (signature.type == 0xF0 && signature.subType == 0x05) return ACK_MODE_STATE;
+        // F0/05 不是单纯“状态类命令”：设备会异步返回 C3/03(已搜索到) 或 C3/04(未搜索到)。
+        // 这两个事件的 logId 不保证回显下行 commandId，因此必须保持等待终态，并由 matcher
+        // 使用 gatewayMac + 目标从机MAC 做受控语义关联。
+        if (signature.type == 0xF0 && signature.subType == 0x05) return ACK_MODE_STRICT;
         if (signature.type == 0xF0) return ACK_MODE_READBACK;
         if (signature.type == 0xF1 && signature.subType >= 0x01 && signature.subType <= 0x07) return ACK_MODE_STATE;
         if (signature.type == 0xF2 && signature.subType == 0x03) return ACK_MODE_TRIGGER;
@@ -104,6 +110,13 @@ public class CommandAckPolicyResolver {
         }
         if (expected.type == 0xF3 && expected.subType == 0x01) {
             return type == 0xC4 && subType == 0x01 && matchesLockMac(expected, context);
+        }
+        if (expected.type == 0xF0 && expected.subType == 0x05) {
+            // F0/05 content = 搜索槽位(1B) + 从机MAC(6B)。
+            // C3/03 / C3/04 上行只携带从机MAC(+RSSI/FF)，不携带搜索槽位，
+            // 所以终态只能按目标MAC关联；这也是前端禁止同批重复MAC的原因。
+            return type == 0xC3 && (subType == 0x03 || subType == 0x04)
+                    && matchesF005SearchMac(expected, context);
         }
         if (expected.type == 0xF0 && expected.subType == 0x04) {
             // C3/02 是“网关已接受并回显F0/04配置”的过程证据。必须严格比对完整 7B value
@@ -160,7 +173,8 @@ public class CommandAckPolicyResolver {
         if (Integer.valueOf(0xC2).equals(context.getLogType())
                 && Integer.valueOf(0x07).equals(context.getLogSubType())) return true;
         return Integer.valueOf(0xC3).equals(context.getLogType())
-                && Integer.valueOf(0x06).equals(context.getLogSubType());
+                && (Integer.valueOf(0x06).equals(context.getLogSubType())
+                || Integer.valueOf(0x04).equals(context.getLogSubType()));
     }
 
     /**
@@ -238,6 +252,18 @@ public class CommandAckPolicyResolver {
         String actualValueHex = String.valueOf(actualValue).trim();
         if (!LklHexUtils.isHex(actualValueHex)) return false;
         return LklHexUtils.toHex(expected.content).equalsIgnoreCase(LklHexUtils.toHex(LklHexUtils.fromHex(actualValueHex)));
+    }
+
+    private boolean matchesF005SearchMac(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length != 7) return false;
+        int slot = expected.content[0] & 0xFF;
+        if (slot < LklGatewayBleProtocol.MIN_F005_SEARCH_SLOT
+                || slot > LklGatewayBleProtocol.MAX_F005_SEARCH_SLOT) return false;
+        String expectedMac = LklHexUtils.toHex(Arrays.copyOfRange(expected.content, 1, 7));
+        Map<String, Object> payload = context.getPayload();
+        String actualMac = payload == null || payload.get("deviceMac") == null
+                ? null : normalizeMac(String.valueOf(payload.get("deviceMac")));
+        return expectedMac.equals(actualMac);
     }
 
     private boolean matchesF004ChildMacAndSlot(ProtocolSignature expected, UplinkEventContext context) {

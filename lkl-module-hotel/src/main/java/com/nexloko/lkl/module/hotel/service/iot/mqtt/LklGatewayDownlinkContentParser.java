@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -197,6 +198,10 @@ public final class LklGatewayDownlinkContentParser {
                     fields.put("slotIndex", slot);
                     fields.put("slotHex", hexByte(content[0]));
                     commandName = "配置搜索第" + slot + "个从机设备广播";
+                    if (slot < LklGatewayBleProtocol.MIN_F005_SEARCH_SLOT
+                            || slot > LklGatewayBleProtocol.MAX_F005_SEARCH_SLOT) {
+                        warnings.add("F0/05搜索槽位应为01~2A，实际=" + hexByte(content[0]));
+                    }
                 }
                 if (content.length >= 7) fields.put("childMac", mac(content, 1));
                 break;

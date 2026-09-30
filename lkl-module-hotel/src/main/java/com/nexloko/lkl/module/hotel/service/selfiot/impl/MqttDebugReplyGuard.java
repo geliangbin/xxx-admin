@@ -42,6 +42,16 @@ final class MqttDebugReplyGuard {
         }
         if ("F1".equals(t) && "0A".equals(s)) return "C2/03".equals(e) && r.length()==8 && r.equals(c);
         if ("F1".equals(t) && "09".equals(s)) return oneOf(e,"C2/04","C2/05","C2/06","C2/07") && r.startsWith("F109");
+        // 下发协议对 F1/01~08 只约定“产生日志”，上传日志协议没有为 F1/07 等定义唯一 C2 子类。
+        // 调试查询层仅在设备日志完整回显 F1 + 子类型 + 长度 + 内容时建立本次命令关联；
+        // 不把“时间接近”的其它 C2 日志误判成回复，也不修改业务 ACK/命令终态。
+        if ("F1".equals(t)) {
+            int subNo = Integer.parseInt(s, 16);
+            if (subNo >= 0x01 && subNo <= 0x08) {
+                String expectedEcho = "F1" + s + String.format(Locale.ROOT, "%02X", c.length() / 2) + c;
+                return "C2".equals(lt) && expectedEcho.equals(r);
+            }
+        }
         if ("F2".equals(t)) {
             if ("01".equals(s)) return "C3/01".equals(e);
             if ("02".equals(s)) {

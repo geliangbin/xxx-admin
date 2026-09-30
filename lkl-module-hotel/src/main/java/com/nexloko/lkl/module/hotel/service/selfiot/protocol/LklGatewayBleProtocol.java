@@ -32,6 +32,13 @@ public final class LklGatewayBleProtocol {
     public static final int F004_UNBIND_MARKER = 0x00;
     public static final int MAX_F004_DIRECT_LOCK_SLOTS = 20;
 
+    /**
+     * F0/05 定向搜索从机广播槽位。协议文档明确预留 0x01~0x2A，
+     * 且“从机设备”不等同于门锁，文档说明还包含微波模式等设备。
+     */
+    public static final int MIN_F005_SEARCH_SLOT = 0x01;
+    public static final int MAX_F005_SEARCH_SLOT = 0x2A;
+
     private LklGatewayBleProtocol() {
     }
 
@@ -151,6 +158,34 @@ public final class LklGatewayBleProtocol {
         if (content.length > 255) {
             throw new IllegalArgumentException("F3/01 content不能超过255字节");
         }
+    }
+
+    /**
+     * 校验 F0/05 wire content：slot(1B) + subordinateMac(6B)。
+     *
+     * <p>一个槽位只配置一个从机；多从机需要发送多条独立 F0/05，不能把多个 MAC
+     * 拼进同一个 content。这里仅校验协议格式，不要求目标设备必须是门锁，也不要求
+     * 目标 MAC 已经入库，因为该指令本身就是“定向搜索广播”。</p>
+     */
+    public static void validateF005SearchBroadcastContent(byte[] content) {
+        if (content == null || content.length != 7) {
+            throw new IllegalArgumentException("F0/05 content必须是7字节：1B搜索槽位 + 6B从机MAC，实际="
+                    + (content == null ? 0 : content.length) + "B");
+        }
+        int slot = unsigned(content[0]);
+        if (slot < MIN_F005_SEARCH_SLOT || slot > MAX_F005_SEARCH_SLOT) {
+            throw new IllegalArgumentException("F0/05搜索槽位必须为01~2A，实际=" + oneByteHex(content[0]));
+        }
+    }
+
+    public static int f005SearchSlot(byte[] content) {
+        validateF005SearchBroadcastContent(content);
+        return unsigned(content[0]);
+    }
+
+    public static String f005SearchMac(byte[] content) {
+        validateF005SearchBroadcastContent(content);
+        return macToHex(content, 1);
     }
 
     /**
