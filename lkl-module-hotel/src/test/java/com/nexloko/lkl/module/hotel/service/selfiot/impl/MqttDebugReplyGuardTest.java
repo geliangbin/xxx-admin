@@ -15,6 +15,9 @@ public final class MqttDebugReplyGuardTest {
         check(MqttDebugReplyGuard.matches("F0","04","00CDC4D63D55E0","C5","02","F00402CDC4D63D55E000"),true);
         check(MqttDebugReplyGuard.matches("F1","0A","6ACECE32","C2","03","6ACECE31"),false);
         check(MqttDebugReplyGuard.matches("F1","0A","6ACECE32","C2","03","6ACECE32"),true);
+        check(MqttDebugReplyGuard.matches("F1","07","01","C2","08","F1070101"),true);
+        check(MqttDebugReplyGuard.matches("F1","07","01","C2","08","F1060101"),false);
+        check(MqttDebugReplyGuard.matches("F1","07","01","C1","01","F1070101"),false);
         check(MqttDebugReplyGuard.matches("F2","10","01","C1","01",""),true);
         check(MqttDebugReplyGuard.matches("F2","10","01","C3","01",""),true);
         check(MqttDebugReplyGuard.matches("F2","10","01","C2","01","F2100101"),true);

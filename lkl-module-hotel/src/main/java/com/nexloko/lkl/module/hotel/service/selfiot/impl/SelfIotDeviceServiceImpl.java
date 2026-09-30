@@ -417,7 +417,17 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             verifiedDebugRelation = MqttDebugReplyGuard.matches(signature.cmdType, signature.cmdSubType,
                     signature.contentHex, event.getLogType(), event.getLogSubType(), vo.getContentHex())
                     && (durableRelation || sameTransportId);
-            if (!verifiedDebugRelation) relatedCommand = null;
+            if (!verifiedDebugRelation) {
+                relatedCommand = null;
+            } else {
+                // F1/01~08 的上传日志协议没有定义唯一 C2 子类。若某个固件借用现有 C2 子类回显命令，
+                // 调试视图按“完整命令回显 + 本次 commandId”识别，但不能沿用该 C2 子类原有业务名称
+                // （例如 C2/07 的 OTA 失败名称），否则会误导联调人员。
+                int debugSub = Integer.parseInt(signature.cmdSubType, 16);
+                if ("F1".equalsIgnoreCase(signature.cmdType) && debugSub >= 0x01 && debugSub <= 0x08) {
+                    vo.setEventName(String.format(Locale.ROOT, "F1/%02X 指令执行日志（调试精确回显）", debugSub));
+                }
+            }
         }
         boolean inferredTerminalAck = verifiedDebugRelation && isSameTerminalDebugAck(relatedCommand, event);
         boolean effectiveAckMatched = (Boolean.TRUE.equals(event.getCommandAckMatched()) && (!debugQuery || verifiedDebugRelation)) || inferredTerminalAck;
