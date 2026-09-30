@@ -255,19 +255,269 @@ justauth:
     timeout: 24h # 超时时长，目前只对 Redis 缓存生效，默认 3 分钟
 
 
+# ============================================================
+# 酒店 IoT：心跳 + MQTT 下发
+# ============================================================
+
 hotel:
   self-iot:
     heartbeat:
       enabled: true
+
+      # 生产环境：5 分钟一个心跳周期
       interval-seconds: 300
+
+      # 连续丢失 3 个周期判定离线，即约 15 分钟
       miss-threshold: 3
+
+      # C1/01 心跳回复内容
       ack-payload: nexloko
+
+      # 心跳 ACK 使用 QoS 1
       ack-qos: 1
+
+      # ACK 发布超时时间
       ack-publish-timeout-millis: 3000
+
+      # Redis 心跳租约 Key
       lease-key-prefix: 'hotel:self-iot:heartbeat:lease:'
+
+      # 生产环境共享订阅组必须是 lkl-prod
+      expected-shared-group: lkl-prod
+
+      # 配置的共享组和预期不一致时直接失败，防止 prod/dev 抢消息
+      fail-on-shared-group-mismatch: true
+
       startup-recovery-enabled: true
       startup-recovery-batch-size: 1000
       startup-recovery-max-batches: 50
+
+    gateway-dispatch:
+      # 后台命令通过 MQTT 下发
+      enabled: true
+      channel: mqtt
+
+      # 如果正式环境 productKey 仍然是 e6cf1296，可以保持；
+      # 如果生产已经换 productKey，这里必须同步修改
+      product-key: e6cf1296
+
+      mqtt-qos: 1
+      mqtt-publish-timeout-millis: 10000
+
+
+---
+# ============================================================
+# IoT MQTT / Kafka 组件配置 - PROD
+# ============================================================
+
+lkl:
+  iot:
+
+    # MQTT3 不启用，避免 MQTT3 / MQTT5 同时创建 LklMqttTemplate
+    mqtt3:
+      enabled: false
+
+    # 生产环境关闭 MQTT 调试接口
+    gateway:
+      debug:
+        enabled: false
+
+    # ========================================================
+    # MQTT5 - 当前生产环境主 MQTT 客户端
+    # ========================================================
+    mqtt5:
+
+      # 不建议把生产 MQTT 地址写死在源码。
+      # 启动服务器时配置：
+      # LKL_MQTT5_HOST=实际生产 EMQX 地址
+      enabled: true
+      host: 47.106.197.206
+      port: 1883
+
+      # ------------------------------------------------------
+      # 后台服务客户端身份
+      #
+      # 强烈建议生产环境使用独立账号，例如：
+      #
+      # client-id: lkl-server-prod-01
+      #
+      # 不要使用真实网关：
+      # e6cf1296.xxx
+      #
+      # 避免与设备 ClientID 冲突导致互踢。
+      # ------------------------------------------------------
+
+      client-id: e6cf1296.9A443D6E0096
+      username: 9A443D6E0096&e6cf1296
+      password: 1962f14fdc5d6aba14fd3989ab605e47
+
+
+      # ======================================================
+      # MQTT Session
+      # ======================================================
+
+      keep-alive-seconds: 60
+
+      # 保留 Session
+      clean-start: false
+
+      # Session 保留 24 小时
+      session-expiry-interval-seconds: 86400
+
+      # ======================================================
+      # MQTT5 流控
+      # ======================================================
+
+      receive-maximum: 128
+
+      # 最大 MQTT 包 1 MB
+      maximum-packet-size: 1048576
+
+      topic-alias-maximum: 32
+
+      # ======================================================
+      # TCP / SSL / WebSocket
+      # ======================================================
+
+      # 当前如果 EMQX 仍使用 1883 普通 TCP
+      ssl-enabled: false
+
+      web-socket-enabled: false
+      web-socket-server-path: /mqtt
+      web-socket-subprotocol: mqtt
+
+      # ======================================================
+      # Proxy
+      # ======================================================
+
+      proxy:
+        enabled: false
+        protocol: HTTP
+        host: 127.0.0.1
+        port: 8080
+        handshake-timeout-millis: 10000
+
+      # ======================================================
+      # 自动重连
+      # ======================================================
+
+      auto-reconnect: true
+
+      reconnect-initial-delay-seconds: 1
+
+      reconnect-max-delay-seconds: 30
+
+      # MQTT 重新连接成功后重新订阅
+      resubscribe-on-reconnect: true
+
+      # ======================================================
+      # MQTT 订阅
+      # ======================================================
+
+      subscriptions:
+
+        # ----------------------------------------------------
+        # 网关业务上行
+        #
+        # 网关：
+        # sys/{productKey}/{gatewayMac}/thing/event
+        #
+        # 后台：
+        # $share/lkl-prod/sys/+/+/thing/event
+        #
+        # dev  = lkl-dev
+        # test = lkl-test
+        # prod = lkl-prod
+        #
+        # 三个环境绝对不要共用一个 shared group。
+        # ----------------------------------------------------
+
+        - topic-filter: $share/${LKL_MQTT5_SHARED_GROUP_PROD:lkl-prod}/sys/+/+/thing/event
+          qos: 1
+
+          # Shared Subscription 不能开 no-local
+          no-local: false
+
+          retain-as-published: true
+
+          retain-handling: SEND_IF_SUBSCRIPTION_DOES_NOT_EXIST
+
+        # ----------------------------------------------------
+        # EMQX Rule Engine 转发的客户端上下线消息
+        # ----------------------------------------------------
+
+        - topic-filter: sys/lkl-platform/emqx/client/+
+          qos: 1
+          no-local: false
+          retain-as-published: false
+          retain-handling: DO_NOT_SEND
+
+      # ======================================================
+      # Will
+      # ======================================================
+
+      # 后台服务客户端不配置遗嘱。
+      # 遗嘱应该主要由真实网关设备端设置。
+      will:
+        enabled: false
+
+        # topic: sys/{productKey}/{gatewayMac}/thing/event
+        # payload-hex: ""
+        # qos: 1
+        # retained: false
+        # delay-seconds: 0
+
+    # ========================================================
+    # MQTT 在线 / 离线状态保护
+    # ========================================================
+
+    mqtt:
+      status:
+
+        # 后台服务客户端不能当成真实设备更新 ONLINE/OFFLINE
+        ignore-client-id-prefixes: lkl-server,lkl-admin,lkl-platform
+
+        # 如果正式环境后台 clientId 使用：
+        #
+        # lkl-server-prod-01
+        #
+        # 那么上面的 prefix 已经可以过滤，一般不需要再写
+        # ignore-client-ids。
+
+
+    # ========================================================
+    # Kafka 当前关闭
+    # ========================================================
+
+    kafka:
+      enabled: false
+
+      bootstrap-servers: 127.0.0.1:9092
+
+      client-id: lkl-admin-iot
+
+      topics:
+        up: iot.mqtt.up
+        command-down: iot.mqtt.command.down
+        status: iot.mqtt.status
+        dead-letter: iot.mqtt.dlt
+
+      consumer:
+        enabled: false
+        group-id: lkl-admin-iot-command
+
+        subscribe-topics:
+          - iot.mqtt.command.down
+
+    # ========================================================
+    # MQTT <-> Kafka Bridge 当前关闭
+    # ========================================================
+
+    bridge:
+      mqtt-to-kafka-enabled: false
+      kafka-to-mqtt-enabled: false
+
+
   beancomm:
     open:
       enabled: true
