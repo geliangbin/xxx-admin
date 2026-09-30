@@ -30,7 +30,9 @@ import java.util.stream.Collectors;
  * <p>普通同步回执优先按 gatewayMac + logId + 协议签名严格关联。
  * F0/04 的 C3/02、C3/05~06、C5/01~02 构成多阶段业务事件：实机日志证明 C5 logId
  * 不保证等于下行 commandId，因此这类事件在严格ID关联失败后，再按
- * gatewayMac + action + childMac + 有效时间窗做受控语义匹配；绑定事件额外校验槽位。</p>
+ * gatewayMac + action + childMac + 有效时间窗做受控语义匹配；绑定事件额外校验槽位。
+ * F0/05 的 C3/03~04 同样是异步广播搜索结果，上行不携带搜索槽位且 logId 可独立生成，
+ * 因此按 gatewayMac + search_child_broadcast + deviceMac 做一对一语义关联。</p>
  */
 @Slf4j
 @Component
@@ -222,6 +224,11 @@ public class CommandAckMatcher {
             }
         }
 
+        SelfIotCommandDO f005Candidate = resolveF005SemanticCandidate(context);
+        if (f005Candidate != null) {
+            return f005Candidate;
+        }
+
         String semanticAction = resolveF004SemanticAction(context);
         if (semanticAction == null) {
             return null;
@@ -264,6 +271,62 @@ public class CommandAckMatcher {
             log.warn("[LKL网关MQTT回执][F004异步终态重复匹配歧义，拒绝误更新][gatewayMac={}, action={}, eventLogId={}, childMac={}, slot={}, commandNos={}]",
                     context.getGatewayMac(), semanticAction, context.getLogId(), payloadText(context, "childMac"),
                     payloadText(context, "slotIndex"),
+                    terminalMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+        }
+        return null;
+    }
+
+    /**
+     * F0/05 的 C3/03 / C3/04 是独立异步日志：设备端 logId 不要求等于下行 commandId。
+     * 候选集先用 gatewayMac + 专用 action + 有效期收窄，再由 policyResolver 按目标从机MAC严格过滤。
+     * 同一批重复MAC会产生天然歧义，因此前端会禁止；即使绕过前端，后端遇到多个候选也 fail-closed。
+     */
+    private SelfIotCommandDO resolveF005SemanticCandidate(UplinkEventContext context) {
+        if (context == null || !Integer.valueOf(0xC3).equals(context.getLogType())
+                || !(Integer.valueOf(0x03).equals(context.getLogSubType())
+                || Integer.valueOf(0x04).equals(context.getLogSubType()))) {
+            return null;
+        }
+        String deviceMac = payloadText(context, "deviceMac");
+        if (deviceMac == null || deviceMac.trim().isEmpty()) return null;
+
+        List<SelfIotCommandDO> pending = mapper.selectPendingByGatewayMacAndAction(
+                context.getGatewayMac(), CommandAckPolicyResolver.ACTION_SEARCH_CHILD_BROADCAST,
+                LocalDateTime.now(), 100);
+        List<SelfIotCommandDO> matched = filterExpected(pending, context);
+        if (matched.size() == 1) {
+            SelfIotCommandDO command = matched.get(0);
+            log.info("[LKL网关MQTT回执][F005异步搜索结果匹配][commandNo={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, deviceMac={}, result={}/{}]",
+                    command.getCommandNo(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), deviceMac, context.getLogTypeHex(), context.getLogSubTypeHex());
+            return command;
+        }
+        if (matched.size() > 1) {
+            log.warn("[LKL网关MQTT回执][F005异步搜索结果匹配歧义，拒绝误更新][gatewayMac={}, eventLogId={}, deviceMac={}, commandNos={}]",
+                    context.getGatewayMac(), context.getLogId(), deviceMac,
+                    matched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+            return null;
+        }
+
+        // 并发/重复上报：若前一个 consumer 已经提交终态，再按同一目标MAC + 同一终态码回看最近命令，
+        // 让重复 C3/03/C3/04 仍能携带 matchedCommandNo，而不是掉回“主动上报”。
+        String terminalCode = context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
+        List<SelfIotCommandDO> recentTerminal = mapper.selectRecentTerminalByGatewayMacAndAction(
+                context.getGatewayMac(), CommandAckPolicyResolver.ACTION_SEARCH_CHILD_BROADCAST,
+                LocalDateTime.now(), 100);
+        List<SelfIotCommandDO> terminalMatched = filterExpected(recentTerminal, context).stream()
+                .filter(candidate -> isSameTerminalAck(candidate, terminalCode))
+                .collect(Collectors.toList());
+        if (terminalMatched.size() == 1) {
+            SelfIotCommandDO command = terminalMatched.get(0);
+            log.info("[LKL网关MQTT回执][F005异步搜索结果重复候选命中][commandNo={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, deviceMac={}, resultCode={}]",
+                    command.getCommandNo(), context.getGatewayMac(), context.getLogId(),
+                    command.getProtocolCommandId(), deviceMac, terminalCode);
+            return command;
+        }
+        if (terminalMatched.size() > 1) {
+            log.warn("[LKL网关MQTT回执][F005异步搜索结果重复匹配歧义，拒绝误更新][gatewayMac={}, eventLogId={}, deviceMac={}, commandNos={}]",
+                    context.getGatewayMac(), context.getLogId(), deviceMac,
                     terminalMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
         }
         return null;

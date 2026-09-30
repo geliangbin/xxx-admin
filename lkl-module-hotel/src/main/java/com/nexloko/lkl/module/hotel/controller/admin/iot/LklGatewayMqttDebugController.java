@@ -455,10 +455,12 @@ public class LklGatewayMqttDebugController {
             // F0/04 必须先识别：
             // 该命令走“纯调试关系”，连 h_device / 房间绑定查询都不作为前置。
             // ========================================================
-            // F0/04 与 F3/01 的目标 MAC 必须是门锁；仍不校验房间绑定/其它网关归属。
+            // F0/04 与 F3/01 的目标 MAC 必须是门锁；F0/05 是通用“从机广播搜索”，
+            // 协议允许 01~2A 槽位且包含微波模式等设备，不能错误地强制识别为门锁。
             // 该校验放在 prepareBind/prepareUnbind 之前，避免错误设备先写入调试关系。
-            validateReferencedLock(reqVO);
+            validateReferencedDeviceTarget(reqVO);
             F004DebugContext f004 = resolveAndPrepareF004(reqVO, gatewayMac);
+            F005DebugContext f005 = resolveF005(reqVO);
 
             if (f004 != null) {
 
@@ -485,10 +487,12 @@ public class LklGatewayMqttDebugController {
                                 + "[gatewayMac={}]"
                                 + "[cmdType={}]"
                                 + "[cmdSubType={}]"
-                                + "[F004=false]",
+                                + "[F004=false]"
+                                + "[F005={}]",
                         gatewayMac,
                         reqVO.getCmdTypeHex(),
-                        reqVO.getCmdSubTypeHex()
+                        reqVO.getCmdSubTypeHex(),
+                        f005 != null
                 );
             }
 
@@ -665,17 +669,22 @@ public class LklGatewayMqttDebugController {
                 commandRequest.setRoomId(roomId);
                 commandRequest.setBindId(bindId);
 
-                commandRequest.setDeviceId(deviceId);
-                commandRequest.setDeviceMac(gatewayMac);
+                // F0/05 的 deviceMac 表示“本条搜索命令的目标从机”，不是当前网关。
+                // 一批 N 个从机在前端会拆成 N 条独立 F0/05，因此数据库中也必须保留 N 个
+                // 独立 commandNo / protocolCommandId，后续 C3/03~04 才能按 deviceMac 一对一关联。
+                commandRequest.setDeviceId(f005 == null ? deviceId : null);
+                commandRequest.setDeviceMac(f005 == null ? gatewayMac : f005.childMac);
 
                 commandRequest.setGatewayDeviceId(deviceId);
                 commandRequest.setGatewayMac(gatewayMac);
 
                 commandRequest.setCommandType(otaFirmware == null ? "mqtt_dynamic" : "ota");
                 commandRequest.setCommandName(otaFirmware == null
-                        ? "MQTT联调公共Service"
+                        ? (f005 == null ? "MQTT联调公共Service" : "MQTT联调-F0/05搜索从机广播")
                         : "MQTT联调-F1/09网关OTA-" + otaFirmware.getFirmware().getVersion());
-                commandRequest.setAction(otaFirmware == null ? "mqtt_dynamic" : "upgrade");
+                commandRequest.setAction(otaFirmware == null
+                        ? (f005 == null ? "mqtt_dynamic" : CommandAckPolicyResolver.ACTION_SEARCH_CHILD_BROADCAST)
+                        : "upgrade");
 
                 log.info(
                         "[LKL网关MQTT联调][普通命令构造]"
@@ -684,13 +693,17 @@ public class LklGatewayMqttDebugController {
                                 + "[gatewayDeviceId={}]"
                                 + "[storeId={}]"
                                 + "[roomId={}]"
-                                + "[bindId={}]",
+                                + "[bindId={}]"
+                            + "[action={}]"
+                            + "[targetDeviceMac={}]",
                         gatewayMac,
-                        deviceId,
+                        f005 == null ? deviceId : null,
                         deviceId,
                         storeId,
                         roomId,
-                        bindId
+                        bindId,
+                        commandRequest.getAction(),
+                        commandRequest.getDeviceMac()
                 );
             }
 
@@ -1704,16 +1717,47 @@ public class LklGatewayMqttDebugController {
     }
 
     /**
-     * 校验所有已定义“携带门锁 MAC”的调试报文。
+     * 识别 F0/05 单条搜索目标。协议一条命令只能携带一个 slot + 一个从机MAC；
+     * “第1...N个从机”必须由调用方拆成 N 条独立命令，而不是把多个MAC拼进一条 content。
+     */
+    private F005DebugContext resolveF005(LklGatewayMqttDebugPublishReqVO reqVO) {
+        String commandType = StrUtil.trim(reqVO.getCmdTypeHex());
+        String commandSubType = StrUtil.trim(reqVO.getCmdSubTypeHex());
+        String contentHex = reqVO.getContentHex();
+        if (StrUtil.isNotBlank(reqVO.getPayloadHex())) {
+            LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(
+                    LklHexUtils.fromHex(reqVO.getPayloadHex()));
+            commandType = frame.getCommandTypeHex();
+            commandSubType = frame.getCommandSubTypeHex();
+            contentHex = frame.getContentHex();
+        }
+        String type = commandType == null ? "" : commandType.trim().replace("0x", "")
+                .replace("0X", "").toUpperCase();
+        String subType = commandSubType == null ? "" : commandSubType.trim().replace("0x", "")
+                .replace("0X", "").toUpperCase();
+        if (!"F0".equals(type) || !"05".equals(subType)) return null;
+
+        byte[] content = LklHexUtils.fromHex(contentHex == null ? "" : contentHex);
+        LklGatewayBleProtocol.validateF005SearchBroadcastContent(content);
+        F005DebugContext ctx = new F005DebugContext();
+        ctx.slotNo = LklGatewayBleProtocol.f005SearchSlot(content);
+        ctx.childMac = LklGatewayBleProtocol.f005SearchMac(content);
+        return ctx;
+    }
+
+    /**
+     * 校验所有已定义“携带目标设备 MAC”的调试报文。
      *
      * <p>当前明确需要门锁身份的协议为：</p>
      * <ul>
      *     <li>F0/04：content = 槽位/解绑标记 + 6B 门锁 MAC；</li>
      *     <li>F3/01：content 前 6B 为目标门锁 MAC，后面是门锁内部透传指令。</li>
      * </ul>
+     * <p>F0/05 也是 1B 槽位 + 6B MAC，但它是通用从机广播搜索，协议预留 01~2A，
+     * 不能把目标强制限定为门锁；这里只做 7B 与槽位范围校验。</p>
      * <p>完整 payloadHex 也必须经过解析，不能因为使用 Raw 模式绕过类型校验。</p>
      */
-    private void validateReferencedLock(LklGatewayMqttDebugPublishReqVO reqVO) {
+    private void validateReferencedDeviceTarget(LklGatewayMqttDebugPublishReqVO reqVO) {
         String commandType = StrUtil.trim(reqVO.getCmdTypeHex());
         String commandSubType = StrUtil.trim(reqVO.getCmdSubTypeHex());
         String contentHex = reqVO.getContentHex();
@@ -1732,27 +1776,38 @@ public class LklGatewayMqttDebugController {
                 .replace("0X", "").toUpperCase();
         String normalizedContent = contentHex == null ? "" : LklHexUtils.toHex(LklHexUtils.fromHex(contentHex));
 
+        byte[] content = LklHexUtils.fromHex(normalizedContent);
+
+        if ("F0".equals(type) && "05".equals(subType)) {
+            // F0/05 = 1B搜索槽位 + 6B从机MAC。目标可能是门锁、微波或后续其它BLE从机，
+            // 也可能尚未入库；这里只做协议级校验，绝不能调用 requireLock。
+            LklGatewayBleProtocol.validateF005SearchBroadcastContent(content);
+            return;
+        }
+
         if ("F3".equals(type) && "01".equals(subType)) {
-            LklGatewayBleProtocol.validateBlePassthroughContent(LklHexUtils.fromHex(normalizedContent));
+            LklGatewayBleProtocol.validateBlePassthroughContent(content);
         }
 
         String childMac = null;
-        if ("F0".equals(type) && ("04".equals(subType) || "05".equals(subType))
-                && normalizedContent.length() >= 14) {
+        if ("F0".equals(type) && "04".equals(subType) && normalizedContent.length() >= 14) {
             childMac = normalizeMac(normalizedContent.substring(2, 14));
         } else if ("F3".equals(type) && "01".equals(subType) && normalizedContent.length() >= 12) {
             childMac = normalizeMac(normalizedContent.substring(0, 12));
         }
 
-        if (StrUtil.isNotBlank(childMac)) {
-            mqttDebugDeviceIdentityService.requireLock(childMac);
-        }
+        if (StrUtil.isNotBlank(childMac)) mqttDebugDeviceIdentityService.requireLock(childMac);
     }
 
     private static final class F004DebugContext {
         private String childMac;
         private Integer slotNo;
         private boolean unbind;
+    }
+
+    private static final class F005DebugContext {
+        private String childMac;
+        private Integer slotNo;
     }
 
     /**
