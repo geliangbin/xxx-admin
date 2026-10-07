@@ -305,8 +305,9 @@ lkl:
 
       # 连接与会话：clean-start=false + 会话过期时间，用于重连后尽量恢复会话。
       keep-alive-seconds: 60
-      clean-start: false
-      session-expiry-interval-seconds: 86400
+        # 测试环境：重新连接时创建新会话
+      clean-start: true
+      session-expiry-interval-seconds: 0
 
       # MQTT5 限制能力：先给保守值，避免异常大包拖垮客户端。
       receive-maximum: 128
@@ -334,6 +335,7 @@ lkl:
       reconnect-initial-delay-seconds: 1
       reconnect-max-delay-seconds: 30
       resubscribe-on-reconnect: true
+
 
       subscriptions:
         # 业务上行：网关 -> 云端。shared group 必须按环境隔离；

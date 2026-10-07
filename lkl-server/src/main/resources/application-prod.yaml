@@ -331,7 +331,7 @@ lkl:
       # 启动服务器时配置：
       # LKL_MQTT5_HOST=实际生产 EMQX 地址
       enabled: true
-      host: 47.106.197.206
+      host: mqtt.nexloko.com
       port: 1883
 
       # ------------------------------------------------------
@@ -349,7 +349,7 @@ lkl:
 
       client-id: e6cf1296.9A443D6E0096
       username: 9A443D6E0096&e6cf1296
-      password: 1962f14fdc5d6aba14fd3989ab605e47
+      password: 18815b7e2462cf50564f820876144f61
 
 
       # ======================================================
@@ -358,11 +358,10 @@ lkl:
 
       keep-alive-seconds: 60
 
-      # 保留 Session
-      clean-start: false
+      # 测试环境：重新连接时创建新会话
+      clean-start: true
 
-      # Session 保留 24 小时
-      session-expiry-interval-seconds: 86400
+      session-expiry-interval-seconds: 0
 
       # ======================================================
       # MQTT5 流控
