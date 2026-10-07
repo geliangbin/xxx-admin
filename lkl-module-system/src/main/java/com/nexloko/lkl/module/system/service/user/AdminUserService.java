@@ -89,6 +89,14 @@ public interface AdminUserService {
     void updateUserStatus(Long id, Integer status);
 
     /**
+     * 更新用户头像
+     *
+     * @param id 用户编号
+     * @param avatar 头像地址
+     */
+    void updateUserAvatar(Long id, String avatar);
+
+    /**
      * 删除用户
      *
      * @param id 用户编号

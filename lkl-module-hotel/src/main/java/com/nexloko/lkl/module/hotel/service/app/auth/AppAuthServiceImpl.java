@@ -105,6 +105,12 @@ public class AppAuthServiceImpl implements AppAuthService {
                     user.getId(), userType, socialType, reqVO.getLoginCode(), null));
         }
 
+        if (StrUtil.isNotBlank(socialUser.getAvatar()) && StrUtil.isBlank(user.getAvatar())) {
+            userService.updateUserAvatar(user.getId(), socialUser.getAvatar());
+            user.setAvatar(socialUser.getAvatar());
+            log.info("[weixinLogin] 更新用户头像, userId={}, avatar={}", user.getId(), socialUser.getAvatar());
+        }
+
         OAuth2AccessTokenDO accessTokenDO = oauth2TokenService.createAccessToken(user.getId(), userType,
                 OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
 
