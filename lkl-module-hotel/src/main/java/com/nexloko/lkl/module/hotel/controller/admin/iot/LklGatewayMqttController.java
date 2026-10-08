@@ -43,6 +43,9 @@ import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotOtaManager;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatProperties;
+import com.nexloko.lkl.module.hotel.service.iot.business.GatewayPhysicalBindingService;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.GatewayPhysicalBindReqVO;
+import org.springframework.security.access.prepost.PreAuthorize;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -100,6 +103,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @Validated
 public class LklGatewayMqttController {
 
+
     private static final int DEFAULT_QOS = 1;
     private static final long PUBLISH_TIMEOUT_SECONDS = 10L;
     private static final int DEBUG_RESPONSE_TIMEOUT_SECONDS = 120;
@@ -109,6 +113,39 @@ public class LklGatewayMqttController {
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;
+    @Resource private GatewayPhysicalBindingService physicalBindingService;
+
+
+
+    /** 正式业务：绑定操作仅返回待设备回执命令；不触碰调试关系表。 */
+    @PostMapping("/physical-bind")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
+    @Operation(summary = "正式MQTT：网关绑定门锁F0/04（异步确认）")
+    public CommonResult<List<GatewayPhysicalBindingService.Submission>> physicalBind(
+            @Valid @RequestBody GatewayPhysicalBindReqVO req) {
+        return success(physicalBindingService.bind(req.getGatewayDeviceId(), req.getChildDeviceIds()));
+    }
+
+    /** 正式业务：解绑必须收到本轮设备确认才清理已确认拓扑。 */
+    @PostMapping("/physical-unbind")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
+    @Operation(summary = "正式MQTT：网关解绑门锁F0/04（异步确认）")
+    public CommonResult<List<GatewayPhysicalBindingService.Submission>> physicalUnbind(
+            @Valid @RequestBody GatewayPhysicalBindReqVO req) {
+        return success(physicalBindingService.unbind(req.getGatewayDeviceId(), req.getChildDeviceIds()));
+    }
+
+    /** 命令回执结果；status=2才是设备确认成功（不能用HTTP 200或MQTT PUBACK替代）。 */
+    @GetMapping("/physical-command-status")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    @Operation(summary = "正式MQTT：查询门锁绑定/解绑命令状态")
+    public CommonResult<GatewayPhysicalBindingService.CommandStatus> physicalCommandStatus(
+            @RequestParam("commandNo") String commandNo) {
+        return success(physicalBindingService.status(commandNo));
+    }
+
+
+
 
     /**
      * 获取服务器权威时间，供页面预览及 F1/0A UTC 对时准备使用。

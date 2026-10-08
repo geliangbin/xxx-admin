@@ -20,6 +20,8 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
@@ -32,6 +34,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.iot.IotMacUtils;
@@ -104,10 +107,16 @@ public class IotDeviceManagementService {
     private UserStoreService userStoreService;
 
     @Resource
+    private GatewayOnlineGuardService gatewayOnlineGuardService;
+
+    @Resource
     private SelfIotGatewayTopologyService topologyService;
 
     @Resource
     private SelfIotGatewayTopologyMapper topologyMapper;
+
+    @Resource
+    private SelfIotCommandMapper commandMapper;
 
     @Resource
     private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
@@ -497,7 +506,6 @@ public class IotDeviceManagementService {
                 bindMapper.selectActiveByDeviceId(gateway.getId());
 
         validateGatewayManagementPermission(gatewayBind);
-
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
 
@@ -522,6 +530,19 @@ public class IotDeviceManagementService {
 
             RoomDeviceBindDO childBind =
                     bindMapper.selectActiveByDeviceId(subId);
+            if (Objects.equals(sub.getDeviceType(), 1)) {
+                requirePhysicalGatewayOwnership(gateway, gatewayBind);
+                if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
+                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                }
+                if (childBind == null || childBind.getStoreId() == null) {
+                    throw new IllegalStateException("正式F004绑定要求门锁先建立业务归属，不允许库存门锁直接绑定");
+                }
+                assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
+                if (oldTopology != null && Integer.valueOf(1).equals(oldTopology.getConfiguredFlag())) {
+                    throw new IllegalStateException("当前门锁已经物理绑定成功，不能重复添加，请先解绑");
+                }
+            }
 
             boolean alreadyBoundToGateway = oldTopology != null
                     && (Objects.equals(oldTopology.getGatewayDeviceId(), gateway.getId())
@@ -643,13 +664,27 @@ public class IotDeviceManagementService {
                     && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId())));
 
             if (!topologyMatched && !roomBindMatched) {
+                if (Objects.equals(sub.getDeviceType(), 1)) {
+                    throw new IllegalStateException("当前网关不存在目标门锁的有效关系，禁止静默解绑：" + sub.getDeviceMac());
+                }
                 continue;
             }
 
             boolean bleDirect = topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode());
             boolean forcePlatformOnly = Boolean.TRUE.equals(req.getForcePlatformOnly());
 
-            if (bleDirect && !forcePlatformOnly) {
+            if (bleDirect) {
+                requirePhysicalGatewayOwnership(gateway, gatewayBind);
+                if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
+                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                }
+                if (forcePlatformOnly) {
+                    throw new IllegalArgumentException("常规设备管理禁止绕过MQTT仅删除正式物理拓扑");
+                }
+                if (!Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
+                    throw new IllegalStateException("当前门锁还未确认物理绑定成功，不允许普通解绑");
+                }
+                assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
                 if (childBind == null) {
                     throw new IllegalStateException("BLE直连解绑缺少子设备业务绑定，无法创建可追踪的unbind_child事务");
                 }
@@ -1199,6 +1234,32 @@ public class IotDeviceManagementService {
      * <p>已归属门店的网关按门店权限校验；完全未归属的网关属于平台库存，
      * 仅平台角色允许直接建立网关拓扑，避免普通门店账号越权操作公共库存。</p>
      */
+    /** 位置无须落到房间，至少已归属某门店且网关真实在线；库存网关不可进入正式F004。 */
+    private void requirePhysicalGatewayOwnership(DeviceDO gateway, RoomDeviceBindDO gatewayBind) {
+        if (gatewayBind == null || gatewayBind.getStoreId() == null) {
+            throw new IllegalStateException("网关尚未归属门店/楼栋/楼层/房间，不能绑定或解绑门锁");
+        }
+        validateCurrentStorePermission(gatewayBind.getStoreId());
+        IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gateway.getId());
+        if (auth == null || StrUtil.isBlank(auth.getProductKey())) {
+            throw new IllegalStateException("网关没有可用的MQTT productKey");
+        }
+        gatewayOnlineGuardService.requireOnline(auth.getProductKey(), gateway.getDeviceMac());
+    }
+
+    private void assertNoConcurrentF004(String gatewayMac, String childMac) {
+        String targetMac = IotMacUtils.normalize(childMac);
+        for (String action : Arrays.asList("bind_child", "unbind_child")) {
+            for (SelfIotCommandDO pending : commandMapper.selectPendingByGatewayMacAndAction(
+                    gatewayMac, action, LocalDateTime.now(), 100)) {
+                if (Objects.equals(targetMac,
+                        IotMacUtils.normalize(pending.getDeviceMac()))) {
+                    throw new IllegalStateException("门锁已有未完成的F0/04指令：" + pending.getCommandNo());
+                }
+            }
+        }
+    }
+
     private void validateGatewayManagementPermission(RoomDeviceBindDO gatewayBind) {
         if (gatewayBind != null && gatewayBind.getStoreId() != null) {
             validateCurrentStorePermission(gatewayBind.getStoreId());

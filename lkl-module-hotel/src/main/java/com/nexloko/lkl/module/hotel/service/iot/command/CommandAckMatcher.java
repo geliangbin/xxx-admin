@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +44,7 @@ public class CommandAckMatcher {
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
     @Resource private DeviceMapper deviceMapper;
     @Resource private DeviceBindRecordMapper deviceBindRecordMapper;
+    @Resource private SelfIotDeviceEventMapper eventMapper;
     @Resource private CommandAckPolicyResolver policyResolver;
     @Resource private MqttDebugF004RelationService mqttDebugF004RelationService;
 
@@ -53,6 +55,8 @@ public class CommandAckMatcher {
         List<SelfIotCommandDO> candidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
         if (candidates.size() == 1) {
             SelfIotCommandDO command = candidates.get(0);
+            // 只有0x51上下文入口才可终结正式F0/04，禁止裸字符串success抢先提交拓扑。
+            if (isBusinessPhysicalF004(command)) return null;
             LocalDateTime ackTime = LocalDateTime.now();
             int rows = mapper.markAckResult(command.getId(), true, ackTime, normalizedResultCode, resultMsg, resultJson);
             if (rows > 0) {
@@ -123,8 +127,10 @@ public class CommandAckMatcher {
         // 不能只因为 childMac/slot 相同就让一个迟到/周期性 C5/01 或 C5/02 结束当前命令。
         // BIND 的 C5/01 常见 logId != commandId，因此当终态不是严格 commandId 回显时，
         // 必须先存在同一 commandNo 已匹配的 C3/02 F0/04 回显证据。
-        if (isDebugF004PhysicalSuccess(command, context)
-                && !mqttDebugF004RelationService.canAcceptTerminalAck(command, context)) {
+        if ((isDebugF004PhysicalSuccess(command, context)
+                && !mqttDebugF004RelationService.canAcceptTerminalAck(command, context))
+                || (isBusinessPhysicalF004(command) && isPhysicalTerminal(command, context)
+                && !canAcceptBusinessTerminal(command, context))) {
             log.warn("[LKL网关MQTT回执][F004终态拒绝-未形成本轮完整闭环][commandNo={}, action={}, gatewayMac={}, eventLogId={}, commandProtocolId={}, actual={}/{}]",
                     command.getCommandNo(), command.getAction(), context.getGatewayMac(), context.getLogId(),
                     command.getProtocolCommandId(), context.getLogTypeHex(), context.getLogSubTypeHex());
@@ -157,6 +163,36 @@ public class CommandAckMatcher {
                 command.getCommandNo(), context.getGatewayMac(), context.getLogId(), command.getProtocolCommandId(), success, code,
                 JsonUtils.toJsonString(context.getPayload()));
         return command.getCommandNo();
+    }
+
+    /** 生产回执必须与本轮命令关联，不能用其它网关或历史C5状态推进正式拓扑。 */
+    private boolean isBusinessPhysicalF004(SelfIotCommandDO command) {
+        if (command == null || !CommandAckPolicyResolver.SOURCE_BUSINESS.equalsIgnoreCase(command.getSourceType())) return false;
+        return "bind_child".equals(command.getAction()) || "unbind_child".equals(command.getAction());
+    }
+
+    private boolean isPhysicalTerminal(SelfIotCommandDO command, UplinkEventContext context) {
+        if (context == null || context.getLogType() == null || context.getLogSubType() == null) return false;
+        return Integer.valueOf(0xC5).equals(context.getLogType())
+                && (("bind_child".equals(command.getAction()) && Integer.valueOf(0x01).equals(context.getLogSubType()))
+                || ("unbind_child".equals(command.getAction()) && Integer.valueOf(0x02).equals(context.getLogSubType())));
+    }
+
+    private boolean canAcceptBusinessTerminal(SelfIotCommandDO command, UplinkEventContext context) {
+        if (command.getProtocolCommandId() == null || command.getDeviceId() == null
+                || command.getGatewayDeviceId() == null || context == null) return false;
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
+        if (topology == null || !Objects.equals(topology.getGatewayDeviceId(), command.getGatewayDeviceId())) return false;
+        if (!Objects.equals(normalizePhysicalMac(command.getGatewayMac()), normalizePhysicalMac(context.getGatewayMac()))) return false;
+        // 已确认解绑对象 / 待确认绑定对象；两种操作都不允许套用其它拓扑。
+        if ("unbind_child".equals(command.getAction()) && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) return false;
+        // 优先强命令ID关联；否则必须存在本轮已经校验完整7B配置的C3/02匹配证据。
+        return Objects.equals(context.getLogId(), command.getProtocolCommandId())
+                || eventMapper.existsMatchedCommandEvent(command.getCommandNo(), "C3", "02");
+    }
+
+    private String normalizePhysicalMac(String mac) {
+        return mac == null ? "" : mac.replace(":", "").replace("-", "").trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     private boolean isDebugF004PhysicalSuccess(SelfIotCommandDO command, UplinkEventContext context) {
