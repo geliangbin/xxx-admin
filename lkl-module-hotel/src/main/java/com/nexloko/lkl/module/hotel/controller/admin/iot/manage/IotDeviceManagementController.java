@@ -296,6 +296,14 @@ public class IotDeviceManagementController {
     /**
      * 分页查询尚未绑定网关的子设备
      */
+    /** 包含已绑定/待确认/不可绑定门锁的只读状态搜索，前端不再调用未绑定过滤接口。 */
+    @GetMapping("/gateway-lock-search-page")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    public CommonResult<PageResult<IotDeviceRespVO>> gatewayLockSearchPage(
+            @Valid IotDevicePageReqVO reqVO) {
+        return success(service.searchGatewayLocks(reqVO));
+    }
+
     @GetMapping("/unbound-sub-device-page")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     public CommonResult<PageResult<IotDeviceRespVO>> unboundSubDevicePage(

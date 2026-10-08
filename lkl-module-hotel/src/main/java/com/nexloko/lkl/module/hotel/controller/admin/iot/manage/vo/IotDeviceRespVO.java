@@ -82,6 +82,15 @@ public class IotDeviceRespVO {
     private String bindRole;
     private Integer positionNo;
 
+    /** 仅用于网关门锁候选状态搜索；不代表最终可提交成功。 */
+    private String gatewayBindingStatus;
+    private String gatewayBindingReason;
+    private Long bindingGatewayId;
+    private String bindingGatewayMac;
+    private String bindingGatewayName;
+    private String bindingGatewayStoreName;
+    private String bindingGatewayRoomName;
+
     /** 网关拓扑信息。 */
     private Long topologyId;
     private String topologyLinkMode;

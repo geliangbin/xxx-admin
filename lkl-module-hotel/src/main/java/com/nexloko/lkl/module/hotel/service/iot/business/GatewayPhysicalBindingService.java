@@ -67,8 +67,18 @@ public class GatewayPhysicalBindingService {
         }
         onlineGuard.requireOnline(auth.getProductKey(), normalizeMac(gateway.getDeviceMac()));
 
+        // 在整个事务内按设备ID升序持有行锁，防止两台网关同时通过“未绑定”预检。
+        // 该锁只约束本正式业务写入口；历史写入口仍须统一走同样的锁协议。
+        List<Long> sortedIds = new ArrayList<>(children);
+        Collections.sort(sortedIds);
+        for (Long childId : sortedIds) {
+            if (deviceMapper.lockChildForPhysicalBinding(childId) == null) {
+                throw new IllegalStateException("门锁不存在或已删除：" + childId);
+            }
+        }
+
         // 预检全部门锁，避免因第N把不合法导致前N把被下发而数据库事务回滚。
-        for (Long childId : children) {
+        for (Long childId : sortedIds) {
             if (Objects.equals(childId, gatewayId)) throw new IllegalArgumentException("网关不能绑定自己");
             DeviceDO child = requireDevice(childId, 1);
             RoomDeviceBindDO childOwnership = requireOwnership(childId, "门锁");
@@ -105,7 +115,7 @@ public class GatewayPhysicalBindingService {
         // 每个子设备独立下发，复用原有正式业务命令表、slot分配和回执拓扑投影。
         // 请求返回 SUBMITTED/PENDING，不表示已经绑定/解绑成功。
         List<Submission> result = new ArrayList<>();
-        for (Long childId : children) {
+        for (Long childId : sortedIds) {
             IotGatewayBindReqVO req = new IotGatewayBindReqVO();
             req.setGatewayId(gatewayId);
             req.setSubIds(Collections.singletonList(childId));

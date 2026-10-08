@@ -91,7 +91,8 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
  * 本类不受 lkl.iot.gateway.debug.enabled 控制，后续业务调整在本类中逐项进行。</p>
  *
  * <p>当前保留原有请求/响应 VO、Service、校验规则、命令来源及权限注解。
- * 命令仍使用 SOURCE_DEBUG，F0/04 仍使用独立调试关系，尚未切换到正式业务拓扑；
+ * 复制自调试控制器的通用指令暂保持兼容；但是 /physical-bind、/physical-unbind
+ * 已走 GatewayPhysicalBindingService 的 BUSINESS 命令和正式拓扑回执投影，而不是调试关系。
  * 查询、模拟上行、OTA 手工版本字节等行为也与测试控制类一致。
  * 保留带 Debug 的依赖和方法名称，是为了避免本阶段改变现有处理链路。</p>
  */
