@@ -390,16 +390,9 @@ public class MinioService {
             }
 
             /*
-             * 蓝牙网关固定固件。
+             * 历史蓝牙固定对象不再走“固定网关固件”分支。
+             * 若旧调用方仍以 replace 方式覆盖它，也按普通文件处理，不再校验 .bin。
              */
-            if (BLUETOOTH_GATEWAY_FIRMWARE_OBJECT
-                    .equals(fileId)) {
-
-                return uploadFixedGatewayFirmware(
-                        file,
-                        GATEWAY_FIRMWARE_SLOT_BLUETOOTH
-                );
-            }
 
             /*
              * 普通文件直接覆盖。
@@ -508,6 +501,17 @@ public class MinioService {
                 normalizeGatewayFirmwareSlot(
                         slot
                 );
+
+        /*
+         * 2026-10：蓝牙网关恢复普通版本管理。
+         * 固定槽位上传只保留 WiFi；保留 bluetooth 常量/旧 URL 解析仅用于历史数据兼容读取。
+         */
+        if (GATEWAY_FIRMWARE_SLOT_BLUETOOTH.equals(normalizedSlot)) {
+            throw new ServiceException(
+                    400,
+                    "蓝牙网关已取消固定路径上传，请使用普通文件上传接口"
+            );
+        }
 
         /*
          * 根据类型生成固定 Object Key。
