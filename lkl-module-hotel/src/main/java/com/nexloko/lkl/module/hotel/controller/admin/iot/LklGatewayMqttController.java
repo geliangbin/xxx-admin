@@ -116,7 +116,15 @@ public class LklGatewayMqttController {
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private GatewayPhysicalBindingService physicalBindingService;
 
-
+    @Resource private DeviceMapper deviceMapper;
+    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
+    @Resource private SelfIotDeviceService selfIotDeviceService;
+    @Resource private MqttDebugF004RelationService f004DebugRelationService;
+    @Resource private MqttDebugDeviceIdentityService mqttDebugDeviceIdentityService;
+    @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
+    @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
+    @Resource private SelfIotOtaManager selfIotOtaManager;
 
     /** 正式业务：绑定操作仅返回待设备回执命令；不触碰调试关系表。 */
     @PostMapping("/physical-bind")
@@ -147,7 +155,6 @@ public class LklGatewayMqttController {
 
 
 
-
     /**
      * 获取服务器权威时间，供页面预览及 F1/0A UTC 对时准备使用。
      *
@@ -175,15 +182,7 @@ public class LklGatewayMqttController {
         result.put("serverZoneOffset", offset.getId());
         return success(result);
     }
-    @Resource private DeviceMapper deviceMapper;
-    @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
-    @Resource private SelfIotGatewayDispatchProperties gatewayDispatchProperties;
-    @Resource private SelfIotDeviceService selfIotDeviceService;
-    @Resource private MqttDebugF004RelationService f004DebugRelationService;
-    @Resource private MqttDebugDeviceIdentityService mqttDebugDeviceIdentityService;
-    @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
-    @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
-    @Resource private SelfIotOtaManager selfIotOtaManager;
+
 
     /**
      * 查询后台 lkl-server 自身的 MQTT 客户端连接诊断信息。

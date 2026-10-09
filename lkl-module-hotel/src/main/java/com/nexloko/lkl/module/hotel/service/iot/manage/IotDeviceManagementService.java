@@ -1215,7 +1215,7 @@ public class IotDeviceManagementService {
                 if (parentBind != null && parentBind.getStoreId() != null
                         && (isPlatformRoleUser() || storePermissionHelper.hasStorePermission(parentBind.getStoreId()))) {
                     StoreDO store = storeMapper.selectByIdAndDeletedFalse(parentBind.getStoreId());
-                    row.setBindingGatewayStoreName(store == null ? "门店ID " + parentBind.getStoreId() : store.getName());
+                    row.setBindingGatewayStoreName(resolveDeviceStoreName(parentBind.getStoreId(), store));
                     List<String> location = new ArrayList<>();
                     if (parentBind.getBuildId() != null) {
                         BuildDO building = buildMapper.selectById(parentBind.getBuildId());
@@ -2296,10 +2296,9 @@ public class IotDeviceManagementService {
                 r.setGatewayId(bind.getGatewayDeviceId());
                 r.setGatewayMac(bind.getGatewayMac());
 
-                StoreDO store = storeById.get(bind.getStoreId());
-                if (store != null) {
-                    r.setStoreName(store.getName());
-                }
+                // 设备所属门店来自该设备自身当前生效的 h_room_device_bind.store_id。
+                // 门店名称异常时保留门店 ID，避免绑定弹窗将已归属设备误显示为未归属。
+                r.setStoreName(resolveDeviceStoreName(bind.getStoreId(), storeById.get(bind.getStoreId())));
 
                 RoomDO room = roomById.get(bind.getRoomId());
                 if (room != null) {
@@ -2330,6 +2329,18 @@ public class IotDeviceManagementService {
         }
 
         return result;
+    }
+
+    /**
+     * 设备真实门店的展示名称。门店不存在/被软删除时仅回退展示 ID；
+     * 不从所绑定的父网关或历史拓扑推测门店归属，也不改变业务可绑定状态判断。
+     */
+    private String resolveDeviceStoreName(Long storeId, StoreDO store) {
+        if (storeId == null) {
+            return null;
+        }
+        return store != null && StrUtil.isNotBlank(store.getName())
+                ? store.getName() : "门店ID " + storeId + "（名称不可用）";
     }
 
     private IotDeviceRespVO resp(DeviceDO d) {
@@ -2414,9 +2425,7 @@ public class IotDeviceManagementService {
             r.setStoreId(bind.getStoreId());
             if (bind.getStoreId() != null) {
                 StoreDO store = storeMapper.selectByIdAndDeletedFalse(bind.getStoreId());
-                if (store != null) {
-                    r.setStoreName(store.getName());
-                }
+                r.setStoreName(resolveDeviceStoreName(bind.getStoreId(), store));
             }
             r.setRoomId(bind.getRoomId());
             r.setBindRole(bind.getBindRole());
