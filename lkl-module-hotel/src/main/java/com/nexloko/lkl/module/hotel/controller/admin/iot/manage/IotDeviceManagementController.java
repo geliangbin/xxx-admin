@@ -300,8 +300,10 @@ public class IotDeviceManagementController {
     @GetMapping("/gateway-lock-search-page")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     public CommonResult<PageResult<IotDeviceRespVO>> gatewayLockSearchPage(
-            @Valid IotDevicePageReqVO reqVO) {
-        return success(service.searchGatewayLocks(reqVO));
+            @Valid IotDevicePageReqVO reqVO,
+            @RequestParam(value = "excludeConfirmedCurrent", defaultValue = "false") boolean excludeConfirmedCurrent) {
+        // 绑定弹窗的“待绑定候选”隐藏本网关已确认门锁；其他搜索方仍能查看全部绑定状态。
+        return success(service.searchGatewayLocks(reqVO, excludeConfirmedCurrent));
     }
 
     @GetMapping("/unbound-sub-device-page")

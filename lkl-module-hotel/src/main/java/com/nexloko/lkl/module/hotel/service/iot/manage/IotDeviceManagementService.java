@@ -1148,6 +1148,15 @@ public class IotDeviceManagementService {
      * 搜索只提供展示与预检，真正绑定仍必须走 GatewayPhysicalBindingService 事务校验。
      */
     public PageResult<IotDeviceRespVO> searchGatewayLocks(IotDevicePageReqVO req) {
+        return searchGatewayLocks(req, false);
+    }
+
+    /**
+     * excludeConfirmedCurrent=true 时，在 SQL 分页前排除本网关已确认 BLE 直连门锁。
+     * 不使用前端分页后过滤，避免 total 错误和空白分页；pending 状态仍保留以展示异步进度。
+     */
+    public PageResult<IotDeviceRespVO> searchGatewayLocks(IotDevicePageReqVO req,
+                                                             boolean excludeConfirmedCurrent) {
         if (req.getGatewayId() == null) {
             throw new IllegalArgumentException("gatewayId不能为空");
         }
@@ -1178,6 +1187,14 @@ public class IotDeviceManagementService {
         req.setRoomKeyword(null);
         req.setGroupId(null);
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
+        if (excludeConfirmedCurrent) {
+            // 占用状态来自真实拓扑。仅排除已确认（flag=1）的本网关设备，不误排待确认/其它网关设备。
+            // 使用 MyBatis-Plus 的 {0} 绑定变量，避免拼接 gatewayId 导致 SQL 注入。
+            wrapper.apply("NOT EXISTS (SELECT 1 FROM h_self_iot_gateway_topology topo "
+                            + "WHERE topo.child_device_id = h_device.id AND topo.gateway_device_id = {0} "
+                            + "AND topo.link_mode = 'BLE_DIRECT' AND topo.configured_flag = 1 "
+                            + "AND topo.deleted = 0)", gateway.getId());
+        }
         // 平台角色可跨授权域检查物理占用；门店角色只能看到自己授权门店的设备。
         if (!isPlatformRoleUser()) {
             List<Long> authorized = userStoreService.getLoginAuthorizedStoreIds();

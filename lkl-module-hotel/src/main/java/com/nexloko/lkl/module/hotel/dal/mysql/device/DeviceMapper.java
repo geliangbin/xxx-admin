@@ -32,6 +32,8 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
     @Select("SELECT id FROM h_device WHERE id = #{childId} AND deleted = 0 FOR UPDATE")
     Long lockChildForPhysicalBinding(@Param("childId") Long childId);
 
+
+
     default PageResult<DeviceDO> selectPage(DevicePageReqVO reqVO) {
         return selectPage(reqVO, buildDeviceQueryWrapper(reqVO, true));
     }
