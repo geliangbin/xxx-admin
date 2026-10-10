@@ -114,8 +114,8 @@ public class IotDeviceManagementService {
     private StorePermissionHelper storePermissionHelper;
 
     /**
-     * 设备管理全局列表使用“登录账号授权门店集合”作为数据权限边界，
-     * 不读取顶部门店 X-Store-Id。
+     * 设备管理使用页面传入的当前门店 ID，并由后端校验是否在授权范围内；
+     * 不读取可能因切换操作滞后的 X-Store-Id。
      */
     @Resource
     private UserStoreService userStoreService;
@@ -168,17 +168,15 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * “设备管理”菜单专用分页。
-     *
-     * <p>核心原则：设备库存是平台级主数据，不能被顶部“当前门店”绑死。
-     * 本方法完全不读取 X-Store-Id，只使用页面内 storeId 作为显式筛选条件：</p>
-     * <ul>
-     *     <li>平台角色：未选门店时查看全部 h_device（包含尚未绑定门店的库存设备）；</li>
-     *     <li>门店角色：未选门店时查看其全部授权门店设备；</li>
-     *     <li>选择门店：所有角色都只能筛选自己有权限的门店。</li>
-     * </ul>
+     * “设备管理”菜单专用分页：严格按用户当前选择的门店查询。
+     * 门店参数缺失/非法或越权时，服务端 fail-closed，不返回跨门店设备。
+     * 支持 keyword、productId、roomKeyword、onlineStatus 等条件组合。
      */
     public PageResult<IotDeviceRespVO> managementPage(IotDevicePageReqVO req) {
+        // 必须明确选中门店，避免空 storeId 时平台账号误查全部设备。
+        if (req.getStoreId() == null || req.getStoreId() <= 0) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
         appendManagementStoreScope(wrapper, req.getStoreId());
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
@@ -1977,43 +1975,22 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * 设备管理菜单的数据权限与门店筛选。
-     *
-     * <p>这里故意不读取 {@link StoreRequestUtils#getRequestStoreId()}，否则顶部“当前门店”会再次
-     * 把全局设备管理锁死在单门店。页面显式 storeId 只做过滤，账号授权范围才是权限边界。</p>
+     * 门店 ID 必须来自页面当前上下文，缺失或非法时一律返回空结果。
+     * 使用 h_room_device_bind 的有效归属关系查询，不碰物理 F0/04 网关拓扑。
      */
     private void appendManagementStoreScope(
             LambdaQueryWrapperX<DeviceDO> wrapper,
             Long requestStoreId) {
 
-        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (loginUserId == null) {
+        if (SecurityFrameworkUtils.getLoginUserId() == null
+                || requestStoreId == null
+                || requestStoreId <= 0
+                || !userStoreService.hasStorePermission(requestStoreId)) {
             wrapper.eq(DeviceDO::getId, -1L);
             return;
         }
 
-        // 页面明确选择了门店：只允许筛选当前账号有权限的门店。
-        if (requestStoreId != null) {
-            if (!userStoreService.hasStorePermission(requestStoreId)) {
-                wrapper.eq(DeviceDO::getId, -1L);
-                return;
-            }
-            appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
-            return;
-        }
-
-        // 平台角色的“全部”是真正平台级设备库存：包括未绑定任何门店的出厂设备。
-        if (userStoreService.isPlatformRoleUser(loginUserId)) {
-            return;
-        }
-
-        // 门店角色只能看到自己全部授权门店中的设备；未绑定门店的库存没有可证明的门店归属，不能下放。
-        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
-        if (authorizedStoreIds == null || authorizedStoreIds.isEmpty()) {
-            wrapper.eq(DeviceDO::getId, -1L);
-            return;
-        }
-        appendStoreExists(wrapper, authorizedStoreIds);
+        appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
     }
 
     /**
