@@ -37,6 +37,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.service.iot.business.GatewayPhysicalBindingService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
@@ -60,6 +61,9 @@ import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.*;
 
 @Service
 public class IotDeviceManagementService {
+
+    @Resource
+    private GatewayPhysicalBindingService physicalBindingService;
 
     @Resource
     private DeviceMapper deviceMapper;
@@ -516,8 +520,25 @@ public class IotDeviceManagementService {
                 bindMapper.selectActiveByDeviceId(gateway.getId());
 
         validateGatewayManagementPermission(gatewayBind);
+        // 兼容旧的 /iot/device/bind-gateway 入口：BLE门锁一律转入正式F004流程，
+        // 不允许再由旧 ensureTopologyForManagementBind 在设备回执前插入有效拓扑。
+        List<Long> physicalLocks = new ArrayList<>();
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            DeviceDO candidate = check(subId);
+            if (Objects.equals(candidate.getDeviceType(), 1)) physicalLocks.add(subId);
+        }
+        if (!physicalLocks.isEmpty()) {
+            if (physicalLocks.size() != new LinkedHashSet<>(req.getSubIds()).size()) {
+                throw new IllegalArgumentException("同批次不能混合BLE门锁与逻辑子设备，请分两次执行以免MQTT与平台事务状态不一致");
+            }
+            if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                throw new IllegalArgumentException("BLE直连门锁必须使用正式MQTT物理绑定，禁止仅平台绑定");
+            }
+            physicalBindingService.bind(gateway.getId(), physicalLocks);
+        }
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
+            if (Objects.equals(sub.getDeviceType(), 1)) continue; // 已由正式F004入口提交
 
             if (Objects.equals(sub.getId(), gateway.getId())
                     || connectType(sub) != 1) {
@@ -650,9 +671,26 @@ public class IotDeviceManagementService {
             validateCurrentStorePermission(gatewayBind.getStoreId());
         }
 
+        // 拆分执行可以避免同一数据库事务内物理指令已发送、后续逻辑设备却失败而回滚。
+        int physicalCount = 0;
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            SelfIotGatewayTopologyDO t = topologyService.getActiveByChildDeviceId(subId);
+            if (t != null && "BLE_DIRECT".equals(t.getLinkMode())) physicalCount++;
+        }
+        if (physicalCount > 0 && physicalCount != new LinkedHashSet<>(req.getSubIds()).size()) {
+            throw new IllegalArgumentException("批量解绑不能混合BLE直连门锁与逻辑子设备，请分两次执行");
+        }
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
             SelfIotGatewayTopologyDO topology = topologyService.getActiveByChildDeviceId(subId);
+            if (Objects.equals(sub.getDeviceType(), 1) && topology != null
+                    && "BLE_DIRECT".equals(topology.getLinkMode())) {
+                if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                    throw new IllegalArgumentException("BLE直连门锁解绑必须等待正式MQTT的C5/02回执");
+                }
+                physicalBindingService.unbind(gateway.getId(), Collections.singletonList(subId));
+                continue;
+            }
             RoomDeviceBindDO childBind = bindMapper.selectActiveByDeviceId(subId);
 
             // 明确属于其它网关时绝不误解绑。
@@ -1308,6 +1346,24 @@ public class IotDeviceManagementService {
             } else {
                 status = "AVAILABLE";
                 reason = "未绑定网关，满足归属和型号条件；最终提交仍需校验网关在线和并发状态";
+            }
+            // 新正式F004绑定没有预插有效拓扑；待确认状态直接来自命令表。
+            // 只有原本可绑定的门锁才覆盖为PENDING，避免遮蔽门店/型号错误信息。
+            if ("AVAILABLE".equals(status)) {
+                List<SelfIotCommandDO> pendingCommands = commandMapper.selectPendingPhysicalByChild(
+                        row.getId(), LocalDateTime.now());
+                if (!pendingCommands.isEmpty()) {
+                    SelfIotCommandDO pending = pendingCommands.get(0);
+                    boolean currentGateway = Objects.equals(pending.getGatewayDeviceId(), gateway.getId());
+                    status = currentGateway ? "PENDING_CURRENT" : "PENDING_OTHER";
+                    reason = "门锁有未完成的正式F0/04操作（" + pending.getAction() + "），commandNo="
+                            + pending.getCommandNo() + "；请等待本轮设备回执";
+                    // 跨门店时不向普通账号暴露其它网关MAC，实际权限校验仍由后端完成。
+                    if (currentGateway || isPlatformRoleUser()) {
+                        row.setBindingGatewayId(pending.getGatewayDeviceId());
+                        row.setBindingGatewayMac(pending.getGatewayMac());
+                    }
+                }
             }
             row.setGatewayBindingStatus(status);
             row.setGatewayBindingReason(reason);

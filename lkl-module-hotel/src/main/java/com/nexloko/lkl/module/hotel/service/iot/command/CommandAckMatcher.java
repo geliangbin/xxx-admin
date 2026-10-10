@@ -182,13 +182,44 @@ public class CommandAckMatcher {
         if (command.getProtocolCommandId() == null || command.getDeviceId() == null
                 || command.getGatewayDeviceId() == null || context == null) return false;
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
-        if (topology == null || !Objects.equals(topology.getGatewayDeviceId(), command.getGatewayDeviceId())) return false;
+        // 正式绑定的待执行记录只存在于 h_self_iot_command；此时没有有效拓扑是正确状态。
+        // 解绑则必须验证本轮命令锁定的、仍然存在的已确认拓扑。
+        if ("unbind_child".equals(command.getAction())) {
+            if (topology == null || !Objects.equals(topology.getGatewayDeviceId(), command.getGatewayDeviceId())
+                    || !Integer.valueOf(1).equals(topology.getConfiguredFlag())
+                    || !Objects.equals(topology.getId(), payloadLong(command, "topologyId"))) return false;
+        } else if (topology != null) {
+            // 只兼容旧版已存在的待确认占位关系，拒绝另一网关的拓扑和已确认关系。
+            if (!Objects.equals(topology.getGatewayDeviceId(), command.getGatewayDeviceId())
+                    || Integer.valueOf(1).equals(topology.getConfiguredFlag())) return false;
+            if (!Objects.equals(payloadLong(command, "positionNo"),
+                    topology.getSlotNo() == null ? null : topology.getSlotNo().longValue())) return false;
+        }
         if (!Objects.equals(normalizePhysicalMac(command.getGatewayMac()), normalizePhysicalMac(context.getGatewayMac()))) return false;
-        // 已确认解绑对象 / 待确认绑定对象；两种操作都不允许套用其它拓扑。
-        if ("unbind_child".equals(command.getAction()) && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) return false;
+        // MAC 匹配不代表物理动作成功：C5/01 必须连接状态1，C5/02 必须断开状态0。
+        Object state = context.getPayload() == null ? null : context.getPayload().get("state");
+        int expectedState = "bind_child".equals(command.getAction()) ? 1 : 0;
+        if (state == null || !String.valueOf(expectedState).equals(String.valueOf(state))) return false;
         // 优先强命令ID关联；否则必须存在本轮已经校验完整7B配置的C3/02匹配证据。
         return Objects.equals(context.getLogId(), command.getProtocolCommandId())
                 || eventMapper.existsMatchedCommandEvent(command.getCommandNo(), "C3", "02");
+    }
+
+    private java.util.Map<String, Object> commandPayload(SelfIotCommandDO command) {
+        if (command == null || command.getPayloadJson() == null) return java.util.Collections.emptyMap();
+        try {
+            java.util.Map<String, Object> value = JsonUtils.parseObject(command.getPayloadJson(), java.util.Map.class);
+            return value == null ? java.util.Collections.emptyMap() : value;
+        } catch (Exception e) {
+            throw new IllegalStateException("F0/04命令上下文JSON不可解析：" + command.getCommandNo(), e);
+        }
+    }
+
+    private Long payloadLong(SelfIotCommandDO command, String key) {
+        Object input = commandPayload(command).get(key);
+        if (input == null) return null;
+        try { return Long.parseLong(String.valueOf(input)); }
+        catch (NumberFormatException e) { return null; }
     }
 
     private String normalizePhysicalMac(String mac) {
@@ -458,20 +489,20 @@ public class CommandAckMatcher {
 
     private void applyBindResult(SelfIotCommandDO command, boolean success, UplinkEventContext context) {
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(command.getDeviceId());
-        if (topology == null || command.getGatewayDeviceId() == null
-                || !command.getGatewayDeviceId().equals(topology.getGatewayDeviceId())) {
+        if (command.getGatewayDeviceId() == null || (topology != null
+                && (!command.getGatewayDeviceId().equals(topology.getGatewayDeviceId())
+                || Integer.valueOf(1).equals(topology.getConfiguredFlag())))) {
             log.warn("[网关绑定ACK][忽略不匹配拓扑][commandNo={}, childId={}, gatewayId={}]",
                     command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
-            return;
+            throw new IllegalStateException("绑定成功回执与当前拓扑冲突，拒绝把命令提交成成功：" + command.getCommandNo());
         }
 
         if (!success) {
-            // 失败后保留待确认拓扑和原槽位，前端仍可看到失败/待确认设备并直接“重新下发”。
-            // 这比立即删除拓扑更有利于问题定位，也避免候选列表/已绑定列表之间出现短暂悬空。
-            topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 0,
-                    "mqtt_bind_ack_failed", "网关业务回执确认BLE子设备绑定失败");
-            topologyMapper.updateRuntimeStatus(topology.getId(), null, 0, null, null,
-                    "mqtt_bind_ack_failed", "BLE直连绑定失败", null, LocalDateTime.now());
+            // 新正式流程失败不生成有效拓扑。旧数据 pending 不再重写为“有效但失败”。
+            if (topology != null && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
+                topologyMapper.logicDeleteByIdAndGateway(topology.getId(), command.getGatewayDeviceId(), command.getDeviceId(),
+                        "mqtt-bind-failed");
+            }
             return;
         }
 
@@ -482,7 +513,7 @@ public class CommandAckMatcher {
                     && !command.getGatewayDeviceId().equals(childBind.getGatewayDeviceId())) {
                 log.error("[网关绑定ACK][并发关系冲突，拒绝覆盖][commandNo={}, currentGateway={}, ackGateway={}]",
                         command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
-                return;
+                throw new IllegalStateException("门锁已被其它网关占用，拒绝提交绑定ACK：" + command.getCommandNo());
             }
 
             // 已存在房间/酒店业务绑定时同步更新 h_room_device_bind 的网关路由。
@@ -491,15 +522,57 @@ public class CommandAckMatcher {
             childBind.setGatewayMac(command.getGatewayMac());
             childBind.setUpdateTime(LocalDateTime.now());
             roomDeviceBindMapper.updateById(childBind);
-        } else {
-            // MQTT 调试平台允许“库存网关 + 库存门锁”先做设备级绑定。
-            // 此时不伪造酒店/房间关系，只提交 h_self_iot_gateway_topology；
-            // 后续正式业务分房时会补齐 child_bind_id/store_id/room_id。
-            log.info("[网关绑定ACK][库存设备级绑定][commandNo={}, childId={}, gatewayId={}] 无room_device_bind，仅提交Topology",
-                    command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
+        } else if (isBusinessPhysicalF004(command)) {
+            throw new IllegalStateException("正式F004绑定确认时门锁业务归属已经失效：" + command.getCommandNo());
         }
-        topologyMapper.updateConfiguredFlagByChildDeviceId(command.getDeviceId(), 1,
-                "mqtt_bind_ack", "网关业务回执确认BLE子设备绑定成功");
+
+        if (topology == null) {
+            // 仅此处，在与本轮C3/02证据关联的C5/01到达以后，创建正式有效拓扑。
+            if (!isBusinessPhysicalF004(command)) {
+                throw new IllegalStateException("非正式F004命令不得创建正式拓扑：" + command.getCommandNo());
+            }
+            Long slotValue = payloadLong(command, "positionNo");
+            if (slotValue == null || slotValue < 1 || slotValue > 20) {
+                throw new IllegalStateException("绑定成功ACK缺少合法的预留槽位：" + command.getCommandNo());
+            }
+            int slot = slotValue.intValue();
+            SelfIotGatewayTopologyDO occupied = topologyMapper.selectActiveByGatewayDeviceAndDirectIndex(
+                    command.getGatewayDeviceId(), slot - 1);
+            if (occupied != null) {
+                throw new IllegalStateException("网关槽位已被其它门锁占用，拒绝提交绑定ACK：" + slot);
+            }
+            DeviceDO child = deviceMapper.selectById(command.getDeviceId());
+            if (child == null || Boolean.TRUE.equals(child.getDeleted())) {
+                throw new IllegalStateException("绑定成功ACK的门锁不存在：" + command.getDeviceId());
+            }
+            topology = new SelfIotGatewayTopologyDO();
+            topology.setStoreId(childBind == null ? command.getStoreId() : childBind.getStoreId());
+            topology.setRoomId(childBind == null ? command.getRoomId() : childBind.getRoomId());
+            topology.setGatewayBindId(gatewayBind == null ? null : gatewayBind.getId());
+            topology.setGatewayDeviceId(command.getGatewayDeviceId());
+            topology.setGatewayMac(normalizePhysicalMac(command.getGatewayMac()));
+            topology.setChildBindId(childBind == null ? null : childBind.getId());
+            topology.setChildDeviceId(command.getDeviceId());
+            topology.setChildMac(normalizePhysicalMac(child.getDeviceMac()));
+            topology.setChildDeviceType(child.getDeviceType());
+            topology.setBindRole(childBind == null ? null : childBind.getBindRole());
+            topology.setPositionNo(childBind == null ? null : childBind.getPositionNo());
+            topology.setLinkMode("BLE_DIRECT");
+            topology.setSlotNo(slot);
+            topology.setDirectIndex(slot - 1);
+            topology.setConfiguredFlag(1);
+            topology.setDirectConnectStatus(1);
+            topology.setOnlineStatus(1);
+            topology.setLastEventType("mqtt_bind_ack");
+            topology.setLastEventName("网关业务回执确认BLE子设备绑定成功");
+            topology.setLastReportTime(LocalDateTime.now());
+            topology.setLastSeenTime(LocalDateTime.now());
+            topology.setDeleted(false);
+            topologyMapper.insert(topology);
+        } else {
+            int changed = topologyMapper.confirmByIdAndGateway(topology.getId(), command.getGatewayDeviceId(), command.getDeviceId());
+            if (changed != 1) throw new IllegalStateException("待确认拓扑已变化，拒绝提交绑定ACK：" + command.getCommandNo());
+        }
         topologyMapper.updateRuntimeStatus(topology.getId(), 1, 1, null, null,
                 "mqtt_bind_ack", "BLE直连门锁连接成功", null, LocalDateTime.now());
         appendGatewayRelationAudit(command, topology, childBind, gatewayBind, 1,
@@ -519,11 +592,11 @@ public class CommandAckMatcher {
             return;
         }
 
-        if (topology != null && command.getGatewayDeviceId() != null
-                && topology.getGatewayDeviceId() != null
-                && !Objects.equals(command.getGatewayDeviceId(), topology.getGatewayDeviceId())) {
+        if (topology == null || !Objects.equals(command.getGatewayDeviceId(), topology.getGatewayDeviceId())
+                || !Integer.valueOf(1).equals(topology.getConfiguredFlag())
+                || !Objects.equals(payloadLong(command, "topologyId"), topology.getId())) {
             throw new IllegalStateException("解绑ACK命中的拓扑已切换到其它网关，拒绝误删：commandNo="
-                    + command.getCommandNo() + ", currentGateway=" + topology.getGatewayDeviceId()
+                    + command.getCommandNo() + ", currentGateway=" + (topology == null ? null : topology.getGatewayDeviceId())
                     + ", ackGateway=" + command.getGatewayDeviceId());
         }
 
@@ -554,8 +627,9 @@ public class CommandAckMatcher {
         appendGatewayRelationAudit(command, topology, childBind, gatewayBind, 2,
                 "网关" + ackCode + "业务回执确认解绑成功，commandNo=" + command.getCommandNo());
         if (topology != null) {
-            int deleted = topologyMapper.logicDeleteByChildDeviceId(command.getDeviceId(), "mqtt-unbind-ack");
-            if (deleted <= 0) {
+            int deleted = topologyMapper.logicDeleteByIdAndGateway(topology.getId(), command.getGatewayDeviceId(),
+                    command.getDeviceId(), "mqtt-unbind-ack");
+            if (deleted != 1) {
                 throw new IllegalStateException("解绑ACK删除拓扑失败：commandNo=" + command.getCommandNo()
                         + ", childId=" + command.getDeviceId());
             }

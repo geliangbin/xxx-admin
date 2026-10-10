@@ -11,6 +11,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -28,6 +29,74 @@ import java.util.List;
 @Mapper
 public interface SelfIotGatewayTopologyMapper
         extends BaseMapperX<SelfIotGatewayTopologyDO> {
+
+    /**
+     * 在事务内锁住该子设备的全部有效拓扑，避免插件重写 ORDER BY/LIMIT/FOR UPDATE 的顺序。
+     *
+     * 注意：这里的 SQL 刻意不包含 ORDER BY 和 LIMIT，数据库只在语句末尾使用 FOR UPDATE；
+     * 由 Java 做最新记录选择，且遇到重复有效拓扑直接拒绝修改，避免解绑误删或绑错网关。
+     * 上层正式业务先锁 h_device 子设备行，保持跨网关的锁顺序一致。
+     */
+    @Select("SELECT * FROM h_self_iot_gateway_topology " +
+            "WHERE child_device_id = #{childDeviceId} AND deleted = 0 FOR UPDATE")
+    List<SelfIotGatewayTopologyDO> selectActiveRowsByChildForUpdate(@Param("childDeviceId") Long childDeviceId);
+
+    default SelfIotGatewayTopologyDO selectActiveByChildForUpdate(Long childDeviceId) {
+        if (childDeviceId == null) return null;
+        List<SelfIotGatewayTopologyDO> rows = selectActiveRowsByChildForUpdate(childDeviceId);
+        if (rows == null || rows.isEmpty()) return null;
+        if (rows.size() > 1) {
+            throw new IllegalStateException("门锁存在多条有效网关拓扑，请先核对历史数据，禁止直接绑定/解绑：childDeviceId=" + childDeviceId);
+        }
+        return rows.get(0);
+    }
+
+    /**
+     * 同一事务中先锁 h_device 网关行，再对相关拓扑作 current read 行锁。
+     * SQL 不带 ORDER BY，避免 MyBatis/JSQLParser 把 FOR UPDATE 移到排序前；
+     * Java 中恢复原有 direct_index、id 升序返回顺序。
+     */
+    @Select("SELECT * FROM h_self_iot_gateway_topology " +
+            "WHERE gateway_device_id = #{gatewayId} AND deleted = 0 FOR UPDATE")
+    List<SelfIotGatewayTopologyDO> selectGatewayRowsForUpdate(@Param("gatewayId") Long gatewayId);
+
+    default List<SelfIotGatewayTopologyDO> selectGatewayChildrenForUpdate(Long gatewayId) {
+        if (gatewayId == null) return Collections.emptyList();
+        List<SelfIotGatewayTopologyDO> rows = selectGatewayRowsForUpdate(gatewayId);
+        if (rows == null || rows.isEmpty()) return Collections.emptyList();
+        rows.sort(Comparator.comparing(SelfIotGatewayTopologyDO::getDirectIndex,
+                        Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(SelfIotGatewayTopologyDO::getId, Comparator.nullsLast(Long::compareTo)));
+        return rows;
+    }
+
+    /** 正式ACK按完整拓扑主键及双方设备ID精确删除，避免旧数据重复时误删其它网关关系。 */
+    default int logicDeleteByIdAndGateway(Long topologyId, Long gatewayId, Long childId, String operator) {
+        if (topologyId == null || gatewayId == null || childId == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                .set(SelfIotGatewayTopologyDO::getDeleted, true)
+                .set(SelfIotGatewayTopologyDO::getUpdater, operator)
+                .set(SelfIotGatewayTopologyDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotGatewayTopologyDO::getId, topologyId)
+                .eq(SelfIotGatewayTopologyDO::getGatewayDeviceId, gatewayId)
+                .eq(SelfIotGatewayTopologyDO::getChildDeviceId, childId)
+                .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+    }
+
+    /** 兼容旧版待确认记录：只有原行仍为未确认状态时才原子提升为有效关系。 */
+    default int confirmByIdAndGateway(Long topologyId, Long gatewayId, Long childId) {
+        if (topologyId == null || gatewayId == null || childId == null) return 0;
+        return update(null, new LambdaUpdateWrapper<SelfIotGatewayTopologyDO>()
+                .set(SelfIotGatewayTopologyDO::getConfiguredFlag, 1)
+                .set(SelfIotGatewayTopologyDO::getLastEventType, "mqtt_bind_ack")
+                .set(SelfIotGatewayTopologyDO::getLastEventName, "网关业务回执确认BLE子设备绑定成功")
+                .set(SelfIotGatewayTopologyDO::getUpdateTime, LocalDateTime.now())
+                .eq(SelfIotGatewayTopologyDO::getId, topologyId)
+                .eq(SelfIotGatewayTopologyDO::getGatewayDeviceId, gatewayId)
+                .eq(SelfIotGatewayTopologyDO::getChildDeviceId, childId)
+                .eq(SelfIotGatewayTopologyDO::getConfiguredFlag, 0)
+                .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+    }
 
     /**
      * 查询指定网关的全部拓扑历史（包含已经逻辑删除的解绑记录）。

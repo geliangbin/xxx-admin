@@ -15,18 +15,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * MQTT5 生命周期管理：启动连接、注册接收回调、停机断开。
@@ -47,6 +49,15 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     private final List<LklMqttConnectionListener> listeners;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean publishCallbackRegistered = new AtomicBoolean(false);
+    // Defensive watchdog: does NOT compete with HiveMQ's active automatic-reconnect state.
+    // It reconnects only if the library has reached a terminal DISCONNECTED state.
+    private static final long RECOVERY_CHECK_SECONDS = 30;
+    private static final long TERMINAL_DISCONNECTED_GRACE_NANOS = TimeUnit.MINUTES.toNanos(2);
+    private final ScheduledExecutorService recoveryExecutor = Executors.newSingleThreadScheduledExecutor(
+            new MqttRecoveryThreadFactory());
+    private final AtomicBoolean recoveryScheduled = new AtomicBoolean(false);
+    private final AtomicBoolean manualRecoveryInFlight = new AtomicBoolean(false);
+    private final AtomicLong terminalDisconnectedSinceNanos = new AtomicLong(0L);
     private final ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
             2, 8, 60L, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(2048), new MqttBusinessThreadFactory(),
@@ -77,6 +88,7 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
         }
 
         registerPublishCallback();
+        startRecoveryWatchdog();
         connectionState.markConnecting();
 
         log.info("【MQTT5开始连接】clientId={}, broker={}:{}, cleanStart={}, keepAlive={}s, sessionExpiry={}s",
@@ -91,13 +103,89 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
                     if (!properties.isAutoReconnect()) {
                         running.set(false);
                     }
-                    connectionState.markConnectFailed(ex);
-                    listeners.forEach(listener -> listener.onConnectFailed(properties.getClientId(), ex));
+                    if (!connectionState.isTransportConnected()) {
+                        connectionState.markConnectFailed(ex);
+                    }
+                    listeners.forEach(listener -> {
+                        try {
+                            listener.onConnectFailed(properties.getClientId(), ex);
+                        } catch (Exception listenerFailure) {
+                            log.error("【MQTT5连接失败监听器异常】clientId={}", properties.getClientId(), listenerFailure);
+                        }
+                    });
                     log.error("【MQTT5连接失败】clientId={}, broker={}:{}, autoReconnect={}，diagnostics={}",
                             properties.getClientId(), properties.getHost(), properties.getPort(),
                             properties.isAutoReconnect(), connectionState.diagnostics(), ex);
                     return null;
                 });
+    }
+
+    /**
+     * Monitoring is a safety net, not a second competing reconnect implementation.
+     * HiveMQ handles normal outages with automaticReconnect and exponential backoff.
+     */
+    private void startRecoveryWatchdog() {
+        if (!recoveryScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        recoveryExecutor.scheduleWithFixedDelay(() -> {
+            try {
+                inspectConnectionState();
+            } catch (Throwable error) {
+                // A single unexpected failure must not kill the scheduled watchdog.
+                log.error("【MQTT5恢复巡检异常】clientId={}", properties.getClientId(), error);
+            }
+        }, RECOVERY_CHECK_SECONDS, RECOVERY_CHECK_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private void inspectConnectionState() {
+        if (!running.get()) {
+            return;
+        }
+        String clientState = String.valueOf(client.getState());
+        if (connectionState.isReady() || !"DISCONNECTED".equals(clientState)) {
+            terminalDisconnectedSinceNanos.set(0L);
+            if (!connectionState.isReady()) {
+                log.warn("【MQTT5恢复巡检】clientId={}, clientState={}, phase={}，等待自动重连或必需订阅",
+                        properties.getClientId(), clientState, connectionState.diagnostics().get("phase"));
+            }
+            return;
+        }
+        long now = System.nanoTime();
+        long since = terminalDisconnectedSinceNanos.get();
+        if (since == 0L) {
+            terminalDisconnectedSinceNanos.compareAndSet(0L, now);
+            return;
+        }
+        if (now - since < TERMINAL_DISCONNECTED_GRACE_NANOS ||
+                !manualRecoveryInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        // Re-check immediately before connecting. Do not collide with library-managed backoff.
+        if (!running.get() || !"DISCONNECTED".equals(String.valueOf(client.getState()))) {
+            manualRecoveryInFlight.set(false);
+            return;
+        }
+        terminalDisconnectedSinceNanos.set(now);
+        connectionState.markConnecting();
+        log.error("【MQTT5终止态自愈】clientId={}, broker={}:{}, clientState=DISCONNECTED，尝试重新建立连接",
+                properties.getClientId(), properties.getHost(), properties.getPort());
+        try {
+            connect().whenComplete((ack, failure) -> {
+                manualRecoveryInFlight.set(false);
+                if (failure != null) {
+                    if (!connectionState.isTransportConnected() && running.get()) {
+                        connectionState.markConnectFailed(failure);
+                    }
+                    log.error("【MQTT5终止态自愈失败】clientId={}，后续继续巡检", properties.getClientId(), failure);
+                } else {
+                    log.info("【MQTT5终止态自愈连接成功】clientId={}，等待订阅READY", properties.getClientId());
+                }
+            });
+        } catch (Exception error) {
+            manualRecoveryInFlight.set(false);
+            log.error("【MQTT5终止态自愈启动失败】clientId={}", properties.getClientId(), error);
+        }
     }
 
     private void registerPublishCallback() {
@@ -138,12 +226,8 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
                 .topicAliasMaximum(properties.getTopicAliasMaximum())
                 .applyRestrictions();
 
-        if (hasAuth()) {
-            builder.simpleAuth()
-                    .username(properties.getUsername())
-                    .password(properties.getPassword().getBytes(StandardCharsets.UTF_8))
-                    .applySimpleAuth();
-        }
+        // Simple authentication belongs to the Mqtt5Client defaults (ClientFactory).
+        // Keep CONNECT options limited to per-session settings so reconnect retains auth.
         if (properties.getWill() != null && properties.getWill().isEnabled()) {
             String willTopic = properties.getWill().resolveTopic();
             if (willTopic == null || willTopic.trim().isEmpty()) {
@@ -166,6 +250,7 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
     @Override
     public void stop() {
         if (running.compareAndSet(true, false)) {
+            recoveryExecutor.shutdownNow();
             businessExecutor.shutdown();
             try {
                 if (!businessExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
@@ -202,11 +287,6 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
         return Integer.MAX_VALUE - 2000;
     }
 
-    private boolean hasAuth() {
-        return properties.getUsername() != null && !properties.getUsername().trim().isEmpty()
-                && properties.getPassword() != null;
-    }
-
     private byte[] resolveWillPayload() {
         String hex = properties.getWill().getPayloadHex();
         return hex == null || hex.trim().isEmpty() ? new byte[0] : LklHexUtils.fromHex(hex);
@@ -218,6 +298,15 @@ public class LklMqtt5LifecycleManager implements SmartLifecycle {
             case 1: return MqttQos.AT_LEAST_ONCE;
             case 2: return MqttQos.EXACTLY_ONCE;
             default: throw new IllegalArgumentException("MQTT QoS只允许0/1/2，实际=" + qos);
+        }
+    }
+
+    private static final class MqttRecoveryThreadFactory implements ThreadFactory {
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "lkl-mqtt5-recovery-watchdog");
+            thread.setDaemon(true);
+            return thread;
         }
     }
 

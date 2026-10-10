@@ -1,7 +1,8 @@
 package com.nexloko.lkl.framework.iot.mqtt5.core;
 
-import com.hivemq.client.mqtt.MqttClient;
+import com.hivemq.client.mqtt.mqtt5.Mqtt5Client;
 import com.hivemq.client.mqtt.MqttProxyProtocol;
+import com.hivemq.client.mqtt.lifecycle.MqttDisconnectSource;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
@@ -15,6 +16,7 @@ import com.nexloko.lkl.framework.iot.mqtt5.config.LklMqtt5Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -23,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * HiveMQ MQTT5 客户端工厂。
@@ -37,40 +40,63 @@ public class LklMqtt5ClientFactory {
         validateProperties(properties);
         List<LklMqttConnectionListener> safeListeners = listeners == null ? Collections.emptyList() : listeners;
         AtomicReference<Mqtt5AsyncClient> clientRef = new AtomicReference<>();
+        // Every CONNECT/DISCONNECT invalidates older asynchronous SUBACK callbacks.
+        AtomicLong connectionGeneration = new AtomicLong();
 
-        com.hivemq.client.mqtt.MqttClientBuilder builder = MqttClient.builder()
+        var builder = Mqtt5Client.builder()
                 .identifier(requireText(properties.getClientId(), "lkl.iot.mqtt5.client-id"))
                 .serverHost(requireText(properties.getHost(), "lkl.iot.mqtt5.host"))
                 .serverPort(properties.getPort())
                 .addConnectedListener(context -> {
-                    // TCP/MQTT CONNECTED 与业务 READY 分离：必需订阅全部 SUBACK 成功后才允许业务发布。
+                    long generation = connectionGeneration.incrementAndGet();
                     connected.set(false);
                     connectionState.markTransportConnected();
-                    log.info("【MQTT5连接成功，等待订阅READY】clientId={}, broker={}:{}, autoReconnect={}, resubscribeOnReconnect={}",
+                    log.info("【MQTT5连接成功，等待订阅READY】clientId={}, broker={}:{}, autoReconnect={}, generation={}",
                             properties.getClientId(), properties.getHost(), properties.getPort(),
-                            properties.isAutoReconnect(), properties.isResubscribeOnReconnect());
-                    safeListeners.forEach(listener -> listener.onConnected(properties.getClientId()));
-                    subscribeConfiguredTopics(clientRef.get(), properties).whenComplete((unused, ex) -> {
-                        if (ex != null) {
-                            connected.set(false);
-                            connectionState.markSubscriptionFailed(ex);
-                            log.error("【MQTT5未进入READY】clientId={}，默认订阅存在失败，禁止业务下行",
-                                    properties.getClientId(), ex);
-                            return;
+                            properties.isAutoReconnect(), generation);
+                    // Failure in a business listener must not block the required subscriptions.
+                    for (LklMqttConnectionListener listener : safeListeners) {
+                        try {
+                            listener.onConnected(properties.getClientId());
+                        } catch (Exception ex) {
+                            log.error("【MQTT5业务连接监听器异常】clientId={}", properties.getClientId(), ex);
                         }
-                        connected.set(true);
-                        connectionState.markReady();
-                        log.info("【MQTT5 READY】clientId={}，连接与必需订阅均已就绪", properties.getClientId());
-                    });
+                    }
+                    subscribeUntilReady(clientRef.get(), properties, connected, connectionState,
+                            connectionGeneration, generation);
                 })
                 .addDisconnectedListener(context -> {
+                    long generation = connectionGeneration.incrementAndGet();
                     connected.set(false);
                     Throwable cause = context.getCause();
                     connectionState.markDisconnected(cause);
-                    log.warn("【MQTT5连接断开】clientId={}, cause={}", properties.getClientId(),
+                    // The automatic reconnect strategy is the primary recovery mechanism.
+                    // Reaffirm the intent for non-user disconnects; never reconnect after an explicit stop().
+                    if (properties.isAutoReconnect() && context.getSource() != MqttDisconnectSource.USER) {
+                        context.getReconnector().reconnect(true);
+                    }
+                    log.warn("【MQTT5连接断开】clientId={}, generation={}, source={}, retry={}, retryDelayMs={}, cause={}",
+                            properties.getClientId(), generation, context.getSource(),
+                            context.getReconnector().isReconnect(),
+                            context.getReconnector().getDelay(TimeUnit.MILLISECONDS),
                             cause == null ? "normal" : cause.getMessage(), cause);
-                    safeListeners.forEach(listener -> listener.onDisconnected(properties.getClientId(), cause));
+                    for (LklMqttConnectionListener listener : safeListeners) {
+                        try {
+                            listener.onDisconnected(properties.getClientId(), cause);
+                        } catch (Exception ex) {
+                            log.error("【MQTT5业务断开监听器异常】clientId={}", properties.getClientId(), ex);
+                        }
+                    }
                 });
+
+        // Critical: put credentials in the CLIENT defaults, not only connectWith().
+        // Otherwise an automatically reconstructed CONNECT can lose its credentials.
+        if (hasText(properties.getUsername()) && properties.getPassword() != null) {
+            builder.simpleAuth()
+                    .username(properties.getUsername())
+                    .password(properties.getPassword().getBytes(StandardCharsets.UTF_8))
+                    .applySimpleAuth();
+        }
 
         if (properties.isSslEnabled()) {
             builder.sslWithDefaultConfig();
@@ -108,9 +134,40 @@ public class LklMqtt5ClientFactory {
                     .maxDelay(properties.getReconnectMaxDelaySeconds(), TimeUnit.SECONDS)
                     .applyAutomaticReconnect();
         }
-        Mqtt5AsyncClient client = builder.useMqttVersion5().buildAsync();
+        Mqtt5AsyncClient client = builder.buildAsync();
         clientRef.set(client);
         return client;
+    }
+
+    /**
+     * Retry a failed subscription without losing a healthy TCP connection.
+     * A stale completion cannot override the state of a newer MQTT session.
+     */
+    private void subscribeUntilReady(Mqtt5AsyncClient client, LklMqtt5Properties properties,
+                                     AtomicBoolean ready, LklMqtt5ConnectionState state,
+                                     AtomicLong currentGeneration, long generation) {
+        if (currentGeneration.get() != generation || !state.isTransportConnected()) {
+            return;
+        }
+        subscribeConfiguredTopics(client, properties).whenComplete((unused, failure) -> {
+            if (currentGeneration.get() != generation || !state.isTransportConnected()) {
+                log.debug("【MQTT5忽略旧连接订阅结果】clientId={}, generation={}",
+                        properties.getClientId(), generation);
+                return;
+            }
+            if (failure == null) {
+                state.markReady();
+                log.info("【MQTT5 READY】clientId={}, generation={}，连接与必需订阅均已就绪",
+                        properties.getClientId(), generation);
+                return;
+            }
+            ready.set(false);
+            state.markSubscriptionFailed(failure);
+            log.error("【MQTT5订阅失败，15秒后重试】clientId={}, generation={}，暂不允许业务下行",
+                    properties.getClientId(), generation, failure);
+            CompletableFuture.delayedExecutor(15, TimeUnit.SECONDS).execute(() ->
+                    subscribeUntilReady(client, properties, ready, state, currentGeneration, generation));
+        });
     }
 
     private CompletableFuture<Void> subscribeConfiguredTopics(Mqtt5AsyncClient client, LklMqtt5Properties properties) {

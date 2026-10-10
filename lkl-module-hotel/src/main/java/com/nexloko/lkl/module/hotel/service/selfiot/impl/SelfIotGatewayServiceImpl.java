@@ -103,6 +103,12 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             log.warn("[SelfIotGateway][ack][命令不存在][commandNo={}, body={}]", reqDTO.getCommandNo(), JsonUtils.toJsonString(reqDTO));
             return true;
         }
+        // 禁止其它业务ACK入口绕过0x51本轮C3/02 + C5/01/02校验而提交正式物理绑定。
+        if ("BUSINESS".equalsIgnoreCase(command.getSourceType())
+                && ("bind_child".equals(command.getAction()) || "unbind_child".equals(command.getAction()))) {
+            throw new IllegalStateException("正式F0/04只能由MQTT设备0x51业务回执确认，不能通过通用HTTP ACK完成："
+                    + command.getCommandNo());
+        }
         boolean success = reqDTO.getStatus() == null || reqDTO.getStatus() == 2;
         LocalDateTime ackTime = reqDTO.getAckTime() == null ? LocalDateTime.now() : reqDTO.getAckTime();
         String resultJson = JsonUtils.toJsonString(reqDTO.getResult());

@@ -153,6 +153,15 @@ public class LklGatewayMqttController {
         return success(physicalBindingService.status(commandNo));
     }
 
+    /** 正式F004待确认命令（仅展示，不改变任何拓扑）。 */
+    @GetMapping("/physical-pending")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    @Operation(summary = "正式MQTT：网关未完成绑定/解绑命令")
+    public CommonResult<List<GatewayPhysicalBindingService.Submission>> physicalPending(
+            @RequestParam("gatewayDeviceId") Long gatewayDeviceId) {
+        return success(physicalBindingService.pending(gatewayDeviceId));
+    }
+
 
 
     /**

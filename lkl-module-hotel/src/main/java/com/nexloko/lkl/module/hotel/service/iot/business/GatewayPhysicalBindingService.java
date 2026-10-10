@@ -1,9 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.business;
 
 import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotGatewayBindReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotCommandRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
@@ -16,8 +16,9 @@ import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
-import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceManagementService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
+import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import lombok.Data;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,9 +40,12 @@ public class GatewayPhysicalBindingService {
     @Resource private IotDeviceAuthMapper authMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private SelfIotCommandMapper commandMapper;
-    @Resource private IotDeviceManagementService managementService;
+    @Resource private SelfIotDeviceService selfIotDeviceService;
     @Resource private GatewayOnlineGuardService onlineGuard;
     @Resource private StorePermissionHelper storePermissionHelper;
+
+    /** 固件搜索可持续 300 秒，另给 BLE 建连、MQTT 上行和事务提交 30 秒余量。 */
+    public static final int F004_BUSINESS_TIMEOUT_SECONDS = 330;
 
     @Transactional(rollbackFor = Exception.class)
     public List<Submission> bind(Long gatewayDeviceId, List<Long> childDeviceIds) {
@@ -85,13 +89,16 @@ public class GatewayPhysicalBindingService {
             if (!Objects.equals(gatewayOwnership.getStoreId(), childOwnership.getStoreId())) {
                 throw new IllegalArgumentException("网关和门锁必须归属同一门店");
             }
-            SelfIotGatewayTopologyDO existing = topologyMapper.selectActiveByChildDeviceId(childId);
+            SelfIotGatewayTopologyDO existing = topologyMapper.selectActiveByChildForUpdate(childId);
             if (bind) {
                 if (existing != null && !Objects.equals(existing.getGatewayDeviceId(), gatewayId)) {
                     throw new IllegalStateException("门锁已经属于其它网关：" + child.getDeviceMac());
                 }
                 if (existing != null && Integer.valueOf(1).equals(existing.getConfiguredFlag())) {
                     throw new IllegalStateException("门锁已与当前网关完成绑定，请勿重复绑定：" + child.getDeviceMac());
+                }
+                if (existing != null && !"BLE_DIRECT".equals(existing.getLinkMode())) {
+                    throw new IllegalStateException("门锁存在非BLE直连的历史待确认关系，请核实后再绑定：" + child.getDeviceMac());
                 }
                 if (childOwnership.getGatewayDeviceId() != null && !Objects.equals(childOwnership.getGatewayDeviceId(), gatewayId)) {
                     throw new IllegalStateException("门锁房间路由已关联其它网关：" + child.getDeviceMac());
@@ -100,6 +107,11 @@ public class GatewayPhysicalBindingService {
                     || !"BLE_DIRECT".equals(existing.getLinkMode())
                     || !Integer.valueOf(1).equals(existing.getConfiguredFlag())) {
                 throw new IllegalStateException("未找到当前网关的已确认BLE门锁关系，不允许解绑：" + child.getDeviceMac());
+            }
+            // 多台网关绑定同一门锁：不能只检查当前网关的 pending，否则新流程没有占位拓扑。
+            for (SelfIotCommandDO pending : commandMapper.selectPendingPhysicalByChildForUpdate(childId, LocalDateTime.now())) {
+                throw new IllegalStateException("门锁在网关" + pending.getGatewayMac()
+                        + "存在未完成的F0/04命令：" + pending.getCommandNo());
             }
             // 两种方向都防止正在执行的旧命令被新命令覆盖。
             for (String action : Arrays.asList("bind_child", "unbind_child")) {
@@ -112,25 +124,60 @@ public class GatewayPhysicalBindingService {
             }
         }
 
-        // 每个子设备独立下发，复用原有正式业务命令表、slot分配和回执拓扑投影。
-        // 请求返回 SUBMITTED/PENDING，不表示已经绑定/解绑成功。
+        // 不再调用 managementService.bindGateway：它会提前把 configured=0 的关系写入正式拓扑！
+        // 此处只在命令 payload 中预留槽位；真实关系由 CommandAckMatcher 在本轮 C5/01 后创建。
+        if (deviceMapper.lockGatewayForPhysicalBinding(gatewayId) == null) {
+            throw new IllegalStateException("网关已删除，无法下发F0/04");
+        }
+        boolean[] reservedSlots = new boolean[LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS];
+        for (SelfIotGatewayTopologyDO row : topologyMapper.selectGatewayChildrenForUpdate(gatewayId)) {
+            if ("BLE_DIRECT".equals(row.getLinkMode())) reserveSlot(reservedSlots, row.getSlotNo());
+        }
+        // 另一把锁的未确认命令也必须占槽；这里在同一网关行锁内串行分配。
+        if (bind) {
+            for (SelfIotCommandDO pending : commandMapper.selectPendingBindReservationsForUpdate(
+                    normalizeMac(gateway.getDeviceMac()), LocalDateTime.now())) {
+                Map<String, Object> payload = parsePayload(pending.getPayloadJson());
+                Integer pendingSlot = asInteger(payload.get("positionNo"));
+                if (pendingSlot == null || pendingSlot < 1 || pendingSlot > reservedSlots.length) {
+                    throw new IllegalStateException("存在无效的待确认F0/04槽位预留，拒绝继续绑定：" + pending.getCommandNo());
+                }
+                reserveSlot(reservedSlots, pendingSlot);
+            }
+        }
+
+        // 在任何MQTT下发之前，预分配并验证本批次全部槽位；槽位不足必须整批拒绝，
+        // 不能先下发第1把锁、再因第N把无槽位导致数据库回滚。
+        Map<Long, Integer> slots = new LinkedHashMap<>();
+        for (Long childId : sortedIds) {
+            SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildForUpdate(childId);
+            if (bind && topology != null && Integer.valueOf(0).equals(topology.getConfiguredFlag())) {
+                // 对升级前遗留的待确认占位采用原槽位重试，避免换槽后新C5/01与旧记录不一致。
+                slots.put(childId, requirePendingSlot(topology));
+            } else {
+                slots.put(childId, bind ? allocateSlot(reservedSlots) : requireConfirmedSlot(topology));
+            }
+        }
+
         List<Submission> result = new ArrayList<>();
         for (Long childId : sortedIds) {
-            IotGatewayBindReqVO req = new IotGatewayBindReqVO();
-            req.setGatewayId(gatewayId);
-            req.setSubIds(Collections.singletonList(childId));
-            req.setSendConfigCommand(true);
-            req.setForcePlatformOnly(false);
-            if (bind) managementService.bindGateway(req);
-            else managementService.unbindGateway(req);
-            SelfIotCommandDO cmd = commandMapper.selectOne(new LambdaQueryWrapper<SelfIotCommandDO>()
-                    .eq(SelfIotCommandDO::getGatewayDeviceId, gatewayId)
-                    .eq(SelfIotCommandDO::getDeviceId, childId)
-                    .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
-                    .eq(SelfIotCommandDO::getAction, bind ? "bind_child" : "unbind_child")
-                    .eq(SelfIotCommandDO::getDeleted, false)
-                    .orderByDesc(SelfIotCommandDO::getId).last("LIMIT 1"));
-            if (cmd == null || cmd.getExpireTime() == null || cmd.getExpireTime().isBefore(LocalDateTime.now())) {
+            DeviceDO child = requireDevice(childId, 1);
+            RoomDeviceBindDO ownership = requireOwnership(childId, "门锁");
+            SelfIotGatewayTopologyDO topology = bind ? null : topologyMapper.selectActiveByChildForUpdate(childId);
+            int slot = slots.get(childId);
+            Map<String, Object> config = new LinkedHashMap<>();
+            config.put("gatewayMac", normalizeMac(gateway.getDeviceMac()));
+            config.put("targetMac", normalizeMac(child.getDeviceMac()));
+            config.put("childMac", normalizeMac(child.getDeviceMac()));
+            config.put("deviceType", child.getDeviceType());
+            config.put("positionNo", slot);
+            config.put("directIndex", slot - 1);
+            config.put("configProtocol", bind ? "F004_SLOT+MAC" : "F004_00+MAC");
+            if (!bind) config.put("topologyId", topology.getId());
+            SelfIotCommandRespVO cmd = bind
+                    ? selfIotDeviceService.requestGatewayBind(ownership.getId(), gatewayId, config, F004_BUSINESS_TIMEOUT_SECONDS)
+                    : selfIotDeviceService.requestGatewayUnbind(ownership.getId(), gatewayId, config, F004_BUSINESS_TIMEOUT_SECONDS);
+            if (cmd == null || StrUtil.isBlank(cmd.getCommandNo()) || cmd.getProtocolCommandId() == null) {
                 throw new IllegalStateException("未生成可追踪的正式MQTT命令，禁止报告成功");
             }
             Submission item = new Submission();
@@ -138,9 +185,63 @@ public class GatewayPhysicalBindingService {
             item.setCommandNo(cmd.getCommandNo());
             item.setProtocolCommandId(cmd.getProtocolCommandId());
             item.setState("AWAITING_DEVICE_ACK");
+            item.setAction(bind ? "bind_child" : "unbind_child");
             result.add(item);
         }
         return result;
+    }
+
+    private static void reserveSlot(boolean[] reserved, Integer slot) {
+        if (slot == null || slot < 1 || slot > reserved.length) {
+            throw new IllegalStateException("网关已绑定拓扑的BLE槽位无效，请先清理历史脏数据");
+        }
+        reserved[slot - 1] = true;
+    }
+
+    private static int allocateSlot(boolean[] reserved) {
+        for (int i = 0; i < reserved.length; i++) {
+            if (!reserved[i]) {
+                reserved[i] = true;
+                return i + 1;
+            }
+        }
+        throw new IllegalStateException("网关F0/04直连槽位已满（最多" + reserved.length + "把门锁）");
+    }
+
+    private static int requireConfirmedSlot(SelfIotGatewayTopologyDO topology) {
+        if (topology == null || !Integer.valueOf(1).equals(topology.getConfiguredFlag())
+                || topology.getSlotNo() == null || topology.getSlotNo() < 1
+                || topology.getSlotNo() > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) {
+            throw new IllegalStateException("解绑缺少合法的已确认拓扑槽位，请先核查设备关系");
+        }
+        return topology.getSlotNo();
+    }
+
+    private static int requirePendingSlot(SelfIotGatewayTopologyDO topology) {
+        if (topology == null || !"BLE_DIRECT".equals(topology.getLinkMode())
+                || !Integer.valueOf(0).equals(topology.getConfiguredFlag())
+                || topology.getSlotNo() == null || topology.getSlotNo() < 1
+                || topology.getSlotNo() > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) {
+            throw new IllegalStateException("旧待确认拓扑槽位不合法，必须人工核对后恢复");
+        }
+        return topology.getSlotNo();
+    }
+
+    private static Map<String, Object> parsePayload(String json) {
+        if (StrUtil.isBlank(json)) return Collections.emptyMap();
+        try {
+            Map<String, Object> data = JsonUtils.parseObject(json, Map.class);
+            return data == null ? Collections.emptyMap() : data;
+        } catch (Exception e) {
+            throw new IllegalStateException("网关存在不可解析的待执行F0/04命令，停止槽位分配，避免串锁", e);
+        }
+    }
+
+    private static Integer asInteger(Object input) {
+        if (input instanceof Number) return ((Number) input).intValue();
+        if (input == null) return null;
+        try { return Integer.parseInt(String.valueOf(input)); }
+        catch (NumberFormatException e) { return null; }
     }
 
     public CommandStatus status(String commandNo) {
@@ -160,6 +261,28 @@ public class GatewayPhysicalBindingService {
         status.setResultMsg(cmd.getResultMsg());
         status.setAckTime(cmd.getAckTime());
         return status;
+    }
+
+    /** 重开弹窗时恢复未完成命令，不依赖待确认拓扑占位记录。 */
+    public List<Submission> pending(Long gatewayDeviceId) {
+        DeviceDO gateway = requireDevice(gatewayDeviceId, 7);
+        requireOwnership(gatewayDeviceId, "网关");
+        List<Submission> result = new ArrayList<>();
+        for (String action : Arrays.asList("bind_child", "unbind_child")) {
+            for (SelfIotCommandDO command : commandMapper.selectPendingByGatewayMacAndAction(
+                    normalizeMac(gateway.getDeviceMac()), action, LocalDateTime.now(), 100)) {
+                if (!"BUSINESS".equalsIgnoreCase(command.getSourceType())
+                        || !Objects.equals(command.getGatewayDeviceId(), gatewayDeviceId)) continue;
+                Submission item = new Submission();
+                item.setChildDeviceId(command.getDeviceId());
+                item.setCommandNo(command.getCommandNo());
+                item.setProtocolCommandId(command.getProtocolCommandId());
+                item.setState("AWAITING_DEVICE_ACK");
+                item.setAction(action);
+                result.add(item);
+            }
+        }
+        return result;
     }
 
     private DeviceDO requireDevice(Long id, int type) {
@@ -190,6 +313,7 @@ public class GatewayPhysicalBindingService {
         private String commandNo;
         private Long protocolCommandId;
         private String state;
+        private String action;
     }
     @Data public static class CommandStatus {
         private String commandNo;

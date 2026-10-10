@@ -314,6 +314,7 @@ lkl:
       maximum-packet-size: 1048576
       topic-alias-maximum: 32
 
+
       # 当前 EMQX 1883 为 TCP 明文连接，不启用 SSL/WebSocket。
       ssl-enabled: false
       web-socket-enabled: false
