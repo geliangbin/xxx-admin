@@ -115,6 +115,7 @@ public class LklGatewayMqttController {
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private GatewayPhysicalBindingService physicalBindingService;
+    @Resource private com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockService selfRemoteLockService;
 
     @Resource private DeviceMapper deviceMapper;
     @Resource private RoomDeviceBindMapper roomDeviceBindMapper;
@@ -125,6 +126,51 @@ public class LklGatewayMqttController {
     @Resource private GatewayOnlineGuardService gatewayOnlineGuardService;
     @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
     @Resource private SelfIotOtaManager selfIotOtaManager;
+
+    /** 房态页批量查询自有/翼数可用设备入口；只返回拥有门店权限的房间。 */
+    @GetMapping("/remote-lock/room-availability")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    @Operation(summary = "房态查询：远程控制入口可用性")
+    public CommonResult<Map<Long, com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockAvailability>> roomRemoteLockAvailability(
+            @RequestParam("storeId") Long storeId, @RequestParam("roomIds") List<Long> roomIds) {
+        return success(selfRemoteLockService.listRoomAvailability(storeId, roomIds));
+    }
+
+    /** 当前房间仅查询自有网关与已确认且在线的BLE门锁。 */
+    @GetMapping("/remote-lock/room-devices")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    @Operation(summary = "房态查询：自有Wi-Fi网关与门锁")
+    public CommonResult<List<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockView>> roomRemoteLockDevices(
+            @RequestParam("storeId") Long storeId, @RequestParam("roomId") Long roomId) {
+        return success(selfRemoteLockService.listRoomDevices(storeId, roomId));
+    }
+
+    /** 正式普通开门：仅后台合法操作者可调用，Service重查实时拓扑和网关连接。 */
+    @PostMapping("/remote-lock/open")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
+    @Operation(summary = "正式业务：F3/01自有门锁普通开门")
+    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp> remoteLockOpen(
+            @Valid @RequestBody com.nexloko.lkl.module.hotel.controller.admin.iot.vo.SelfRemoteUnlockReqVO req) {
+        return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),false));
+    }
+
+    /** 应急权限需单独授权，不得复用普通设备修改权限。 */
+    @PostMapping("/remote-lock/emergency-open")
+    @PreAuthorize("@ss.hasPermission('iot:device:emergency-open')")
+    @Operation(summary = "正式业务：F3/01自有门锁应急开门（特殊权限）")
+    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp> remoteLockEmergencyOpen(
+            @Valid @RequestBody com.nexloko.lkl.module.hotel.controller.admin.iot.vo.SelfRemoteUnlockReqVO req) {
+        return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),true));
+    }
+
+    /** B0可靠性优先：按业务命令 + 门锁MAC + BLE序号 + 时间窗查询，不用B1伪造成功。 */
+    @GetMapping("/remote-lock/status")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    @Operation(summary = "正式业务：查询远程开锁本轮门锁B0执行反馈")
+    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus> remoteLockStatus(
+            @RequestParam("commandNo") String commandNo) {
+        return success(selfRemoteLockService.status(commandNo));
+    }
 
     /** 正式业务：绑定操作仅返回待设备回执命令；不触碰调试关系表。 */
     @PostMapping("/physical-bind")

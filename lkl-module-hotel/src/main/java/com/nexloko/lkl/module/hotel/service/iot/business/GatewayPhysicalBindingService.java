@@ -34,6 +34,7 @@ import java.util.*;
  */
 @Service
 public class GatewayPhysicalBindingService {
+
     @Resource private DeviceMapper deviceMapper;
     @Resource private DeviceModelMapper modelMapper;
     @Resource private RoomDeviceBindMapper roomBindMapper;

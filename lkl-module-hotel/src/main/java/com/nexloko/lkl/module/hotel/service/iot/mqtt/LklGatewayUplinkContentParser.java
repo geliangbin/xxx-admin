@@ -472,6 +472,25 @@ public final class LklGatewayUplinkContentParser {
         byte[] lockLog = Arrays.copyOfRange(content, 6, content.length);
         fields.put("lockLogLength", lockLog.length);
         fields.put("lockLogHex", LklHexUtils.toHex(lockLog));
+        // BLE协议P16/P17：B0(19B)指令执行回执，B1(20B)物理操作日志，二者不可混同。
+        if(lockLog.length==19 && (lockLog[0]&0xFF)==0xB0){
+            fields.put("bleMessageType", "B0_COMMAND_RESULT");
+            fields.put("bleCommandTypeHex", hex(lockLog,1,2));
+            fields.put("bleCommandSequence", ((long)(lockLog[2]&0xFF)<<16)|((long)(lockLog[3]&0xFF)<<8)|(lockLog[4]&0xFF));
+            fields.put("bleDataSourceHex", hex(lockLog,5,6));
+            fields.put("bleResultCodeHex", hex(lockLog,6,7));
+            fields.put("bleResultSuccess", (lockLog[6]&0xFF)==0x01);
+            String embeddedMac=mac(lockLog,13);
+            fields.put("bleReportedLockMac",embeddedMac);
+            if(!embeddedMac.equalsIgnoreCase(mac(content,0)))warnings.add("B0内层门锁MAC与C4前缀不一致，不得关联远程开锁");
+        } else if(lockLog.length==20 && (lockLog[0]&0xFF)==0xB1){
+            fields.put("bleMessageType", "B1_PHYSICAL_LOG_NOT_COMMAND_ACK");
+            fields.put("blePhysicalModeHex", hex(lockLog,8,9));
+            fields.put("bleActionModeHex", hex(lockLog,14,15));
+            fields.put("bleResultCodeHex", hex(lockLog,19,20));
+            fields.put("bleResultSuccess", (lockLog[19]&0xFF)==0x01);
+            // B1序号是日志序号而非A4下发序号，不得据此对开锁指令ACK打标。
+        }
         String text = printableUtf8(lockLog);
         if (text != null) fields.put("lockLogText", text);
     }
