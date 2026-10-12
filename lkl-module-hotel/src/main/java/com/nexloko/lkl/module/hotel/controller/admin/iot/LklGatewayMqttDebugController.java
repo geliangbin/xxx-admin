@@ -567,7 +567,7 @@ public class LklGatewayMqttDebugController {
      * <li>F0/04 的 C3/02 是配置接受/回显过程；绑定由 C3/05、C3/06、C5/01 等匹配事件推进，解绑终态沿用真实 MAC 匹配的 C5/02。</li>
      * <li>F0/05：每条命令仅携带一个 01~2A 槽位和一个从机 MAC；多从机由调用方拆成多次提交，不能把多个 MAC 拼入一个 content。</li>
      * <li>F1/09：结构化请求按 firmwareId 做兼容及下载检查，保留合法的手工 1B contentHex，建立 OTA 跟踪；普通等待至少120秒，OTA至少30分钟。</li>
-     * <li>OTA 下发不是升级完成：当前链路中 C2/04、C2/05 推进过程，C2/07 表示失败，成功确认继续依赖重启后的固件版本上报。</li>
+     * <li>OTA 下发不等于升级完成；C2/05 为准备升级，C2/04 为升级成功，C2/06 为无需升级，C2/07 为失败。</li>
      * <li>F1/0A：真正下发的 4B UTC 秒由 GatewayCommandService 最终生成/校验；本控制类不把页面旧时间直接当作权威时间。</li>
      * <li>F2/03 请求立即上报 C1/01 事件包，不是 UTC 对时；F3/01 content 为门锁MAC+内部指令，C4/01 在当前 DEBUG 模式下是独立门锁日志。</li>
      * <li>构造 GatewayDynamicCommandRequest 后调用 submitDynamic，使用其返回的真实帧、持久化命令及最终数据库状态构造响应；HTTP 成功不统一等于设备执行成功。</li>
@@ -1134,7 +1134,7 @@ public class LklGatewayMqttDebugController {
                 );
 
                 // F1/09 DEBUG 同样建立轻量 OTA 跟踪任务：
-                // C2/04、C2/05 只推进过程，C2/07 失败；真实升级成功由重启后的 firmwareVersion 上报确认。
+                // C2/05 只推进过程；C2/04 是协议定义的升级成功终态，C2/07 为失败，版本上报可补偿确认。
                 if (otaFirmware != null && persistedCommand != null) {
                     selfIotOtaManager.ensureDebugTrackingTask(persistedCommand, gatewayDevice, otaFirmware.getFirmware());
                 }

@@ -37,7 +37,7 @@ public final class LklGatewayUplinkContentParser {
         if (type == 0xC2 && subType == 0x01) return "ESP主控重启成功";
         if (type == 0xC2 && subType == 0x02) return "WIFI恢复出厂设置成功";
         if (type == 0xC2 && subType == 0x03) return "UTC对时成功";
-        if (type == 0xC2 && subType == 0x04) return "升级事件-准备成功";
+        if (type == 0xC2 && subType == 0x04) return "升级事件-升级成功";
         if (type == 0xC2 && subType == 0x05) return "升级事件-准备升级";
         if (type == 0xC2 && subType == 0x06) return "升级事件-版本一致无需升级";
         if (type == 0xC2 && subType == 0x07) return "升级事件-升级失败";

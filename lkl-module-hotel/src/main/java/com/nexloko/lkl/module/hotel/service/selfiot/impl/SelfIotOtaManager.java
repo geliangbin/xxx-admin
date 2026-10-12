@@ -47,7 +47,7 @@ import java.util.Objects;
  *   <li>管理员点击升级时即时检查父网关在线状态；离线直接拒绝本次 OTA。</li>
  *   <li>固件元数据（含下载URL）统一从 version 表读取，不接受前端直接传 URL。</li>
  *   <li>协议 PDF 定义的网关 OTA 为 F1/09 + 1B 固件版本；该字节由 version.version 转换为 1Byte HEX（例如 v2.3 -> 0x23）。</li>
- *   <li>OTA 过程由 C2/04~07 事件驱动；设备重新上报目标 firmwareVersion 时即时收敛为成功。</li>
+ *   <li>C2/04=升级成功，C2/05=准备升级，C2/06=无需升级，C2/07=失败；目标版本心跳亦可补偿确认。</li>
  * </ul>
  */
 @Slf4j
@@ -230,7 +230,7 @@ public class SelfIotOtaManager {
         task.setTargetVersion(firmware.getVersion());
         task.setCommandNo(command.getCommandNo());
         task.setStartTime(LocalDateTime.now());
-        task.setResultMsg("MQTT调试台F1/09已建立OTA跟踪；等待C2/04~07及重启后的目标版本上报");
+        task.setResultMsg("MQTT调试台F1/09已建立OTA跟踪；C2/04确认升级成功，C2/05表示准备升级");
         task.setDeleted(false);
         otaTaskMapper.insert(task);
 
@@ -239,9 +239,11 @@ public class SelfIotOtaManager {
         SelfIotCommandDO latest = commandMapper.selectByCommandNo(command.getCommandNo());
         String latestCode = latest == null ? null : latest.getResultCode();
         if ("C2/04".equalsIgnoreCase(latestCode)) {
-            otaTaskMapper.updateProgress(task.getId(), STATUS_DOWNLOADING, 10, "OTA准备成功，固件下载/准备中");
+            if (otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100, "设备C2/04确认OTA升级成功") > 0) {
+                updateTargetFirmwareVersion(task);
+            }
         } else if ("C2/05".equalsIgnoreCase(latestCode)) {
-            otaTaskMapper.updateProgress(task.getId(), STATUS_UPGRADING, 60, "设备已进入OTA升级阶段，等待重启后版本上报");
+            otaTaskMapper.updateProgress(task.getId(), STATUS_UPGRADING, 60, "设备上报C2/05：准备升级，等待C2/04成功或C2/07失败");
         } else if ("C2/06".equalsIgnoreCase(latestCode)) {
             otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100, "版本一致，无需重复升级");
             updateTargetFirmwareVersion(task);
@@ -281,13 +283,17 @@ public class SelfIotOtaManager {
         if (subType == null) return;
 
         if (subType == 0x04) {
-            otaTaskMapper.updateProgress(task.getId(), STATUS_DOWNLOADING,
-                    Math.max(valueOrZero(task.getProgress()), 10), "OTA准备成功，固件下载/准备中");
+            // 回复协议第1页明确 C2/04=升级成功；只能在匹配到本次 commandNo 后执行。
+            // markTerminal 对1/2/3状态作 CAS，迟到的C2/05无法回滚已成功任务。
+            if (otaTaskMapper.markTerminal(task.getId(), STATUS_SUCCESS, 100, "设备C2/04确认OTA升级成功") > 0) {
+                updateTargetFirmwareVersion(task);
+                markCommandVersionConfirmed(task, task.getTargetVersion(), "ota_event_c2_04");
+            }
             return;
         }
         if (subType == 0x05) {
             otaTaskMapper.updateProgress(task.getId(), STATUS_UPGRADING,
-                    Math.max(valueOrZero(task.getProgress()), 60), "设备已进入OTA升级阶段，等待重启后版本上报");
+                    Math.max(valueOrZero(task.getProgress()), 60), "设备上报C2/05：准备升级，等待C2/04成功或C2/07失败");
             return;
         }
         if (subType == 0x06) {

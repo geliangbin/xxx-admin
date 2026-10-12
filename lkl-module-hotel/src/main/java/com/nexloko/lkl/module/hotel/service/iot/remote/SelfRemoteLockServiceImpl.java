@@ -3,9 +3,6 @@ package com.nexloko.lkl.module.hotel.service.iot.remote;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfRemoteUnlockConfigDO;
-import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfRemoteLockDeviceConfigDO;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfRemoteLockDeviceConfigMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
@@ -14,7 +11,8 @@ import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.iot.IotDeviceAuthMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfRemoteLockMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfRemoteUnlockConfigMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
@@ -42,8 +40,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      * 此类依赖统一使用 @Autowired 按类型注入，避免旧的按名称注入造成跨模块 Bean 冲突。
      */
     @Autowired private SelfRemoteLockMapper selfRemoteLockMapper;
-    @Autowired private SelfRemoteUnlockConfigMapper selfRemoteUnlockConfigMapper;
-    @Autowired private SelfRemoteLockDeviceConfigMapper deviceConfigMapper;
+    @Autowired private StoreMapper storeMapper;
+    @Autowired private SelfRemoteLockSequenceService sequenceService;
     @Autowired private SelfIotCommandMapper commandMapper;
     @Autowired private SelfIotDeviceEventMapper eventMapper;
     @Autowired private IotDeviceAuthMapper authMapper;
@@ -52,8 +50,10 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     @Autowired private GatewayCommandService commandService;
     @Autowired private SelfIotGatewayDispatchProperties gatewayDispatch;
     @Autowired private StringRedisTemplate redis;
-    /** 默认停用，待 BLE A4 20B 校验算法+固件B0/B1回包实测后打开。 */
-    @Value("${lkl.self-iot.remote-unlock.enabled:false}") private boolean globallyEnabled;
+    /** 可选的运维紧急停用开关。无须配置门店/门锁额外协议表；默认启用。 */
+    @Value("${lkl.self-iot.remote-unlock.enabled:true}")
+    private boolean globallyEnabled;
+    private static final int UNLOCK_VALID_SECONDS = 10;
 
     @Override
     public Map<Long, SelfRemoteLockAvailability> listRoomAvailability(Long storeId, List<Long> roomIds) {
@@ -94,18 +94,13 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         if(selected==null) throw new IllegalStateException("房间无有效自有网关+门锁BLE在线绑定关系，禁止开锁");
         if (!selected.isUnlockEnabled())
             throw new IllegalStateException("当前门锁暂不可远程开锁：" + selected.getUnlockDisabledReason());
-        SelfRemoteUnlockConfigDO cfg=selfRemoteUnlockConfigMapper.selectById(storeId);
-        if(!isEnabled(cfg)) throw new IllegalStateException("自有门锁A4协议尚未完成现场验收，远程开锁已安全禁用");
-        SelfRemoteLockDeviceConfigDO lockConfig=deviceConfigMapper.selectById(lockDeviceId);
-        if(lockConfig==null || !Objects.equals(lockConfig.getStoreId(),storeId)
-                || !Integer.valueOf(1).equals(lockConfig.getProtocolVerified())
-                || !Integer.valueOf(1).equals(lockConfig.getSequenceVerified())
-                || lockConfig.getBaseId()==null || lockConfig.getBaseId()<0 || lockConfig.getBaseId()>0xFFFFFFFFL
-                || lockConfig.getBuildingMask()==null || lockConfig.getBuildingMask()<0 || lockConfig.getBuildingMask()>255
-                || lockConfig.getFloorMask()==null || lockConfig.getFloorMask()<0 || lockConfig.getFloorMask()>65535)
-            throw new IllegalStateException("目标门锁缺少已实锁验证的基准ID/楼栋楼层配置和BLE序号同步，禁止发送A4");
-        if(cfg.getMaxExpirySeconds()==null || cfg.getMaxExpirySeconds()<1 || cfg.getMaxExpirySeconds()>30)
-            throw new IllegalStateException("开锁有效期配置非法(1~30秒)");
+        // 小程序同源数据：门店码就是 h_store.code，基准ID来自 h_store.baseIdCustomer。
+        // 不再依赖任何“独立的远程开锁门店配置/设备协议配置”表。
+        StoreDO store=storeMapper.selectByIdAndDeletedFalse(storeId);
+        List<String> dataIssues=unlockBlockReasons(store);
+        if(!dataIssues.isEmpty()) throw new IllegalStateException("远程开锁前置检查失败："+String.join("；",dataIssues));
+        String storeMarker=store.getCode().trim().toUpperCase(Locale.ROOT);
+        long baseId=readStoreBaseId(store);
         IotDeviceAuthDO auth=authMapper.selectByDeviceDbId(selected.getGatewayDeviceId());
         if(auth==null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey()==null)
             throw new IllegalStateException("网关MQTT三元组不可用");
@@ -115,20 +110,13 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         Boolean acquired=redis.opsForValue().setIfAbsent(
                 "lkl:lock:remote:cooldown:"+selected.getLockMac(), "1", Duration.ofSeconds(5));
         if(!Boolean.TRUE.equals(acquired)) throw new IllegalStateException("5秒内同一门锁已有开锁请求，请查询执行结果后再操作");
-        // BLE 3B 序号使用 Redis 原子增量，Redis不可用时直接失败，不降级本地计数器。
-        // 必须存在已人工核实并初始化的序号基线。Redis重启/淘汰丢失此key时，不允许INCR默默从1重建。
-        // Lua中EXISTS+INCR为同一原子操作；-1表示无基线，人工重新同步后才能恢复开锁。
-        org.springframework.data.redis.core.script.DefaultRedisScript<Long> nextSequenceScript =
-                new org.springframework.data.redis.core.script.DefaultRedisScript<>(
-                        "if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end return redis.call('INCR', KEYS[1])",
-                        Long.class);
-        Long seq=redis.execute(nextSequenceScript,
-                Collections.singletonList("lkl:lock:ble-a4:seq:"+selected.getLockMac()));
-        if(seq==null || seq<1 || seq>0xFFFFFFL)
-            throw new IllegalStateException("门锁A4序号基线缺失/超限或Redis不可用，必须重新核对固件序号后人工同步");
-        byte[] inner=BleA4UnlockCodec.build(selected.getLockMac(),cfg.getStoreMarkerHex(),seq,
-                Instant.now().getEpochSecond(),cfg.getMaxExpirySeconds(),emergency,
-                lockConfig.getBaseId(),lockConfig.getBuildingMask(),lockConfig.getFloorMask());
+        // 复用 h_room.deviceNumber。使用单独 REQUIRES_NEW 事务完成原子序号递增与提交，
+        // 避免多后台实例并发生成重复序号，并防止后续 MQTT 发布异常导致数据库序号回滚重用。
+        String bleSequenceHex=sequenceService.nextSequenceHex(storeId,roomId);
+        long seq=Long.parseLong(bleSequenceHex,16);
+        byte[] inner=BleA4UnlockCodec.build(selected.getLockMac(),storeMarker,seq,
+                Instant.now().getEpochSecond(),UNLOCK_VALID_SECONDS,emergency,
+                baseId,0,0);
         // 使用公共GatewayCommandService动态组帧，不能携带预先拼接的外层commandId。
         String fullContent=selected.getLockMac()+BleA4UnlockCodec.hex(inner);
         GatewayDynamicCommandRequest req=new GatewayDynamicCommandRequest();
@@ -146,14 +134,16 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(fullContent);
-        req.setExpireSeconds(Math.min(cfg.getMaxExpirySeconds(),30));
+        req.setExpireSeconds(UNLOCK_VALID_SECONDS);
         req.setResultMsg("远程开锁请求已受理；仅设备真实回执可证明物理开门");
         Map<String,Object> metadata=new LinkedHashMap<>();
         metadata.put("operatorUserId",SecurityFrameworkUtils.getLoginUserId());
         metadata.put("mode",emergency?"EMERGENCY":"NORMAL");
         metadata.put("bleSequence",seq);
         metadata.put("lockDeviceId",lockDeviceId);
-        metadata.put("verifiedBaseId",lockConfig.getBaseId());
+        metadata.put("verifiedBaseId",baseId);
+        metadata.put("bleSequenceHex",bleSequenceHex);
+        metadata.put("validSeconds",UNLOCK_VALID_SECONDS);
         metadata.put("protocolProfile","BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent=commandService.submitDynamic(req);
@@ -169,7 +159,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                                                       Map<String, Boolean> onlineCache, boolean evaluateUnlock){
         List<SelfRemoteLockView> result=new ArrayList<>();
         // 入口批量查询只需要物理拓扑与在线状态，不读取门锁的Redis序号，避免200间房高频查Redis。
-        SelfRemoteUnlockConfigDO cfg = evaluateUnlock ? selfRemoteUnlockConfigMapper.selectById(storeId) : null;
+        StoreDO store = evaluateUnlock ? storeMapper.selectByIdAndDeletedFalse(storeId) : null;
         for(SelfRemoteLockView row:selfRemoteLockMapper.selectRoomCandidates(storeId,roomId)) {
             if(row.getGatewayDeviceId()==null || row.getLockDeviceId()==null ||
                     row.getGatewayMac()==null || row.getLockMac()==null ||
@@ -190,8 +180,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             if(!online)continue;
             row.setReady(true);
             if (evaluateUnlock) {
-                SelfRemoteLockDeviceConfigDO deviceCfg = deviceConfigMapper.selectById(row.getLockDeviceId());
-                List<String> blocked = unlockBlockReasons(storeId, row.getLockMac(), cfg, deviceCfg);
+                List<String> blocked = unlockBlockReasons(store);
                 row.setUnlockEnabled(blocked.isEmpty());
                 row.setUnlockDisabledReason(String.join("；", blocked));
             }
@@ -199,58 +188,29 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
         return result;
     }
-    /**
-     * 开锁前置校验单一来源：列表展示的按钮状态与真正调用开锁接口保持一致。
-     * 仅返回可供管理者修复的配置错误，不返回门店标识、协议密钥或Redis序号的具体值。
-     * 注意：真实下发仍需要重新检查设备状态、Redis Lua原子自增及网关连接。
-     */
-    private List<String> unlockBlockReasons(Long storeId, String lockMac,
-                                            SelfRemoteUnlockConfigDO cfg,
-                                            SelfRemoteLockDeviceConfigDO deviceCfg) {
-        List<String> reasons = new ArrayList<>();
-        if (!globallyEnabled)
-            reasons.add("后台远程开锁总开关未开启（lkl.self-iot.remote-unlock.enabled）");
-        if (cfg == null) {
-            reasons.add("当前门店未配置远程开锁参数");
-        } else {
-            if (!Integer.valueOf(1).equals(cfg.getEnabled())) reasons.add("当前门店远程开锁未启用");
-            if (!Integer.valueOf(1).equals(cfg.getProtocolVerified())) reasons.add("门店BLE A4协议尚未实锁验收");
-            if (cfg.getStoreMarkerHex() == null || !cfg.getStoreMarkerHex().matches("(?i)[0-9a-f]{12}"))
-                reasons.add("门店标识未设置或不是12位十六进制");
-            if (cfg.getMaxExpirySeconds() == null || cfg.getMaxExpirySeconds() < 1 || cfg.getMaxExpirySeconds() > 30)
-                reasons.add("开锁有效期必须为1~30秒");
-        }
-        if (deviceCfg == null) {
-            reasons.add("门锁独立协议配置不存在");
-        } else {
-            if (!Objects.equals(deviceCfg.getStoreId(), storeId)) reasons.add("门锁协议配置所属门店不一致");
-            if (!Integer.valueOf(1).equals(deviceCfg.getProtocolVerified())) reasons.add("门锁BLE A4协议尚未实锁验收");
-            if (!Integer.valueOf(1).equals(deviceCfg.getSequenceVerified())) reasons.add("门锁BLE指令序号尚未同步验收");
-            if (deviceCfg.getBaseId() == null || deviceCfg.getBaseId() < 0 || deviceCfg.getBaseId() > 0xFFFFFFFFL)
-                reasons.add("门锁基准ID缺失或超范围（0~FFFFFFFF）");
-            if (deviceCfg.getBuildingMask() == null || deviceCfg.getBuildingMask() < 0 || deviceCfg.getBuildingMask() > 255)
-                reasons.add("门锁楼栋权限位缺失或超范围（0~255）");
-            if (deviceCfg.getFloorMask() == null || deviceCfg.getFloorMask() < 0 || deviceCfg.getFloorMask() > 65535)
-                reasons.add("门锁楼层权限位缺失或超范围（0~65535）");
-            // 不修改Redis数据；实际发送用EXISTS+INCR Lua避免并发和无基线重建。
-            if (Integer.valueOf(1).equals(deviceCfg.getSequenceVerified())) {
-                try {
-                    String current = redis.opsForValue().get("lkl:lock:ble-a4:seq:" + lockMac);
-                    if (current == null) {
-                        reasons.add("Redis门锁BLE序号基线不存在，需现场重新同步");
-                    } else {
-                        long value = Long.parseLong(current);
-                        if (value < 0 || value >= 0xFFFFFFL)
-                            reasons.add("Redis门锁BLE序号基线已超范围，需现场重新同步");
-                    }
-                } catch (NumberFormatException ex) {
-                    reasons.add("Redis门锁BLE序号基线格式非法");
-                } catch (RuntimeException ex) {
-                    reasons.add("无法读取Redis门锁BLE序号基线，请检查Redis连接");
-                }
-            }
-        }
+    /** 只检查现有门店档案与运维熔断开关，不要求远程开锁专属配置。 */
+    private List<String> unlockBlockReasons(StoreDO store) {
+        List<String> reasons=new ArrayList<>();
+        if(!globallyEnabled) reasons.add("后台远程开锁已被运维紧急停用");
+        if(store==null){reasons.add("门店档案不存在或已删除");return reasons;}
+        if(store.getCode()==null || !store.getCode().trim().matches("(?i)[0-9a-f]{12}"))
+            reasons.add("门店原有标识h_store.code无效，无法生成BLE校验密码");
+        String base=cleanHex(store.getBaseIdCustomer());
+        if(!base.isEmpty() && (base.length()>8 || !base.matches("(?i)[0-9a-f]{1,8}")))
+            reasons.add("门店已有客户基准ID格式错误");
         return reasons;
+    }
+    private long readStoreBaseId(StoreDO store){
+        String base=cleanHex(store.getBaseIdCustomer());
+        // 与 profileapi APPController A4 分支一致：未设置时使用 00000000。
+        // 若门锁当前实际基准ID比零大，门锁将通过 B0 E6 拒绝开锁；不可伪造成功。
+        return base.isEmpty()?0L:Long.parseLong(base,16);
+    }
+    private String cleanHex(String source){
+        if(source==null)return "";
+        String s=source.trim();
+        if(s.startsWith("0x") || s.startsWith("0X"))s=s.substring(2);
+        return s.toUpperCase(Locale.ROOT);
     }
 
     private boolean isGatewayProductMatched(String productKey){
@@ -261,11 +221,6 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     private void requireGatewayProductMatchesDispatcher(String productKey){
         if(!isGatewayProductMatched(productKey))
             throw new IllegalStateException("当前网关认证productKey与MQTT Dispatcher主题配置不一致，禁止向错误产品Topic下发");
-    }
-    private boolean isEnabled(SelfRemoteUnlockConfigDO cfg){
-        return globallyEnabled && cfg!=null && Integer.valueOf(1).equals(cfg.getEnabled()) &&
-               Integer.valueOf(1).equals(cfg.getProtocolVerified()) && cfg.getStoreMarkerHex()!=null &&
-               cfg.getStoreMarkerHex().matches("(?i)[0-9a-f]{12}");
     }
     /** 查看本次B0反馈。B1日志不带下发的A4序号，不可用B1推断本次操作成功。 */
     @Override

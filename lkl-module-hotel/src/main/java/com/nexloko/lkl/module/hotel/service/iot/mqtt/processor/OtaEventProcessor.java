@@ -12,8 +12,7 @@ import javax.annotation.Resource;
  * OTA 上行事件处理器。
  *
  * <p>OTA 回执不新增独立 MQTT Topic，直接复用既有 thing/event。
- * C2/04~07 是当前工程/固件已有扩展约定；用户本次提供的单页协议 PDF 未列出这些上行码，
- * 因此不能把它当作 PDF 已确认内容。</p>
+ * 回复内容协议第1页明确 C2/04=升级成功、05=准备升级、06=版本一致、07=升级失败。</p>
  */
 @Component
 public class OtaEventProcessor implements UplinkEventProcessor {

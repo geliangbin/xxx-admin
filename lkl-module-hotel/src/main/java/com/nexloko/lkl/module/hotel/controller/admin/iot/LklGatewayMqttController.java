@@ -8,18 +8,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishEventReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishEventRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugPublishRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugWifiConfigRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugCommandTraceRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugDeviceIdentityRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugSubscribeInfoRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaManifestRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandHistoryRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttEventRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -36,6 +25,10 @@ import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationServi
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugDeviceIdentityService;
 import com.nexloko.lkl.module.hotel.service.iot.debug.GatewayOtaFirmwareDebugService;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
+import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockAvailability;
+import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus;
+import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp;
+import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockView;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
@@ -44,7 +37,6 @@ import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentPars
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatProperties;
 import com.nexloko.lkl.module.hotel.service.iot.business.GatewayPhysicalBindingService;
-import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.GatewayPhysicalBindReqVO;
 import org.springframework.security.access.prepost.PreAuthorize;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -131,7 +123,7 @@ public class LklGatewayMqttController {
     @GetMapping("/remote-lock/room-availability")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "房态查询：远程控制入口可用性")
-    public CommonResult<Map<Long, com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockAvailability>> roomRemoteLockAvailability(
+    public CommonResult<Map<Long, SelfRemoteLockAvailability>> roomRemoteLockAvailability(
             @RequestParam("storeId") Long storeId, @RequestParam("roomIds") List<Long> roomIds) {
         return success(selfRemoteLockService.listRoomAvailability(storeId, roomIds));
     }
@@ -140,7 +132,7 @@ public class LklGatewayMqttController {
     @GetMapping("/remote-lock/room-devices")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "房态查询：自有Wi-Fi网关与门锁")
-    public CommonResult<List<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockView>> roomRemoteLockDevices(
+    public CommonResult<List<SelfRemoteLockView>> roomRemoteLockDevices(
             @RequestParam("storeId") Long storeId, @RequestParam("roomId") Long roomId) {
         return success(selfRemoteLockService.listRoomDevices(storeId, roomId));
     }
@@ -149,8 +141,8 @@ public class LklGatewayMqttController {
     @PostMapping("/remote-lock/open")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
     @Operation(summary = "正式业务：F3/01自有门锁普通开门")
-    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp> remoteLockOpen(
-            @Valid @RequestBody com.nexloko.lkl.module.hotel.controller.admin.iot.vo.SelfRemoteUnlockReqVO req) {
+    public CommonResult<SelfRemoteLockSubmitResp> remoteLockOpen(
+            @Valid @RequestBody SelfRemoteUnlockReqVO req) {
         return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),false));
     }
 
@@ -158,8 +150,8 @@ public class LklGatewayMqttController {
     @PostMapping("/remote-lock/emergency-open")
     @PreAuthorize("@ss.hasPermission('iot:device:emergency-open')")
     @Operation(summary = "正式业务：F3/01自有门锁应急开门（特殊权限）")
-    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp> remoteLockEmergencyOpen(
-            @Valid @RequestBody com.nexloko.lkl.module.hotel.controller.admin.iot.vo.SelfRemoteUnlockReqVO req) {
+    public CommonResult<SelfRemoteLockSubmitResp> remoteLockEmergencyOpen(
+            @Valid @RequestBody SelfRemoteUnlockReqVO req) {
         return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),true));
     }
 
@@ -167,7 +159,7 @@ public class LklGatewayMqttController {
     @GetMapping("/remote-lock/status")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "正式业务：查询远程开锁本轮门锁B0执行反馈")
-    public CommonResult<com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus> remoteLockStatus(
+    public CommonResult<SelfRemoteLockStatus> remoteLockStatus(
             @RequestParam("commandNo") String commandNo) {
         return success(selfRemoteLockService.status(commandNo));
     }
@@ -664,7 +656,7 @@ public class LklGatewayMqttController {
      * <li>F0/04 的 C3/02 是配置接受/回显过程；绑定由 C3/05、C3/06、C5/01 等匹配事件推进，解绑终态沿用真实 MAC 匹配的 C5/02。</li>
      * <li>F0/05：每条命令仅携带一个 01~2A 槽位和一个从机 MAC；多从机由调用方拆成多次提交，不能把多个 MAC 拼入一个 content。</li>
      * <li>F1/09：结构化请求按 firmwareId 做兼容及下载检查，保留合法的手工 1B contentHex，建立 OTA 跟踪；普通等待至少120秒，OTA至少30分钟。</li>
-     * <li>OTA 下发不是升级完成：当前链路中 C2/04、C2/05 推进过程，C2/07 表示失败，成功确认继续依赖重启后的固件版本上报。</li>
+     * <li>OTA 下发不等于升级完成；C2/05 为准备升级，C2/04 为升级成功，C2/06 为无需升级，C2/07 为失败。</li>
      * <li>F1/0A：真正下发的 4B UTC 秒由 GatewayCommandService 最终生成/校验；本控制类不把页面旧时间直接当作权威时间。</li>
      * <li>F2/03 请求立即上报 C1/01 事件包，不是 UTC 对时；F3/01 content 为门锁MAC+内部指令，C4/01 在当前 DEBUG 模式下是独立门锁日志。</li>
      * <li>构造 GatewayDynamicCommandRequest 后调用 submitDynamic，使用其返回的真实帧、持久化命令及最终数据库状态构造响应；HTTP 成功不统一等于设备执行成功。</li>
@@ -1231,7 +1223,7 @@ public class LklGatewayMqttController {
                 );
 
                 // F1/09 DEBUG 同样建立轻量 OTA 跟踪任务：
-                // C2/04、C2/05 只推进过程，C2/07 失败；真实升级成功由重启后的 firmwareVersion 上报确认。
+                // C2/05 只推进过程；C2/04 是协议定义的升级成功终态，C2/07 为失败，版本上报可补偿确认。
                 if (otaFirmware != null && persistedCommand != null) {
                     selfIotOtaManager.ensureDebugTrackingTask(persistedCommand, gatewayDevice, otaFirmware.getFirmware());
                 }

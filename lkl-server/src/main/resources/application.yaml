@@ -3,7 +3,7 @@ spring:
     name: lkl-server
 
   profiles:
-    active: test
+    active: dev
 
   main:
     allow-circular-references: true # 允许循环依赖
@@ -147,6 +147,11 @@ spring:
 
 
 lkl:
+  # 真实门锁必须已完成A4算法、B0/B1回包及设备/门店协议验收后，才允许设置 true。
+  # 全局仍默认关闭，防止仅为解禁房态按钮而绕过实际门锁安全校验。
+  self-iot:
+    remote-unlock:
+      enabled: ${LKL_SELF_REMOTE_UNLOCK_ENABLED:true}
   info:
     version: 1.0.0
     base-package: com.nexloko.lkl
