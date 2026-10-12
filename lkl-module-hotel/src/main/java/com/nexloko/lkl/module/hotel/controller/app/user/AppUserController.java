@@ -13,19 +13,26 @@ import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.user.vo.UserScanAddTokenReqVO;
 import com.nexloko.lkl.module.hotel.service.app.auth.AppAuthService;
 import com.nexloko.lkl.module.hotel.service.app.user.AppUserService;
+import com.nexloko.lkl.module.infra.store.StorageService;
+import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserPageReqVO;
 import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.Resource;
 import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -43,6 +50,27 @@ public class AppUserController {
 
     @Resource
     private AppAuthService appAuthService;
+
+    @Resource
+    private StorageService storageService;
+
+    @PostMapping(value = "/upload-avatar", produces = "application/json; charset=utf-8")
+    @Operation(summary = "上传用户头像")
+    public CommonResult<String> uploadAvatar(@RequestParam("file") MultipartFile file) {
+        String fileName = buildFileName(file.getOriginalFilename());
+        UploadRetVo retVo = storageService.uploadFile(file, fileName);
+        return success(retVo.getUrl());
+    }
+
+    private String buildFileName(String originalFilename) {
+        String suffix = "";
+        if (StringUtils.isNotBlank(originalFilename) && originalFilename.contains(".")) {
+            suffix = originalFilename.substring(originalFilename.lastIndexOf("."));
+        }
+        String time = new SimpleDateFormat("yyyyMMddHHmmss").format(new Date());
+        String uuid = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        return time + uuid + suffix;
+    }
 
     @PostMapping("/create")
     @Operation(summary = "新增用户")

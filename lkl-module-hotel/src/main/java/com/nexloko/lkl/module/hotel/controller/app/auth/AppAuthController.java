@@ -8,6 +8,8 @@ import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthLoginRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthPasswordLoginReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.auth.vo.AppAuthWeixinLoginReqVO;
 import com.nexloko.lkl.module.hotel.service.app.auth.AppAuthService;
+import com.nexloko.lkl.module.system.controller.admin.user.vo.profile.UserProfileUpdateReqVO;
+import com.nexloko.lkl.module.system.service.user.AdminUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -21,6 +23,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.validation.Valid;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+import static com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 
 @Tag(name = "企业端 - 认证")
 @RestController
@@ -34,6 +37,8 @@ public class AppAuthController {
     private AppAuthService appAuthService;
     @Resource
     private SecurityProperties securityProperties;
+    @Resource
+    private AdminUserService userService;
 
     @PostMapping("/wechat-login")
     @PermitAll
@@ -66,6 +71,13 @@ public class AppAuthController {
         if (StrUtil.isNotBlank(token)) {
             appAuthService.logout(token);
         }
+        return success(true);
+    }
+
+    @PutMapping("/update")
+    @Operation(summary = "修改用户个人信息")
+    public CommonResult<Boolean> updateUserProfile(@Valid @RequestBody UserProfileUpdateReqVO reqVO) {
+        userService.updateUserProfile(getLoginUserId(), reqVO);
         return success(true);
     }
 
