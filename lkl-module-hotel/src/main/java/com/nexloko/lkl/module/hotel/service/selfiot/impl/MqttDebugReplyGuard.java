@@ -25,6 +25,12 @@ final class MqttDebugReplyGuard {
                 || !c.matches("(?:[0-9A-F]{2})*") || !r.matches("(?:[0-9A-F]{2})*")) return false;
         String e=lt+"/"+ls;
         // 门锁日志使用独立logId，永不以碰巧相同的ID建立一对一回复。
+        // F3/02 在PDF中没有固定的MESH回执；仅把完整F302指令原样回显的C2/08
+        // 作为调试观察事件关联展示（不推进业务ACK，不宣称串口/MESH执行成功）。
+        if ("F3".equals(t) && "02".equals(s)) {
+            String expectedEcho = "F302" + String.format(Locale.ROOT, "%02X", c.length() / 2) + c;
+            return "C2/08".equals(e) && expectedEcho.equals(r);
+        }
         if ("F3".equals(t) || "C4/01".equals(e)) return false;
         if ("F0".equals(t)) {
             if ("C3/02".equals(e)) {
@@ -41,7 +47,7 @@ final class MqttDebugReplyGuard {
             return false;
         }
         if ("F1".equals(t) && "0A".equals(s)) return "C2/03".equals(e) && r.length()==8 && r.equals(c);
-        if ("F1".equals(t) && "09".equals(s)) return oneOf(e,"C2/04","C2/05","C2/06","C2/07") && r.startsWith("F109");
+        if ("F1".equals(t) && "09".equals(s)) return oneOf(e,"C2/04","C2/05","C2/06","C2/07") && c.length()==2 && r.equals("F10901"+c);
         // 下发协议对 F1/01~08 只约定“产生日志”，上传日志协议没有为 F1/07 等定义唯一 C2 子类。
         // 调试查询层仅在设备日志完整回显 F1 + 子类型 + 长度 + 内容时建立本次命令关联；
         // 不把“时间接近”的其它 C2 日志误判成回复，也不修改业务 ACK/命令终态。

@@ -378,7 +378,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         vo.setProductKey(event.getProductKey());
         vo.setTopic(event.getTopic());
         vo.setEventType(event.getEventType());
-        vo.setEventName(event.getEventName());
+        // 兼容修复之前落库的历史C2/04：数据库event_name可能仍是“准备成功”，
+        // 但上传日志协议第1页已明确C2/04代表“升级成功”。不批量覆盖历史原始日志。
+        vo.setEventName("C2".equalsIgnoreCase(event.getLogType())
+                && "04".equalsIgnoreCase(event.getLogSubType())
+                ? "升级事件-升级成功" : event.getEventName());
         vo.setEventCode(event.getEventCode());
         vo.setEventCategory(event.getEventCategory());
         vo.setLogId(event.getLogId());
@@ -425,7 +429,9 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 // （例如 C2/07 的 OTA 失败名称），否则会误导联调人员。
                 int debugSub = Integer.parseInt(signature.cmdSubType, 16);
                 if ("F1".equalsIgnoreCase(signature.cmdType) && debugSub >= 0x01 && debugSub <= 0x08) {
-                    vo.setEventName(String.format(Locale.ROOT, "F1/%02X 指令执行日志（调试精确回显）", debugSub));
+                    vo.setEventName(String.format(Locale.ROOT, "F1/%02X 指令执行日志", debugSub));
+                } else if ("F3".equalsIgnoreCase(signature.cmdType) && debugSub == 0x02) {
+                    vo.setEventName("F3/02 完整命令回显（仅证明设备上报，非MESH执行成功）");
                 }
             }
         }

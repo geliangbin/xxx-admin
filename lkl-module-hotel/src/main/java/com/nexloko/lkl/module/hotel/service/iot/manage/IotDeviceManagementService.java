@@ -12,6 +12,8 @@ import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.*;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicemodel.DeviceModelDO;
@@ -20,7 +22,11 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicemodel.DeviceModelMapper;
@@ -31,7 +37,9 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.service.iot.business.GatewayPhysicalBindingService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotDeviceService;
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotGatewayTopologyService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.iot.IotMacUtils;
@@ -53,6 +61,9 @@ import static com.nexloko.lkl.module.hotel.enums.IotMqttErrorCodeConstants.*;
 
 @Service
 public class IotDeviceManagementService {
+
+    @Resource
+    private GatewayPhysicalBindingService physicalBindingService;
 
     @Resource
     private DeviceMapper deviceMapper;
@@ -85,6 +96,12 @@ public class IotDeviceManagementService {
     private RoomMapper roomMapper;
 
     @Resource
+    private BuildMapper buildMapper;
+
+    @Resource
+    private FloorMapper floorMapper;
+
+    @Resource
     private StoreMapper storeMapper;
 
     /**
@@ -97,17 +114,23 @@ public class IotDeviceManagementService {
     private StorePermissionHelper storePermissionHelper;
 
     /**
-     * 设备管理全局列表使用“登录账号授权门店集合”作为数据权限边界，
-     * 不读取顶部门店 X-Store-Id。
+     * 设备管理使用页面传入的当前门店 ID，并由后端校验是否在授权范围内；
+     * 不读取可能因切换操作滞后的 X-Store-Id。
      */
     @Resource
     private UserStoreService userStoreService;
+
+    @Resource
+    private GatewayOnlineGuardService gatewayOnlineGuardService;
 
     @Resource
     private SelfIotGatewayTopologyService topologyService;
 
     @Resource
     private SelfIotGatewayTopologyMapper topologyMapper;
+
+    @Resource
+    private SelfIotCommandMapper commandMapper;
 
     @Resource
     private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
@@ -145,17 +168,15 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * “设备管理”菜单专用分页。
-     *
-     * <p>核心原则：设备库存是平台级主数据，不能被顶部“当前门店”绑死。
-     * 本方法完全不读取 X-Store-Id，只使用页面内 storeId 作为显式筛选条件：</p>
-     * <ul>
-     *     <li>平台角色：未选门店时查看全部 h_device（包含尚未绑定门店的库存设备）；</li>
-     *     <li>门店角色：未选门店时查看其全部授权门店设备；</li>
-     *     <li>选择门店：所有角色都只能筛选自己有权限的门店。</li>
-     * </ul>
+     * “设备管理”菜单专用分页：严格按用户当前选择的门店查询。
+     * 门店参数缺失/非法或越权时，服务端 fail-closed，不返回跨门店设备。
+     * 支持 keyword、productId、roomKeyword、onlineStatus 等条件组合。
      */
     public PageResult<IotDeviceRespVO> managementPage(IotDevicePageReqVO req) {
+        // 必须明确选中门店，避免空 storeId 时平台账号误查全部设备。
+        if (req.getStoreId() == null || req.getStoreId() <= 0) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
         appendManagementStoreScope(wrapper, req.getStoreId());
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
@@ -497,9 +518,25 @@ public class IotDeviceManagementService {
                 bindMapper.selectActiveByDeviceId(gateway.getId());
 
         validateGatewayManagementPermission(gatewayBind);
-
+        // 兼容旧的 /iot/device/bind-gateway 入口：BLE门锁一律转入正式F004流程，
+        // 不允许再由旧 ensureTopologyForManagementBind 在设备回执前插入有效拓扑。
+        List<Long> physicalLocks = new ArrayList<>();
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            DeviceDO candidate = check(subId);
+            if (Objects.equals(candidate.getDeviceType(), 1)) physicalLocks.add(subId);
+        }
+        if (!physicalLocks.isEmpty()) {
+            if (physicalLocks.size() != new LinkedHashSet<>(req.getSubIds()).size()) {
+                throw new IllegalArgumentException("同批次不能混合BLE门锁与逻辑子设备，请分两次执行以免MQTT与平台事务状态不一致");
+            }
+            if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                throw new IllegalArgumentException("BLE直连门锁必须使用正式MQTT物理绑定，禁止仅平台绑定");
+            }
+            physicalBindingService.bind(gateway.getId(), physicalLocks);
+        }
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
+            if (Objects.equals(sub.getDeviceType(), 1)) continue; // 已由正式F004入口提交
 
             if (Objects.equals(sub.getId(), gateway.getId())
                     || connectType(sub) != 1) {
@@ -522,6 +559,19 @@ public class IotDeviceManagementService {
 
             RoomDeviceBindDO childBind =
                     bindMapper.selectActiveByDeviceId(subId);
+            if (Objects.equals(sub.getDeviceType(), 1)) {
+                requirePhysicalGatewayOwnership(gateway, gatewayBind);
+                if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
+                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                }
+                if (childBind == null || childBind.getStoreId() == null) {
+                    throw new IllegalStateException("正式F004绑定要求门锁先建立业务归属，不允许库存门锁直接绑定");
+                }
+                assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
+                if (oldTopology != null && Integer.valueOf(1).equals(oldTopology.getConfiguredFlag())) {
+                    throw new IllegalStateException("当前门锁已经物理绑定成功，不能重复添加，请先解绑");
+                }
+            }
 
             boolean alreadyBoundToGateway = oldTopology != null
                     && (Objects.equals(oldTopology.getGatewayDeviceId(), gateway.getId())
@@ -619,9 +669,26 @@ public class IotDeviceManagementService {
             validateCurrentStorePermission(gatewayBind.getStoreId());
         }
 
+        // 拆分执行可以避免同一数据库事务内物理指令已发送、后续逻辑设备却失败而回滚。
+        int physicalCount = 0;
+        for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
+            SelfIotGatewayTopologyDO t = topologyService.getActiveByChildDeviceId(subId);
+            if (t != null && "BLE_DIRECT".equals(t.getLinkMode())) physicalCount++;
+        }
+        if (physicalCount > 0 && physicalCount != new LinkedHashSet<>(req.getSubIds()).size()) {
+            throw new IllegalArgumentException("批量解绑不能混合BLE直连门锁与逻辑子设备，请分两次执行");
+        }
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
             SelfIotGatewayTopologyDO topology = topologyService.getActiveByChildDeviceId(subId);
+            if (Objects.equals(sub.getDeviceType(), 1) && topology != null
+                    && "BLE_DIRECT".equals(topology.getLinkMode())) {
+                if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
+                    throw new IllegalArgumentException("BLE直连门锁解绑必须等待正式MQTT的C5/02回执");
+                }
+                physicalBindingService.unbind(gateway.getId(), Collections.singletonList(subId));
+                continue;
+            }
             RoomDeviceBindDO childBind = bindMapper.selectActiveByDeviceId(subId);
 
             // 明确属于其它网关时绝不误解绑。
@@ -643,13 +710,27 @@ public class IotDeviceManagementService {
                     && Objects.equals(childBind.getGatewayBindId(), gatewayBind.getId())));
 
             if (!topologyMatched && !roomBindMatched) {
+                if (Objects.equals(sub.getDeviceType(), 1)) {
+                    throw new IllegalStateException("当前网关不存在目标门锁的有效关系，禁止静默解绑：" + sub.getDeviceMac());
+                }
                 continue;
             }
 
             boolean bleDirect = topologyMatched && topology != null && "BLE_DIRECT".equals(topology.getLinkMode());
             boolean forcePlatformOnly = Boolean.TRUE.equals(req.getForcePlatformOnly());
 
-            if (bleDirect && !forcePlatformOnly) {
+            if (bleDirect) {
+                requirePhysicalGatewayOwnership(gateway, gatewayBind);
+                if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
+                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                }
+                if (forcePlatformOnly) {
+                    throw new IllegalArgumentException("常规设备管理禁止绕过MQTT仅删除正式物理拓扑");
+                }
+                if (!Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
+                    throw new IllegalStateException("当前门锁还未确认物理绑定成功，不允许普通解绑");
+                }
+                assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
                 if (childBind == null) {
                     throw new IllegalStateException("BLE直连解绑缺少子设备业务绑定，无法创建可追踪的unbind_child事务");
                 }
@@ -1098,6 +1179,201 @@ public class IotDeviceManagementService {
         return result;
     }
 
+    /**
+     * 网关绑定门锁：状态搜索（不排除已经绑定的设备，也不创建/修改拓扑）。
+     * 搜索只提供展示与预检，真正绑定仍必须走 GatewayPhysicalBindingService 事务校验。
+     */
+    public PageResult<IotDeviceRespVO> searchGatewayLocks(IotDevicePageReqVO req) {
+        return searchGatewayLocks(req, false);
+    }
+
+    /**
+     * excludeConfirmedCurrent=true 时，在 SQL 分页前排除本网关已确认 BLE 直连门锁。
+     * 不使用前端分页后过滤，避免 total 错误和空白分页；pending 状态仍保留以展示异步进度。
+     */
+    public PageResult<IotDeviceRespVO> searchGatewayLocks(IotDevicePageReqVO req,
+                                                             boolean excludeConfirmedCurrent) {
+        if (req.getGatewayId() == null) {
+            throw new IllegalArgumentException("gatewayId不能为空");
+        }
+        DeviceDO gateway = check(req.getGatewayId());
+        if (connectType(gateway) != 2 || !Integer.valueOf(7).equals(gateway.getDeviceType())) {
+            throw exception(IOT_MANAGE_GATEWAY_INVALID);
+        }
+        RoomDeviceBindDO gatewayOwnership = bindMapper.selectActiveByDeviceId(gateway.getId());
+        validateGatewayManagementPermission(gatewayOwnership);
+
+        String keyword = StrUtil.trim(req.getKeyword());
+        if (StrUtil.length(keyword) < 2) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
+        // 以业务硬件类型筛选门锁，不以产品 connect_type 排除型号配置不正确的历史门锁。
+        // 型号不可绑定时仍返回候选，并显示准确阻断原因。
+        req.setKeyword(keyword);
+        req.setDeviceType(null);
+        req.setBusinessDeviceType(1);
+        req.setBindStatus(null);
+        req.setStoreId(null);
+        req.setDeviceName(null);
+        req.setDeviceMac(null);
+        req.setState(null);
+        req.setStatus(null);
+        req.setOnlineStatus(null);
+        req.setNickname(null);
+        req.setRoomKeyword(null);
+        req.setGroupId(null);
+        LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
+        if (excludeConfirmedCurrent) {
+            // 占用状态来自真实拓扑。仅排除已确认（flag=1）的本网关设备，不误排待确认/其它网关设备。
+            // 使用 MyBatis-Plus 的 {0} 绑定变量，避免拼接 gatewayId 导致 SQL 注入。
+            wrapper.apply("NOT EXISTS (SELECT 1 FROM h_self_iot_gateway_topology topo "
+                            + "WHERE topo.child_device_id = h_device.id AND topo.gateway_device_id = {0} "
+                            + "AND topo.link_mode = 'BLE_DIRECT' AND topo.configured_flag = 1 "
+                            + "AND topo.deleted = 0)", gateway.getId());
+        }
+        // 平台角色可跨授权域检查物理占用；门店角色只能看到自己授权门店的设备。
+        if (!isPlatformRoleUser()) {
+            List<Long> authorized = userStoreService.getLoginAuthorizedStoreIds();
+            if (authorized == null || authorized.isEmpty()) {
+                return new PageResult<>(Collections.emptyList(), 0L);
+            }
+            appendStoreExists(wrapper, authorized);
+        }
+        PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
+        List<IotDeviceRespVO> rows = respList(page.getList());
+        Map<Long, DeviceDO> pageDevices = page.getList().stream()
+                .collect(Collectors.toMap(DeviceDO::getId, d -> d, (a, b) -> a));
+        for (IotDeviceRespVO row : rows) {
+            RoomDeviceBindDO ownership = bindMapper.selectActiveByDeviceId(row.getId());
+            SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(row.getId());
+            Long boundGatewayId = topology == null ? null : topology.getGatewayDeviceId();
+            String boundGatewayMac = topology == null ? null : topology.getGatewayMac();
+            if (boundGatewayId == null && ownership != null) {
+                boundGatewayId = ownership.getGatewayDeviceId();
+                boundGatewayMac = ownership.getGatewayMac();
+                if (boundGatewayId == null && ownership.getGatewayBindId() != null) {
+                    RoomDeviceBindDO legacyGateway = bindMapper.selectById(ownership.getGatewayBindId());
+                    if (legacyGateway != null && !Boolean.TRUE.equals(legacyGateway.getDeleted())) {
+                        boundGatewayId = legacyGateway.getDeviceId();
+                        boundGatewayMac = legacyGateway.getDeviceMac();
+                    }
+                }
+            }
+            row.setBindingGatewayId(boundGatewayId);
+            row.setBindingGatewayMac(boundGatewayMac);
+            if (boundGatewayId != null) {
+                DeviceDO parent = deviceMapper.selectById(boundGatewayId);
+                row.setBindingGatewayName(parent == null ? null : parent.getDeviceName());
+                RoomDeviceBindDO parentBind = bindMapper.selectActiveByDeviceId(boundGatewayId);
+                if (parentBind != null && parentBind.getStoreId() != null
+                        && (isPlatformRoleUser() || storePermissionHelper.hasStorePermission(parentBind.getStoreId()))) {
+                    StoreDO store = storeMapper.selectByIdAndDeletedFalse(parentBind.getStoreId());
+                    row.setBindingGatewayStoreName(resolveDeviceStoreName(parentBind.getStoreId(), store));
+                    List<String> location = new ArrayList<>();
+                    if (parentBind.getBuildId() != null) {
+                        BuildDO building = buildMapper.selectById(parentBind.getBuildId());
+                        location.add(building == null ? "楼栋ID " + parentBind.getBuildId()
+                                : StrUtil.blankToDefault(building.getName(), "楼栋ID " + building.getId()));
+                    }
+                    if (parentBind.getFloorId() != null) {
+                        FloorDO floor = floorMapper.selectById(parentBind.getFloorId());
+                        location.add(floor == null ? "楼层ID " + parentBind.getFloorId()
+                                : StrUtil.blankToDefault(floor.getName(), "楼层ID " + floor.getId()));
+                    }
+                    if (parentBind.getRoomId() != null) {
+                        RoomDO room = roomMapper.selectById(parentBind.getRoomId());
+                        location.add(room == null ? "房间ID " + parentBind.getRoomId()
+                                : StrUtil.blankToDefault(room.getNickNum(),
+                                        StrUtil.blankToDefault(room.getNum(),
+                                                StrUtil.blankToDefault(room.getName(), "房间ID " + room.getId()))));
+                    }
+                    row.setBindingGatewayRoomName(location.isEmpty() ? "门店/其他区域（非房间）"
+                            : String.join(" / ", location));
+                } else {
+                    row.setBindingGatewayStoreName("无权限查看位置或未归属门店");
+                    // 普通门店用户不得由一条历史跨店拓扑反查外部门店的网关身份。
+                    if (!isPlatformRoleUser()) {
+                        row.setBindingGatewayId(null);
+                        row.setBindingGatewayMac(null);
+                        row.setBindingGatewayName("已被其他网关占用（身份受限）");
+                    }
+                }
+            } else if (StrUtil.isNotBlank(boundGatewayMac)) {
+                row.setBindingGatewayName("历史关联（网关记录缺失）");
+                row.setBindingGatewayStoreName("需核验历史数据");
+            }
+            String status;
+            String reason;
+            if (topology != null || boundGatewayId != null || StrUtil.isNotBlank(boundGatewayMac)
+                    || (ownership != null && ownership.getGatewayBindId() != null)) {
+                boolean same = Objects.equals(boundGatewayId, gateway.getId());
+                if (topology != null && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
+                    status = same ? "PENDING_CURRENT" : "PENDING_OTHER";
+                    reason = same ? "本网关已有待确认F0/04任务，不能重复选择，请在上方重试" : "其他网关已有待确认占位，需核查命令/设备状态";
+                } else if (topology != null && "BLE_DIRECT".equals(topology.getLinkMode()) && same) {
+                    status = "BOUND_CURRENT";
+                    reason = "已绑定本网关，可在上方解除关系";
+                } else if (topology != null && "BLE_DIRECT".equals(topology.getLinkMode()) && !same) {
+                    status = "BOUND_OTHER";
+                    reason = "已绑定其他网关，不允许重复绑定";
+                } else {
+                    status = "LEGACY_BOUND";
+                    reason = "存在历史平台/房间网关关系，需核验后才能重新绑定";
+                }
+            } else if (ownership == null || ownership.getStoreId() == null) {
+                status = "UNASSIGNED";
+                reason = "门锁未建立业务归属，请先绑定到门店或区域";
+            } else if (gatewayOwnership == null || gatewayOwnership.getStoreId() == null) {
+                status = "GATEWAY_UNASSIGNED";
+                reason = "网关未建立业务归属，不能正式绑定";
+            } else if (!Objects.equals(ownership.getStoreId(), gatewayOwnership.getStoreId())) {
+                status = "STORE_MISMATCH";
+                reason = "门锁与当前网关不在同一门店";
+            } else if (!Integer.valueOf(1).equals(row.getDeviceType())) {
+                status = "INVALID_PRODUCT_TYPE";
+                reason = "门锁产品连接形态不是网关子设备，请检查产品型号";
+            } else if ((normalizeMacLoose(row.getDeviceMac()) == null
+                    || !normalizeMacLoose(row.getDeviceMac()).matches("[0-9A-F]{12}"))) {
+                status = "INVALID_MAC";
+                reason = "门锁MAC不是有效的12位HEX，需修正设备资料";
+            } else if (pageDevices.get(row.getId()) == null
+                    || pageDevices.get(row.getId()).getModelId() == null
+                    || !isUsableGatewayChildModel(pageDevices.get(row.getId()).getModelId())) {
+                status = "INVALID_MODEL";
+                reason = "门锁型号不存在或已禁用";
+            } else {
+                status = "AVAILABLE";
+                reason = "未绑定网关，满足归属和型号条件；最终提交仍需校验网关在线和并发状态";
+            }
+            // 新正式F004绑定没有预插有效拓扑；待确认状态直接来自命令表。
+            // 只有原本可绑定的门锁才覆盖为PENDING，避免遮蔽门店/型号错误信息。
+            if ("AVAILABLE".equals(status)) {
+                List<SelfIotCommandDO> pendingCommands = commandMapper.selectPendingPhysicalByChild(
+                        row.getId(), LocalDateTime.now());
+                if (!pendingCommands.isEmpty()) {
+                    SelfIotCommandDO pending = pendingCommands.get(0);
+                    boolean currentGateway = Objects.equals(pending.getGatewayDeviceId(), gateway.getId());
+                    status = currentGateway ? "PENDING_CURRENT" : "PENDING_OTHER";
+                    reason = "门锁有未完成的正式F0/04操作（" + pending.getAction() + "），commandNo="
+                            + pending.getCommandNo() + "；请等待本轮设备回执";
+                    // 跨门店时不向普通账号暴露其它网关MAC，实际权限校验仍由后端完成。
+                    if (currentGateway || isPlatformRoleUser()) {
+                        row.setBindingGatewayId(pending.getGatewayDeviceId());
+                        row.setBindingGatewayMac(pending.getGatewayMac());
+                    }
+                }
+            }
+            row.setGatewayBindingStatus(status);
+            row.setGatewayBindingReason(reason);
+        }
+        return new PageResult<>(rows, page.getTotal());
+    }
+
+    private boolean isUsableGatewayChildModel(Long modelId) {
+        DeviceModelDO model = modelMapper.selectById(modelId);
+        return model != null && Integer.valueOf(1).equals(model.getStatus());
+    }
+
     public PageResult<IotDeviceRespVO> unboundSubDevices(
             IotDevicePageReqVO req) {
 
@@ -1199,6 +1475,32 @@ public class IotDeviceManagementService {
      * <p>已归属门店的网关按门店权限校验；完全未归属的网关属于平台库存，
      * 仅平台角色允许直接建立网关拓扑，避免普通门店账号越权操作公共库存。</p>
      */
+    /** 位置无须落到房间，至少已归属某门店且网关真实在线；库存网关不可进入正式F004。 */
+    private void requirePhysicalGatewayOwnership(DeviceDO gateway, RoomDeviceBindDO gatewayBind) {
+        if (gatewayBind == null || gatewayBind.getStoreId() == null) {
+            throw new IllegalStateException("网关尚未归属门店/楼栋/楼层/房间，不能绑定或解绑门锁");
+        }
+        validateCurrentStorePermission(gatewayBind.getStoreId());
+        IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gateway.getId());
+        if (auth == null || StrUtil.isBlank(auth.getProductKey())) {
+            throw new IllegalStateException("网关没有可用的MQTT productKey");
+        }
+        gatewayOnlineGuardService.requireOnline(auth.getProductKey(), gateway.getDeviceMac());
+    }
+
+    private void assertNoConcurrentF004(String gatewayMac, String childMac) {
+        String targetMac = IotMacUtils.normalize(childMac);
+        for (String action : Arrays.asList("bind_child", "unbind_child")) {
+            for (SelfIotCommandDO pending : commandMapper.selectPendingByGatewayMacAndAction(
+                    gatewayMac, action, LocalDateTime.now(), 100)) {
+                if (Objects.equals(targetMac,
+                        IotMacUtils.normalize(pending.getDeviceMac()))) {
+                    throw new IllegalStateException("门锁已有未完成的F0/04指令：" + pending.getCommandNo());
+                }
+            }
+        }
+    }
+
     private void validateGatewayManagementPermission(RoomDeviceBindDO gatewayBind) {
         if (gatewayBind != null && gatewayBind.getStoreId() != null) {
             validateCurrentStorePermission(gatewayBind.getStoreId());
@@ -1673,43 +1975,22 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * 设备管理菜单的数据权限与门店筛选。
-     *
-     * <p>这里故意不读取 {@link StoreRequestUtils#getRequestStoreId()}，否则顶部“当前门店”会再次
-     * 把全局设备管理锁死在单门店。页面显式 storeId 只做过滤，账号授权范围才是权限边界。</p>
+     * 门店 ID 必须来自页面当前上下文，缺失或非法时一律返回空结果。
+     * 使用 h_room_device_bind 的有效归属关系查询，不碰物理 F0/04 网关拓扑。
      */
     private void appendManagementStoreScope(
             LambdaQueryWrapperX<DeviceDO> wrapper,
             Long requestStoreId) {
 
-        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (loginUserId == null) {
+        if (SecurityFrameworkUtils.getLoginUserId() == null
+                || requestStoreId == null
+                || requestStoreId <= 0
+                || !userStoreService.hasStorePermission(requestStoreId)) {
             wrapper.eq(DeviceDO::getId, -1L);
             return;
         }
 
-        // 页面明确选择了门店：只允许筛选当前账号有权限的门店。
-        if (requestStoreId != null) {
-            if (!userStoreService.hasStorePermission(requestStoreId)) {
-                wrapper.eq(DeviceDO::getId, -1L);
-                return;
-            }
-            appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
-            return;
-        }
-
-        // 平台角色的“全部”是真正平台级设备库存：包括未绑定任何门店的出厂设备。
-        if (userStoreService.isPlatformRoleUser(loginUserId)) {
-            return;
-        }
-
-        // 门店角色只能看到自己全部授权门店中的设备；未绑定门店的库存没有可证明的门店归属，不能下放。
-        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
-        if (authorizedStoreIds == null || authorizedStoreIds.isEmpty()) {
-            wrapper.eq(DeviceDO::getId, -1L);
-            return;
-        }
-        appendStoreExists(wrapper, authorizedStoreIds);
+        appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
     }
 
     /**
@@ -2065,10 +2346,9 @@ public class IotDeviceManagementService {
                 r.setGatewayId(bind.getGatewayDeviceId());
                 r.setGatewayMac(bind.getGatewayMac());
 
-                StoreDO store = storeById.get(bind.getStoreId());
-                if (store != null) {
-                    r.setStoreName(store.getName());
-                }
+                // 设备所属门店来自该设备自身当前生效的 h_room_device_bind.store_id。
+                // 门店名称异常时保留门店 ID，避免绑定弹窗将已归属设备误显示为未归属。
+                r.setStoreName(resolveDeviceStoreName(bind.getStoreId(), storeById.get(bind.getStoreId())));
 
                 RoomDO room = roomById.get(bind.getRoomId());
                 if (room != null) {
@@ -2099,6 +2379,18 @@ public class IotDeviceManagementService {
         }
 
         return result;
+    }
+
+    /**
+     * 设备真实门店的展示名称。门店不存在/被软删除时仅回退展示 ID；
+     * 不从所绑定的父网关或历史拓扑推测门店归属，也不改变业务可绑定状态判断。
+     */
+    private String resolveDeviceStoreName(Long storeId, StoreDO store) {
+        if (storeId == null) {
+            return null;
+        }
+        return store != null && StrUtil.isNotBlank(store.getName())
+                ? store.getName() : "门店ID " + storeId + "（名称不可用）";
     }
 
     private IotDeviceRespVO resp(DeviceDO d) {
@@ -2183,9 +2475,7 @@ public class IotDeviceManagementService {
             r.setStoreId(bind.getStoreId());
             if (bind.getStoreId() != null) {
                 StoreDO store = storeMapper.selectByIdAndDeletedFalse(bind.getStoreId());
-                if (store != null) {
-                    r.setStoreName(store.getName());
-                }
+                r.setStoreName(resolveDeviceStoreName(bind.getStoreId(), store));
             }
             r.setRoomId(bind.getRoomId());
             r.setBindRole(bind.getBindRole());

@@ -84,8 +84,8 @@ public class VersionServiceImpl implements VersionService {
             fillHardwareContext(version, context);
         }
 
-        // WiFi/蓝牙网关使用固定 MinIO 对象，因此数据库也必须采用“固定槽位单记录”模型。
-        // 再次新增同一槽位时不 INSERT 新行，而是覆盖当前唯一行，并清理历史重复行。
+        // 仅 WiFi 网关继续使用固定 MinIO 对象，因此数据库采用“固定槽位单记录”模型。
+        // 蓝牙网关已经回归普通版本管理：允许普通文件类型、普通 URL、普通存储路径，并按常规版本记录新增。
         if (gatewaySlot != null) {
             return upsertSpecialGatewayVersion(version, gatewaySlot);
         }
@@ -402,8 +402,13 @@ public class VersionServiceImpl implements VersionService {
     }
 
     /**
-     * WiFi 网关 / 蓝牙网关是硬件特殊 OTA 通道：版本记录 URL 不能由浏览器决定，
-     * 必须固定指向对应 MinIO 稳定对象。这样每次替换文件后数据库 URL、设备下载 URL 都不变化。
+     * 仅 WiFi 网关保留硬件特殊 OTA 通道：版本记录 URL 固定指向 MinIO 稳定对象。
+     *
+     * <p>蓝牙网关不再进入该分支，行为与其它普通型号一致：</p>
+     * <p>1. 不限制为 HTTP 固定地址；</p>
+     * <p>2. 不限制只能上传 .bin；</p>
+     * <p>3. 不限制固定 MinIO 路径；</p>
+     * <p>4. 不采用固定槽位单记录覆盖模型。</p>
      */
     private void applyGatewayFirmwareStableUrl(VersionSaveReqVO reqVO, Integer deviceType, String productName) {
         String slot = resolveGatewayFirmwareSlot(deviceType, productName);
@@ -427,9 +432,7 @@ public class VersionServiceImpl implements VersionService {
                 .replace(" ", "")
                 .replace("_", "")
                 .replace("-", "");
-        if (normalized.contains("蓝牙网关") || normalized.contains("bluetoothgateway") || normalized.contains("blegateway")) {
-            return "bluetooth";
-        }
+        // 蓝牙网关不再作为固定固件槽位处理，必须与其它普通型号走相同上传/版本逻辑。
         if (normalized.contains("wifi网关") || normalized.contains("无线网关") || normalized.contains("wifigateway")) {
             return "wifi";
         }
@@ -437,10 +440,10 @@ public class VersionServiceImpl implements VersionService {
     }
 
     /**
-     * WiFi / 蓝牙网关的固定 MinIO 对象与 version 表采用同一个“槽位单记录”模型。
+     * WiFi 网关固定 MinIO 对象与 version 表采用同一个“槽位单记录”模型。
      *
-     * <p>如果数据库已经存在该槽位记录：覆盖最新一条，不再 INSERT；
-     * 同时逻辑删除其余历史重复行。这样后台页面始终只看到一条 WiFi 记录和一条蓝牙记录。</p>
+     * <p>如果数据库已经存在 WiFi 槽位记录：覆盖最新一条，不再 INSERT；
+     * 同时逻辑删除其余历史重复行。蓝牙网关不进入此逻辑。</p>
      */
     private Long upsertSpecialGatewayVersion(VersionDO version, String slot) {
         List<VersionDO> existing = selectSpecialGatewayVersions(slot);
@@ -588,7 +591,14 @@ public class VersionServiceImpl implements VersionService {
         reqVO.setRemark(trimToNull(reqVO.getRemark()));
 
         if (oldVersion != null) {
-            if (StrUtil.isNotBlank(oldVersion.getUrl()) && !isFixedGatewayUploadUrl(reqVO.getUrl())) {
+            // 普通版本修改默认仍沿用原 URL，由上传组件覆盖同一对象。
+            // 但历史蓝牙网关可能已经被旧逻辑写成固定
+            // firmware/gateway/bluetooth/gateway_bluetooth.bin。
+            // 这类记录必须允许提交新的普通上传 URL，才能真正退出固定 HTTP/路径/.bin 限制。
+            boolean migrateLegacyBluetoothFixedUrl = isLegacyBluetoothFixedVersion(oldVersion);
+            if (!migrateLegacyBluetoothFixedUrl
+                    && StrUtil.isNotBlank(oldVersion.getUrl())
+                    && !isFixedGatewayUploadUrl(reqVO.getUrl())) {
                 reqVO.setUrl(oldVersion.getUrl());
             }
             if (StrUtil.isBlank(reqVO.getOriginal())) reqVO.setOriginal(oldVersion.getOriginal());
@@ -608,8 +618,41 @@ public class VersionServiceImpl implements VersionService {
 
     private boolean isFixedGatewayUploadUrl(String url) {
         if (StrUtil.isBlank(url)) return false;
-        return url.equals(storageService.getFixedGatewayFirmwareUrl("wifi"))
-                || url.equals(storageService.getFixedGatewayFirmwareUrl("bluetooth"));
+        // 当前只有 WiFi 网关仍属于固定固件上传。
+        return url.equals(storageService.getFixedGatewayFirmwareUrl("wifi"));
+    }
+
+    /**
+     * 判断是否为需要从旧“蓝牙固定固件槽位”迁出的历史记录。
+     *
+     * <p>旧版本曾把蓝牙网关（硬件型号 0x51）固定到
+     * firmware/gateway/bluetooth/gateway_bluetooth.bin。
+     * 新逻辑不再对蓝牙网关做任何固定 URL/扩展名/目录限制，因此修改这类历史记录时
+     * 必须允许 version.url 从旧固定地址切换为普通上传返回的新地址。</p>
+     */
+    private boolean isLegacyBluetoothFixedVersion(VersionDO version) {
+        if (version == null || !Integer.valueOf(7).equals(version.getDeviceType())) {
+            return false;
+        }
+
+        String productName = StrUtil.blankToDefault(version.getProductName(), "")
+                .toLowerCase(Locale.ROOT)
+                .replace(" ", "")
+                .replace("_", "")
+                .replace("-", "");
+        boolean bluetoothGateway = productName.contains("蓝牙网关")
+                || productName.contains("bluetoothgateway")
+                || productName.contains("blegateway")
+                || "51".equals(normalizeVersion(version.getDeviceModel()));
+        if (!bluetoothGateway) {
+            return false;
+        }
+
+        String url = StrUtil.blankToDefault(version.getUrl(), "")
+                .trim()
+                .toLowerCase(Locale.ROOT)
+                .replace('\\', '/');
+        return url.contains("/firmware/gateway/bluetooth/gateway_bluetooth.bin");
     }
 
     private void normalizePageReq(VersionPageReqVO reqVO) {

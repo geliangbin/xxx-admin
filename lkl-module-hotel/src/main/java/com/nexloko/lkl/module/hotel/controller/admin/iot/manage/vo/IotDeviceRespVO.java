@@ -73,7 +73,9 @@ public class IotDeviceRespVO {
 
     /** 酒店房间绑定上下文（可为空，设备级网关拓扑不强依赖房间）。 */
     private Long bindId;
+    /** 当前有效设备业务绑定（h_room_device_bind）的所属门店 ID；与网关拓扑中的父网关归属不同。 */
     private Long storeId;
+    /** 由 storeId 查询真实门店名称；名称不可用时返回包含 ID 的说明。 */
     private String storeName;
     private Long roomId;
     private String roomName;
@@ -81,6 +83,15 @@ public class IotDeviceRespVO {
     private String roomNickNum;
     private String bindRole;
     private Integer positionNo;
+
+    /** 仅用于网关门锁候选状态搜索；不代表最终可提交成功。 */
+    private String gatewayBindingStatus;
+    private String gatewayBindingReason;
+    private Long bindingGatewayId;
+    private String bindingGatewayMac;
+    private String bindingGatewayName;
+    private String bindingGatewayStoreName;
+    private String bindingGatewayRoomName;
 
     /** 网关拓扑信息。 */
     private Long topologyId;

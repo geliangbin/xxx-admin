@@ -40,11 +40,10 @@ public class FileController {
     @Operation(summary = "上传文件")
     public CommonResult<String> upload(@RequestParam("file") MultipartFile file,
                                        @RequestParam(value = "directory", required = false) String directory) {
-        // 版本管理中的两类网关固件使用固定 MinIO 对象，URL 永久不变。
-        // 前端只允许传 gateway-firmware/wifi 或 gateway-firmware/bluetooth，后端再次白名单校验。
-        if (StringUtils.startsWithIgnoreCase(StringUtils.defaultString(directory), "gateway-firmware/")) {
-            String slot = directory.substring("gateway-firmware/".length());
-            UploadRetVo retVo = storageService.uploadFixedGatewayFirmware(file, slot);
+        // 版本管理中仅 WiFi 网关继续使用固定 MinIO 对象。
+        // 蓝牙网关即使传入旧 directory，也按普通文件上传，不再限制固定路径和 .bin。
+        if ("gateway-firmware/wifi".equalsIgnoreCase(StringUtils.defaultString(directory))) {
+            UploadRetVo retVo = storageService.uploadFixedGatewayFirmware(file, "wifi");
             return success(retVo.getUrl());
         }
         String fileName = buildFileName(file.getOriginalFilename());
@@ -53,10 +52,13 @@ public class FileController {
     }
 
     @PostMapping("/upload-gateway-firmware")
-    @Operation(summary = "上传固定路径的网关 WiFi 或蓝牙固件")
+    @Operation(summary = "上传固定路径的 WiFi 网关固件")
     public CommonResult<UploadRetVo> uploadGatewayFirmware(@RequestParam("file") MultipartFile file,
                                                             @RequestParam("slot") String slot) {
-        return success(storageService.uploadFixedGatewayFirmware(file, slot));
+        if (!"wifi".equalsIgnoreCase(StringUtils.defaultString(slot))) {
+            throw new ServerException(400, "固定网关固件上传仅保留 WiFi；蓝牙网关请使用普通文件上传");
+        }
+        return success(storageService.uploadFixedGatewayFirmware(file, "wifi"));
     }
 
     /**

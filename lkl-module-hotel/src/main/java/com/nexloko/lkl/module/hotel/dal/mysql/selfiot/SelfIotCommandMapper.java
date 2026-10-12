@@ -5,14 +5,77 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
 @Mapper
 public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
+    /**
+     * 仅用末尾 FOR UPDATE 锁定进行中的门锁命令。
+     * 不写 ORDER BY/LIMIT：现网 MyBatis 查询插件会把带排序的锁查询重写成非法 SQL。
+     * 按 ID 倒序以及最大条数限制在 Java 中完成；子设备行锁负责阻止跨网关并发抢锁。
+     */
+    @Select("SELECT * FROM h_self_iot_command " +
+            "WHERE device_id = #{childDeviceId} AND source_type = 'BUSINESS' " +
+            "AND action IN ('bind_child', 'unbind_child') AND status IN (0, 1) " +
+            "AND (expire_time IS NULL OR expire_time >= #{now}) AND deleted = 0 FOR UPDATE")
+    List<SelfIotCommandDO> selectLockedPendingPhysicalRows(
+            @Param("childDeviceId") Long childDeviceId, @Param("now") LocalDateTime now);
+
+    /** 锁定该网关待确认的槽位预留，避免后续绑定分配冲突。 */
+    @Select("SELECT * FROM h_self_iot_command " +
+            "WHERE gateway_mac = #{gatewayMac} AND source_type = 'BUSINESS' " +
+            "AND action = 'bind_child' AND status IN (0, 1) " +
+            "AND (expire_time IS NULL OR expire_time >= #{now}) AND deleted = 0 FOR UPDATE")
+    List<SelfIotCommandDO> selectLockedBindReservationRows(
+            @Param("gatewayMac") String gatewayMac, @Param("now") LocalDateTime now);
+
+    /** 跨网关互斥：门锁在其它网关仍有绑定/解绑待回执时不能再次下发。 */
+    default List<SelfIotCommandDO> selectPendingPhysicalByChild(Long childDeviceId, LocalDateTime now) {
+        return selectPendingPhysicalByChild(childDeviceId, now, false);
+    }
+
+    default List<SelfIotCommandDO> selectPendingPhysicalByChildForUpdate(Long childDeviceId, LocalDateTime now) {
+        return selectPendingPhysicalByChild(childDeviceId, now, true);
+    }
+
+    default List<SelfIotCommandDO> selectPendingPhysicalByChild(Long childDeviceId, LocalDateTime now, boolean lock) {
+        if (childDeviceId == null) return Collections.emptyList();
+        LocalDateTime current = now == null ? LocalDateTime.now() : now;
+        if (lock) {
+            List<SelfIotCommandDO> rows = selectLockedPendingPhysicalRows(childDeviceId, current);
+            if (rows == null || rows.isEmpty()) return Collections.emptyList();
+            rows.sort((a, b) -> Long.compare(b.getId(), a.getId()));
+            return new ArrayList<>(rows.subList(0, Math.min(rows.size(), 20)));
+        }
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getDeviceId, childDeviceId)
+                .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, current))
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .orderByDesc(SelfIotCommandDO::getId).last("LIMIT 20"));
+    }
+
+    /** 槽位预留 current read：与网关设备行锁结合，避免不同门锁并发占同一物理槽位。 */
+    default List<SelfIotCommandDO> selectPendingBindReservationsForUpdate(String gatewayMac, LocalDateTime now) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty()) return Collections.emptyList();
+        LocalDateTime current = now == null ? LocalDateTime.now() : now;
+        List<SelfIotCommandDO> rows = selectLockedBindReservationRows(normalizeMac(gatewayMac), current);
+        if (rows == null || rows.isEmpty()) return Collections.emptyList();
+        rows.sort((a, b) -> Long.compare(b.getId(), a.getId()));
+        // 预留校验必须覆盖全部待完成命令，否则第101条可能占用正在分配的槽位。
+        return rows;
+    }
+
     default SelfIotCommandDO selectByCommandNo(String commandNo) {
         if (commandNo == null || commandNo.trim().isEmpty()) return null;
         return selectOne(new LambdaQueryWrapper<SelfIotCommandDO>()

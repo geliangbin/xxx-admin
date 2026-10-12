@@ -105,6 +105,18 @@ public class LklGatewayMqttDebugController {
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;
 
+    /**
+     * 获取服务器权威时间，供页面预览及 F1/0A UTC 对时准备使用。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/server-time}。</p>
+     *
+     * <ul>
+     * <li>同时返回毫秒/秒时间戳、UTC ISO 时间、服务器时区及当前时区偏移；时间戳本身不需要叠加时区偏移。</li>
+     * <li>本方法不下发 F1/0A；真正的对时命令仍从 publishService 进入公共命令服务，由服务端最终生成时间字段。</li>
+     * </ul>
+     *
+     * @return 包含服务器当前时间与时区信息的统一响应
+     */
     @PermitAll
     @GetMapping("/server-time")
     @Operation(summary = "调试：获取服务器权威时间，供浏览器校时并消除客户端时钟/时区偏差")
@@ -130,6 +142,18 @@ public class LklGatewayMqttDebugController {
     @Resource private GatewayOtaFirmwareDebugService gatewayOtaFirmwareDebugService;
     @Resource private SelfIotOtaManager selfIotOtaManager;
 
+    /**
+     * 查询后台 lkl-server 自身的 MQTT 客户端连接诊断信息。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/connection-status}。</p>
+     *
+     * <ul>
+     * <li>直接读取 LklMqttTemplate.diagnostics，不发布 MQTT 协议帧。</li>
+     * <li>后台客户端连接正常不代表目标网关在线；设备在线状态应使用 gatewayOnlineStatus 单独查询。</li>
+     * </ul>
+     *
+     * @return 后台 MQTT 客户端的诊断字段
+     */
     @PermitAll
     @GetMapping("/connection-status")
     @Operation(summary = "调试：查看lkl-server自身MQTT连接状态（不是网关设备在线状态）")
@@ -137,6 +161,20 @@ public class LklGatewayMqttDebugController {
         return success(lklMqttTemplate.diagnostics());
     }
 
+    /**
+     * 查询指定产品下目标网关的真实 MQTT 在线快照。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/gateway-online-status}。</p>
+     *
+     * <ul>
+     * <li>调用 GatewayOnlineGuardService.query 获取当前网关的连接、最近活动等信息，不执行指令下发。</li>
+     * <li>publishService 在真正下发前还会调用 requireOnline，不能用页面先前查询的结果替代即时校验。</li>
+     * </ul>
+     *
+     * @param productKey 目标产品标识，用于定位该产品下的 MQTT 网关
+     * @param gatewayMac 目标网关 MAC
+     * @return 目标网关在线快照
+     */
     @PermitAll
     @GetMapping("/gateway-online-status")
     @Operation(summary = "调试：查询当前目标网关的真实 MQTT 在线状态")
@@ -146,6 +184,20 @@ public class LklGatewayMqttDebugController {
         return success(gatewayOnlineGuardService.query(productKey, gatewayMac));
     }
 
+    /**
+     * 按 MAC 识别网关或门锁身份，为 F0/04、F3/01 等携带设备 MAC 的指令提供输入提示。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/device-identity}。</p>
+     *
+     * <ul>
+     * <li>返回设备类型、产品型号及识别结果；输入阶段的类型不匹配通过结构化结果提示，不把它直接转换成 HTTP 异常。</li>
+     * <li>本方法不下发命令；提交命令时仍由 requireGateway、requireLock 等校验再次确认目标类型。</li>
+     * </ul>
+     *
+     * @param mac 待识别的设备 MAC
+     * @param expectedType 期望类型，可选；网关/门锁类型约定由身份识别服务解释
+     * @return 设备身份、型号及是否接受该输入的识别结果
+     */
     @PermitAll
     @GetMapping("/device-identity")
     @Operation(summary = "调试：按 MAC 动态识别网关/门锁及具体产品型号")
@@ -156,6 +208,20 @@ public class LklGatewayMqttDebugController {
         return success(mqttDebugDeviceIdentityService.identify(mac, expectedType));
     }
 
+    /**
+     * 为 F1/09 OTA 查询指定硬件型号的参考固件，保留旧版手工型号调用方式。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/ota/firmware-options}。</p>
+     *
+     * <ul>
+     * <li>传入 deviceModel 后由固件服务查询候选版本及兼容信息；仅查询参考记录，不下发 F1/09。</li>
+     * <li>当前主查询入口为 listGatewayOtaFirmwareOptionsByGateway，由网关 MAC 自动推导硬件型号。</li>
+     * </ul>
+     *
+     * @param gatewayMac 用于兼容性识别的网关 MAC
+     * @param deviceModel 旧版调用方手工传入的硬件型号
+     * @return 固件服务返回的参考固件选项
+     */
     @PermitAll
     @GetMapping("/ota/firmware-options")
     @Operation(summary = "调试：查询当前网关 F1/09 可选择的版本管理固件")
@@ -168,6 +234,18 @@ public class LklGatewayMqttDebugController {
     /**
      * F1/09 当前主查询入口：仅根据 gatewayMac 自动匹配当前网关硬件型号，
      * 返回版本管理中所有可升级固件；每条记录的 contentHex 由固件版本 version.version 转换得到。
+     *
+     * F1/09 OTA 的当前参考固件主查询入口：按网关 MAC 自动匹配硬件型号。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/ota/firmware-options-by-gateway}。</p>
+     *
+     * <ul>
+     * <li>由当前网关硬件型号查找版本管理候选；选项中的 contentHex 取 version.version 的固件版本编码，通常为 1B HEX。</li>
+     * <li>选项只提供参考版本、文件等信息；实际 F1/09 contentHex 仍由下发请求提供并在 resolveAndPrepareF109 中处理。</li>
+     * </ul>
+     *
+     * @param gatewayMac 目标网关 MAC，服务据此读取当前硬件型号
+     * @return 该网关对应的固件选项列表
      */
     @PermitAll
     @GetMapping("/ota/firmware-options-by-gateway")
@@ -180,6 +258,19 @@ public class LklGatewayMqttDebugController {
     /**
      * 旧版 protocol 查询入口，仅为兼容旧浏览器保留。
      * 新版页面使用 /ota/firmware-options-by-gateway，F1/09 content 改为固件版本 version.version 的 1B HEX。
+     *
+     * 保留旧浏览器按 protocol 过滤 F1/09 固件的兼容入口。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/ota/firmware-options-by-protocol}。</p>
+     *
+     * <ul>
+     * <li>protocol 用于候选固件筛选，不等同于当前 F1/09 真正下发的固件版本字节。</li>
+     * <li>方法已标记 Deprecated；新调用方使用 listGatewayOtaFirmwareOptionsByGateway，不在此新增另一套下发流程。</li>
+     * </ul>
+     *
+     * @param gatewayMac 当前网关 MAC，用于推导硬件型号
+     * @param protocol 旧版调用方提供的协议版本过滤条件
+     * @return 按旧协议版本条件筛选后的固件选项
      */
     @Deprecated
     @PermitAll
@@ -191,6 +282,20 @@ public class LklGatewayMqttDebugController {
         return success(gatewayOtaFirmwareDebugService.listOptionsByProtocol(gatewayMac, protocol));
     }
 
+    /**
+     * F1/09 下发前显式检测选定固件的下载 URL。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/ota/firmware-probe}。</p>
+     *
+     * <ul>
+     * <li>使用 firmwareId 读取版本管理记录，核对网关兼容性并由固件服务发起 HTTP 可下载性探测。</li>
+     * <li>这里返回下载预检结果，不发送 OTA 指令，也不把 HTTP 可达等同于设备升级完成。</li>
+     * </ul>
+     *
+     * @param gatewayMac 准备升级的网关 MAC
+     * @param firmwareId 版本管理中的目标固件记录 ID
+     * @return 固件 URL 可达性、HTTP 状态和探测说明
+     */
     @PermitAll
     @GetMapping("/ota/firmware-probe")
     @Operation(summary = "调试：F1/09 下发前检测版本管理固件URL是否真实可下载")
@@ -200,6 +305,20 @@ public class LklGatewayMqttDebugController {
         return success(gatewayOtaFirmwareDebugService.probeForDebug(gatewayMac, firmwareId));
     }
 
+    /**
+     * 为收到 F1/09 版本字节的网关提供实际固件下载信息。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/ota/manifest}。</p>
+     *
+     * <ul>
+     * <li>F1/09 协议 content 只携带 1B 固件版本，不携带下载 URL；服务按网关 MAC 与 versionHex 查找匹配固件并探测下载地址。</li>
+     * <li>返回 URL、MD5、文件大小等清单信息；本接口不再次发布 F1/09，也不确认升级成功。</li>
+     * </ul>
+     *
+     * @param gatewayMac 请求固件清单的网关 MAC
+     * @param versionHex F1/09 所携带的目标版本 HEX 字节
+     * @return 匹配且可下载的固件清单
+     */
     @PermitAll
     @GetMapping("/ota/manifest")
     @Operation(summary = "调试：网关收到F1/09版本字节后获取真实固件URL")
@@ -209,6 +328,19 @@ public class LklGatewayMqttDebugController {
         return success(gatewayOtaFirmwareDebugService.manifestForDevice(gatewayMac, versionHex));
     }
 
+    /**
+     * 查询当前网关已确认的 F0/04 BLE 直连门锁关系。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/f004/bindings}。</p>
+     *
+     * <ul>
+     * <li>复用 MqttDebugF004RelationService，默认展示独立调试关系；是否合并正式拓扑由该服务配置决定。</li>
+     * <li>服务可能规整历史关系记录后再查询；本方法不下发绑定指令，不把待绑定意图当作已确认绑定。</li>
+     * </ul>
+     *
+     * @param gatewayMac 要查看直连门锁关系的网关 MAC
+     * @return 当前已确认绑定的门锁、槽位及关系信息
+     */
     @PermitAll
     @GetMapping("/f004/bindings")
     @Operation(summary = "调试：查询当前网关 F0/04 门锁测试关系（默认仅独立调试关系）")
@@ -217,6 +349,21 @@ public class LklGatewayMqttDebugController {
         return success(f004DebugRelationService.listCurrentBindings(gatewayMac));
     }
 
+    /**
+     * 清空当前网关的 F0/04 调试关系及收敛尚未结束的相关调试命令。
+     *
+     * <p>接口：{@code POST /admin-api/iot/mqtt-gateway/debug/f004/reset-history}。</p>
+     *
+     * <ul>
+     * <li>必须明确传 confirm=RESET_F004，随后由关系服务执行清理；命令和事件历史流水保留。</li>
+     * <li>这里不下发 F0/04 解绑报文，也不等同于硬件端解绑；正式设备、房间绑定及拓扑数据保持原服务语义。</li>
+     * </ul>
+     *
+     * @param gatewayMac 需要清理调试关系的网关 MAC
+     * @param confirm 固定确认值 RESET_F004
+     * @return 删除关系数、收敛命令数及历史保留说明
+     * @throws IllegalArgumentException 未提供指定的确认值时
+     */
     @PermitAll
     @PostMapping("/f004/reset-history")
     @Operation(summary = "调试：清空当前网关F0/04测试关系；保留命令/事件日志，不修改正式业务绑定")
@@ -229,6 +376,22 @@ public class LklGatewayMqttDebugController {
         return success(f004DebugRelationService.resetGatewayHistory(gatewayMac));
     }
 
+    /**
+     * 为 F0/04 绑定或按 MAC 解绑执行提交前的关系预校验。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/f004/precheck}。</p>
+     *
+     * <ul>
+     * <li>operation 为 UNBIND（忽略大小写）时按解绑校验，其余值按绑定处理；不会发送 MQTT 报文。</li>
+     * <li>关系、设备入库及其它网关归属等具体检查沿用关系服务及配置；页面预校验不能替代真正下发前的准备检查。</li>
+     * </ul>
+     *
+     * @param gatewayMac 目标网关 MAC
+     * @param childMac 目标门锁的真实 MAC
+     * @param slotNo 绑定槽位，解绑时可不传，实际槽位由当前关系定位
+     * @param operation 操作意图，默认 BIND；UNBIND 表示解绑
+     * @return 可用性、原因和建议槽位等预校验信息
+     */
     @PermitAll
     @GetMapping("/f004/precheck")
     @Operation(summary = "调试：F0/04绑定/解绑前置校验（默认只校验当前网关-门锁关系，不校验入库/酒店/房间/其它网关）")
@@ -241,6 +404,21 @@ public class LklGatewayMqttDebugController {
         return success(f004DebugRelationService.precheck(gatewayMac, childMac, slotNo, unbind));
     }
 
+    /**
+     * 执行前端的 F0/01 + F0/02 WiFi 名称与密码组合操作。
+     *
+     * <p>接口：{@code POST /admin-api/iot/mqtt-gateway/debug/publish-wifi-config}。</p>
+     *
+     * <ul>
+     * <li>先校验网关 MAC、产品、QoS、retained 与文本长度，再生成公共 batchId，按 F0/01 名称、F0/02 密码顺序调用 publishService。</li>
+     * <li>组合操作仍是两条独立 0x50 协议帧，各自使用独立 commandId；batchId 仅用于批次审计，不增加固件协议子类型。</li>
+     * <li>第一条下发后若第二条失败，返回可识别的部分成功结果；MQTT 已投递帧不能随 HTTP 异常回滚。</li>
+     * <li>返回的成功数表示命令提交成功数，不能据此认定设备已经应用 WiFi 配置；应用密码后设备可能切换连接。</li>
+     * </ul>
+     *
+     * @param reqVO 网关与产品参数、wifiName、wifiPassword、QoS 及等待时长
+     * @return 两条命令结果、批次号、回复关联 ID 和可能的部分失败信息
+     */
     @PermitAll
     @PostMapping("/publish-wifi-config")
     @Operation(summary = "调试：WiFi名称+密码组合下发（按F0/01 -> F0/02拆成两条真实协议命令）")
@@ -331,6 +509,76 @@ public class LklGatewayMqttDebugController {
         }
     }
 
+    /**
+     * F0/F1/F2/F3 单条指令的统一下发入口，沿用公共命令持久化与 Dispatcher 链路。
+     *
+     * <p>对应当前前端指令库的46个单条操作、43个指令号；以下名称来自当前目录，不新增协议约束：</p>
+     * <ul>
+     * <li>F0/01：配置 WIFI 名称。</li>
+     * <li>F0/02：配置 WIFI 密码。</li>
+     * <li>F0/03：配置内网服务器 IP:端口。</li>
+     * <li>F0/04：配置 1 把或多把 BLE 直连门锁 / 解绑 BLE 直连门锁（00 + MAC）。</li>
+     * <li>F0/05：配置搜索第 1...N 个从机广播。</li>
+     * <li>F0/06：配置 L2 工作模式。</li>
+     * <li>F0/07：配置取电模式。</li>
+     * <li>F0/08：配置读卡扇区。</li>
+     * <li>F0/09：配置读卡 A 密钥。</li>
+     * <li>F0/0A：M1 卡取电标识归零阈值。</li>
+     * <li>F0/0B：身份证取电标识归零阈值。</li>
+     * <li>F0/0C：门锁取电标识归零阈值。</li>
+     * <li>F0/0D：人体存在取电标识归零阈值。</li>
+     * <li>F0/0E：欢迎模式廊灯亮阈值。</li>
+     * <li>F0/0F：即将断电语音延时。</li>
+     * <li>F0/10：L1 真正断电延时。</li>
+     * <li>F0/11：配置指示灯模式。</li>
+     * <li>F0/12：配置本地取电模式。</li>
+     * <li>F0/13：配置累计用电量。</li>
+     * <li>F0/14：配置功率阈值。</li>
+     * <li>F0/15：配置店标识。</li>
+     * <li>F0/16：透传 MESH 配置指令。</li>
+     * <li>F0/17：插卡取电场景。</li>
+     * <li>F0/18：拔卡断电场景。</li>
+     * <li>F0/19：卫浴场景开。</li>
+     * <li>F0/1A：卫浴场景关。</li>
+     * <li>F1/01：立即取电 / 立即断电 / 立即取电并在 5 分钟后断电。</li>
+     * <li>F1/02：当前开始，1 小时后断电。</li>
+     * <li>F1/03：立即断电并清空标识。</li>
+     * <li>F1/04：立即执行欢迎模式。</li>
+     * <li>F1/05：控制 L1 继电器。</li>
+     * <li>F1/06：控制 L2 继电器。</li>
+     * <li>F1/07：闪烁联网指示灯 3 秒。</li>
+     * <li>F1/08：播报语音内容。</li>
+     * <li>F1/09：WIFI 固件升级到指定版本。</li>
+     * <li>F1/0A：UTC 对时。</li>
+     * <li>F2/01：请求上传全部 F0 配置。</li>
+     * <li>F2/02：请求上传指定配置。</li>
+     * <li>F2/03：请求立即上报 5 分钟事件包。</li>
+     * <li>F2/10：执行设备重启。</li>
+     * <li>F2/11：WIFI 主控恢复出厂设置。</li>
+     * <li>F3/01：BLE 透传到门锁。</li>
+     * <li>F3/02：串口透传到 MESH。</li>
+     * </ul>
+     *
+     * <p>接口：{@code POST /admin-api/iot/mqtt-gateway/debug/publish-service}。</p>
+     *
+     * <ul>
+     * <li>标准化网关 MAC 后校验传输参数与网关身份；F1/09 固件预检在在线检查前执行，F0/04/F0/05 关系及目标处理在在线检查后执行。</li>
+     * <li>F0/04：结构化请求登记绑定/解绑意图；绑定 content=槽位(01~14)+6B门锁MAC，解绑 content=00+真实MAC；此阶段不提前确认关系。</li>
+     * <li>F0/04 的 C3/02 是配置接受/回显过程；绑定由 C3/05、C3/06、C5/01 等匹配事件推进，解绑终态沿用真实 MAC 匹配的 C5/02。</li>
+     * <li>F0/05：每条命令仅携带一个 01~2A 槽位和一个从机 MAC；多从机由调用方拆成多次提交，不能把多个 MAC 拼入一个 content。</li>
+     * <li>F1/09：结构化请求按 firmwareId 做兼容及下载检查，保留合法的手工 1B contentHex，建立 OTA 跟踪；普通等待至少120秒，OTA至少30分钟。</li>
+     * <li>OTA 下发不等于升级完成；C2/05 为准备升级，C2/04 为升级成功，C2/06 为无需升级，C2/07 为失败。</li>
+     * <li>F1/0A：真正下发的 4B UTC 秒由 GatewayCommandService 最终生成/校验；本控制类不把页面旧时间直接当作权威时间。</li>
+     * <li>F2/03 请求立即上报 C1/01 事件包，不是 UTC 对时；F3/01 content 为门锁MAC+内部指令，C4/01 在当前 DEBUG 模式下是独立门锁日志。</li>
+     * <li>构造 GatewayDynamicCommandRequest 后调用 submitDynamic，使用其返回的真实帧、持久化命令及最终数据库状态构造响应；HTTP 成功不统一等于设备执行成功。</li>
+     * <li>当前业务控制类与测试控制类均保留 SOURCE_DEBUG、现有 VO、调试关系和回执策略；本方法尚未额外引入新的酒店/房间业务关联。</li>
+     * <li>完整 payloadHex 模式使用原下游解析链路；不要把列出的指令目录理解为本控制类已为每条指令增加专用业务实现。</li>
+     * </ul>
+     *
+     * @param reqVO 完整 payloadHex，或指令类型/子类型与 contentHex/contentText；同时包含网关、产品及可选固件/批次参数
+     * @return 实际下发帧、Topic、commandNo、commandId、状态、ACK 模式和可选 OTA 信息
+     * @throws RuntimeException 在线、协议、关系、固件校验或命令提交失败时，保留原异常上抛
+     */
     @PermitAll
     @PostMapping("/publish-service")
     @Operation(summary = "调试：通过公共GatewayCommandService创建正式命令并统一发布网关下行")
@@ -886,7 +1134,7 @@ public class LklGatewayMqttDebugController {
                 );
 
                 // F1/09 DEBUG 同样建立轻量 OTA 跟踪任务：
-                // C2/04、C2/05 只推进过程，C2/07 失败；真实升级成功由重启后的 firmwareVersion 上报确认。
+                // C2/05 只推进过程；C2/04 是协议定义的升级成功终态，C2/07 为失败，版本上报可补偿确认。
                 if (otaFirmware != null && persistedCommand != null) {
                     selfIotOtaManager.ensureDebugTrackingTask(persistedCommand, gatewayDevice, otaFirmware.getFirmware());
                 }
@@ -1342,6 +1590,18 @@ public class LklGatewayMqttDebugController {
         }
     }
 
+    /**
+     * 校验 F0/01 + F0/02 组合下发请求的公共参数与文本约束。
+     *
+     * <ul>
+     * <li>标准化后的 gatewayMac 必须为12位 HEX；productKey 和可选 QoS 必须匹配当前下发配置，retained=true 被拒绝。</li>
+     * <li>WiFi 名称至少1个 Java 字符、密码至少8个 Java 字符；两者 UTF-8 编码分别不得超过32B，不是仅看字符串长度。</li>
+     * </ul>
+     *
+     * @param reqVO WiFi 组合配置的原始请求
+     * @param gatewayMac 调用方已完成格式标准化的网关 MAC
+     * @throws IllegalArgumentException MAC、传输参数或 WiFi 文本不满足当前约束时
+     */
     private void validateWifiConfigPairRequest(LklGatewayMqttDebugWifiConfigReqVO reqVO, String gatewayMac) {
         if (gatewayMac == null || !gatewayMac.matches("^[0-9A-F]{12}$")) {
             throw new IllegalArgumentException("gatewayMac必须为12位HEX");
@@ -1364,6 +1624,20 @@ public class LklGatewayMqttDebugController {
         validateUtf8ProtocolText("WIFI密码", reqVO.getWifiPassword(), 8, 32);
     }
 
+    /**
+     * 按 Java 字符串长度及 UTF-8 字节数校验 F0 文本内容。
+     *
+     * <ul>
+     * <li>先拒绝空白文本并检查最小字符串长度，再计算 UTF-8 实际字节数与协议上限比较；中文会占用多个字节。</li>
+     * <li>只负责校验，不截断、不修改原文本，异常说明包含字段名及长度，不拼接密码等完整内容。</li>
+     * </ul>
+     *
+     * @param fieldName 用于异常说明的字段名称
+     * @param value 待校验文本
+     * @param minChars Java 字符串长度的下限
+     * @param maxBytes UTF-8 编码后的最大字节数
+     * @throws IllegalArgumentException 文本为空、过短或编码后过长时
+     */
     private void validateUtf8ProtocolText(String fieldName, String value, int minChars, int maxBytes) {
         if (StrUtil.isBlank(value)) {
             throw new IllegalArgumentException(fieldName + "不能为空");
@@ -1378,6 +1652,22 @@ public class LklGatewayMqttDebugController {
         }
     }
 
+    /**
+     * 从 WiFi 组合请求创建 F0/01 或 F0/02 的单条下发请求。
+     *
+     * <ul>
+     * <li>复用产品、网关、QoS 和等待时长，设置 F0 类型、步骤子类型、文本内容以及批次元数据，固定 retained=false。</li>
+     * <li>刻意将 commandId 置空，交由公共命令服务分别生成关联 ID，避免名称和密码两帧复用同一 ID。</li>
+     * </ul>
+     *
+     * @param source WiFi 组合请求
+     * @param gatewayMac 标准化后的网关 MAC
+     * @param batchId 两条命令共同的审计批次号
+     * @param batchStep 步骤标识，如 WIFI_NAME 或 WIFI_PASSWORD
+     * @param cmdSubTypeHex 01 表示名称，02 表示密码
+     * @param contentText 当前步骤的 WiFi 名称或密码文本
+     * @return 可交给 publishService 的独立 F0 命令请求
+     */
     private LklGatewayMqttDebugPublishReqVO buildWifiConfigChildRequest(
             LklGatewayMqttDebugWifiConfigReqVO source,
             String gatewayMac,
@@ -1401,6 +1691,17 @@ public class LklGatewayMqttDebugController {
         return child;
     }
 
+    /**
+     * 为组合 WiFi 操作的部分失败响应提取有限长度的异常说明。
+     *
+     * <ul>
+     * <li>异常或异常消息为空时返回“未知异常”，其它消息最长保留300个 Java 字符。</li>
+     * <li>这里只提取现有异常文本，不主动拼接请求内容；本方法不是通用敏感信息脱敏器。</li>
+     * </ul>
+     *
+     * @param ex 当前步骤的异常，可为空
+     * @return 长度受限的异常说明
+     */
     private String safeErrorMessage(Throwable ex) {
         if (ex == null || StrUtil.isBlank(ex.getMessage())) return "未知异常";
         String message = ex.getMessage();
@@ -1413,11 +1714,36 @@ public class LklGatewayMqttDebugController {
      *
      * 调试日志中不直接打印 contentText / contentHex，
      * 避免 WiFi 密码、设备密码等敏感内容进入日志。
+     *
+     * 获取文本长度，供指令元数据日志使用而不直接打印配置内容。
+     *
+     * <ul>
+     * <li>null 返回0，其余返回 Java 字符串长度；这里的数值不代表协议内容的 UTF-8 字节数。</li>
+     * </ul>
+     *
+     * @param value 需要记录长度的文本，可为空
+     * @return Java 字符串长度或0
      */
     private int lengthOf(String value) {
         return value == null ? 0 : value.length();
     }
 
+    /**
+     * 按网关及可选 F0/F1/F2/F3 指令签名查询现有下行历史。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/commands}。</p>
+     *
+     * <ul>
+     * <li>委托 listRecentMqttCommandsForDebug，沿用调试查询范围、底层命令类型筛选和 limit 限制。</li>
+     * <li>查询已保存的命令，不重新下发；返回的协议 commandId 与数据库主键、commandNo 不是同一字段。</li>
+     * </ul>
+     *
+     * @param gatewayMac 目标网关 MAC
+     * @param cmdType 可选指令类型，如 F0
+     * @param cmdSubType 可选指令子类型，如 05
+     * @param limit 请求记录数，默认50，实际范围由查询服务限制
+     * @return 该查询服务筛选后的近期下行历史
+     */
     @PermitAll
     @GetMapping("/commands")
     @Operation(summary = "调试：查询当前网关正式下行历史（不要求房间/设备绑定）")
@@ -1430,6 +1756,22 @@ public class LklGatewayMqttDebugController {
                 gatewayMac, cmdType, cmdSubType, limit));
     }
 
+    /**
+     * 查询后台真实消费并落库的 0x51 上行事件。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/events}。</p>
+     *
+     * <ul>
+     * <li>可查看 C1 心跳、C2 系统响应、C3 配置/搜索结果、C4 门锁日志、C5 BLE 关系事件等已经保存的上行记录。</li>
+     * <li>logId 是设备上行协议日志 ID；afterId 是数据库事件主键游标。这里查询历史，不创建 MQTT 订阅或模拟设备上报。</li>
+     * </ul>
+     *
+     * @param gatewayMac 要查询的网关 MAC
+     * @param logId 可选上行协议日志 ID 过滤条件
+     * @param afterId 可选数据库事件 ID，获取 ID 大于它的增量记录
+     * @param limit 请求记录数，默认50，沿用 Service 的范围限制
+     * @return 符合网关、日志 ID 及游标条件的上行事件
+     */
     @PermitAll
     @GetMapping("/events")
     @Operation(summary = "调试：查询当前网关真实上行事件（不要求房间/设备绑定）")
@@ -1442,6 +1784,23 @@ public class LklGatewayMqttDebugController {
                 gatewayMac, logId, afterId, limit));
     }
 
+    /**
+     * 查询网关主动上报与当前独立门锁日志流，供页面增量展示。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/events/reports}。</p>
+     *
+     * <ul>
+     * <li>显式设置禁止缓存响应头，再从数据库按 afterId 读取较新的事件，避免浏览器/代理复用旧 GET 结果。</li>
+     * <li>普通事件排除已匹配下行的命令回复；当前 Service 对 C4/01 门锁日志按 MAC 独立展示，兼容历史匹配字段。</li>
+     * <li>F2/03 触发的 C1/01 与周期心跳是否归入主动上报，沿用现有命令匹配和事件分类结果，不在此补发心跳 ACK。</li>
+     * </ul>
+     *
+     * @param gatewayMac 目标网关 MAC
+     * @param afterId 数据库事件主键增量游标，可为空
+     * @param limit 请求记录数，默认50
+     * @param response 用于写入 Cache-Control、Pragma 和 Expires 响应头
+     * @return 查询服务最终分类为 DEVICE_REPORT 的事件
+     */
     @PermitAll
     @GetMapping("/events/reports")
     @Operation(summary = "调试：查询网关主动上报；严格排除任何已关联下行命令的回复")
@@ -1458,6 +1817,23 @@ public class LklGatewayMqttDebugController {
                 gatewayMac, afterId, limit));
     }
 
+    /**
+     * 按当前 commandIds 精确查询对应指令回复，补偿页面未及时看到的异步回包。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/events/replies}。</p>
+     *
+     * <ul>
+     * <li>解析逗号分隔 ID，去空、去重并最多保留100个；这里使用 parseUnsignedLong，未单独增加协议 uint32 上限校验。</li>
+     * <li>服务同时利用协议 ID 和 matchedCommandNo 关联 F0/04、F0/05 等异步结果，不要求所有上行 logId 都回显下发 commandId。</li>
+     * <li>只返回与请求 ID 相关且分类为 COMMAND_RESPONSE 的记录；同网关其它历史回复、主动上报及独立 C4/01 日志不能据此混入本轮回复。</li>
+     * </ul>
+     *
+     * @param gatewayMac 命令所属网关 MAC
+     * @param commandIds 当前操作的协议关联 ID，以逗号分隔；不是数据库主键列表
+     * @param limit 请求回复数，默认200，实际上限沿用 Service
+     * @return 当前 commandIds 对应的真实命令回复
+     * @throws IllegalArgumentException commandIds 中存在无法按无符号 long 解析的值时
+     */
     @PermitAll
     @GetMapping("/events/replies")
     @Operation(summary = "调试：按commandId批量精确补偿设备回复；严格只返回当前commandIds相关回复，兼容F0/04异步logId")
@@ -1481,6 +1857,24 @@ public class LklGatewayMqttDebugController {
         return success(selfIotDeviceService.listMqttRepliesForDebug(gatewayMac, ids, limit));
     }
 
+    /**
+     * 将每个当前 commandId 组织成一条下发及其0到多条回复的追踪结果。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/command-traces}。</p>
+     *
+     * <ul>
+     * <li>解析、去重并限制最多100个 ID；回复查询最多500条，命令明细从当前最近最多200条历史候选中补齐。</li>
+     * <li>优先使用 matchedProtocolCommandId 归属，必要时回退到请求中已有的 logId；按事件数据库 ID 排序，保留过程与终态等多条回复。</li>
+     * <li>找不到历史命令明细时仍返回该 ID 的追踪占位；命令历史覆盖范围沿用 Service 筛选规则，不保证任意久远命令都能补齐。</li>
+     * <li>replyCount 和兼容旧前端的 reportCount 都记录该追踪包含的回复数，不把它们解释成独立主动上报数量。</li>
+     * </ul>
+     *
+     * @param gatewayMac 目标网关 MAC
+     * @param commandIds 待追踪的协议关联 ID，以逗号分隔
+     * @param limit 回复候选条数，默认500，本方法限制到1~500
+     * @return 按请求 ID 顺序组织的下发与多条回复追踪结果
+     * @throws IllegalArgumentException commandIds 包含非法无符号 long 文本时
+     */
     @PermitAll
     @GetMapping("/command-traces")
     @Operation(summary = "调试：按commandId返回一条下发关联的0..N条真实设备回复（不含主动上报）")
@@ -1557,6 +1951,21 @@ public class LklGatewayMqttDebugController {
         return success(new ArrayList<>(traces.values()));
     }
 
+    /**
+     * 模拟设备向 thing/event 发布 0x51 上行帧，用于核对解析和既有消费链路。
+     *
+     * <p>接口：{@code POST /admin-api/iot/mqtt-gateway/debug/publish-event}。</p>
+     *
+     * <ul>
+     * <li>先构造或解析上行帧，核对请求网关 MAC 与帧内 MAC，再选择原始二进制或兼容 ASCII HEX 文本发布。</li>
+     * <li>后台 MQTT 客户端未 READY 或发布异常时返回原错误结果；发布成功后返回协议解析字段，不代表订阅端已完成全部业务落库。</li>
+     * <li>这是实际向 Broker 发布 event 的模拟入口；被当前消费链路接收后可能触发事件保存、状态或回执处理，不能当作纯本地解析。</li>
+     * </ul>
+     *
+     * @param reqVO 完整上行 HEX，或 UTC/logId/日志类型/子类型/内容，以及可选 ASCII HEX 模拟发布参数
+     * @return MQTT 发布结果和已解析的上行协议字段
+     * @throws Exception 签名保留原有异常声明，解析与参数错误按原实现传播
+     */
     @PermitAll
     @PostMapping("/publish-event")
     @Operation(summary = "调试：模拟网关发布上行event并返回协议解析结果")
@@ -1634,6 +2043,21 @@ public class LklGatewayMqttDebugController {
         return success(resp);
     }
 
+    /**
+     * 返回网关 service/event Topic、后台订阅信息及 F0/01、C1/01 示例帧。
+     *
+     * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/subscribe-info}。</p>
+     *
+     * <ul>
+     * <li>设备订阅 thing/service、发布 thing/event；后台优先展示配置中首个事件订阅，否则回退默认共享事件主题。</li>
+     * <li>返回的 C1/01 示例是18B事件快照内容；同时返回有效心跳周期与丢失周期数，便于核对当前运行配置。</li>
+     * <li>方法只生成查看信息和示例 payload，不实际订阅、发布，也不修改心跳配置。</li>
+     * </ul>
+     *
+     * @param productKey 用于构建设备 Topic 的产品标识
+     * @param gatewayMac 用于构建 Topic 和示例帧的网关 MAC
+     * @return Topic、共享组、心跳参数和协议示例
+     */
     @PermitAll
     @GetMapping("/subscribe-info")
     @Operation(summary = "调试：查看mqtt.fx订阅/发布Topic与示例Payload")
@@ -1661,6 +2085,16 @@ public class LklGatewayMqttDebugController {
         return success(resp);
     }
 
+    /**
+     * 查找当前 MQTT5 配置中的首个事件订阅过滤器。
+     *
+     * <ul>
+     * <li>按 subscriptions[0] 到 subscriptions[15] 顺序读取环境配置，返回第一个非空且包含 /thing/event 的值。</li>
+     * <li>本方法不创建订阅，也不检验完整 MQTT 过滤器语法；找不到时返回 null，供 subscribeInfo 使用默认主题。</li>
+     * </ul>
+     *
+     * @return 首个匹配的事件订阅过滤器，未找到则为 null
+     */
     private String resolveConfiguredEventSubscription() {
         for (int i = 0; i < 16; i++) {
             String value = environment.getProperty("lkl.iot.mqtt5.subscriptions[" + i + "].topic-filter");
@@ -1671,6 +2105,17 @@ public class LklGatewayMqttDebugController {
         return null;
     }
 
+    /**
+     * 从事件订阅过滤器中提取 MQTT 共享订阅组名称。
+     *
+     * <ul>
+     * <li>仅处理以 $share/ 开头并含后续主题分隔符的字符串；如 $share/lkl-prod/sys/+/+/thing/event 提取 lkl-prod。</li>
+     * <li>普通订阅或不完整字符串返回 null；不改变订阅组，也不建立新的 MQTT 会话。</li>
+     * </ul>
+     *
+     * @param topicFilter 待解析的订阅过滤器
+     * @return 共享组名称，普通订阅或不完整结构返回 null
+     */
     private String resolveSharedGroup(String topicFilter) {
         if (StrUtil.isBlank(topicFilter) || !topicFilter.startsWith("$share/")) return null;
         String remain = topicFilter.substring("$share/".length());
@@ -1684,6 +2129,19 @@ public class LklGatewayMqttDebugController {
      * 则必须确认 device_type=1；如果门锁尚未入库，不因缺少 h_device 记录而阻断。
      * 不要求已绑定酒店/房间，也不检查它在正式业务里是否属于其它网关。MAC 格式、
      * F0/04 7B 格式、槽位范围以及“当前网关不能重复绑定同一门锁”仍属于调试协议/关系层硬约束。
+     *
+     * 识别结构化 F0/04 请求，并登记当前网关与门锁的绑定/解绑操作意图。
+     *
+     * <ul>
+     * <li>本方法只检查请求中的 cmdTypeHex/cmdSubTypeHex，不从完整 payloadHex 推导 F0/04 关系上下文；非结构化 F0/04 返回 null。</li>
+     * <li>content 必须为7B，第一字节00表示按真实 MAC 解绑，01~14表示绑定槽位；后6B是目标门锁 MAC。</li>
+     * <li>prepareBind/prepareUnbind 只准备意图；成功关系由后续匹配的设备业务回执确认。解绑上下文槽位来自当前关系，不写回下行 payload。</li>
+     * </ul>
+     *
+     * @param reqVO 包含 F0/04 指令字段、7B contentHex 及可选 commandId 的请求
+     * @param gatewayMac 标准化后的目标网关 MAC
+     * @return 门锁 MAC、槽位和解绑标记；不匹配该结构化指令时为 null
+     * @throws IllegalArgumentException 内容长度、槽位或关系准备校验失败时
      */
     private F004DebugContext resolveAndPrepareF004(LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
         if (!"F0".equalsIgnoreCase(StrUtil.trim(reqVO.getCmdTypeHex()))
@@ -1719,6 +2177,17 @@ public class LklGatewayMqttDebugController {
     /**
      * 识别 F0/05 单条搜索目标。协议一条命令只能携带一个 slot + 一个从机MAC；
      * “第1...N个从机”必须由调用方拆成 N 条独立命令，而不是把多个MAC拼进一条 content。
+     *
+     * 从结构化请求或完整下行帧识别 F0/05 的单个从机搜索目标。
+     *
+     * <ul>
+     * <li>完整 payloadHex 优先，由协议解析器读取类型、子类型和内容；随后统一校验 content=1B槽位+6B从机MAC。</li>
+     * <li>槽位仅允许01~2A，不要求从机必须是门锁；多个搜索目标需调用方逐条下发，返回值只描述当前一条命令。</li>
+     * </ul>
+     *
+     * @param reqVO F0/05 的结构化参数或完整 payloadHex
+     * @return 搜索槽位和从机 MAC；不是 F0/05 时为 null
+     * @throws IllegalArgumentException 下行帧或 F0/05 内容、槽位不合法时
      */
     private F005DebugContext resolveF005(LklGatewayMqttDebugPublishReqVO reqVO) {
         String commandType = StrUtil.trim(reqVO.getCmdTypeHex());
@@ -1756,6 +2225,17 @@ public class LklGatewayMqttDebugController {
      * <p>F0/05 也是 1B 槽位 + 6B MAC，但它是通用从机广播搜索，协议预留 01~2A，
      * 不能把目标强制限定为门锁；这里只做 7B 与槽位范围校验。</p>
      * <p>完整 payloadHex 也必须经过解析，不能因为使用 Raw 模式绕过类型校验。</p>
+     *
+     * 校验带目标 MAC 的 F0/04、F0/05、F3/01 请求，完整帧模式也执行类型识别。
+     *
+     * <ul>
+     * <li>F0/05 校验7B搜索内容和01~2A槽位后直接返回，不把从机类型强制限定为门锁。</li>
+     * <li>F3/01 校验6B门锁MAC加完整内部指令的透传结构；F0/04 和 F3/01 提取到目标 MAC 后调用 requireLock。</li>
+     * <li>完整 payloadHex 优先解析，以免 Raw 模式绕过类型检查；具体设备是否入库及可识别行为沿用身份识别服务。</li>
+     * </ul>
+     *
+     * @param reqVO 含设备 MAC 的配置、搜索或透传请求
+     * @throws IllegalArgumentException 协议结构或目标设备身份不满足原有校验时
      */
     private void validateReferencedDeviceTarget(LklGatewayMqttDebugPublishReqVO reqVO) {
         String commandType = StrUtil.trim(reqVO.getCmdTypeHex());
@@ -1817,6 +2297,20 @@ public class LklGatewayMqttDebugController {
      * 用于校验目标网关、固件文件和下载 URL；但 wire contentHex 由测试人员手工输入。
      * 服务端只要求它是合法 1B HEX，不再强制与 version.version 计算值相同。
      * 这样测试阶段可以故意发送错误版本字节，观察网关的容错与回包。</p>
+     *
+     * 处理结构化 F1/09 OTA 的参考固件与实际下发版本字节。
+     *
+     * <ul>
+     * <li>完整 payloadHex 模式及非 F1/09 指令直接返回 null，不进入此固件 ID 预检分支。</li>
+     * <li>先校验手工 contentHex 是合法1B HEX，再按 firmwareId 重新读取固件、校验当前网关兼容性和下载 URL。</li>
+     * <li>将 reqVO.contentText 清空，把规范化的实际版本字节写回请求与 ResolvedFirmware；与参考版本不一致时只告警，保留当前异常值测试语义。</li>
+     * <li>返回值用于后续命令审计、响应和 OTA 跟踪；此方法本身不发布 F1/09，也不确认设备升级完成。</li>
+     * </ul>
+     *
+     * @param reqVO 包含 F1/09、firmwareId 和手工 contentHex 的请求，会规范化其内容字段
+     * @param gatewayMac 标准化后的目标网关 MAC
+     * @return 参考固件和实际1B下发字节；不进入该结构化流程时为 null
+     * @throws IllegalArgumentException 版本字节、固件记录、兼容性或下载检查失败时
      */
     private GatewayOtaFirmwareDebugService.ResolvedFirmware resolveAndPrepareF109(
             LklGatewayMqttDebugPublishReqVO reqVO, String gatewayMac) {
@@ -1856,6 +2350,18 @@ public class LklGatewayMqttDebugController {
         return resolved;
     }
 
+    /**
+     * 将 F1/09 手工固件版本内容规范化为单字节 HEX。
+     *
+     * <ul>
+     * <li>移除0x/0X前缀与空白，转为大写，再要求恰好两个十六进制字符，例如23。</li>
+     * <li>这里只检查字节格式，不计算固件版本，也不强制与版本管理的参考字节相同。</li>
+     * </ul>
+     *
+     * @param contentHex 用户提供的 F1/09 版本字节文本
+     * @return 规范化后的两位大写 HEX
+     * @throws IllegalArgumentException 内容为空或不是合法1B HEX时
+     */
     private String normalizeF109ManualContentHex(String contentHex) {
         if (StrUtil.isBlank(contentHex)) {
             throw new IllegalArgumentException("F1/09 请手工输入 1B HEX，例如 23");
@@ -1871,6 +2377,17 @@ public class LklGatewayMqttDebugController {
         return value;
     }
 
+    /**
+     * 校验所有单条下发请求的共享传输约束。
+     *
+     * <ul>
+     * <li>新版0x50帧不接受旧 checkPasswordHex/checksumHex 尾部字段；productKey、可选 QoS 必须匹配当前下发配置。</li>
+     * <li>retained=true 被拒绝，避免历史控制命令在设备重连时重放；这里保留原命名，并未为业务入口另建传输配置。</li>
+     * </ul>
+     *
+     * @param reqVO 单条协议下发请求
+     * @throws IllegalArgumentException 旧尾部字段、产品、QoS 或 retained 与原配置要求不符时
+     */
     private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
             throw new IllegalArgumentException("新版下行协议不再接受checkPasswordHex/checksumHex，请删除旧版尾部校验字段");
@@ -1890,10 +2407,29 @@ public class LklGatewayMqttDebugController {
         }
     }
 
+    /**
+     * 取得统一下行 service Topic 使用的产品标识。
+     *
+     * <ul>
+     * <li>优先使用 SelfIotGatewayDispatchProperties.productKey，为空时回退 GATEWAY_BASIC；供请求校验及实际 Topic 构造共同使用。</li>
+     * </ul>
+     *
+     * @return 当前配置或默认的产品标识
+     */
     private String configuredProductKey() {
         return StrUtil.blankToDefault(gatewayDispatchProperties.getProductKey(), "GATEWAY_BASIC");
     }
 
+    /**
+     * 取得统一下行发布使用的 QoS 并校验 MQTT 合法范围。
+     *
+     * <ul>
+     * <li>未配置时回退 DEFAULT_QOS=1；允许配置0、1或2，这里只检查范围，不额外强制业务 QoS1。</li>
+     * </ul>
+     *
+     * @return 0~2范围内的当前下发 QoS
+     * @throws IllegalStateException 配置 QoS 不在0~2范围时
+     */
     private int configuredQos() {
         Integer qos = gatewayDispatchProperties.getMqttQos();
         int value = qos == null ? DEFAULT_QOS : qos;
@@ -1901,6 +2437,19 @@ public class LklGatewayMqttDebugController {
         return value;
     }
 
+    /**
+     * 为 publishEvent 模拟入口取得合法的0x51上行协议内容。
+     *
+     * <ul>
+     * <li>完整 payloadHex 非空时优先解析并返回原始二进制；否则要求 logTypeHex/logSubTypeHex，并按 HEX内容、UTF-8文本、空内容顺序构造。</li>
+     * <li>未传 UTC 时使用当前服务器 UTC 秒，未传 logId 时使用模拟默认值1；该 logId 不自动代表某条下发 commandId。</li>
+     * <li>只生成/校验字节数组，尚未向 MQTT 发布；ASCII HEX 兼容发布的外层编码由 publishEvent 决定。</li>
+     * </ul>
+     *
+     * @param reqVO 完整上行帧或上行时间、日志 ID、类型、子类型和内容字段
+     * @return 经解析校验或构造得到的0x51协议字节数组
+     * @throws IllegalArgumentException 上行帧或日志类型等必要字段不合法时
+     */
     private byte[] resolveUplinkPayload(LklGatewayMqttDebugPublishEventReqVO reqVO) {
         if (StrUtil.isNotBlank(reqVO.getPayloadHex())) {
             byte[] payload = LklHexUtils.fromHex(reqVO.getPayloadHex());
@@ -1926,6 +2475,16 @@ public class LklGatewayMqttDebugController {
                 reqVO.getLogTypeHex(), reqVO.getLogSubTypeHex(), LklHexUtils.toHex(content));
     }
 
+    /**
+     * 从 MQTT 模拟发布异常中提取更接近底层的原因。
+     *
+     * <ul>
+     * <li>最多沿 cause 链前进8层，并避免直接自引用循环；用于发布错误提示和诊断日志，不改变异常处理结果。</li>
+     * </ul>
+     *
+     * @param throwable 可能包裹 MQTT 发布失败原因的异常，可为空
+     * @return 有限层级内最深原因，输入为空时为 null
+     */
     private Throwable rootCause(Throwable throwable) {
         Throwable current = throwable;
         int guard = 0;
@@ -1935,6 +2494,17 @@ public class LklGatewayMqttDebugController {
         return current == null ? throwable : current;
     }
 
+    /**
+     * 统一网关、门锁或从机 MAC 的文本表现形式。
+     *
+     * <ul>
+     * <li>去掉首尾空白、冒号、连字符及普通空格，并转为大写；例如带分隔符 MAC 变为12位紧凑文本。</li>
+     * <li>null 保持 null；本方法仅做格式标准化，不检查长度和 HEX 合法性，后续校验仍由调用路径执行。</li>
+     * </ul>
+     *
+     * @param mac 待标准化的 MAC 文本，可为空
+     * @return 无常用分隔符的大写 MAC 文本，或 null
+     */
     private String normalizeMac(String mac) {
         return mac == null ? null : mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
     }

@@ -12,7 +12,7 @@ public class IotDevicePageReqVO extends PageParam {
      * <p>该字段有两种使用语义：</p>
      * <ul>
      *     <li>/iot/device/page：兼容旧页面，仍可与 X-Store-Id 顶部门店共同限定当前门店；</li>
-     *     <li>/iot/device/management-page：设备管理专用显式筛选条件，只认页面传入值，完全忽略 X-Store-Id。</li>
+     *     <li>/iot/device/management-page：门店必填，只使用参数 storeId；缺失/无权限返回空页，其他条件在当前门店内搜索。</li>
      * </ul>
      */
     private Long storeId;

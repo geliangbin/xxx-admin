@@ -11,6 +11,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.device.vo.DevicePageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -20,6 +22,17 @@ import java.util.Map;
 
 @Mapper
 public interface DeviceMapper extends BaseMapperX<DeviceDO> {
+
+    /** 串行化同一网关的F0/04槽位分配。调用者必须运行在数据库事务中。 */
+    @Select("SELECT id FROM h_device WHERE id = #{gatewayId} AND deleted = 0 FOR UPDATE")
+    Long lockGatewayForPhysicalBinding(@Param("gatewayId") Long gatewayId);
+
+
+    /** 对每把门锁加数据库行锁：串行化“两个不同网关争抢同一门锁”的操作。 */
+    @Select("SELECT id FROM h_device WHERE id = #{childId} AND deleted = 0 FOR UPDATE")
+    Long lockChildForPhysicalBinding(@Param("childId") Long childId);
+
+
 
     default PageResult<DeviceDO> selectPage(DevicePageReqVO reqVO) {
         return selectPage(reqVO, buildDeviceQueryWrapper(reqVO, true));

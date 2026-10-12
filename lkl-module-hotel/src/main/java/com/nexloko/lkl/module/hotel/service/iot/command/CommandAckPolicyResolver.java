@@ -43,6 +43,9 @@ public class CommandAckPolicyResolver {
             // 无法识别的历史/HTTP命令保持原行为：等待显式ACK/超时，避免静默改变现网语义。
             return ACK_MODE_STRICT;
         }
+        // 正式远程开锁的独立C4/01日志不具有唯一命令回显：不可把其它操作的B1/C4误判为本次开锁成功。
+        if ("remote_normal_unlock".equals(command.getAction()) || "remote_emergency_unlock".equals(command.getAction()))
+            return ACK_MODE_NONE;
         // DEBUG F3/01 的 C4/01 是按门锁 MAC 上报的独立日志，logId 不回显下发 commandId。
         // Broker 接受即结束调试命令的投递状态，不能把异步门锁日志强行关联或判为超时。
         if (signature.type == 0xF3 && signature.subType == 0x01
@@ -100,7 +103,8 @@ public class CommandAckPolicyResolver {
             return type == 0xC2 && subType == 0x03 && matchesUtcEcho(expected, context);
         }
         if (expected.type == 0xF1 && expected.subType == 0x09) {
-            return type == 0xC2 && subType >= 0x04 && subType <= 0x07 && matchesEcho(expected, context);
+            return type == 0xC2 && subType >= 0x04 && subType <= 0x07 && matchesEcho(expected, context)
+                    && matchesExactOtaVersionEcho(expected, context);
         }
         if (expected.type == 0xF2 && expected.subType == 0x01) {
             return type == 0xC3 && subType == 0x01;
@@ -161,9 +165,9 @@ public class CommandAckPolicyResolver {
 
     public boolean isProgressEvent(UplinkEventContext context) {
         if (context == null) return false;
+        // 协议 PDF：C2/04=升级成功(终态)，C2/05=准备升级(过程)。
         if (Integer.valueOf(0xC2).equals(context.getLogType())
-                && (Integer.valueOf(0x04).equals(context.getLogSubType())
-                || Integer.valueOf(0x05).equals(context.getLogSubType()))) return true;
+                && Integer.valueOf(0x05).equals(context.getLogSubType())) return true;
         return Integer.valueOf(0xC3).equals(context.getLogType())
                 && Integer.valueOf(0x05).equals(context.getLogSubType());
     }
@@ -212,6 +216,16 @@ public class CommandAckPolicyResolver {
         Integer echoType = oneByte(payload == null ? null : payload.get("echoCmdType"));
         Integer echoSubType = oneByte(payload == null ? null : payload.get("echoCmdSubType"));
         return echoType != null && echoSubType != null && echoType == expected.type && echoSubType == expected.subType;
+    }
+
+    /** OTA 回执必须回显同一版本，防止同一命令 ID 被旧固件/错包误判成功。 */
+    private boolean matchesExactOtaVersionEcho(ProtocolSignature expected, UplinkEventContext context) {
+        if (expected.content == null || expected.content.length != 1 || context.getPayload() == null) return false;
+        Object echoLength = context.getPayload().get("echoContentLength");
+        Object echoContent = context.getPayload().get("echoContentHex");
+        if (!(echoLength instanceof Number) || ((Number) echoLength).intValue() != 1 || echoContent == null) return false;
+        String hex = String.valueOf(echoContent).trim();
+        return hex.matches("(?i)[0-9a-f]{2}") && hex.equalsIgnoreCase(LklHexUtils.toHex(expected.content));
     }
 
     @SuppressWarnings("unchecked")
