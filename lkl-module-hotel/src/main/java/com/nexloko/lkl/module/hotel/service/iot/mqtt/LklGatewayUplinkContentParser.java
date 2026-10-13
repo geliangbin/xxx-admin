@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -36,7 +37,7 @@ public final class LklGatewayUplinkContentParser {
         if (type == 0xC1 && subType == 0x01) return "5分钟事件包-网关";
         if (type == 0xC2 && subType == 0x01) return "ESP主控重启成功";
         if (type == 0xC2 && subType == 0x02) return "WIFI恢复出厂设置成功";
-        if (type == 0xC2 && subType == 0x03) return "UTC对时成功";
+        if (type == 0xC2 && subType == 0x03) return "北京时间对时成功（回显）";
         if (type == 0xC2 && subType == 0x04) return "升级事件-升级成功";
         if (type == 0xC2 && subType == 0x05) return "升级事件-准备升级";
         if (type == 0xC2 && subType == 0x06) return "升级事件-版本一致无需升级";
@@ -130,9 +131,17 @@ public final class LklGatewayUplinkContentParser {
                 warnings.add("C2/03需要4字节UTC秒");
                 return;
             }
-            long seconds = unsignedInt32(content, 0);
-            fields.put("utcSeconds", seconds);
-            fields.put("utcTime", Instant.ofEpochSecond(seconds).toString());
+            long wireSeconds = unsignedInt32(content, 0);
+            fields.put("timeEncoding", "CHINA_UTC_PLUS_8");
+            fields.put("wireSeconds", wireSeconds);
+            if (wireSeconds >= GatewayChinaTimeSync.CHINA_OFFSET_SECONDS) {
+                long utcSeconds = GatewayChinaTimeSync.toUtcSeconds(wireSeconds);
+                fields.put("chinaTime", GatewayChinaTimeSync.formatChinaTime(wireSeconds));
+                fields.put("utcSeconds", utcSeconds);
+                fields.put("utcTime", Instant.ofEpochSecond(utcSeconds).toString());
+            } else {
+                warnings.add("C2/03北京时间编码小于28800，无法还原真实UTC；保留原始wireSeconds");
+            }
             if (content.length > 4) fields.put("trailingHex", hex(content, 4, content.length));
             return;
         }

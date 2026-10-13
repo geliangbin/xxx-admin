@@ -182,19 +182,20 @@ public class CommandAckPolicyResolver {
     }
 
     /**
-     * F1/0A 不能只凭 C2/03 类型就判定成功。设备回执 content 必须与本次下发的 4B UTC 完全一致，
-     * 否则同 commandId 下的异常/旧回包会被错误标记成“UTC对时成功”。
+     * F1/0A 不能只凭 C2/03 类型就判定成功。设备回执 content 必须与本次下发的
+     * 4B 中国时间固件编码（真实 UTC 秒+28800）完全一致；否则旧回包可能误判成功。
      */
     private boolean matchesUtcEcho(ProtocolSignature expected, UplinkEventContext context) {
         if (expected.content == null || expected.content.length != 4 || context == null) return false;
 
-        // 0x51帧头自带事件UTC。它不要求与TX字节完全相同（设备处理/上报可能跨秒），
-        // 但必须落在本次对时值附近，避免旧缓存回包或设备时钟明显异常仍被判成功。
-        long expectedUtc = unsignedInt32(expected.content);
+        // F1/0A TX content 是“标准UTC+8”，但 0x51 帧头的事件UTC不一定已转为本地编码：
+        // 接受 5 秒内的标准UTC或设备端直接回显的本地编码，仍须校验下方 4B 严格一致。
+        long expectedWireSeconds = unsignedInt32(expected.content);
         Long reportUtc = context.getUtcSeconds();
-        if (reportUtc == null || Math.abs(reportUtc - expectedUtc) > 5L) return false;
+        if (reportUtc == null || !GatewayChinaTimeSync.matchesEchoHeaderTime(expectedWireSeconds, reportUtc, 5L))
+            return false;
 
-        // C2/03 content 是本次F1/0A的业务回显，必须逐字节与TX UTC完全一致。
+        // C2/03 content 是本次F1/0A的业务回显，必须逐字节与TX中国时间编码完全一致。
         String actualHex = firstText(
                 context.getContentHex(),
                 context.getPayload() == null ? null : context.getPayload().get("contentHex"));

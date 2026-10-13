@@ -128,9 +128,15 @@ public class GatewayCommandService {
         payload.put("downlinkTrailerPresent", false);
         payload.put("frameHex", LklHexUtils.toHex(frameBytes));
         if (isUtcSyncCommand(frame.getCommandType(), frame.getCommandSubType())) {
-            long utcSeconds = unsignedInt32(frame.getContent());
+            long wireSeconds = unsignedInt32(frame.getContent());
+            long utcSeconds = GatewayChinaTimeSync.toUtcSeconds(wireSeconds);
             payload.put("utcGeneratedByServer", utcGeneratedByServer);
             payload.put("utcServerValidated", true);
+            payload.put("timeEncoding", "CHINA_UTC_PLUS_8");
+            payload.put("wireSeconds", wireSeconds);
+            payload.put("wireHex", frame.getContentHex());
+            payload.put("chinaTime", GatewayChinaTimeSync.formatChinaTime(wireSeconds));
+            // UTC 字段始终是真实 Unix epoch，避免日志与其它业务重复 +8 小时。
             payload.put("utcSeconds", utcSeconds);
             payload.put("utcTime", Instant.ofEpochSecond(utcSeconds).toString());
         }
@@ -150,20 +156,20 @@ public class GatewayCommandService {
     /**
      * 运行时派生协议字段统一在服务端最终生成。
      *
-     * <p>F1/0A 的 content=4B 当前 UTC 秒，客户端传入值只用于兼容旧调用方，不再作为可信时间源。
-     * 这样浏览器停留时间、前端缓存或手工 Raw JSON 都不会把旧时间真正发给设备。</p>
+     * <p>F1/0A 的 content=4B「真实 UTC 秒 + 28800」。结构化调用的客户端传入值
+     * 不作为可信时间源；手动完整 payloadHex 则必须符合新的固件兼容编码和时效校验。</p>
      */
     private void validateRuntimeDerivedRawFrame(LklGatewayMqttFrame frame) {
         if (frame == null || !isUtcSyncCommand(frame.getCommandType(), frame.getCommandSubType())) return;
         if (frame.getContent() == null || frame.getContent().length != 4) {
-            throw new IllegalArgumentException("F1/0A payloadHex 的 UTC content 必须为4字节");
+            throw new IllegalArgumentException("F1/0A payloadHex 的北京时间编码 content 必须为4字节");
         }
-        long utcSeconds = unsignedInt32(frame.getContent());
-        long nowSeconds = Instant.now().getEpochSecond();
-        long skewSeconds = Math.abs(nowSeconds - utcSeconds);
+        long wireSeconds = unsignedInt32(frame.getContent());
+        long nowUtcSeconds = Instant.now().getEpochSecond();
+        long skewSeconds = Math.abs(nowUtcSeconds - GatewayChinaTimeSync.toUtcSeconds(wireSeconds));
         if (skewSeconds > 5L) {
-            throw new IllegalArgumentException("F1/0A payloadHex 中的 UTC 已过期 " + skewSeconds
-                    + " 秒；UTC对时必须使用当前时间，建议使用结构化 cmdTypeHex/cmdSubTypeHex 请求由服务端自动生成");
+            throw new IllegalArgumentException("F1/0A payloadHex 中的北京时间编码已偏离当前时间 " + skewSeconds
+                    + " 秒；应使用 UTC + 28800 的 4B 编码，建议使用结构化 cmdTypeHex/cmdSubTypeHex 自动生成");
         }
     }
 
@@ -171,9 +177,9 @@ public class GatewayCommandService {
         if (!isUtcSyncCommand(request.getCmdTypeHex(), request.getCmdSubTypeHex())) {
             return;
         }
-        long utcSeconds = Instant.now().getEpochSecond();
+        long wireSeconds = GatewayChinaTimeSync.toWireSeconds(Instant.now().getEpochSecond());
         request.setContentText(null);
-        request.setContentHex(String.format("%08X", utcSeconds & 0xFFFFFFFFL));
+        request.setContentHex(String.format("%08X", wireSeconds));
     }
 
     private boolean isUtcSyncCommand(String typeHex, String subTypeHex) {

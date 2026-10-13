@@ -106,12 +106,12 @@ public class LklGatewayMqttDebugController {
     @Resource private SelfIotCommandMapper commandMapper;
 
     /**
-     * 获取服务器权威时间，供页面预览及 F1/0A UTC 对时准备使用。
+     * 获取服务器权威时间，供页面预览及 F1/0A 北京时间编码对时准备使用。
      *
      * <p>接口：{@code GET /admin-api/iot/mqtt-gateway/debug/server-time}。</p>
      *
      * <ul>
-     * <li>同时返回毫秒/秒时间戳、UTC ISO 时间、服务器时区及当前时区偏移；时间戳本身不需要叠加时区偏移。</li>
+     * <li>返回标准 Unix 毫秒/秒时间戳、UTC ISO、时区信息；只有 F1/0A 设备指令 content 由公共命令服务额外+28800。</li>
      * <li>本方法不下发 F1/0A；真正的对时命令仍从 publishService 进入公共命令服务，由服务端最终生成时间字段。</li>
      * </ul>
      *
@@ -549,7 +549,7 @@ public class LklGatewayMqttDebugController {
      * <li>F1/07：闪烁联网指示灯 3 秒。</li>
      * <li>F1/08：播报语音内容。</li>
      * <li>F1/09：WIFI 固件升级到指定版本。</li>
-     * <li>F1/0A：UTC 对时。</li>
+     * <li>F1/0A：中国区固件对时，4B内容=标准UTC秒+28800。</li>
      * <li>F2/01：请求上传全部 F0 配置。</li>
      * <li>F2/02：请求上传指定配置。</li>
      * <li>F2/03：请求立即上报 5 分钟事件包。</li>
@@ -568,7 +568,7 @@ public class LklGatewayMqttDebugController {
      * <li>F0/05：每条命令仅携带一个 01~2A 槽位和一个从机 MAC；多从机由调用方拆成多次提交，不能把多个 MAC 拼入一个 content。</li>
      * <li>F1/09：结构化请求按 firmwareId 做兼容及下载检查，保留合法的手工 1B contentHex，建立 OTA 跟踪；普通等待至少120秒，OTA至少30分钟。</li>
      * <li>OTA 下发不等于升级完成；C2/05 为准备升级，C2/04 为升级成功，C2/06 为无需升级，C2/07 为失败。</li>
-     * <li>F1/0A：真正下发的 4B UTC 秒由 GatewayCommandService 最终生成/校验；本控制类不把页面旧时间直接当作权威时间。</li>
+     * <li>F1/0A：真正下发的 4B 中国时间编码（UTC秒+28800）由 GatewayCommandService 最终生成/校验；本控制类不以页面旧时间为权威。</li>
      * <li>F2/03 请求立即上报 C1/01 事件包，不是 UTC 对时；F3/01 content 为门锁MAC+内部指令，C4/01 在当前 DEBUG 模式下是独立门锁日志。</li>
      * <li>构造 GatewayDynamicCommandRequest 后调用 submitDynamic，使用其返回的真实帧、持久化命令及最终数据库状态构造响应；HTTP 成功不统一等于设备执行成功。</li>
      * <li>当前业务控制类与测试控制类均保留 SOURCE_DEBUG、现有 VO、调试关系和回执策略；本方法尚未额外引入新的酒店/房间业务关联。</li>

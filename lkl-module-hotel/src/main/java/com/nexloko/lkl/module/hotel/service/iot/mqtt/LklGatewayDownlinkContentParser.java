@@ -5,6 +5,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtoc
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -104,7 +105,7 @@ public final class LklGatewayDownlinkContentParser {
                 case 0x07: return "闪烁联网指示灯3秒";
                 case 0x08: return "播报语音内容";
                 case 0x09: return "WIFI固件升级到指定版本";
-                case 0x0A: return "UTC对时";
+                case 0x0A: return "北京时间对时（UTC+8编码）";
                 default: return UNKNOWN_COMMAND;
             }
         }
@@ -322,7 +323,17 @@ public final class LklGatewayDownlinkContentParser {
                 break;
             case 0x0A:
                 requireExactLength(content, 4, "F1/0A", warnings);
-                if (content.length >= 4) putUtc(fields, "utc", unsignedInt32(content, 0));
+                if (content.length >= 4) {
+                    long wireSeconds = unsignedInt32(content, 0);
+                    fields.put("timeEncoding", "CHINA_UTC_PLUS_8");
+                    fields.put("wireSeconds", wireSeconds);
+                    if (wireSeconds >= GatewayChinaTimeSync.CHINA_OFFSET_SECONDS) {
+                        fields.put("chinaTime", GatewayChinaTimeSync.formatChinaTime(wireSeconds));
+                        putUtc(fields, "utc", GatewayChinaTimeSync.toUtcSeconds(wireSeconds));
+                    } else {
+                        warnings.add("F1/0A北京时间编码小于28800，无法还原真实UTC；保留原始wireSeconds");
+                    }
+                }
                 break;
             default:
                 break;
