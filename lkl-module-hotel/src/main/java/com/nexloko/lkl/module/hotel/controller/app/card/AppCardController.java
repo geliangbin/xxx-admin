@@ -6,21 +6,33 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.nfcscheme.vo.NfcSchemeGenerateReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.nfcscheme.vo.NfcSchemeGenerateRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.DeleteProductionCardRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.RoomExtension;
 import com.nexloko.lkl.module.hotel.controller.app.card.vo.UpdateBaseIdReqVo;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.service.app.card.CardService;
 import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
+import com.nexloko.lkl.module.hotel.service.nfcscheme.NfcSchemeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.compress.utils.Lists;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.util.CollectionUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -36,6 +48,12 @@ public class AppCardController {
 
     @Resource
     CardRecordService cardRecordService;
+
+    @Resource
+    private NfcSchemeService nfcSchemeService;
+
+    @Value("${wx.nfc-miniapp.model-id}")
+    private String modelId;
 
     @GetMapping("/record/page")
     @Operation(summary = "获得酒店制卡记录分页")
@@ -75,6 +93,57 @@ public class AppCardController {
     @PostMapping("/updateBaseId")
     public CommonResult<String> updateBaseId(@RequestBody UpdateBaseIdReqVo reqVO) {
         return success(cardService.updateBaseId(reqVO.getStoreId(), reqVO.getCardType()));
+    }
+
+
+    @PostMapping("/nfcScheme/generate")
+    public CommonResult<List<String>> generate(@Valid @RequestBody NfcSchemeGenerateReqVO reqVO) {
+        reqVO.setModelId(modelId);
+        List<String> snList = reqVO.getSnList();
+        if (CollectionUtils.isEmpty(snList)) {
+            return success(Collections.emptyList());
+        }
+
+        // 过滤空SN
+        List<String> validSnList = snList.stream()
+                .filter(StringUtils::isNotBlank)
+                .map(String::trim)
+                .collect(Collectors.toList());
+
+        if (validSnList.isEmpty()) {
+            return success(Collections.emptyList());
+        }
+
+        // 并行处理
+        List<CompletableFuture<String>> futures = validSnList.stream()
+                .map(sn -> CompletableFuture.supplyAsync(() -> {
+                    NfcSchemeGenerateReqVO singleReq = new NfcSchemeGenerateReqVO();
+                    // 复制其他参数
+                    singleReq.setModelId(reqVO.getModelId());
+                    singleReq.setCodeMode(reqVO.getCodeMode());
+                    singleReq.setEnvVersion(reqVO.getEnvVersion());
+                    singleReq.setPath(reqVO.getPath());
+                    singleReq.setTarget(reqVO.getTarget());
+                    singleReq.setSn(sn);
+
+                    NfcSchemeGenerateRespVO generate = nfcSchemeService.generate(singleReq);
+                    if (generate != null && StringUtils.isNotBlank(generate.getOpenlink())) {
+                        return generate.getOpenlink();
+                    }
+                    return null;
+                }))
+                .collect(Collectors.toList());
+
+        // 等待所有任务完成
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+
+        // 收集结果
+        List<String> schemeList = futures.stream()
+                .map(CompletableFuture::join)
+                .filter(StringUtils::isNotBlank)
+                .collect(Collectors.toList());
+
+        return success(schemeList);
     }
 
 }
