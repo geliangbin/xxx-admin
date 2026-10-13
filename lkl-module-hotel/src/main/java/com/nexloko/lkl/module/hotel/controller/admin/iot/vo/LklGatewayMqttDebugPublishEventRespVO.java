@@ -17,8 +17,12 @@ public class LklGatewayMqttDebugPublishEventRespVO extends LklGatewayMqttDebugPu
     private String protocolPayloadHex;
 
     private Integer protocolPayloadBytes;
+    private Long wireSeconds;
+    private String timeEncoding;
     private Long utcSeconds;
     private String utcTime;
+    /** 设备北京时间展示文本（不重复加8小时）。 */
+    private String chinaTime;
     private Long logId;
     private String logIdHex;
     private String logTypeHex;

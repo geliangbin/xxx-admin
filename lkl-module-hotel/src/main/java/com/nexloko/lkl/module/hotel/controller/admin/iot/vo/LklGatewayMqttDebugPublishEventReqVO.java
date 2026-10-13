@@ -25,7 +25,7 @@ public class LklGatewayMqttDebugPublishEventReqVO {
     /** 完整上行帧 HEX；非空时优先于其余组帧字段。 */
     private String payloadHex;
 
-    /** 4 字节无符号 UTC 秒；为空时使用后台当前 UTC。 */
+    /** 标准UTC Unix秒（不是设备编码值）；组装0x51时后台+28800编码；为空时取当前UTC。 */
     private Long utcSeconds;
 
     /** 4 字节无符号日志流水号；为空时使用 1。 */

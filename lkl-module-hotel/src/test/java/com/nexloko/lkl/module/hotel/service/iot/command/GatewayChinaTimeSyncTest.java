@@ -13,7 +13,7 @@ public final class GatewayChinaTimeSyncTest {
         long wire = GatewayChinaTimeSync.toWireSeconds(utc);
         check(wire - utc == 28800L, "真实 UTC +8 小时");
         check(GatewayChinaTimeSync.toUtcSeconds(wire) == utc, "回显还原真实 UTC");
-        check(GatewayChinaTimeSync.matchesEchoHeaderTime(wire, utc + 1, 5), "标准UTC帧头可正常ACK");
+        check(!GatewayChinaTimeSync.matchesEchoHeaderTime(wire, utc + 1, 5), "旧UTC帧头不可按新协议ACK");
         check(GatewayChinaTimeSync.matchesEchoHeaderTime(wire, wire + 1, 5), "本地编码帧头可正常ACK");
         check(!GatewayChinaTimeSync.matchesEchoHeaderTime(wire, utc - 10, 5), "过期帧头不可ACK");
         check(!GatewayChinaTimeSync.matchesEchoHeaderTime(wire, wire + 10, 5), "本地编码超时不可ACK");

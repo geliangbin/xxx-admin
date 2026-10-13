@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,8 +20,14 @@ public class UplinkEventContext {
     private String topicGatewayMac;
     private String gatewayMac;
     private Boolean topicGatewayMacMatched;
+    /** 原始0x51报文头4字节，保持原样，不随协议标准化而改变。 */
+    private Long wireSeconds;
+    /** 所有0x51帧头统一为CHINA_UTC_PLUS_8；保留实际原始值。 */
+    private String timeEncoding;
     private Long utcSeconds;
     private String utcTime;
+    /** 设备上报北京时间(年月日时分秒)，不再次加8小时。 */
+    private String chinaTime;
     private Long logId;
     private String logIdHex;
     private Integer logType;
@@ -54,8 +61,6 @@ public class UplinkEventContext {
         context.topicGatewayMac = message == null ? null : message.getDeviceMac();
         context.gatewayMac = frame.getGatewayMac();
         context.topicGatewayMacMatched = Objects.equals(context.topicGatewayMac, context.gatewayMac);
-        context.utcSeconds = frame.getUtcSeconds();
-        context.utcTime = frame.getUtcInstant() == null ? null : frame.getUtcInstant().toString();
         context.logId = frame.getLogId();
         context.logIdHex = frame.getLogIdHex();
         context.logType = frame.getCommandType();
@@ -63,7 +68,7 @@ public class UplinkEventContext {
         context.logSubType = frame.getCommandSubType();
         context.logSubTypeHex = frame.getCommandSubTypeHex();
         context.category = resolver.resolve(context.logType, context.logSubType);
-        context.reportTime = LocalDateTime.now();
+        context.reportTime = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         context.contentLength = frame.getContentLength();
         context.contentHex = frame.getContentHex();
         context.rawPayloadHex = frame.getRawPayloadHex();
@@ -77,6 +82,24 @@ public class UplinkEventContext {
         context.eventName = decoded.getEventName();
         context.payload = decoded.getFields();
         context.warnings = decoded.getWarnings();
+        GatewayUplinkTimeResolver.ResolvedTime normalized = GatewayUplinkTimeResolver.resolve(
+                frame.getUtcSeconds(), context.logType, context.logSubType, context.payload);
+        context.wireSeconds = normalized.getWireSeconds();
+        context.timeEncoding = normalized.getTimeEncoding();
+        context.utcSeconds = normalized.getUtcSeconds();
+        context.utcTime = normalized.getUtcTime();
+        context.chinaTime = normalized.getChinaTime();
+        if (context.utcSeconds == null && context.wireSeconds != null) {
+            context.warnings.add("设备0x51北京时间编码非法，无法转换为标准UTC，业务时间使用服务器接收时间");
+        }
+        // 回显业务内容仍需与帧头分开校验，不能因为两个字段相等就认为设备系统时钟已校准。
+        if (context.logType == 0xC2 && context.logSubType == 0x03 && context.payload != null
+                && context.payload.get("wireSeconds") instanceof Number && context.wireSeconds != null) {
+            long echoWire = ((Number) context.payload.get("wireSeconds")).longValue();
+            if (Math.abs(echoWire - context.wireSeconds) > 5L) {
+                context.warnings.add("C2/03上行帧头北京时间与对时回显内容偏差超过5秒");
+            }
+        }
         // MQTT 联调台需要保留设备真实 C3/01 全量配置原包，否则 F2/01 回复会被重建成 C3/01 + len=0。
         // WiFi 密码(F0/02)允许在 debug API 中查看，但 INFO/WARN 日志必须脱敏；
         // 读卡A密钥(F0/09)仍属于不可暴露配置，一旦配置链包含它则不保留原始 content/rawPayload。
@@ -141,8 +164,11 @@ public class UplinkEventContext {
         result.put("topicGatewayMac", topicGatewayMac);
         result.put("gatewayMac", gatewayMac);
         result.put("topicGatewayMacMatched", topicGatewayMacMatched);
+        result.put("wireSeconds", wireSeconds);
+        result.put("timeEncoding", timeEncoding);
         result.put("utcSeconds", utcSeconds);
         result.put("utcTime", utcTime);
+        result.put("chinaTime", chinaTime);
         result.put("logId", logId);
         result.put("logIdHex", logIdHex);
         result.put("cmdType", logTypeHex);
