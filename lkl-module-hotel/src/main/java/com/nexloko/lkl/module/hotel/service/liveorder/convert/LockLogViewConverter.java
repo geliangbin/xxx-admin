@@ -233,6 +233,9 @@ public final class LockLogViewConverter {
 
     private static String dataChannel(LogDO log, String text, String platformSource, String effectiveCmd) {
         String cmd = upper(effectiveCmd);
+        if (StrUtil.equalsIgnoreCase(platformSource, LockLogPlatformConstants.PLATFORM_NEXLOKO_SELF_GATEWAY)) {
+            return log.getType() != null && log.getType() == 1 ? "SELF_GATEWAY_SEND" : "SELF_GATEWAY_UPLOAD";
+        }
         if (isRcuPlatform(platformSource)) {
             if (log.getType() != null && log.getType() == 1) return "BEANCOMM_SEND";
             if (isOneOf(cmd, "B4", "B5") || log.getType() != null && log.getType() == 2) return "BEANCOMM_CALLBACK";
@@ -309,6 +312,8 @@ public final class LockLogViewConverter {
 
 
     private static String dataChannelName(String dataChannel) {
+        if (StrUtil.equals(dataChannel, "SELF_GATEWAY_UPLOAD")) return "自有网关BLE上报";
+        if (StrUtil.equals(dataChannel, "SELF_GATEWAY_SEND")) return "自有网关下发";
         if (StrUtil.equals(dataChannel, "BACKEND_SEND")) return "后台下发";
         if (StrUtil.equals(dataChannel, "BLUETOOTH_UPLOAD")) return "蓝牙上传";
         if (StrUtil.equals(dataChannel, "DEVICE_CALLBACK")) return "设备回调";

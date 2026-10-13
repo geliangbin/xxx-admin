@@ -44,5 +44,9 @@ public class SelfIotDeviceEventDO extends BaseDO {
     private String payloadJson;
     private LocalDateTime reportTime;
     private LocalDateTime receiveTime;
+    /** 自有门锁日志 Mongo 投影：0待处理、1完成、2忽略、3格式/授权拒绝、-1等待重试。 */
+    private Integer lockLogSyncStatus;
+    private String lockLogSyncError;
+    private LocalDateTime lockLogSyncTime;
     private Boolean deleted;
 }

@@ -45,6 +45,9 @@ public class UplinkEventLogService {
     private CommandAckMatcher commandAckMatcher;
 
     @Resource
+    private SelfGatewayLockLogProjectionService lockLogProjectionService;
+
+    @Resource
     private IotDeviceAuthMapper deviceAuthMapper;
 
     @Resource
@@ -106,6 +109,9 @@ public class UplinkEventLogService {
             return;
         }
 
+        // Unlike h_self_iot_device_event, the business lock-log list is backed by MongoDB.
+        // This projection is explicitly retried from MySQL if MongoDB is unavailable.
+        lockLogProjectionService.projectSafely(event);
         updateRuntimeState(context, resolution);
         DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
         if (projectedDevice != null) {
@@ -153,6 +159,9 @@ public class UplinkEventLogService {
         event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+        // Historical rows are not replayed implicitly. New C4/01 frames are compensatable.
+        event.setLockLogSyncStatus("C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex()) ? 0 : 2);
         event.setDeleted(false);
         try {
             eventMapper.insert(event);
