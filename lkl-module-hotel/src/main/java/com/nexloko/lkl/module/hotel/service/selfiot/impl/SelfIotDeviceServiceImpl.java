@@ -574,18 +574,19 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             return;
         }
 
-        Long utcSeconds = longValue(persisted == null ? null : persisted.get("utcSeconds"));
+        // 仅凭标准化UTC不能保证重建出历史设备原始HEX：缺少原始wireSeconds时留空。
+        Long wireSeconds = longValue(persisted == null ? null : persisted.get("wireSeconds"));
         Long logId = event.getLogId();
         Integer logType = protocolByteValue(event.getLogType());
         Integer logSubType = protocolByteValue(event.getLogSubType());
         String gatewayMac = normalizeMac(event.getGatewayMac());
-        if (utcSeconds == null || logId == null || logType == null || logSubType == null
+        if (wireSeconds == null || logId == null || logType == null || logSubType == null
                 || StrUtil.isBlank(gatewayMac)) {
             return;
         }
         try {
             vo.setRawPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
-                    gatewayMac, utcSeconds, logId, logType, logSubType, LklHexUtils.fromHex(contentHex)));
+                    gatewayMac, wireSeconds, logId, logType, logSubType, LklHexUtils.fromHex(contentHex)));
         } catch (Exception ex) {
             log.debug("[MQTT调试][C3/01原始帧恢复失败][eventId={}][gatewayMac={}]", event.getId(), gatewayMac, ex);
         }

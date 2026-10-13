@@ -29,6 +29,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
+import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
@@ -2029,6 +2030,7 @@ public class LklGatewayMqttDebugController {
         resp.setTimeEncoding(resolvedTime.getTimeEncoding());
         resp.setUtcSeconds(resolvedTime.getUtcSeconds());
         resp.setUtcTime(resolvedTime.getUtcTime());
+        resp.setChinaTime(resolvedTime.getChinaTime());
         resp.setLogId(frame.getLogId());
         resp.setLogIdHex(frame.getLogIdHex());
         resp.setLogTypeHex(frame.getCommandTypeHex());
@@ -2086,7 +2088,8 @@ public class LklGatewayMqttDebugController {
         // C1/01 网关5分钟事件包：18字节content，mqtt.fx必须用HEX/Binary模式发送真实byte[]。
         String gatewaySnapshot = mac + "05" + "AABBCCDDEEFF" + "03" + "10" + "01" + "01" + "01";
         resp.setExampleUplinkPayloadHex(LklGatewayMqttFrameCodec.payloadHexForUplink(
-                mac, 0x65D46A20L, 1, 0xC1, 0x01, LklHexUtils.fromHex(gatewaySnapshot)));
+                mac, GatewayChinaTimeSync.toWireSeconds(0x65D46A20L), 1, 0xC1, 0x01,
+                LklHexUtils.fromHex(gatewaySnapshot)));
         return success(resp);
     }
 
@@ -2475,8 +2478,10 @@ public class LklGatewayMqttDebugController {
         long utcSeconds = reqVO.getUtcSeconds() == null
                 ? Instant.now().getEpochSecond() : reqVO.getUtcSeconds();
         long logId = reqVO.getLogId() == null ? 1L : reqVO.getLogId();
+        // 调试接口的utcSeconds仍表示真实Unix UTC；组装0x51帧头前按中国协议+8编码。
+        long wireSeconds = GatewayChinaTimeSync.toWireSeconds(utcSeconds);
         return LklGatewayMqttFrameCodec.buildUplinkHex(
-                reqVO.getGatewayMac(), utcSeconds, logId,
+                reqVO.getGatewayMac(), wireSeconds, logId,
                 reqVO.getLogTypeHex(), reqVO.getLogSubTypeHex(), LklHexUtils.toHex(content));
     }
 

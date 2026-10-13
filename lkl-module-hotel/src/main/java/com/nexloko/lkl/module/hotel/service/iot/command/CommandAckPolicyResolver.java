@@ -188,11 +188,11 @@ public class CommandAckPolicyResolver {
     private boolean matchesUtcEcho(ProtocolSignature expected, UplinkEventContext context) {
         if (expected.content == null || expected.content.length != 4 || context == null) return false;
 
-        // F1/0A TX content 是“标准UTC+8”，但 0x51 帧头的事件UTC不一定已转为本地编码：
-        // 接受 5 秒内的标准UTC或设备端直接回显的本地编码，仍须校验下方 4B 严格一致。
+        // 本协议0x51帧头已经统一为北京时间编码；直接比较原始wireSeconds。
+        // 仍必须同时校验C2/03业务content 4B完全等于本次下发。
         long expectedWireSeconds = unsignedInt32(expected.content);
-        Long reportUtc = context.getUtcSeconds();
-        if (reportUtc == null || !GatewayChinaTimeSync.matchesEchoHeaderTime(expectedWireSeconds, reportUtc, 5L))
+        Long reportWire = context.getWireSeconds();
+        if (reportWire == null || !GatewayChinaTimeSync.matchesEchoHeaderTime(expectedWireSeconds, reportWire, 5L))
             return false;
 
         // C2/03 content 是本次F1/0A的业务回显，必须逐字节与TX中国时间编码完全一致。

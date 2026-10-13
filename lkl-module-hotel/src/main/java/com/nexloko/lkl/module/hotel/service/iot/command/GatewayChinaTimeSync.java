@@ -7,9 +7,8 @@ import java.time.format.DateTimeFormatter;
 /**
  * F1/0A 中国区固件专用对时编码。
  * <p>线上的 4B 字段是「真实 UTC Unix 秒 + 8 小时」，不再是标准 Unix epoch。
- * 只对 F1/0A 和 C2/03 使用；不要修改 commandId、日志事件时间或其它 UTC 字段。
- * 这要求网关固件按“本地墙上时间”直接使用该字段；若固件按标准 Unix 时间戳
- * 进行 +8 时区换算，则必须撤回此兼容策略，否则会多 8 小时。</p>
+ * F1/0A 的 content 与所有 0x51 上行帧头均使用此编码；不能修改 commandId/logId
+ * 等关联 ID，也不能改变 rawPayloadHex。协议内其他独立时间字段按各自指令定义处理。</p>
  */
 public final class GatewayChinaTimeSync {
     public static final long CHINA_OFFSET_SECONDS = 8L * 60 * 60;
@@ -27,24 +26,23 @@ public final class GatewayChinaTimeSync {
         return realUtcEpochSeconds + CHINA_OFFSET_SECONDS;
     }
 
-    /** C2/03 回显解码后还原真实 UTC Unix 秒，用于日志和数据持久化。 */
+    /** 所有0x51报文头及C2/03回显编码还原为标准UTC，用于时间差/排序。 */
     public static long toUtcSeconds(long wireSeconds) {
         if (wireSeconds < CHINA_OFFSET_SECONDS || wireSeconds > MAX_UNSIGNED_INT32) {
-            throw new IllegalArgumentException("F1/0A/C2/03 中国时间编码不合法");
+            throw new IllegalArgumentException("中国区MQTT时间编码不合法");
         }
         return wireSeconds - CHINA_OFFSET_SECONDS;
     }
 
     /**
-     * 判断对时回执的 0x51 帧头时间是否在合理的对时窗口中。
-     * 固件版本可能在回执时上报标准 UTC 秒，也可能直接上报 UTC+8 本地编码；
-     * 两种值只用于这条 F1/0A ACK 的时间合理性校验，其他上行事件不更改时间基准。
+     * 校验 C2/03 的原始0x51帧头北京时间编码与本次下发值的偏差。
+     * 统一协议不再接受旧固件UTC帧头作为本次新协议的成功回执。
      */
     public static boolean matchesEchoHeaderTime(long expectedWireSeconds, long reportedHeaderSeconds, long toleranceSeconds) {
         if (expectedWireSeconds < CHINA_OFFSET_SECONDS || toleranceSeconds < 0) return false;
-        long realUtcSeconds = toUtcSeconds(expectedWireSeconds);
-        return Math.abs(reportedHeaderSeconds - realUtcSeconds) <= toleranceSeconds
-                || Math.abs(reportedHeaderSeconds - expectedWireSeconds) <= toleranceSeconds;
+        return reportedHeaderSeconds >= CHINA_OFFSET_SECONDS
+                && reportedHeaderSeconds <= MAX_UNSIGNED_INT32
+                && Math.abs(reportedHeaderSeconds - expectedWireSeconds) <= toleranceSeconds;
     }
 
     /** 返回真实北京时间（有明确 Asia/Shanghai 时区语义），不重复加 8 小时。 */
