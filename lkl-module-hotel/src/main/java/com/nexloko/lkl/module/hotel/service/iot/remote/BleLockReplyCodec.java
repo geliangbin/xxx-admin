@@ -1,4 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.remote;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.REMOTE_UNLOCK_PROTOCOL_INVALID;
 /** 从 C4/01 contentHex = lockMac(6B) + BLE原始报文 中安全提取执行结果。 */
 public final class BleLockReplyCodec {
     private BleLockReplyCodec() {}
@@ -26,7 +29,7 @@ public final class BleLockReplyCodec {
         return new B0(content[7]&255,sequence,content[12]&255,content[11]&255);
     }
     public static byte[] parseHex(String hex){
-        if(hex==null || (hex.length()&1)!=0 || !hex.matches("(?i)[0-9a-f]+"))throw new IllegalArgumentException("invalid hex");
+        if(hex==null || (hex.length()&1)!=0 || !hex.matches("(?i)[0-9a-f]+"))throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         byte[] out=new byte[hex.length()/2];for(int i=0;i<out.length;i++)out[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);return out;
     }
 }

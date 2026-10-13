@@ -155,6 +155,12 @@
       <scope>compile</scope>
     </dependency>
     <dependency>
+      <groupId>com.nexloko</groupId>
+      <artifactId>lkl-module-erp</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
       <groupId>org.jetbrains</groupId>
       <artifactId>annotations</artifactId>
       <version>RELEASE</version>

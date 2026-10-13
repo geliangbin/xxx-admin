@@ -2,6 +2,8 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.exception.ErrorCode;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
@@ -71,6 +73,9 @@ import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.error;
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
@@ -124,8 +129,10 @@ public class LklGatewayMqttController {
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "房态查询：远程控制入口可用性")
     public CommonResult<Map<Long, SelfRemoteLockAvailability>> roomRemoteLockAvailability(
-            @RequestParam("storeId") Long storeId, @RequestParam("roomIds") List<Long> roomIds) {
-        return success(selfRemoteLockService.listRoomAvailability(storeId, roomIds));
+            @RequestParam(value = "storeId", required = false) Long storeId,
+            @RequestParam(value = "roomIds", required = false) List<Long> roomIds) {
+        return remoteUnlockApi("room-availability", REMOTE_UNLOCK_QUERY_FAILED,
+                () -> success(selfRemoteLockService.listRoomAvailability(storeId, roomIds)));
     }
 
     /** 当前房间仅查询自有网关与已确认且在线的BLE门锁。 */
@@ -133,8 +140,10 @@ public class LklGatewayMqttController {
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "房态查询：自有Wi-Fi网关与门锁")
     public CommonResult<List<SelfRemoteLockView>> roomRemoteLockDevices(
-            @RequestParam("storeId") Long storeId, @RequestParam("roomId") Long roomId) {
-        return success(selfRemoteLockService.listRoomDevices(storeId, roomId));
+            @RequestParam(value = "storeId", required = false) Long storeId,
+            @RequestParam(value = "roomId", required = false) Long roomId) {
+        return remoteUnlockApi("room-devices", REMOTE_UNLOCK_QUERY_FAILED,
+                () -> success(selfRemoteLockService.listRoomDevices(storeId, roomId)));
     }
 
     /** 正式普通开门：仅后台合法操作者可调用，Service重查实时拓扑和网关连接。 */
@@ -143,7 +152,8 @@ public class LklGatewayMqttController {
     @Operation(summary = "正式业务：F3/01自有门锁普通开门")
     public CommonResult<SelfRemoteLockSubmitResp> remoteLockOpen(
             @Valid @RequestBody SelfRemoteUnlockReqVO req) {
-        return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),false));
+        return remoteUnlockApi("open", REMOTE_UNLOCK_INTERNAL_ERROR,
+                () -> success(selfRemoteLockService.unlock(req.getStoreId(), req.getRoomId(), req.getLockDeviceId(), false)));
     }
 
     /** 应急权限需单独授权，不得复用普通设备修改权限。 */
@@ -152,7 +162,8 @@ public class LklGatewayMqttController {
     @Operation(summary = "正式业务：F3/01自有门锁应急开门（特殊权限）")
     public CommonResult<SelfRemoteLockSubmitResp> remoteLockEmergencyOpen(
             @Valid @RequestBody SelfRemoteUnlockReqVO req) {
-        return success(selfRemoteLockService.unlock(req.getStoreId(),req.getRoomId(),req.getLockDeviceId(),true));
+        return remoteUnlockApi("emergency-open", REMOTE_UNLOCK_INTERNAL_ERROR,
+                () -> success(selfRemoteLockService.unlock(req.getStoreId(), req.getRoomId(), req.getLockDeviceId(), true)));
     }
 
     /** B0可靠性优先：按业务命令 + 门锁MAC + BLE序号 + 时间窗查询，不用B1伪造成功。 */
@@ -160,8 +171,24 @@ public class LklGatewayMqttController {
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
     @Operation(summary = "正式业务：查询远程开锁本轮门锁B0执行反馈")
     public CommonResult<SelfRemoteLockStatus> remoteLockStatus(
-            @RequestParam("commandNo") String commandNo) {
-        return success(selfRemoteLockService.status(commandNo));
+            @RequestParam(value = "commandNo", required = false) String commandNo) {
+        return remoteUnlockApi("status", REMOTE_UNLOCK_QUERY_FAILED,
+                () -> success(selfRemoteLockService.status(commandNo)));
+    }
+
+    /**
+     * 远程开锁API局部兜底：业务异常照原code返回；不可预期异常只记录到后端日志。
+     * 不影响其它MQTT调试/绑定/OTA接口的异常处理，也不更改统一 CommonResult 契约。
+     */
+    private <T> T remoteUnlockApi(String action, ErrorCode fallback, Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.error("[remoteUnlockApi][unexpected exception][action={}]", action, ex);
+            throw exception(fallback);
+        }
     }
 
     /** 正式业务：绑定操作仅返回待设备回执命令；不触碰调试关系表。 */

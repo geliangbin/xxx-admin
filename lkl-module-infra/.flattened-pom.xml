@@ -36,6 +36,12 @@
       <scope>compile</scope>
     </dependency>
     <dependency>
+      <groupId>com.nexloko</groupId>
+      <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
       <groupId>com.baomidou</groupId>
       <artifactId>mybatis-plus-generator</artifactId>
       <version>3.5.15</version>

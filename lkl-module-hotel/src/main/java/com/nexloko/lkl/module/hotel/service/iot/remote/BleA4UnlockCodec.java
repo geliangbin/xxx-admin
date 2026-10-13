@@ -5,6 +5,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Locale;
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
 
 /**
  * 自有门锁协议V1 20B A4帧；仅供协议实验室验证通过后启用。
@@ -16,13 +18,13 @@ public final class BleA4UnlockCodec {
     /** A4 + seq(3B) + expiryUTC(4B) + building(1B=0) + floor(2B=0) + baseId(4B=verified configured baseId) + mode(1B) + OTP(3B) + CRC(1B) */
     public static byte[] build(String childMac, String markerHex, long sequence, long nowUtc, int validSeconds, boolean emergency,
                                long baseId, int buildingMask, int floorMask) {
-        if (sequence < 1 || sequence > 0xFFFFFFL) throw new IllegalArgumentException("BLE序号必须在1~FFFFFF范围内");
+        if (sequence < 1 || sequence > 0xFFFFFFL) throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         if (nowUtc <= 0 || nowUtc + validSeconds > 0xFFFFFFFFL || validSeconds < 1 || validSeconds > 30)
-            throw new IllegalArgumentException("A4时间或有效期非法");
+            throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         if (baseId < 0 || baseId > 0xFFFFFFFFL || buildingMask < 0 || buildingMask > 255 || floorMask < 0 || floorMask > 0xFFFF)
-            throw new IllegalArgumentException("门锁基准ID/楼栋楼层位非法，不能用服务器UTC代替");
-        byte[] lockMac = decode12(childMac, "门锁MAC");
-        byte[] marker = decode12(markerHex, "门店标识");
+            throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
+        byte[] lockMac = decode12(childMac);
+        byte[] marker = decode12(markerHex);
         byte[] frame = new byte[20];
         frame[0] = (byte)0xA4;
         writeN(frame,1,sequence,3);
@@ -48,7 +50,7 @@ public final class BleA4UnlockCodec {
     }
     /** 复现文档第6页TOTP示例：MD5(A0000001D55CB7ECCE C429E8)->042683。 */
     static int dynamicSixDigits(byte[] md5Digest) {
-        if(md5Digest==null || md5Digest.length!=16)throw new IllegalArgumentException("MD5 digest必须为16B");
+        if(md5Digest==null || md5Digest.length!=16)throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         byte[] asciiMd5 = hex(md5Digest).getBytes(StandardCharsets.US_ASCII);
         int offset=(asciiMd5[0]&0x3F)%(asciiMd5.length-5);
         long dynamic = ((long)(asciiMd5[offset]&0x7F)<<24)
@@ -59,13 +61,13 @@ public final class BleA4UnlockCodec {
     }
 
     private static byte[] md5(byte[] data){
-        try{return MessageDigest.getInstance("MD5").digest(data);}catch(NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}
+        try{return MessageDigest.getInstance("MD5").digest(data);}catch(NoSuchAlgorithmException ex){throw exception(REMOTE_UNLOCK_PROTOCOL_BUILD_FAILED);}
     }
     private static void writeN(byte[] out,int offset,long value,int size){
         for(int i=size-1;i>=0;i--){out[offset+i]=(byte)(value&255);value>>>=8;}
     }
-    private static byte[] decode12(String value,String label){
-        if(value==null || !value.matches("(?i)^[0-9a-f]{12}$")) throw new IllegalArgumentException(label+"应为12位HEX");
+    private static byte[] decode12(String value){
+        if(value==null || !value.matches("(?i)^[0-9a-f]{12}$")) throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         byte[] out=new byte[6];for(int i=0;i<6;i++)out[i]=(byte)Integer.parseInt(value.substring(i*2,i*2+2),16);return out;
     }
     public static String hex(byte[] bytes){

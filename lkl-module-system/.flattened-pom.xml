@@ -54,6 +54,12 @@
     </dependency>
     <dependency>
       <groupId>com.nexloko</groupId>
+      <artifactId>lkl-spring-boot-starter-mongodb</artifactId>
+      <version>2026.01-jdk8-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.nexloko</groupId>
       <artifactId>lkl-spring-boot-starter-redis</artifactId>
       <version>2026.01-jdk8-SNAPSHOT</version>
       <scope>compile</scope>
@@ -103,13 +109,13 @@
     <dependency>
       <groupId>com.github.binarywang</groupId>
       <artifactId>wx-java-mp-spring-boot-starter</artifactId>
-      <version>4.7.9-20251224.161447</version>
+      <version>4.8.3.B</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>com.github.binarywang</groupId>
       <artifactId>wx-java-miniapp-spring-boot-starter</artifactId>
-      <version>4.7.9-20251224.161447</version>
+      <version>4.8.3.B</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
