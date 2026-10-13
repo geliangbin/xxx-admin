@@ -490,12 +490,14 @@ public class UplinkEventLogService {
                     Instant.ofEpochSecond(context.getUtcSeconds()), ZoneId.systemDefault());
             long driftSeconds = Math.abs(Duration.between(receiveTime, deviceTime).getSeconds());
             if (driftSeconds > 300) {
-                context.getWarnings().add("设备UTC与服务端接收时间偏差超过5分钟，状态排序改用服务端时间，driftSeconds=" + driftSeconds);
+                String warning = "设备UTC与服务端接收时间偏差超过5分钟，状态排序改用服务端时间，driftSeconds=" + driftSeconds;
+                if (!context.getWarnings().contains(warning)) context.getWarnings().add(warning);
                 return receiveTime;
             }
             return deviceTime;
         } catch (Exception ex) {
-            context.getWarnings().add("设备UTC解析失败，状态排序改用服务端时间");
+            String warning = "设备UTC解析失败，状态排序改用服务端时间";
+            if (!context.getWarnings().contains(warning)) context.getWarnings().add(warning);
             return receiveTime;
         }
     }

@@ -36,6 +36,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtoc
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotOtaManager;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayUplinkContentParser;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.GatewayUplinkTimeResolver;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatProperties;
 import com.nexloko.lkl.module.hotel.service.iot.business.GatewayPhysicalBindingService;
@@ -2138,8 +2139,12 @@ public class LklGatewayMqttController {
         resp.setPayloadEncoding(publishAsHexText ? "ASCII_HEX_TEXT_COMPAT" : "BINARY");
         resp.setProtocolPayloadHex(frame.getRawPayloadHex());
         resp.setProtocolPayloadBytes(frame.getRawPayload().length);
-        resp.setUtcSeconds(frame.getUtcSeconds());
-        resp.setUtcTime(frame.getUtcInstant() == null ? null : frame.getUtcInstant().toString());
+        GatewayUplinkTimeResolver.ResolvedTime resolvedTime = GatewayUplinkTimeResolver.resolve(
+                frame.getUtcSeconds(), frame.getCommandType(), frame.getCommandSubType(), decoded.getFields());
+        resp.setWireSeconds(resolvedTime.getWireSeconds());
+        resp.setTimeEncoding(resolvedTime.getTimeEncoding());
+        resp.setUtcSeconds(resolvedTime.getUtcSeconds());
+        resp.setUtcTime(resolvedTime.getUtcTime());
         resp.setLogId(frame.getLogId());
         resp.setLogIdHex(frame.getLogIdHex());
         resp.setLogTypeHex(frame.getCommandTypeHex());
