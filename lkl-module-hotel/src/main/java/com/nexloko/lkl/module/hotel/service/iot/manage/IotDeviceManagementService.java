@@ -114,8 +114,7 @@ public class IotDeviceManagementService {
     private StorePermissionHelper storePermissionHelper;
 
     /**
-     * 设备管理使用页面传入的当前门店 ID，并由后端校验是否在授权范围内；
-     * 不读取可能因切换操作滞后的 X-Store-Id。
+     * 设备管理的独立门店筛选与权限来源；不读取顶部 X-Store-Id。
      */
     @Resource
     private UserStoreService userStoreService;
@@ -168,15 +167,12 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * “设备管理”菜单专用分页：严格按用户当前选择的门店查询。
-     * 门店参数缺失/非法或越权时，服务端 fail-closed，不返回跨门店设备。
-     * 支持 keyword、productId、roomKeyword、onlineStatus 等条件组合。
+     * “设备管理”独立分页：未选门店时返回授权范围内的全部设备。
+     * 平台角色可查看 h_device 库存（含尚未归属任何门店的设备）；
+     * 普通门店角色只允许查看其授权门店中已归属的设备。
+     * 指定 storeId 时，所有角色均须通过服务端门店权限验证。
      */
     public PageResult<IotDeviceRespVO> managementPage(IotDevicePageReqVO req) {
-        // 必须明确选中门店，避免空 storeId 时平台账号误查全部设备。
-        if (req.getStoreId() == null || req.getStoreId() <= 0) {
-            return new PageResult<>(Collections.emptyList(), 0L);
-        }
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
         appendManagementStoreScope(wrapper, req.getStoreId());
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
@@ -1881,19 +1877,20 @@ public class IotDeviceManagementService {
             }
         }
 
-        // 当前是否已绑定任意门店，以实时 h_room_device_bind 为准，避免 h_device.bind_status 历史值不同步。
+        // 门店归属状态以有效绑定记录的非空 store_id 为准；
+        // 仅有未指定门店的绑定记录仍属于“未绑定门店”。
         if (req.getBindStatus() != null) {
             if (Integer.valueOf(1).equals(req.getBindStatus())) {
                 w.exists(
                         "SELECT 1 FROM h_room_device_bind bind_scope " +
-                                "WHERE bind_scope.deleted=0 " +
+                                "WHERE bind_scope.deleted=0 AND bind_scope.store_id IS NOT NULL " +
                                 "AND (bind_scope.device_id=h_device.id " +
                                 "OR bind_scope.device_mac=h_device.device_mac)"
                 );
             } else if (Integer.valueOf(0).equals(req.getBindStatus())) {
                 w.notExists(
                         "SELECT 1 FROM h_room_device_bind bind_scope " +
-                                "WHERE bind_scope.deleted=0 " +
+                                "WHERE bind_scope.deleted=0 AND bind_scope.store_id IS NOT NULL " +
                                 "AND (bind_scope.device_id=h_device.id " +
                                 "OR bind_scope.device_mac=h_device.device_mac)"
                 );
@@ -1975,22 +1972,40 @@ public class IotDeviceManagementService {
     }
 
     /**
-     * 门店 ID 必须来自页面当前上下文，缺失或非法时一律返回空结果。
-     * 使用 h_room_device_bind 的有效归属关系查询，不碰物理 F0/04 网关拓扑。
+     * “设备管理”专用数据隔离，不使用 X-Store-Id：
+     * 1. 未登录：一律空结果；
+     * 2. 指定门店：必须是正整数、确有对应门店权限，只查该门店的有效绑定设备；
+     * 3. 未指定门店：平台角色查全部 h_device（包括未归属库存）；
+     *    非平台角色只查其授权门店的有效绑定设备，没有授权时查空。
+     *
+     * 权限来源必须是服务端鉴权服务，不得信任浏览器传入的门店清单。
      */
     private void appendManagementStoreScope(
             LambdaQueryWrapperX<DeviceDO> wrapper,
             Long requestStoreId) {
 
-        if (SecurityFrameworkUtils.getLoginUserId() == null
-                || requestStoreId == null
-                || requestStoreId <= 0
-                || !userStoreService.hasStorePermission(requestStoreId)) {
+        if (SecurityFrameworkUtils.getLoginUserId() == null) {
             wrapper.eq(DeviceDO::getId, -1L);
             return;
         }
 
-        appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
+        if (requestStoreId != null) {
+            if (requestStoreId <= 0 || !userStoreService.hasStorePermission(requestStoreId)) {
+                wrapper.eq(DeviceDO::getId, -1L);
+                return;
+            }
+            appendStoreExists(wrapper, Collections.singletonList(requestStoreId));
+            return;
+        }
+
+        if (isPlatformRoleUser()) {
+            // 平台账号可查看入库但尚未建立门店/房间绑定的设备。
+            return;
+        }
+
+        List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
+        appendStoreExists(wrapper, authorizedStoreIds == null
+                ? Collections.emptyList() : authorizedStoreIds);
     }
 
     /**

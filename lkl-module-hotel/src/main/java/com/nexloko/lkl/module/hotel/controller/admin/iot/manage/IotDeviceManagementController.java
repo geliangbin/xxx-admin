@@ -67,11 +67,10 @@ public class IotDeviceManagementController {
     }
 
     /**
-     * 设备管理当前门店分页。
+     * 设备管理独立分页，门店筛选与顶部业务门店无关。
      *
-     * <p>前端顶部切换门店与页内筛选统一通过 reqVO.storeId 传参。
-     * 缺失门店/无权限时返回空页（fail-closed）；其它搜索条件在该门店内叠加。
-     * 不依赖可能在切换瞬间尚未更新的 X-Store-Id 请求头。</p>
+     * <p>未传 storeId：平台角色可查看全平台设备（含未归属库存），
+     * 门店角色只返回授权门店的设备；传 storeId：服务端校验授权后精确过滤。</p>
      */
     @GetMapping("/management-page")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
@@ -97,7 +96,7 @@ public class IotDeviceManagementController {
     }
 
     /**
-     * 设备管理当前门店导出；与 /management-page 使用完全相同的门店作用域及搜索条件。
+     * 设备管理导出；与 /management-page 使用相同的独立门店筛选和权限规则。
      */
     @GetMapping("/management-export-excel")
     @PreAuthorize("@ss.hasAnyPermissions('iot:device:export','iot:device:query','hotel:device:query')")

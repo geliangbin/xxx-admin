@@ -12,7 +12,8 @@ public class IotDevicePageReqVO extends PageParam {
      * <p>该字段有两种使用语义：</p>
      * <ul>
      *     <li>/iot/device/page：兼容旧页面，仍可与 X-Store-Id 顶部门店共同限定当前门店；</li>
-     *     <li>/iot/device/management-page：门店必填，只使用参数 storeId；缺失/无权限返回空页，其他条件在当前门店内搜索。</li>
+     *     <li>/iot/device/management-page：门店可选，仅受本页 storeId 过滤，不读取顶部请求头；
+     *     缺失时查授权范围（平台角色还包含未归属库存），指定时必须有授权。</li>
      * </ul>
      */
     private Long storeId;
@@ -50,8 +51,8 @@ public class IotDevicePageReqVO extends PageParam {
     private String keyword;
 
     /**
-     * 当前门店归属状态：0 未绑定任何门店，1 已存在有效房间/门店绑定。
-     * 以 h_room_device_bind.deleted=0 为实时事实，不依赖 h_device.bind_status 历史冗余值。
+     * 门店归属状态：0 没有有效的非空 store_id 绑定，1 已存在此类绑定。
+     * 以 h_room_device_bind.deleted=0 且 store_id 不为空为准。
      */
     private Integer bindStatus;
 }
