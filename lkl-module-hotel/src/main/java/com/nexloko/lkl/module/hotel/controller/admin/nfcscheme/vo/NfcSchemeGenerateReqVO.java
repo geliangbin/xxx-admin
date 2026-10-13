@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.Size;
+import java.util.List;
 
 @Schema(description = "管理后台 - NFC标签调起小程序 Scheme 生成 Request VO")
 @Data
@@ -53,4 +54,9 @@ public class NfcSchemeGenerateReqVO {
     @Schema(description = "业务标签ID/自定义标签编号。MODEL模式会忽略，避免同型号设备生成不同Scheme", example = "room-47-1001")
     @Size(max = 128, message = "tagId长度不能超过128个字符")
     private String tagId;
+
+    /**
+     * 适配B端小程序匹配
+     */
+    private List<String> snList;
 }
