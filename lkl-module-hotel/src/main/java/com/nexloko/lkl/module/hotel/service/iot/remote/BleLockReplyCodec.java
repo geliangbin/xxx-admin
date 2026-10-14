@@ -7,13 +7,15 @@ public final class BleLockReplyCodec {
     private BleLockReplyCodec() {}
     public static final class B0 {
         private final int instruction, resultCode, dataSource;
-        private final long sequence;
+        private final long sequence, deviceUtcSeconds;
         public int getInstruction(){return instruction;}
         public long getSequence(){return sequence;}
         public int getResultCode(){return resultCode;}
         public int getDataSource(){return dataSource;}
-        private B0(int instruction,long sequence,int resultCode,int dataSource){
+        public long getDeviceUtcSeconds(){return deviceUtcSeconds;}
+        private B0(int instruction,long sequence,int resultCode,int dataSource,long deviceUtcSeconds){
             this.instruction=instruction;this.sequence=sequence;this.resultCode=resultCode;this.dataSource=dataSource;
+            this.deviceUtcSeconds=deviceUtcSeconds;
         }
     }
     public static B0 decodeB0(String contentHex,String expectedLockMac){
@@ -26,7 +28,9 @@ public final class BleLockReplyCodec {
         byte[] replyMac=java.util.Arrays.copyOfRange(content,19,25);
         if(!BleA4UnlockCodec.hex(replyMac).equalsIgnoreCase(expectedLockMac))return null;
         long sequence=((long)(content[8]&255)<<16)|((long)(content[9]&255)<<8)|(content[10]&255);
-        return new B0(content[7]&255,sequence,content[12]&255,content[11]&255);
+        long deviceUtc = ((long)(content[15]&255)<<24) | ((long)(content[16]&255)<<16)
+                | ((long)(content[17]&255)<<8) | (content[18]&255L);
+        return new B0(content[7]&255,sequence,content[12]&255,content[11]&255,deviceUtc);
     }
     public static byte[] parseHex(String hex){
         if(hex==null || (hex.length()&1)!=0 || !hex.matches("(?i)[0-9a-f]+"))throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);

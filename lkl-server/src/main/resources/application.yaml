@@ -152,6 +152,12 @@ lkl:
   self-iot:
     remote-unlock:
       enabled: ${LKL_SELF_REMOTE_UNLOCK_ENABLED:true}
+      # BLE A4 是真正UTC时间戳，不是网关F1/0A使用的UTC+8编码。
+      valid-seconds: ${LKL_SELF_REMOTE_UNLOCK_VALID_SECONDS:30}
+      # 安全优先：A0未得到门锁B0成功回执，则禁止发送本次A4。
+      pre-sync-enabled: ${LKL_SELF_REMOTE_UNLOCK_PRE_SYNC_ENABLED:true}
+      sync-ack-timeout-ms: ${LKL_SELF_REMOTE_UNLOCK_SYNC_ACK_TIMEOUT_MS:6000}
+      max-clock-skew-seconds: ${LKL_SELF_REMOTE_UNLOCK_MAX_CLOCK_SKEW_SECONDS:20}
   info:
     version: 1.0.0
     base-package: com.nexloko.lkl

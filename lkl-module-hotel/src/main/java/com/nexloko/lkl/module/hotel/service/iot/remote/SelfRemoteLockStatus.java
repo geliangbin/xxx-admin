@@ -9,4 +9,12 @@ public class SelfRemoteLockStatus {
     private Integer errorCode;
     private String deviceResultCode;
     private Long b0EventId;
+    /** B0报文中的门锁UTC秒，原始设备值（不做+8转换）。 */
+    private Long deviceUtcSeconds;
+    /** 按B0接收时刻估算的UTC时间；仅用于时钟排障。 */
+    private Long receiveUtcSeconds;
+    /** A4构造时固定的门锁有效期截止UTC秒。 */
+    private Long validUntilUtcSeconds;
+    /** 设备B0时钟与后台的偏移秒数，约28800时重点检查固件+8混用。 */
+    private Long deviceClockSkewSeconds;
 }

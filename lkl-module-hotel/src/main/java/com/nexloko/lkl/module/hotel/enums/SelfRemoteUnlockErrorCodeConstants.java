@@ -37,5 +37,9 @@ public interface SelfRemoteUnlockErrorCodeConstants {
     ErrorCode REMOTE_UNLOCK_DEVICE_REJECTED = new ErrorCode(1_002_025_127, "门锁B0报告本次开锁执行失败");
     ErrorCode REMOTE_UNLOCK_COMMAND_NO_INVALID = new ErrorCode(1_002_025_128, "远程开锁命令编号不合法");
     ErrorCode REMOTE_UNLOCK_PROTOCOL_BUILD_FAILED = new ErrorCode(1_002_025_129, "门锁开锁协议构造失败");
+    ErrorCode REMOTE_UNLOCK_CLOCK_SYNC_FAILED = new ErrorCode(1_002_025_131, "门锁对时被设备拒绝，请检查门锁时间和固件协议");
+    ErrorCode REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT = new ErrorCode(1_002_025_132, "门锁对时未收到B0确认，已停止开锁以避免重复执行");
+    ErrorCode REMOTE_UNLOCK_CLOCK_DRIFT = new ErrorCode(1_002_025_133, "门锁时间与服务器UTC不一致，请检查设备固件时间基准");
+    ErrorCode REMOTE_UNLOCK_DEVICE_TIME_EXPIRED = new ErrorCode(1_002_025_134, "门锁B0返回E5：开锁指令时间过期，请检查BLE对时和转发延迟");
     ErrorCode REMOTE_UNLOCK_GATEWAY_NOT_IN_STOCK = new ErrorCode(1_002_025_130, "网关不存在或未入库");
 }

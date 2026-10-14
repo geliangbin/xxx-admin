@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Instant;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -40,7 +41,9 @@ import java.util.*;
 @Slf4j
 @Service
 public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
-    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}") private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
+
+
+
     /**
      * 自有门锁正式业务的专用 Mapper。
      * 不能命名为 roomMapper：该名称已被房间模块 RoomMapper Bean 占用，
@@ -60,7 +63,19 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     /** 可选的运维紧急停用开关。无须配置门店/门锁额外协议表；默认启用。 */
     @Value("${lkl.self-iot.remote-unlock.enabled:true}")
     private boolean globallyEnabled;
-    private static final int UNLOCK_VALID_SECONDS = 10;
+    /** A4有效期最长30s（与BLE codec的约束一致）；须在A0完成后即时构造，不能预先缓存A4。 */
+    @Value("${lkl.self-iot.remote-unlock.valid-seconds:30}")
+    private int unlockValidSeconds;
+    /** 上线前先验证网关能够将A0/B0透传：对时失败时绝不继续下发A4。 */
+    @Value("${lkl.self-iot.remote-unlock.pre-sync-enabled:true}")
+    private boolean preSyncEnabled;
+    @Value("${lkl.self-iot.remote-unlock.sync-ack-timeout-ms:6000}")
+    private long syncAckTimeoutMs;
+    @Value("${lkl.self-iot.remote-unlock.max-clock-skew-seconds:20}")
+    private long maxClockSkewSeconds;
+    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}")
+    private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
+
 
     @Override
     public Map<Long, SelfRemoteLockAvailability> listRoomAvailability(Long storeId, List<Long> roomIds) {
@@ -132,6 +147,14 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             throw exception(REMOTE_UNLOCK_REDIS_ERROR);
         }
         if (!Boolean.TRUE.equals(acquired)) throw exception(REMOTE_UNLOCK_TOO_FREQUENT);
+        // 检查标准UTC，严禁复用网关F1/0A需要的北京时间编码。A0先得到真正的B0确认，
+        // 再生成本轮A4，避免A4在网关BLE建连/排队期间已过期。
+        if (unlockValidSeconds < 5 || unlockValidSeconds > 30) {
+            throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
+        }
+        if (preSyncEnabled) {
+            syncBleClockAndAwaitB0(storeId, roomId, selected, storeMarker, emergency);
+        }
         // 复用 h_room.deviceNumber。使用单独 REQUIRES_NEW 事务完成原子序号递增与提交，
         // 避免多后台实例并发生成重复序号，并防止后续 MQTT 发布异常导致数据库序号回滚重用。
         String bleSequenceHex=sequenceService.nextSequenceHex(storeId,roomId);
@@ -141,8 +164,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         } catch (NumberFormatException ex) {
             throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID);
         }
+        long issuedUtc = Instant.now().getEpochSecond();
         byte[] inner=BleA4UnlockCodec.build(selected.getLockMac(),storeMarker,seq,
-                Instant.now().getEpochSecond(),UNLOCK_VALID_SECONDS,emergency,
+                issuedUtc,unlockValidSeconds,emergency,
                 baseId,0,0);
         // 使用公共GatewayCommandService动态组帧，不能携带预先拼接的外层commandId。
         String fullContent=selected.getLockMac()+BleA4UnlockCodec.hex(inner);
@@ -161,7 +185,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(fullContent);
-        req.setExpireSeconds(UNLOCK_VALID_SECONDS);
+        req.setExpireSeconds(unlockValidSeconds);
         req.setResultMsg("远程开锁请求已受理；仅设备真实回执可证明物理开门");
         Map<String,Object> metadata=new LinkedHashMap<>();
         metadata.put("operatorUserId",SecurityFrameworkUtils.getLoginUserId());
@@ -170,7 +194,10 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         metadata.put("lockDeviceId",lockDeviceId);
         metadata.put("verifiedBaseId",baseId);
         metadata.put("bleSequenceHex",bleSequenceHex);
-        metadata.put("validSeconds",UNLOCK_VALID_SECONDS);
+        metadata.put("validSeconds",unlockValidSeconds);
+        metadata.put("issuedUtcSeconds",issuedUtc);
+        metadata.put("validUntilUtcSeconds",issuedUtc + unlockValidSeconds);
+        metadata.put("preSyncConfirmed",preSyncEnabled);
         metadata.put("protocolProfile","BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent;
@@ -194,6 +221,105 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
         result.setMessage("开锁命令已提交，不代表门锁已打开；请通过B0/B1日志确认");
         return result;
+    }
+
+    /**
+     * A0 只对准门锁UTC，网关F1/0A的UTC+8是另一套线协议，二者不能混用。
+     * 同一次用户点击最多发送一条A0+一条A4，A0未确认就不发A4。
+     */
+    private void syncBleClockAndAwaitB0(Long storeId, Long roomId, SelfRemoteLockView selected,
+                                         String storeMarker, boolean emergency) {
+        final String seqHex = sequenceService.nextSequenceHex(storeId, roomId);
+        final long seq;
+        try { seq = Long.parseLong(seqHex, 16); }
+        catch (NumberFormatException ex) { throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID); }
+        long syncUtc = Instant.now().getEpochSecond();
+        byte[] a0 = BleA4UnlockCodec.buildTimeSync(selected.getLockMac(), storeMarker, seq, syncUtc);
+        GatewayDynamicCommandRequest req = new GatewayDynamicCommandRequest();
+        req.setStoreId(storeId);
+        req.setRoomId(roomId);
+        req.setBindId(selected.getLockBindId());
+        req.setDeviceId(selected.getLockDeviceId());
+        req.setDeviceMac(selected.getLockMac());
+        req.setGatewayDeviceId(selected.getGatewayDeviceId());
+        req.setGatewayMac(selected.getGatewayMac());
+        req.setCommandType("BLE_REMOTE_TIME_SYNC");
+        req.setCommandName("自有门锁-开锁前A0对时");
+        req.setAction("remote_unlock_sync_clock");
+        req.setSourceType("BUSINESS");
+        req.setCmdTypeHex("F3");
+        req.setCmdSubTypeHex("01");
+        req.setContentHex(selected.getLockMac() + BleA4UnlockCodec.hex(a0));
+        req.setExpireSeconds(15);
+        req.setResultMsg("A0对时已投递，等待目标门锁B0确认");
+        Map<String,Object> metadata = new LinkedHashMap<>();
+        metadata.put("bleSequence", seq);
+        metadata.put("syncUtcSeconds", syncUtc);
+        metadata.put("purpose", "PRE_REMOTE_UNLOCK_TIME_SYNC");
+        metadata.put("emergency", emergency);
+        req.setBusinessMetadata(metadata);
+        final GatewayDynamicCommandResult submitted;
+        try {
+            submitted = commandService.submitDynamic(req);
+        } catch (RuntimeException ex) {
+            log.error("[remoteUnlock][A0 sync submission uncertain][gatewayMac={}, lockMac={}]",
+                    selected.getGatewayMac(), selected.getLockMac(), ex);
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        if (submitted == null || submitted.getPersistedCommand() == null
+                || submitted.getPersistedCommand().getCreateTime() == null) {
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        long timeout = Math.max(1000L, Math.min(syncAckTimeoutMs, 10000L));
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout);
+        LocalDateTime since = submitted.getPersistedCommand().getCreateTime().minusSeconds(1);
+        while (System.nanoTime() < deadline) {
+            List<SelfIotDeviceEventDO> events = eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                    .eq(SelfIotDeviceEventDO::getGatewayMac, selected.getGatewayMac())
+                    .eq(SelfIotDeviceEventDO::getLogType, "C4")
+                    .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                    .ge(SelfIotDeviceEventDO::getReceiveTime, since)
+                    .eq(SelfIotDeviceEventDO::getDeleted, false)
+                    .orderByDesc(SelfIotDeviceEventDO::getId).last("LIMIT 60"));
+            for (SelfIotDeviceEventDO event : events) {
+                BleLockReplyCodec.B0 b0 = BleLockReplyCodec.decodeB0(event.getContentHex(), selected.getLockMac());
+                if (b0 == null || b0.getInstruction() != 0xA0 || b0.getSequence() != seq) continue;
+                if (b0.getResultCode() != 1) {
+                    log.warn("[remoteUnlock][A0 rejected][gatewayMac={}, lockMac={}, result={}]",
+                            selected.getGatewayMac(), selected.getLockMac(), String.format("%02X", b0.getResultCode()));
+                    throw exception(REMOTE_UNLOCK_CLOCK_SYNC_FAILED);
+                }
+                // B0上报的4B UTC应与其接收时的真实UTC近似。若偏差8小时，须修复固件而非放宽A4有效期。
+                if (b0.getDeviceUtcSeconds() == 0 || event.getReceiveTime() == null) {
+                    log.warn("[remoteUnlock][A0 success but device clock unavailable][gatewayMac={}, lockMac={}]",
+                            selected.getGatewayMac(), selected.getLockMac());
+                    throw exception(REMOTE_UNLOCK_CLOCK_DRIFT);
+                }
+                long receiveUtc = estimatedUtcAtReceive(event.getReceiveTime());
+                long skew = b0.getDeviceUtcSeconds() - receiveUtc;
+                if (Math.abs(skew) > Math.max(5, maxClockSkewSeconds)) {
+                    log.warn("[remoteUnlock][A0 clock skew][gatewayMac={}, lockMac={}, skewSeconds={}, deviceUtc={}, receivedUtc={}]",
+                            selected.getGatewayMac(), selected.getLockMac(), skew, b0.getDeviceUtcSeconds(), receiveUtc);
+                    throw exception(REMOTE_UNLOCK_CLOCK_DRIFT);
+                }
+                log.info("[remoteUnlock][A0 B0 confirmed][gatewayMac={}, lockMac={}, seq={}]",
+                        selected.getGatewayMac(), selected.getLockMac(), seqHex);
+                return;
+            }
+            try { Thread.sleep(250L); }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw exception(REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT);
+            }
+        }
+        log.warn("[remoteUnlock][A0 B0 timeout][gatewayMac={}, lockMac={}, seq={}, timeoutMs={}]",
+                selected.getGatewayMac(), selected.getLockMac(), seqHex, timeout);
+        throw exception(REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT);
+    }
+
+    /** DB中receive_time是LocalDateTime；使用同一JVM本地钟的年龄差，避免服务器时区重复+8小时。 */
+    private long estimatedUtcAtReceive(LocalDateTime receiveTime) {
+        return Instant.now().getEpochSecond() - ChronoUnit.SECONDS.between(receiveTime, LocalDateTime.now());
     }
 
     private List<SelfRemoteLockView> readyRoomDevices(Long storeId, Long roomId,
@@ -328,6 +454,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         Object metaValue=req==null?null:req.get("businessMetadata");
         if(!(metaValue instanceof Map)) return status;
         Map<String,Object> meta=(Map<String,Object>)metaValue;
+        Object validUntil = meta.get("validUntilUtcSeconds");
+        if (validUntil instanceof Number) status.setValidUntilUtcSeconds(((Number) validUntil).longValue());
         Object seqObj=meta.get("bleSequence");
         if(seqObj==null) return status;
         long targetSeq;
@@ -348,11 +476,20 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             if(reply==null || reply.getInstruction()!=0xA4 || reply.getSequence()!=targetSeq)continue;
             status.setB0EventId(event.getId());
             status.setDeviceResultCode(String.format("%02X",reply.getResultCode()));
+            status.setDeviceUtcSeconds(reply.getDeviceUtcSeconds());
+            if (event.getReceiveTime() != null) {
+                long receiveUtc = estimatedUtcAtReceive(event.getReceiveTime());
+                status.setReceiveUtcSeconds(receiveUtc);
+                status.setDeviceClockSkewSeconds(reply.getDeviceUtcSeconds() - receiveUtc);
+            }
             status.setState(reply.getResultCode()==1?"B0_EXECUTION_SUCCESS":"B0_EXECUTION_FAILED");
             status.setMessage(reply.getResultCode()==1
                     ? "门锁B0报告执行成功；B1物理日志尚未与本次命令唯一关联"
+                    : reply.getResultCode()==0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
                     : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
-            if (reply.getResultCode() != 1) status.setErrorCode(REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+            if (reply.getResultCode() != 1)
+                status.setErrorCode(reply.getResultCode()==0xE5
+                        ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
             return status;
         }
         return status;
