@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -27,6 +28,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -37,6 +39,20 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 public class SelfGatewayLockLogProjectionService {
     private static final ZoneId CHINA = ZoneId.of("Asia/Shanghai");
     private static final String COLLECTION = "lock_log";
+    /** MySQL h_self_iot_device_event.lock_log_sync_status, no DDL changes required. */
+    static final int STATUS_PENDING = 0;
+    static final int STATUS_DONE = 1;
+    static final int STATUS_IGNORED = 2;
+    static final int STATUS_REJECTED = 3;
+    static final int STATUS_RETRY_FAILURE = -1;
+    static final int STATUS_WAITING_ASSOCIATION = -2;
+
+    /** Missing topology/master data is not a Mongo outage; retry it less aggressively. */
+    @Value("${lkl.self-iot.lock-log.association-retry-seconds:300}")
+    private long associationRetrySeconds;
+    @Value("${lkl.self-iot.lock-log.failure-retry-seconds:120}")
+    private long failureRetrySeconds;
+
     @Resource private SelfIotDeviceEventMapper eventMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private IotDeviceAuthMapper authMapper;
@@ -45,24 +61,43 @@ public class SelfGatewayLockLogProjectionService {
     @Resource private MongoTemplate mongoTemplate;
     @Resource private AlertEventService alertEventService;
 
-    /** Called after MySQL event has been inserted; failures are marked for asynchronous replay. */
+    /** Missing binding/master data must NOT be reported as a MongoDB write failure. */
+    private static final class AssociationPendingException extends RuntimeException {
+        AssociationPendingException(String message) { super(message); }
+    }
+
+    /** Called after MySQL commit; never fails an MQTT/remote-unlock ACK on a projection error. */
     public void projectSafely(SelfIotDeviceEventDO event) {
         if (event == null || event.getId() == null || !"C4".equalsIgnoreCase(event.getLogType())
                 || !"01".equalsIgnoreCase(event.getLogSubType())) return;
         try {
             int result = project(event);
             mark(event.getId(), result, null);
-            if (result == 1) {
+            if (result == STATUS_DONE) {
                 alertSafely(event);
             } else {
-                markAlert(event.getId(), 2, null); // Non-B1 / invalid protocol: no alert work.
+                markAlert(event.getId(), STATUS_IGNORED, null); // Not a B1 physical event.
+            }
+        } catch (AssociationPendingException ex) {
+            // Durable state + delayed recheck. Never invent a binding from the BLE payload.
+            mark(event.getId(), STATUS_WAITING_ASSOCIATION, ex.getMessage());
+            if (!Objects.equals(event.getLockLogSyncStatus(), STATUS_WAITING_ASSOCIATION)) {
+                log.warn("[自有门锁日志][待关联，延迟补偿][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
+                        event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex.getMessage());
+            } else {
+                log.debug("[自有门锁日志][关联仍未恢复][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
+                        event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex.getMessage());
             }
         } catch (RuntimeException ex) {
             String error = ex.getClass().getSimpleName() + ":" + ex.getMessage();
-            mark(event.getId(), -1, error == null ? "unknown" : error.substring(0, Math.min(240,error.length())));
-            log.error("[自有门锁日志][Mongo投影失败，进入补偿队列][eventId={}, gatewayMac={}, lockMac={}]",
+            mark(event.getId(), STATUS_RETRY_FAILURE, truncate(error));
+            log.error("[自有门锁日志][投影技术失败，等待补偿][eventId={}, gatewayMac={}, lockMac={}]",
                     event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex);
         }
+    }
+
+    private static String truncate(String value) {
+        return value == null ? "unknown" : value.substring(0, Math.min(240, value.length()));
     }
 
     /** 1 projected, 2 not a B0/B1 log, 3 rejected malformed/untrusted report. */
@@ -78,9 +113,7 @@ public class SelfGatewayLockLogProjectionService {
         // Strictly refuse to attach a lock to an arbitrary gateway, even if its MAC exists in inventory.
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByGatewayChildMac(event.getGatewayMac(), decoded.lockMac);
         if (topology == null || topology.getChildDeviceId() == null) {
-            log.warn("[自有门锁日志][缺少有效网关子设备拓扑，暂不关联][eventId={}, gateway={}, child={}]",
-                    event.getId(), event.getGatewayMac(), decoded.lockMac);
-            throw new IllegalStateException("当前网关/门锁无有效拓扑，等待拓扑恢复");
+            throw new AssociationPendingException("TOPOLOGY_MISSING:当前网关/门锁无有效拓扑或缺少子设备ID");
         }
         if (event.getStoreId() != null && topology.getStoreId() != null
                 && !event.getStoreId().equals(topology.getStoreId())) return 3;
@@ -110,18 +143,18 @@ public class SelfGatewayLockLogProjectionService {
         if (room != null && storeId == null) storeId = room.getStoreId();
         if (storeId == null || room == null) {
             // Unallocated devices have no room log to attach to; retain the upstream event for later replay.
-            throw new IllegalStateException("门锁尚未关联有效门店和房间");
+            throw new AssociationPendingException("ROOM_MISSING:门锁尚未关联有效门店和房间");
         }
         StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
         if (store == null) {
-            throw new IllegalStateException("门锁所属门店不存在或已删除，等待修复后重试");
+            throw new AssociationPendingException("STORE_MISSING:门锁所属门店不存在或已删除");
         }
         // 部分旧网关认证行 iot_device_auth.tenant_id 为空：不能据此永久丢弃已校验拓扑的 C4/01。
         // 优先认证表中的租户；缺失时，仅从经 topology + room 一致性验证的门店补齐。
         // 双方都有且不相同则拒绝跨租户关联；双方都缺失时留在补偿队列，禁止使用默认租户。
         Long tenantId = resolveProjectionTenantId(auth.getTenantId(), store.getTenantId());
         if (tenantId == null) {
-            throw new IllegalStateException("网关认证和所属门店均缺少租户ID，等待主数据修复");
+            throw new AssociationPendingException("TENANT_MISSING:网关认证和所属门店均缺少租户ID");
         }
         if (auth.getTenantId() != null && store.getTenantId() != null
                 && !auth.getTenantId().equals(store.getTenantId().longValue())) {
@@ -254,19 +287,56 @@ public class SelfGatewayLockLogProjectionService {
                 .set(SelfIotDeviceEventDO::getLockLogSyncTime,LocalDateTime.now(CHINA)));
     }
 
-    /** Automatic Mongo compensation; select pending durable MySQL rows even after process restart. */
+    /**
+     * Three independent, bounded retry lanes prevent invalid old topology rows from starving
+     * newly received lock events. State -2 is recoverable after a corrected binding appears.
+     * The underlying MySQL event is always retained for manual investigation/replay.
+     */
     @Scheduled(fixedDelayString = "${lkl.self-iot.lock-log.retry-delay-ms:60000}")
     public void replayPending() {
-        List<SelfIotDeviceEventDO> pending = eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
-                .eq(SelfIotDeviceEventDO::getLogType,"C4")
-                .eq(SelfIotDeviceEventDO::getLogSubType,"01")
-                .and(w -> w.in(SelfIotDeviceEventDO::getLockLogSyncStatus, 0, -1)
-                        .or(x -> x.eq(SelfIotDeviceEventDO::getLockLogSyncStatus, 1)
-                                .and(y -> y.isNull(SelfIotDeviceEventDO::getLockLogAlertStatus)
-                                        .or().in(SelfIotDeviceEventDO::getLockLogAlertStatus, 0, -1))))
-                .eq(SelfIotDeviceEventDO::getDeleted,false)
-                .orderByAsc(SelfIotDeviceEventDO::getId)
-                .last("LIMIT 100"));
-        for (SelfIotDeviceEventDO event : pending) projectSafely(event);
+        LocalDateTime now = LocalDateTime.now(CHINA);
+        LocalDateTime failedBefore = now.minusSeconds(Math.max(1, failureRetrySeconds));
+        LocalDateTime associationBefore = now.minusSeconds(Math.max(1, associationRetrySeconds));
+
+        // Lane A: fresh events and technical failures (with a time-based backoff).
+        List<SelfIotDeviceEventDO> fresh = eventMapper.selectList(basePendingQuery()
+                .and(w -> w.eq(SelfIotDeviceEventDO::getLockLogSyncStatus, STATUS_PENDING)
+                        .or(x -> x.eq(SelfIotDeviceEventDO::getLockLogSyncStatus, STATUS_RETRY_FAILURE)
+                                .and(t -> t.isNull(SelfIotDeviceEventDO::getLockLogSyncTime)
+                                        .or().le(SelfIotDeviceEventDO::getLockLogSyncTime, failedBefore))))
+                .orderByAsc(SelfIotDeviceEventDO::getId).last("LIMIT 100"));
+        replay(fresh);
+
+        // Lane B: missing topology/room/store/tenant. A normal absence is NOT a Mongo failure.
+        List<SelfIotDeviceEventDO> awaiting = eventMapper.selectList(basePendingQuery()
+                .eq(SelfIotDeviceEventDO::getLockLogSyncStatus, STATUS_WAITING_ASSOCIATION)
+                .and(w -> w.isNull(SelfIotDeviceEventDO::getLockLogSyncTime)
+                        .or().le(SelfIotDeviceEventDO::getLockLogSyncTime, associationBefore))
+                .orderByAsc(SelfIotDeviceEventDO::getLockLogSyncTime)
+                .orderByAsc(SelfIotDeviceEventDO::getId).last("LIMIT 30"));
+        replay(awaiting);
+
+        // Lane C: Mongo projection already succeeded; fly-room alert detection alone needs replay.
+        List<SelfIotDeviceEventDO> alertPending = eventMapper.selectList(basePendingQuery()
+                .eq(SelfIotDeviceEventDO::getLockLogSyncStatus, STATUS_DONE)
+                .and(w -> w.isNull(SelfIotDeviceEventDO::getLockLogAlertStatus)
+                        .or().eq(SelfIotDeviceEventDO::getLockLogAlertStatus, STATUS_PENDING)
+                        .or(x -> x.eq(SelfIotDeviceEventDO::getLockLogAlertStatus, STATUS_RETRY_FAILURE)
+                                .and(t -> t.isNull(SelfIotDeviceEventDO::getLockLogAlertTime)
+                                        .or().le(SelfIotDeviceEventDO::getLockLogAlertTime, failedBefore))))
+                .orderByAsc(SelfIotDeviceEventDO::getId).last("LIMIT 30"));
+        replay(alertPending);
+    }
+
+    private LambdaQueryWrapper<SelfIotDeviceEventDO> basePendingQuery() {
+        return new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getLogType, "C4")
+                .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                .eq(SelfIotDeviceEventDO::getDeleted, false);
+    }
+
+    private void replay(List<SelfIotDeviceEventDO> events) {
+        if (events == null) return;
+        for (SelfIotDeviceEventDO event : events) projectSafely(event);
     }
 }
