@@ -20,6 +20,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckMatcher;
 import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
+import com.nexloko.lkl.module.hotel.service.iot.remote.RemoteUnlockAckRegistry;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -46,6 +47,12 @@ public class UplinkEventLogService {
 
     @Resource
     private CommandAckMatcher commandAckMatcher;
+
+    @Resource
+    private RemoteUnlockAckRegistry remoteUnlockAckRegistry;
+
+    @Resource
+    private UplinkDeferredExecutor deferredExecutor;
 
     @Resource
     private SelfGatewayLockLogProjectionService lockLogProjectionService;
@@ -80,6 +87,7 @@ public class UplinkEventLogService {
     @Transactional(rollbackFor = Exception.class)
     public void write(UplinkEventContext context) {
         if (context == null) return;
+        final long writeStartedNanos = System.nanoTime();
 
         DeviceResolution resolution = resolveDevice(context);
         String beforeAckJson = JsonUtils.toJsonString(context.toSafeLogMap());
@@ -124,27 +132,49 @@ public class UplinkEventLogService {
         // This projection is explicitly retried from MySQL if MongoDB is unavailable.
         // Strictly after MySQL commit: Mongo cannot participate in this JDBC transaction.
         // A rollback must never leave a phantom Mongo lock log / fly-room alert.
-        scheduleLockLogProjection(event.getId());
-        updateRuntimeState(context, resolution);
-        DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
-        if (projectedDevice != null) {
-            projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
-                    context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
+        boolean lockEvent = "C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex());
+        if (lockEvent) {
+            // 完成ACK+原始事件事务之后立即唤醒A0，不等待Mongo/属性历史/设备影子写库。
+            // B0的电量、固件等遥测仍通过下面的后置任务处理，完整原始帧已持久化。
+            afterCommit(() -> {
+                remoteUnlockAckRegistry.confirmAfterCommit(matchedCommandNo, context);
+                long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - writeStartedNanos);
+                log.info("[remoteUnlock][C4_LATENCY][gatewayMac={}, logId={}, matchedCommandNo={}, ackPersistedMs={}]",
+                        context.getGatewayMac(), context.getLogIdHex(), matchedCommandNo, elapsedMs);
+                deferredExecutor.execute(() -> lockLogProjectionService.projectSafely(eventMapper.selectById(event.getId())));
+                deferredExecutor.execute(() -> projectPeripheralState(context, resolution));
+            });
+        } else {
+            updateRuntimeState(context, resolution);
+            DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
+            if (projectedDevice != null) {
+                projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
+                        context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
+            }
         }
-        log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toSafeLogMap()));
+        log.info("[LKL网关MQTT上行][解析落库完成] gatewayMac={}, eventId={}, type={}/{}, matchedCommandNo={}",
+                context.getGatewayMac(), event.getId(), context.getLogTypeHex(), context.getLogSubTypeHex(), matchedCommandNo);
     }
 
-    /** A durable event is the source of truth; never project before the MySQL transaction commits. */
-    private void scheduleLockLogProjection(Long eventId) {
-        if (eventId == null) return;
-        Runnable task = () -> lockLogProjectionService.projectSafely(eventMapper.selectById(eventId));
+    private void afterCommit(Runnable work) {
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCommit() { task.run(); }
+                @Override public void afterCommit() { work.run(); }
             });
         } else {
-            task.run();
+            work.run();
+        }
+    }
+
+    /** 附属状态投影不是开锁成功判断条件，异步执行，不阻塞 MQTT B0 终态。 */
+    private void projectPeripheralState(UplinkEventContext context, DeviceResolution resolution) {
+        updateRuntimeState(context, resolution);
+        DeviceDO device = resolution.device != null ? resolution.device : resolution.gatewayDevice;
+        if (device != null) {
+            projectionService.reportUplink(device.getId(), context.getPayload(), resolveReportTime(context),
+                    context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
         }
     }
 
