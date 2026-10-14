@@ -48,5 +48,9 @@ public class SelfIotDeviceEventDO extends BaseDO {
     private Integer lockLogSyncStatus;
     private String lockLogSyncError;
     private LocalDateTime lockLogSyncTime;
+    /** 告警投影：0待处理，1完成，2非B1无需告警，-1待补偿。 */
+    private Integer lockLogAlertStatus;
+    private String lockLogAlertError;
+    private LocalDateTime lockLogAlertTime;
     private Boolean deleted;
 }

@@ -476,6 +476,15 @@ public class LogMongoRepository {
         }
 
         add(criteriaList, eqAny(reqVO.getStoreId(), "store_id", "storeId"));
+        // Narrow the common self-gateway channel in Mongo instead of filtering the whole table in Java.
+        // Other legacy channels still use LockLogViewConverter for backward-compatible classification.
+        if ("SELF_GATEWAY_UPLOAD".equalsIgnoreCase(reqVO.getDataChannel())) {
+            add(criteriaList, eqAny("NEXLOKO_SELF_GATEWAY", "platform_source", "platformSource"));
+            add(criteriaList, eqAny(2, "type"));
+        } else if ("SELF_GATEWAY_SEND".equalsIgnoreCase(reqVO.getDataChannel())) {
+            add(criteriaList, eqAny("NEXLOKO_SELF_GATEWAY", "platform_source", "platformSource"));
+            add(criteriaList, eqAny(1, "type"));
+        }
         add(criteriaList, eqAny(reqVO.getType(), "type"));
         add(criteriaList, eqAny(reqVO.getDeviceId(), "deviceId", "device_id"));
 

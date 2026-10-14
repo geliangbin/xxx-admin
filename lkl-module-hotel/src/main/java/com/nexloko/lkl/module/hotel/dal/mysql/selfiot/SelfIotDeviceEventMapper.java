@@ -56,7 +56,8 @@ public interface SelfIotDeviceEventMapper extends BaseMapperX<SelfIotDeviceEvent
                                        String matchedCommandNo, String payloadJson,
                                        String contentHex, String rawPayloadHex) {
         if (gatewayMac == null || gatewayMac.trim().isEmpty() || mqttSessionEpoch == null || logId == null
-                || logType == null || logSubType == null || matchedCommandNo == null) {
+                || logType == null || logSubType == null || matchedCommandNo == null
+                || rawPayloadHex == null || rawPayloadHex.trim().isEmpty()) {
             return 0;
         }
         LambdaUpdateWrapper<SelfIotDeviceEventDO> update = new LambdaUpdateWrapper<SelfIotDeviceEventDO>()
@@ -72,6 +73,8 @@ public interface SelfIotDeviceEventMapper extends BaseMapperX<SelfIotDeviceEvent
                 .eq(SelfIotDeviceEventDO::getLogId, logId)
                 .eq(SelfIotDeviceEventDO::getLogType, logType)
                 .eq(SelfIotDeviceEventDO::getLogSubType, logSubType)
+                // 2026-10-13 V2: 帧指纹索引允许同 logId 对应不同帧，ACK 提升只能作用于当前这条原始帧。
+                .eq(SelfIotDeviceEventDO::getRawPayloadHex, rawPayloadHex)
                 .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .and(wrapper -> wrapper.isNull(SelfIotDeviceEventDO::getCommandAckMatched)
                         .or().eq(SelfIotDeviceEventDO::getCommandAckMatched, false));

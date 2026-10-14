@@ -40,4 +40,31 @@ class GatewayBleLockLogDecoderTest {
                 () -> GatewayBleLockLogDecoder.decode(LOCK + "B1"));
         assertNull(GatewayBleLockLogDecoder.decode(LOCK + "B2"));
     }
+
+    /** Hardware payloads captured 2026-10-13 15:16; validates 1 B0 + 3 B1 frames. */
+    @Test void realHardwareFramesAreDecodedWithoutLosingBusinessFields() {
+        String[] frames = {
+                LOCK + "B16ACDDAEA0008DF0E0101801468FFFFFFFFFF01",
+                LOCK + "B16ACDDAEA0008E0FF0101801468150000009401",
+                LOCK + "B0A4000094C00164106ACDDAEA" + LOCK,
+                LOCK + "B16ACDDAF40008E10C0101801468FFFFFFFFFF01"
+        };
+        int ack = 0, physical = 0;
+        for (String frame : frames) {
+            GatewayBleLockLogDecoder.Parsed p = GatewayBleLockLogDecoder.decode(frame);
+            assertNotNull(p);
+            assertEquals(LOCK, p.lockMac);
+            assertEquals("01", p.resultHex());
+            if ("B0".equals(p.cmd)) {
+                ack++;
+                assertEquals(0xA4, p.instruction);
+                assertEquals(0x94, p.sequence);
+            } else if ("B1".equals(p.cmd)) {
+                physical++;
+                assertNotNull(p.eventTime);
+            }
+        }
+        assertEquals(1, ack);
+        assertEquals(3, physical);
+    }
 }

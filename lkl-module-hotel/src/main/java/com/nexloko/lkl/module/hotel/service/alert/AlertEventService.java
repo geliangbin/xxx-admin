@@ -17,6 +17,7 @@ public interface AlertEventService {
     AlertEventDO getEvent(Long id);
     void handleEvent(AlertEventHandleReqVO reqVO);
     void detectByLockLog(LogDO logDO);
+    void detectByLockLogStrict(LogDO logDO);
     Integer scanDisconnectedLocks(Integer minutes, Integer limit);
     Integer scanDisconnectedLocks(Long storeId, Integer minutes, Integer limit);
     

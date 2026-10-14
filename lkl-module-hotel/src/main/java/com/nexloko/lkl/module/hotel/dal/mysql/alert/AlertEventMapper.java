@@ -50,6 +50,16 @@ public interface AlertEventMapper extends BaseMapperX<AlertEventDO> {
         return selectOne(wrapper);
     }
 
+    /** Same Mongo source row and same alert type are idempotent across retries. */
+    default boolean existsBySourceLogAndType(Long sourceId, String eventType) {
+        if (sourceId == null || eventType == null) return false;
+        Long count = selectCount(new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getSourceLogId, sourceId)
+                .eq(AlertEventDO::getEventType, eventType)
+                .eq(AlertEventDO::getDeleted, false));
+        return count != null && count > 0L;
+    }
+
     default int updateNotifyStatus(Long eventId, Integer notifyStatus) {
         return update(null, new LambdaUpdateWrapper<AlertEventDO>()
                 .set(AlertEventDO::getNotifyStatus, notifyStatus)
