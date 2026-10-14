@@ -162,38 +162,41 @@ public class AlertEventServiceImpl implements AlertEventService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void detectByLockLog(LogDO logDO) {
-        if (logDO == null || logDO.getStoreId() == null) {
+        try {
+            detectByLockLogStrict(logDO);
+        } catch (Exception ex) {
+            log.warn("[detectByLockLog][飞房/异常告警识别失败 logId={}, reason={}]",
+                    logDO == null ? null : logDO.getId(), ex.getMessage(), ex);
+        }
+    }
+
+    /** Strict version: new durable MySQL->Mongo projection records any exception for retry. */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void detectByLockLogStrict(LogDO logDO) {
+        if (logDO == null || logDO.getStoreId() == null) return;
+        AlertContext context = buildContext(logDO);
+        List<AlertCandidate> candidates = buildCandidates(context);
+        if (CollUtil.isEmpty(candidates)) {
             return;
         }
-        try {
-            AlertContext context = buildContext(logDO);
-            List<AlertCandidate> candidates = buildCandidates(context);
-            if (CollUtil.isEmpty(candidates)) {
-                return;
+        // 必须查询启用+停用规则，门店停用规则才能真正覆盖全局启用规则。
+        List<AlertRuleDO> rules = alertRuleService.getApplicableRules(logDO.getStoreId());
+        for (AlertCandidate candidate : candidates) {
+            AlertRuleDO rule = findEffectiveRule(rules, logDO.getStoreId(), candidate.getEventType());
+            if (rule != null && !Integer.valueOf(1).equals(rule.getEnableStatus())) {
+                log.info("[detectByLockLog][门店有效规则已停用，跳过 eventType={}, storeId={}, ruleId={}]",
+                        candidate.getEventType(), logDO.getStoreId(), rule.getId());
+                continue;
             }
-            // 必须查询启用+停用规则，门店停用规则才能真正覆盖全局启用规则。
-            List<AlertRuleDO> rules = alertRuleService.getApplicableRules(logDO.getStoreId());
-            for (AlertCandidate candidate : candidates) {
-                AlertRuleDO rule = findEffectiveRule(rules, logDO.getStoreId(), candidate.getEventType());
-                if (rule != null && !Integer.valueOf(1).equals(rule.getEnableStatus())) {
-                    log.info("[detectByLockLog][门店有效规则已停用，跳过 eventType={}, storeId={}, ruleId={}]",
-                            candidate.getEventType(), logDO.getStoreId(), rule.getId());
-                    continue;
-                }
-                if (rule == null) {
-                    // 没有任何门店/全局规则时，只落告警事件，不允许“凭代码默认值”静默开启微信推送。
-                    // 是否推送必须由数据库规则显式配置，避免新门店或漏初始化门店意外通知。
-                    rule = buildRuntimeDefaultRule(candidate.getEventType(), candidate.getEventLevel());
-                }
-                applySameEventGlobalTemplate(rule, findGlobalRule(rules, candidate.getEventType()));
-                createEventIfNeeded(context, candidate, rule);
+            if (rule == null) {
+                // 没有任何门店/全局规则时，只落告警事件，不允许“凭代码默认值”静默开启微信推送。
+                // 是否推送必须由数据库规则显式配置，避免新门店或漏初始化门店意外通知。
+                rule = buildRuntimeDefaultRule(candidate.getEventType(), candidate.getEventLevel());
             }
-        } catch (Exception ex) {
-            // 告警识别不能影响门锁日志主链路。
-            log.warn("[detectByLockLog][飞房/异常告警识别失败 logId={}, mongoId={}, reason={}]",
-                    logDO.getId(), logDO.getMongoId(), ex.getMessage(), ex);
+            applySameEventGlobalTemplate(rule, findGlobalRule(rules, candidate.getEventType()));
+            createEventIfNeeded(context, candidate, rule);
         }
     }
 
@@ -417,6 +420,10 @@ public class AlertEventServiceImpl implements AlertEventService {
             log.warn("[createEventIfNeeded][缺少事件时间或房间/设备身份，跳过告警 eventType={}, logId={}]",
                     candidate == null ? null : candidate.getEventType(),
                     context == null || context.getLogDO() == null ? null : context.getLogDO().getId());
+            return;
+        }
+        if (context.getLogDO().getId() != null
+                && alertEventMapper.existsBySourceLogAndType(context.getLogDO().getId(), candidate.getEventType())) {
             return;
         }
         if (!reachThreshold(context, candidate, rule)) {

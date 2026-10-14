@@ -19,11 +19,15 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckMatcher;
+import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
+import com.nexloko.lkl.module.hotel.service.iot.remote.RemoteUnlockAckRegistry;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.time.Duration;
@@ -43,6 +47,15 @@ public class UplinkEventLogService {
 
     @Resource
     private CommandAckMatcher commandAckMatcher;
+
+    @Resource
+    private RemoteUnlockAckRegistry remoteUnlockAckRegistry;
+
+    @Resource
+    private UplinkDeferredExecutor deferredExecutor;
+
+    @Resource
+    private SelfGatewayLockLogProjectionService lockLogProjectionService;
 
     @Resource
     private IotDeviceAuthMapper deviceAuthMapper;
@@ -74,6 +87,7 @@ public class UplinkEventLogService {
     @Transactional(rollbackFor = Exception.class)
     public void write(UplinkEventContext context) {
         if (context == null) return;
+        final long writeStartedNanos = System.nanoTime();
 
         DeviceResolution resolution = resolveDevice(context);
         String beforeAckJson = JsonUtils.toJsonString(context.toSafeLogMap());
@@ -93,6 +107,14 @@ public class UplinkEventLogService {
             return;
         }
 
+        // 服务端无法替设备提高 MQTT QoS：识别 QoS0 的关键B0并告警，要求网关固件
+        // 将 C4/01 发布改为 QoS1。保留接收与持久化，不因为告警丢弃真实设备结果。
+        if (BleRemoteCommandAckSupport.extractB0(context) != null
+                && (context.getMqttQos() == null || context.getMqttQos() < 1)) {
+            log.warn("[remoteUnlock][B0_UPLINK_QOS0][gatewayMac={}, lockMac={}, logId={}] 关键设备回执存在丢包风险，请升级网关C4/01上行QoS1",
+                    context.getGatewayMac(), context.getContentHex().substring(0, 12), context.getLogIdHex());
+        }
+
         // ACK/事务收敛必须先于事件去重。QoS1、网关重发或历史脏数据都可能让事件表命中唯一键；
         // 如果先 return，会出现“设备实际成功，但 command/topology 永远卡在处理中”。
         // CommandAckMatcher 自身按命令状态做幂等，因此重复调用是安全的。
@@ -106,13 +128,54 @@ public class UplinkEventLogService {
             return;
         }
 
+        // Unlike h_self_iot_device_event, the business lock-log list is backed by MongoDB.
+        // This projection is explicitly retried from MySQL if MongoDB is unavailable.
+        // Strictly after MySQL commit: Mongo cannot participate in this JDBC transaction.
+        // A rollback must never leave a phantom Mongo lock log / fly-room alert.
+        boolean lockEvent = "C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex());
+        if (lockEvent) {
+            // 完成ACK+原始事件事务之后立即唤醒A0，不等待Mongo/属性历史/设备影子写库。
+            // B0的电量、固件等遥测仍通过下面的后置任务处理，完整原始帧已持久化。
+            afterCommit(() -> {
+                remoteUnlockAckRegistry.confirmAfterCommit(matchedCommandNo, context);
+                long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - writeStartedNanos);
+                log.info("[remoteUnlock][C4_LATENCY][gatewayMac={}, logId={}, matchedCommandNo={}, ackPersistedMs={}]",
+                        context.getGatewayMac(), context.getLogIdHex(), matchedCommandNo, elapsedMs);
+                deferredExecutor.execute(() -> lockLogProjectionService.projectSafely(eventMapper.selectById(event.getId())));
+                deferredExecutor.execute(() -> projectPeripheralState(context, resolution));
+            });
+        } else {
+            updateRuntimeState(context, resolution);
+            DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
+            if (projectedDevice != null) {
+                projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
+                        context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
+            }
+        }
+        log.info("[LKL网关MQTT上行][解析落库完成] gatewayMac={}, eventId={}, type={}/{}, matchedCommandNo={}",
+                context.getGatewayMac(), event.getId(), context.getLogTypeHex(), context.getLogSubTypeHex(), matchedCommandNo);
+    }
+
+    private void afterCommit(Runnable work) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { work.run(); }
+            });
+        } else {
+            work.run();
+        }
+    }
+
+    /** 附属状态投影不是开锁成功判断条件，异步执行，不阻塞 MQTT B0 终态。 */
+    private void projectPeripheralState(UplinkEventContext context, DeviceResolution resolution) {
         updateRuntimeState(context, resolution);
-        DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
-        if (projectedDevice != null) {
-            projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
+        DeviceDO device = resolution.device != null ? resolution.device : resolution.gatewayDevice;
+        if (device != null) {
+            projectionService.reportUplink(device.getId(), context.getPayload(), resolveReportTime(context),
                     context.getRawPayloadHex(), resolveProjectionMethod(context), context.getLogIdHex());
         }
-        log.info("[LKL网关MQTT上行][解析落库完成] {}", JsonUtils.toJsonString(context.toSafeLogMap()));
     }
 
     /** @return 首次事件返回已插入记录；重复事件返回null。 */
@@ -153,27 +216,141 @@ public class UplinkEventLogService {
         event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+        // Historical rows are not replayed implicitly. New C4/01 frames are compensatable.
+        event.setLockLogSyncStatus("C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex()) ? 0 : 2);
         event.setDeleted(false);
+        // 先精准查同会话、同流水号、同原始帧：正常重投不必让数据库抛出 DuplicateKeyException。
+        // 必须在 ACK 匹配之后执行，保持命令状态收敛；C1/01 即使去重也继续由 NetworkEventProcessor 回复心跳。
+        SelfIotDeviceEventDO existing = findExactEvent(context, mqttSessionEpoch);
+        if (existing != null) {
+            return reuseExactEvent(context, mqttSessionEpoch, existing);
+        }
         try {
             eventMapper.insert(event);
             return event;
         } catch (DuplicateKeyException ex) {
-            // 关键并发场景：重复 0x51 由两个 MQTT business 线程同时处理。即使“未匹配”的
-            // 副本先抢到唯一键，后续已确认 ACK 的副本也必须把已有事件提升为 matched=true，
-            // 否则调试台会出现“命令已成功、事件却未配对”的假超时。该更新是单向提升，安全幂等。
-            int promoted = 0;
-            if (Boolean.TRUE.equals(context.getCommandAckMatched()) && context.getMatchedCommandNo() != null) {
-                promoted = eventMapper.promoteCommandAckMatch(
-                        context.getGatewayMac(), mqttSessionEpoch, context.getLogId(),
-                        context.getLogTypeHex(), context.getLogSubTypeHex(),
-                        context.getMatchedCommandNo(), JsonUtils.toJsonString(context.toPersistenceMap()),
-                        context.getContentHex(), context.getRawPayloadHex());
+            // 并发: 两个 MQTT 消费线程都完成预检后抢同一唯一键。
+            // 注意：write() 是事务方法，默认 MySQL REPEATABLE READ 下之前的 select
+            // 已建立一致性读快照，即使竞争事务现已提交，普通 SELECT 依旧可能返回 0。
+            // 冲突之后必须执行锁定读 (current read)，否则误报“无法归类的唯一键冲突”。
+            // INSERT 的唯一索引冲突已等待对手提交/回滚，SELECT ... FOR UPDATE 可读到其已提交行。
+            existing = findExactEventForUpdate(context, mqttSessionEpoch);
+            if (existing != null) {
+                return reuseExactEvent(context, mqttSessionEpoch, existing);
             }
-            log.warn("[LKL网关MQTT上行][同会话重复事件][ACK已幂等收敛][gatewayMac={}, sessionEpoch={}, logId={}, type={}, subType={}, matched={}, promotedRows={}]",
-                    context.getGatewayMac(), mqttSessionEpoch, context.getLogIdHex(), context.getLogTypeHex(), context.getLogSubTypeHex(),
-                    context.getCommandAckMatched(), promoted);
-            return null;
+            // 没有找到相同原始帧，说明不是业务幂等重投，不允许把不同 B0/B1 或心跳吞掉。
+            SelfIotDeviceEventDO sameLogId = findSameLogIdForUpdate(context, mqttSessionEpoch);
+            if (sameLogId != null) {
+                log.error("[自有网关上行][同会话logId复用但报文不同] gateway={}, sessionEpoch={}, logId={}, type={}/{}, "
+                                + "existingEventId={}, existingRawHash={}, newRawHash={}; "
+                                + "请核查设备logId递增/EMQX connected_at，必要时执行 V2 指纹唯一键迁移",
+                        context.getGatewayMac(), mqttSessionEpoch, context.getLogIdHex(),
+                        context.getLogTypeHex(), context.getLogSubTypeHex(), sameLogId.getId(),
+                        Integer.toHexString(Objects.hashCode(sameLogId.getRawPayloadHex())),
+                        Integer.toHexString(Objects.hashCode(context.getRawPayloadHex())));
+                throw new IllegalStateException("同一会话logId已被不同原始报文使用；需要核对硬件流水号，若确属合法新事件则应用V2帧指纹唯一键", ex);
+            }
+            // 同一原始帧不存在、五元组也不存在：可能还有其他旧版唯一索引、软删除历史行或不相关唯一键。
+            log.error("[自有网关上行][无法归类的唯一键冲突] gateway={}, sessionEpoch={}, logId={}, type={}/{}, "
+                            + "rawHash={}; 请核查 SHOW INDEX 与已软删除记录",
+                    context.getGatewayMac(), mqttSessionEpoch, context.getLogIdHex(),
+                    context.getLogTypeHex(), context.getLogSubTypeHex(),
+                    Integer.toHexString(Objects.hashCode(context.getRawPayloadHex())), ex);
+            throw new IllegalStateException("上行事件撞到非幂等数据库唯一约束，请检查实际索引及冲突记录", ex);
         }
+    }
+
+    /**
+     * 必须精确匹配原始 0x51 帧。允许数据库在扩展后的指纹索引下存储同一 logId 的不同事件。
+     * 注意不使用 payload_json，因为服务器接收时间和 ACK 匹配结果每次可能不同。
+     */
+    private SelfIotDeviceEventDO findExactEvent(UplinkEventContext context, long sessionEpoch) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotDeviceEventDO> q = eventIdentityQuery(context, sessionEpoch);
+        if (context.getRawPayloadHex() == null) {
+            q.isNull(SelfIotDeviceEventDO::getRawPayloadHex);
+        } else {
+            q.eq(SelfIotDeviceEventDO::getRawPayloadHex, context.getRawPayloadHex());
+        }
+        q.last("LIMIT 1");
+        SelfIotDeviceEventDO existing = eventMapper.selectOne(q);
+        return sameEventContent(existing, context) ? existing : null;
+    }
+
+    /**
+     * DuplicateKeyException 后只使用当前读；锁定读跳过 REPEATABLE READ 旧快照。
+     * 不在 INSERT 前加锁，防止两个新流水号事务因 gap lock 互相阻塞。
+     */
+    private SelfIotDeviceEventDO findExactEventForUpdate(UplinkEventContext context, long sessionEpoch) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotDeviceEventDO> q =
+                eventIdentityQuery(context, sessionEpoch);
+        if (context.getRawPayloadHex() == null) {
+            q.isNull(SelfIotDeviceEventDO::getRawPayloadHex);
+        } else {
+            q.eq(SelfIotDeviceEventDO::getRawPayloadHex, context.getRawPayloadHex());
+        }
+        SelfIotDeviceEventDO existing = selectFirstForUpdate(q);
+        return sameEventContent(existing, context) ? existing : null;
+    }
+
+    /** 辅助诊断，不用于去重：同一流水号下可能有不同原始帧；也必须是当前读。 */
+    private SelfIotDeviceEventDO findSameLogIdForUpdate(UplinkEventContext context, long sessionEpoch) {
+        return selectFirstForUpdate(eventIdentityQuery(context, sessionEpoch));
+    }
+
+    /**
+     * 修复 MyBatis-Plus selectOne() 自动追加 LIMIT 1 的语法冲突。
+     * 本项目 selectOne(wrapper.last("LIMIT 1 FOR UPDATE")) 实际生成
+     *     ... FOR UPDATE LIMIT 1
+     * 导致 MySQL SQLSyntaxErrorException，重复 C1/01 心跳的事务恢复失败。
+     * 改用 selectList + 末尾 FOR UPDATE；selectList 不会额外添加 LIMIT 1，
+     * 仍保留 InnoDB 当前读能力，避免 REPEATABLE READ 旧快照误判。
+     * 该查询仅运行于 DuplicateKeyException 分支，预期扫描同一会话/流水号的少量行。
+     */
+    private SelfIotDeviceEventDO selectFirstForUpdate(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotDeviceEventDO> query) {
+        List<SelfIotDeviceEventDO> events = eventMapper.selectList(query.last("FOR UPDATE"));
+        return events == null || events.isEmpty() ? null : events.get(0);
+    }
+
+    private com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotDeviceEventDO> eventIdentityQuery(
+            UplinkEventContext context, long sessionEpoch) {
+        return new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getGatewayMac, context.getGatewayMac())
+                .eq(SelfIotDeviceEventDO::getMqttSessionEpoch, sessionEpoch)
+                .eq(SelfIotDeviceEventDO::getLogId, context.getLogId())
+                .eq(SelfIotDeviceEventDO::getLogType, context.getLogTypeHex())
+                .eq(SelfIotDeviceEventDO::getLogSubType, context.getLogSubTypeHex())
+                .eq(SelfIotDeviceEventDO::getDeleted, false);
+    }
+
+    /** 幂等命中后只做必要补偿：B0/B1 恢复 Mongo 投影，ACK 只升不降，C1 心跳继续发 ACK。 */
+    private SelfIotDeviceEventDO reuseExactEvent(UplinkEventContext context, long sessionEpoch,
+                                                   SelfIotDeviceEventDO existing) {
+        int promoted = 0;
+        if (Boolean.TRUE.equals(context.getCommandAckMatched()) && context.getMatchedCommandNo() != null) {
+            promoted = eventMapper.promoteCommandAckMatch(
+                    context.getGatewayMac(), sessionEpoch, context.getLogId(),
+                    context.getLogTypeHex(), context.getLogSubTypeHex(),
+                    context.getMatchedCommandNo(), JsonUtils.toJsonString(context.toPersistenceMap()),
+                    context.getContentHex(), context.getRawPayloadHex());
+        }
+        log.info("[LKL网关MQTT上行][精准幂等命中] gatewayMac={}, sessionEpoch={}, logId={}, "
+                        + "type={}/{}, existingEventId={}, ackPromoted={}",
+                context.getGatewayMac(), sessionEpoch, context.getLogIdHex(),
+                context.getLogTypeHex(), context.getLogSubTypeHex(), existing.getId(), promoted);
+        if ("C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex())) {
+            return existing; // MySQL 事务提交后补偿 MongoDB lock_log
+        }
+        return null;
+    }
+
+    /** 只有同一条原始内容才视为MQTT重投，防止复用logId误吞新门锁日志。 */
+    static boolean sameEventContent(SelfIotDeviceEventDO existing, UplinkEventContext context) {
+        return existing != null && context != null
+                && Objects.equals(existing.getContentHex(), context.getContentHex())
+                && Objects.equals(existing.getRawPayloadHex(), context.getRawPayloadHex());
     }
 
     /**

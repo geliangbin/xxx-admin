@@ -41,6 +41,9 @@ public final class LockLogPlatformConstants {
     /** 老数据或无法判断来源。 */
     public static final String PLATFORM_UNKNOWN = "UNKNOWN";
 
+    /** NexLoko self-developed gateway BLE passthrough, separate from Beancomm/RCU. */
+    public static final String PLATFORM_NEXLOKO_SELF_GATEWAY = "NEXLOKO_SELF_GATEWAY";
+
     public static final String LOG_SCENE_C_CLIENT = "C_CLIENT";
     public static final String LOG_SCENE_B_CLIENT = "B_CLIENT";
     public static final String LOG_SCENE_FACTORY_TEST = "FACTORY_TEST";
@@ -94,6 +97,9 @@ public final class LockLogPlatformConstants {
     }
 
     public static String getPlatformSourceName(String platformSource) {
+        if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_NEXLOKO_SELF_GATEWAY)) {
+            return "NexLoko自有网关";
+        }
         if (StrUtil.equalsIgnoreCase(platformSource, PLATFORM_C_CLIENT_RCU)) {
             return "C端RCU下发";
         }

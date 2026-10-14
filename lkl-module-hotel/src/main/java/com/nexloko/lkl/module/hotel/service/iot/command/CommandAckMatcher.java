@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import com.nexloko.lkl.module.hotel.service.iot.remote.BleLockReplyCodec;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -56,7 +57,7 @@ public class CommandAckMatcher {
         if (candidates.size() == 1) {
             SelfIotCommandDO command = candidates.get(0);
             // 只有0x51上下文入口才可终结正式F0/04，禁止裸字符串success抢先提交拓扑。
-            if (isBusinessPhysicalF004(command)) return null;
+            if (isBusinessPhysicalF004(command) || BleRemoteCommandAckSupport.isRemoteAction(command)) return null;
             LocalDateTime ackTime = LocalDateTime.now();
             int rows = mapper.markAckResult(command.getId(), true, ackTime, normalizedResultCode, resultMsg, resultJson);
             if (rows > 0) {
@@ -78,7 +79,8 @@ public class CommandAckMatcher {
         // 天然为空。必须回看最新终态，否则会把真实重复 ACK 记成 command_ack_matched=false。
         if (candidates.isEmpty()) {
             SelfIotCommandDO latest = mapper.selectLatestByGatewayMacAndProtocolCommandId(gatewayMac, protocolCommandId);
-            if (isSameTerminalAck(latest, normalizedResultCode)) {
+            if (!BleRemoteCommandAckSupport.isRemoteAction(latest)
+                    && isSameTerminalAck(latest, normalizedResultCode)) {
                 log.info("[LKL网关MQTT回执][重复ACK顺序幂等命中][commandNo={}, gatewayMac={}, protocolCommandId={}, resultCode={}]",
                         latest.getCommandNo(), gatewayMac, protocolCommandId, normalizedResultCode);
                 return latest.getCommandNo();
@@ -110,7 +112,13 @@ public class CommandAckMatcher {
             return null;
         }
 
-        String code = context.getLogTypeHex() + "/" + context.getLogSubTypeHex();
+        BleLockReplyCodec.B0 remoteB0 = BleRemoteCommandAckSupport.isRemoteAction(command)
+                ? BleRemoteCommandAckSupport.extractB0(context) : null;
+        String code = remoteB0 == null
+                ? context.getLogTypeHex() + "/" + context.getLogSubTypeHex()
+                : BleRemoteCommandAckSupport.resultCode(remoteB0);
+        String resultMessage = remoteB0 == null
+                ? context.getEventName() : BleRemoteCommandAckSupport.resultMessage(remoteB0);
         if (policyResolver.isProgressEvent(command, context)) {
             int rows = mapper.markAckProgress(command.getId(), code, context.getEventName(), resultJson);
             if (rows > 0) {
@@ -121,7 +129,10 @@ public class CommandAckMatcher {
             return null;
         }
 
-        boolean success = !policyResolver.isFailureEvent(context);
+        // C4/01 的设备失败码可能是 E5(已过期)等，不能因为事件类型不属于 C3/06
+        // 就默认认定执行成功。真正的 B0 结果 01 才是设备成功。
+        boolean success = remoteB0 == null
+                ? !policyResolver.isFailureEvent(context) : remoteB0.getResultCode() == 1;
 
         // DEBUG F0/04 的绑定/解绑终态必须形成“本轮下行 -> 本轮上行”的闭环。
         // 不能只因为 childMac/slot 相同就让一个迟到/周期性 C5/01 或 C5/02 结束当前命令。
@@ -139,7 +150,7 @@ public class CommandAckMatcher {
 
         LocalDateTime ackTime = LocalDateTime.now();
         int rows = mapper.markAckResult(command.getId(), success, ackTime, code,
-                context.getEventName(), resultJson);
+                resultMessage, resultJson);
         if (rows == 0) {
             // 并发重复 ACK：另一个线程可能刚刚把 status 从 0/1 原子推进到 2/3。
             // 不再执行 SELECT ... FOR UPDATE，改用条件 UPDATE 做 InnoDB current read：
@@ -257,6 +268,11 @@ public class CommandAckMatcher {
     }
 
     private SelfIotCommandDO resolveCandidate(UplinkEventContext context) {
+        // C4/01 B0 的 0x51 logId 独立分配。先按 BLE 序列语义匹配，禁止偶然的
+        // logId 数值相等将 A4 回包误关联到其它 F3/01 指令。
+        if (BleRemoteCommandAckSupport.extractB0(context) != null) {
+            return resolveRemoteBleCandidate(context);
+        }
         List<SelfIotCommandDO> strictCandidates = mapper.selectPendingByGatewayMacAndProtocolCommandId(
                 context.getGatewayMac(), context.getLogId());
         List<SelfIotCommandDO> strictMatched = filterExpected(strictCandidates, context);
@@ -339,6 +355,46 @@ public class CommandAckMatcher {
                     context.getGatewayMac(), semanticAction, context.getLogId(), payloadText(context, "childMac"),
                     payloadText(context, "slotIndex"),
                     terminalMatched.stream().map(SelfIotCommandDO::getCommandNo).collect(Collectors.toList()));
+        }
+        return null;
+    }
+
+    /**
+     * 独立 C4/01 B0 回包匹配。两次检索都按网关+动作缩小候选集，再严格比较门锁MAC、
+     * A0/A4、BLE序列、接收时间；唯一匹配才允许 ACK CAS，绝不猜测归属。
+     */
+    private SelfIotCommandDO resolveRemoteBleCandidate(UplinkEventContext context) {
+        BleLockReplyCodec.B0 b0 = BleRemoteCommandAckSupport.extractB0(context);
+        if (b0 == null) return null;
+        String[] actions = b0.getInstruction() == 0xA0
+                ? new String[]{"remote_unlock_sync_clock"}
+                : new String[]{"remote_normal_unlock", "remote_emergency_unlock"};
+        List<SelfIotCommandDO> pending = new ArrayList<>();
+        for (String action : actions) {
+            pending.addAll(mapper.selectPendingByGatewayMacAndAction(
+                    context.getGatewayMac(), action, LocalDateTime.now(), 50));
+        }
+        List<SelfIotCommandDO> matching = filterExpected(pending, context);
+        if (matching.size() == 1) return matching.get(0);
+        if (matching.size() > 1) {
+            log.warn("[remoteUnlock][B0 ACK匹配歧义，拒绝][gatewayMac={}, seq={}, instruction={}]",
+                    context.getGatewayMac(), b0.getSequence(), b0.getInstruction());
+            return null;
+        }
+        // 设备 QoS1 重传与多消费者并发：已终态的同一回执允许只读关联，不能覆盖结果。
+        List<SelfIotCommandDO> terminal = new ArrayList<>();
+        for (String action : actions) {
+            terminal.addAll(mapper.selectRecentTerminalByGatewayMacAndAction(
+                    context.getGatewayMac(), action, LocalDateTime.now(), 50));
+        }
+        String expectedCode = BleRemoteCommandAckSupport.resultCode(b0);
+        List<SelfIotCommandDO> repeated = filterExpected(terminal, context).stream()
+                .filter(candidate -> isSameTerminalAck(candidate, expectedCode))
+                .collect(Collectors.toList());
+        if (repeated.size() == 1) return repeated.get(0);
+        if (repeated.size() > 1) {
+            log.warn("[remoteUnlock][B0 终态重复匹配歧义，拒绝][gatewayMac={}, seq={}]",
+                    context.getGatewayMac(), b0.getSequence());
         }
         return null;
     }

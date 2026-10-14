@@ -48,6 +48,33 @@ public final class BleA4UnlockCodec {
         frame[19]=(byte)(sum%0xFF);
         return frame;
     }
+    /**
+     * BLE A0(12B) 门锁对时。严禁使用网关 F1/0A 的 UTC+8 线协议：
+     * BLE A0 所需的是标准 Unix UTC epoch seconds，参考 profileapi LockUtil2.cmdA0。
+     * A0 + seq(3B) + utc(4B) + dynamicCode(3B) + crc(1B)
+     */
+    public static byte[] buildTimeSync(String childMac, String markerHex, long sequence, long nowUtc) {
+        if (sequence < 1 || sequence > 0xFFFFFFL || nowUtc < 1 || nowUtc > 0xFFFFFFFFL) {
+            throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
+        }
+        byte[] lockMac = decode12(childMac);
+        byte[] marker = decode12(markerHex);
+        byte[] frame = new byte[12];
+        frame[0] = (byte) 0xA0;
+        writeN(frame, 1, sequence, 3);
+        writeN(frame, 4, nowUtc, 4);
+        byte[] input = new byte[8 + 6 + 6];
+        System.arraycopy(frame, 0, input, 0, 8);
+        System.arraycopy(lockMac, 0, input, 8, 6);
+        System.arraycopy(marker, 0, input, 14, 6);
+        writeN(frame, 8, dynamicSixDigits(md5(input)), 3);
+        byte[] asciiDigest = hex(md5(Arrays.copyOf(frame, 11))).getBytes(StandardCharsets.US_ASCII);
+        int sum = 0;
+        for (byte b : asciiDigest) sum += b & 0xFF;
+        frame[11] = (byte) (sum % 0xFF);
+        return frame;
+    }
+
     /** 复现文档第6页TOTP示例：MD5(A0000001D55CB7ECCE C429E8)->042683。 */
     static int dynamicSixDigits(byte[] md5Digest) {
         if(md5Digest==null || md5Digest.length!=16)throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);

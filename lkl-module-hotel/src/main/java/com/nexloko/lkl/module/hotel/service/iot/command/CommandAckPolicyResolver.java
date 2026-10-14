@@ -43,9 +43,9 @@ public class CommandAckPolicyResolver {
             // 无法识别的历史/HTTP命令保持原行为：等待显式ACK/超时，避免静默改变现网语义。
             return ACK_MODE_STRICT;
         }
-        // 正式远程开锁的独立C4/01日志不具有唯一命令回显：不可把其它操作的B1/C4误判为本次开锁成功。
-        if ("remote_normal_unlock".equals(command.getAction()) || "remote_emergency_unlock".equals(command.getAction()))
-            return ACK_MODE_NONE;
+        // C4/01 B0 不回显网关 commandId，但回显目标MAC、A0/A4及3B BLE序列。
+        // 远程开锁和预对时均等待本次B0终态；B1绝不可作为命令ACK。
+        if (BleRemoteCommandAckSupport.isRemoteAction(command)) return ACK_MODE_STRICT;
         // DEBUG F3/01 的 C4/01 是按门锁 MAC 上报的独立日志，logId 不回显下发 commandId。
         // Broker 接受即结束调试命令的投递状态，不能把异步门锁日志强行关联或判为超时。
         if (signature.type == 0xF3 && signature.subType == 0x01
@@ -86,6 +86,9 @@ public class CommandAckPolicyResolver {
     }
 
     public boolean matchesExpectedAck(SelfIotCommandDO command, UplinkEventContext context) {
+        if (BleRemoteCommandAckSupport.isRemoteAction(command)) {
+            return BleRemoteCommandAckSupport.matches(command, context);
+        }
         ProtocolSignature expected = resolveExpectedSignature(command);
         if (expected == null || context == null || context.getLogType() == null || context.getLogSubType() == null) {
             return false;

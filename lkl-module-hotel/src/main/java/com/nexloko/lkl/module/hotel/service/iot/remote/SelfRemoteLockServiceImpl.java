@@ -31,6 +31,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Instant;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ExecutionException;
 import java.util.*;
 
 /**
@@ -40,7 +45,9 @@ import java.util.*;
 @Slf4j
 @Service
 public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
-    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}") private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
+
+
+
     /**
      * 自有门锁正式业务的专用 Mapper。
      * 不能命名为 roomMapper：该名称已被房间模块 RoomMapper Bean 占用，
@@ -57,10 +64,23 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     @Autowired private GatewayCommandService commandService;
     @Autowired private SelfIotGatewayDispatchProperties gatewayDispatch;
     @Autowired private StringRedisTemplate redis;
+    @Autowired private RemoteUnlockAckRegistry ackRegistry;
     /** 可选的运维紧急停用开关。无须配置门店/门锁额外协议表；默认启用。 */
     @Value("${lkl.self-iot.remote-unlock.enabled:true}")
     private boolean globallyEnabled;
-    private static final int UNLOCK_VALID_SECONDS = 10;
+    /** A4有效期最长30s（与BLE codec的约束一致）；须在A0完成后即时构造，不能预先缓存A4。 */
+    @Value("${lkl.self-iot.remote-unlock.valid-seconds:30}")
+    private int unlockValidSeconds;
+    /** 上线前先验证网关能够将A0/B0透传：对时失败时绝不继续下发A4。 */
+    @Value("${lkl.self-iot.remote-unlock.pre-sync-enabled:true}")
+    private boolean preSyncEnabled;
+    @Value("${lkl.self-iot.remote-unlock.sync-ack-timeout-ms:6000}")
+    private long syncAckTimeoutMs;
+    @Value("${lkl.self-iot.remote-unlock.max-clock-skew-seconds:20}")
+    private long maxClockSkewSeconds;
+    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}")
+    private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
+
 
     @Override
     public Map<Long, SelfRemoteLockAvailability> listRoomAvailability(Long storeId, List<Long> roomIds) {
@@ -87,6 +107,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     @Override
     public SelfRemoteLockSubmitResp unlock(Long storeId, Long roomId, Long lockDeviceId, boolean emergency) {
+        final long unlockStartedNanos = System.nanoTime();
         requireStore(storeId);
         if (roomId == null || roomId <= 0) throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
         if (lockDeviceId == null || lockDeviceId <= 0) throw exception(REMOTE_UNLOCK_LOCK_ID_INVALID);
@@ -132,6 +153,15 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             throw exception(REMOTE_UNLOCK_REDIS_ERROR);
         }
         if (!Boolean.TRUE.equals(acquired)) throw exception(REMOTE_UNLOCK_TOO_FREQUENT);
+        // 检查标准UTC，严禁复用网关F1/0A需要的北京时间编码。A0先得到真正的B0确认，
+        // 再生成本轮A4，避免A4在网关BLE建连/排队期间已过期。
+        if (unlockValidSeconds < 5 || unlockValidSeconds > 30) {
+            throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
+        }
+        if (preSyncEnabled) {
+            syncBleClockAndAwaitB0(storeId, roomId, selected, storeMarker, emergency);
+        }
+        long syncFinishedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos);
         // 复用 h_room.deviceNumber。使用单独 REQUIRES_NEW 事务完成原子序号递增与提交，
         // 避免多后台实例并发生成重复序号，并防止后续 MQTT 发布异常导致数据库序号回滚重用。
         String bleSequenceHex=sequenceService.nextSequenceHex(storeId,roomId);
@@ -141,8 +171,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         } catch (NumberFormatException ex) {
             throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID);
         }
+        long issuedUtc = Instant.now().getEpochSecond();
         byte[] inner=BleA4UnlockCodec.build(selected.getLockMac(),storeMarker,seq,
-                Instant.now().getEpochSecond(),UNLOCK_VALID_SECONDS,emergency,
+                issuedUtc,unlockValidSeconds,emergency,
                 baseId,0,0);
         // 使用公共GatewayCommandService动态组帧，不能携带预先拼接的外层commandId。
         String fullContent=selected.getLockMac()+BleA4UnlockCodec.hex(inner);
@@ -161,7 +192,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(fullContent);
-        req.setExpireSeconds(UNLOCK_VALID_SECONDS);
+        req.setExpireSeconds(unlockValidSeconds);
         req.setResultMsg("远程开锁请求已受理；仅设备真实回执可证明物理开门");
         Map<String,Object> metadata=new LinkedHashMap<>();
         metadata.put("operatorUserId",SecurityFrameworkUtils.getLoginUserId());
@@ -170,7 +201,10 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         metadata.put("lockDeviceId",lockDeviceId);
         metadata.put("verifiedBaseId",baseId);
         metadata.put("bleSequenceHex",bleSequenceHex);
-        metadata.put("validSeconds",UNLOCK_VALID_SECONDS);
+        metadata.put("validSeconds",unlockValidSeconds);
+        metadata.put("issuedUtcSeconds",issuedUtc);
+        metadata.put("validUntilUtcSeconds",issuedUtc + unlockValidSeconds);
+        metadata.put("preSyncConfirmed",preSyncEnabled);
         metadata.put("protocolProfile","BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent;
@@ -192,8 +226,134 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         result.setCommandNo(sent.getPersistedCommand().getCommandNo());
         result.setProtocolCommandId(sent.getPersistedCommand().getProtocolCommandId());
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
-        result.setMessage("开锁命令已提交，不代表门锁已打开；请通过B0/B1日志确认");
+        result.setMessage("开锁命令已提交，正在等待门锁B0执行回执；物理开门另以B1日志确认");
+        log.info("[remoteUnlock][LATENCY][gatewayMac={}, lockMac={}, commandNo={}, a0StageMs={}, a4SubmittedMs={}]",
+                selected.getGatewayMac(), selected.getLockMac(), result.getCommandNo(),
+                syncFinishedMs, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos));
         return result;
+    }
+
+    /**
+     * A0 只对准门锁UTC，网关F1/0A的UTC+8是另一套线协议，二者不能混用。
+     * 同一次用户点击最多发送一条A0+一条A4，A0未确认就不发A4。
+     */
+    private void syncBleClockAndAwaitB0(Long storeId, Long roomId, SelfRemoteLockView selected,
+                                         String storeMarker, boolean emergency) {
+        final String seqHex = sequenceService.nextSequenceHex(storeId, roomId);
+        final long seq;
+        try { seq = Long.parseLong(seqHex, 16); }
+        catch (NumberFormatException ex) { throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID); }
+        long syncUtc = Instant.now().getEpochSecond();
+        byte[] a0 = BleA4UnlockCodec.buildTimeSync(selected.getLockMac(), storeMarker, seq, syncUtc);
+        GatewayDynamicCommandRequest req = new GatewayDynamicCommandRequest();
+        req.setStoreId(storeId);
+        req.setRoomId(roomId);
+        req.setBindId(selected.getLockBindId());
+        req.setDeviceId(selected.getLockDeviceId());
+        req.setDeviceMac(selected.getLockMac());
+        req.setGatewayDeviceId(selected.getGatewayDeviceId());
+        req.setGatewayMac(selected.getGatewayMac());
+        req.setCommandType("BLE_REMOTE_TIME_SYNC");
+        req.setCommandName("自有门锁-开锁前A0对时");
+        req.setAction("remote_unlock_sync_clock");
+        req.setSourceType("BUSINESS");
+        req.setCmdTypeHex("F3");
+        req.setCmdSubTypeHex("01");
+        req.setContentHex(selected.getLockMac() + BleA4UnlockCodec.hex(a0));
+        req.setExpireSeconds(15);
+        req.setResultMsg("A0对时已投递，等待目标门锁B0确认");
+        Map<String,Object> metadata = new LinkedHashMap<>();
+        metadata.put("bleSequence", seq);
+        metadata.put("syncUtcSeconds", syncUtc);
+        metadata.put("purpose", "PRE_REMOTE_UNLOCK_TIME_SYNC");
+        metadata.put("emergency", emergency);
+        req.setBusinessMetadata(metadata);
+        // 发布之前订阅本轮A0。这样极快设备回包也不会先于注册而丢失唤醒。
+        CompletableFuture<RemoteUnlockAckRegistry.Ack> signal;
+        try {
+            signal = ackRegistry.register(selected.getGatewayMac(), selected.getLockMac(), 0xA0, seq);
+        } catch (IllegalStateException ex) {
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        try {
+            final GatewayDynamicCommandResult submitted;
+            try {
+                submitted = commandService.submitDynamic(req);
+            } catch (RuntimeException ex) {
+                log.error("[remoteUnlock][A0 sync submission uncertain][gatewayMac={}, lockMac={}]",
+                        selected.getGatewayMac(), selected.getLockMac(), ex);
+                throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+            }
+            if (submitted == null || submitted.getPersistedCommand() == null
+                    || submitted.getPersistedCommand().getCommandNo() == null) {
+                throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+            }
+            String commandNo = submitted.getPersistedCommand().getCommandNo();
+            long timeout = Math.max(1000L, Math.min(syncAckTimeoutMs, 10000L));
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+            while (System.nanoTime() < deadline) {
+                RemoteUnlockAckRegistry.Ack ack = null;
+                // 同实例立即收到 afterCommit 信号；无信号时约200ms查一次本轮命令终态，
+                // 用于共享订阅其它实例消费的场景。绝不扫描最近60条C4事件。
+                try {
+                    long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    if (remaining <= 0) break;
+                    ack = signal.get(Math.min(200L, remaining), TimeUnit.MILLISECONDS);
+                } catch (TimeoutException ignored) {
+                    // 跨实例 DB fallback
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw exception(REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT);
+                } catch (ExecutionException ex) {
+                    throw exception(REMOTE_UNLOCK_CLOCK_SYNC_FAILED);
+                }
+                if (ack == null) {
+                    SelfIotCommandDO saved = commandMapper.selectByCommandNo(commandNo);
+                    if (saved != null && (Integer.valueOf(2).equals(saved.getStatus())
+                            || Integer.valueOf(3).equals(saved.getStatus()))) {
+                        ack = ackRegistry.fromPersistedCommand(commandNo, saved.getResultJson(), selected.getLockMac());
+                        if (ack == null || saved.getResultCode() == null || !saved.getResultCode()
+                                .equalsIgnoreCase(String.format("BLE_A0_%02X", ack.getB0().getResultCode()))) {
+                            throw exception(REMOTE_UNLOCK_CLOCK_SYNC_FAILED);
+                        }
+                    }
+                }
+                if (ack == null) continue;
+                // 登记之前可能有其它实例的历史异步回包，必须再次核实唯一命令号和BLE序号。
+                BleLockReplyCodec.B0 b0 = ack.getB0();
+                if (!commandNo.equals(ack.getCommandNo()) || b0 == null
+                        || b0.getInstruction() != 0xA0 || b0.getSequence() != seq) continue;
+                if (b0.getResultCode() != 1) {
+                    log.warn("[remoteUnlock][A0 rejected][gatewayMac={}, lockMac={}, result={}]",
+                            selected.getGatewayMac(), selected.getLockMac(), String.format("%02X", b0.getResultCode()));
+                    throw exception(REMOTE_UNLOCK_CLOCK_SYNC_FAILED);
+                }
+                if (b0.getDeviceUtcSeconds() == 0 || ack.getReceivedAt() == null) {
+                    throw exception(REMOTE_UNLOCK_CLOCK_DRIFT);
+                }
+                long receiveUtc = estimatedUtcAtReceive(ack.getReceivedAt());
+                long skew = b0.getDeviceUtcSeconds() - receiveUtc;
+                if (Math.abs(skew) > Math.max(5, maxClockSkewSeconds)) {
+                    log.warn("[remoteUnlock][A0 clock skew][gatewayMac={}, lockMac={}, skewSeconds={}]",
+                            selected.getGatewayMac(), selected.getLockMac(), skew);
+                    throw exception(REMOTE_UNLOCK_CLOCK_DRIFT);
+                }
+                log.info("[remoteUnlock][A0 B0 confirmed][gatewayMac={}, lockMac={}, seq={}, notifyLatencyMs={}]",
+                        selected.getGatewayMac(), selected.getLockMac(), seqHex,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - (deadline - TimeUnit.MILLISECONDS.toNanos(timeout))));
+                return;
+            }
+            log.warn("[remoteUnlock][A0 B0 timeout][gatewayMac={}, lockMac={}, seq={}, timeoutMs={}]",
+                    selected.getGatewayMac(), selected.getLockMac(), seqHex, timeout);
+            throw exception(REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT);
+        } finally {
+            ackRegistry.unregister(selected.getGatewayMac(), selected.getLockMac(), 0xA0, seq, signal);
+        }
+    }
+
+    /** DB中receive_time是LocalDateTime；使用同一JVM本地钟的年龄差，避免服务器时区重复+8小时。 */
+    private long estimatedUtcAtReceive(LocalDateTime receiveTime) {
+        return Instant.now().getEpochSecond() - ChronoUnit.SECONDS.between(receiveTime, LocalDateTime.now());
     }
 
     private List<SelfRemoteLockView> readyRoomDevices(Long storeId, Long roomId,
@@ -323,16 +483,63 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         SelfRemoteLockStatus status=new SelfRemoteLockStatus();
         status.setCommandNo(commandNo);
         status.setState("NO_MATCHED_B0_YET");
-        status.setMessage("尚无匹配该次开锁的门锁B0结果；不能认定已开门");
+        status.setMessage("等待本轮A4指令的门锁B0回执；Broker接受不代表实际开门");
         Map<String,Object> req=JsonUtils.parseObject(command.getPayloadJson(), Map.class);
         Object metaValue=req==null?null:req.get("businessMetadata");
         if(!(metaValue instanceof Map)) return status;
         Map<String,Object> meta=(Map<String,Object>)metaValue;
+        Object validUntil = meta.get("validUntilUtcSeconds");
+        if (validUntil instanceof Number) status.setValidUntilUtcSeconds(((Number) validUntil).longValue());
         Object seqObj=meta.get("bleSequence");
         if(seqObj==null) return status;
         long targetSeq;
         try {targetSeq=Long.parseLong(String.valueOf(seqObj));} catch(NumberFormatException ex){return status;}
-        // 只检查网关、门锁、序号、接收时间都匹配的B0，绝不把一个房间的B1开门日志认成本轮成功。
+        // 快路径：CommandAckMatcher 已在持久化事务中严格校验门锁MAC/A4/序号/时间窗。
+        // 不再每次状态轮询扫描最近200条C4日志。原始日志仍在 h_self_iot_device_event 中。
+        if ((Integer.valueOf(2).equals(command.getStatus()) || Integer.valueOf(3).equals(command.getStatus()))
+                && command.getResultCode() != null && command.getResultCode().startsWith("BLE_A4_")) {
+            try {
+                Map<String, Object> ackPayload = JsonUtils.parseObject(command.getResultJson(), Map.class);
+                if (ackPayload != null && ackPayload.get("contentHex") instanceof String) {
+                    BleLockReplyCodec.B0 b0 = BleLockReplyCodec.decodeB0(
+                            (String) ackPayload.get("contentHex"), command.getDeviceMac());
+                    if (b0 != null && b0.getInstruction() == 0xA4 && b0.getSequence() == targetSeq
+                            && command.getResultCode().equalsIgnoreCase(String.format("BLE_A4_%02X", b0.getResultCode()))) {
+                        status.setDeviceResultCode(String.format("%02X", b0.getResultCode()));
+                        status.setDeviceUtcSeconds(b0.getDeviceUtcSeconds());
+                        Object receiveValue = ackPayload.get("receiveTime");
+                        Long receiveSeconds = null;
+                        if (receiveValue instanceof Number) {
+                            receiveSeconds = ((Number) receiveValue).longValue() / 1000;
+                        } else if (ackPayload.get("mqttReceivedAt") instanceof String) {
+                            try { receiveSeconds = Instant.parse((String) ackPayload.get("mqttReceivedAt")).getEpochSecond(); }
+                            catch (RuntimeException ignored) { /* historical data may lack a valid receive timestamp */ }
+                        }
+                        if (receiveSeconds != null) {
+                            status.setReceiveUtcSeconds(receiveSeconds);
+                            status.setDeviceClockSkewSeconds(b0.getDeviceUtcSeconds() - receiveSeconds);
+                        }
+                        status.setState(b0.getResultCode() == 1 ? "B0_EXECUTION_SUCCESS" : "B0_EXECUTION_FAILED");
+                        status.setMessage(b0.getResultCode() == 1
+                                ? "门锁B0报告执行成功；B1物理日志尚未与本次命令唯一关联"
+                                : b0.getResultCode() == 0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
+                                : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
+                        if (b0.getResultCode() != 1) status.setErrorCode(b0.getResultCode() == 0xE5
+                                ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+                        return status;
+                    }
+                }
+            } catch (RuntimeException malformed) {
+                log.warn("[remoteUnlock][terminal B0 JSON invalid, fallback to event table][commandNo={}]", commandNo);
+            }
+        }
+        // 非终态已由命令表明确判定，不做无意义的最近200条日志扫描。
+        if ((Integer.valueOf(0).equals(command.getStatus()) || Integer.valueOf(1).equals(command.getStatus()))
+                && (status.getValidUntilUtcSeconds() == null
+                    || Instant.now().getEpochSecond() <= status.getValidUntilUtcSeconds() + 10)) {
+            return status;
+        }
+        // 兼容历史旧命令：只检查网关、门锁、序号、接收时间都匹配的B0。
         if(command.getCreateTime()==null) return status;
         LocalDateTime since=command.getCreateTime().minusSeconds(1);
         List<SelfIotDeviceEventDO> events=eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
@@ -344,16 +551,40 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 .eq(SelfIotDeviceEventDO::getDeleted,false)
                 .orderByDesc(SelfIotDeviceEventDO::getId).last("LIMIT 200"));
         for(SelfIotDeviceEventDO event:events){
+            // 其他命令已认领的日志禁止复用；事件时间必须在本次有效窗口附近。
+            if (event.getMatchedCommandNo() != null
+                    && !commandNo.equals(event.getMatchedCommandNo())) continue;
+            if (event.getReceiveTime() != null && command.getExpireTime() != null
+                    && event.getReceiveTime().isAfter(command.getExpireTime().plusSeconds(10))) continue;
             BleLockReplyCodec.B0 reply=BleLockReplyCodec.decodeB0(event.getContentHex(),command.getDeviceMac());
             if(reply==null || reply.getInstruction()!=0xA4 || reply.getSequence()!=targetSeq)continue;
             status.setB0EventId(event.getId());
             status.setDeviceResultCode(String.format("%02X",reply.getResultCode()));
+            status.setDeviceUtcSeconds(reply.getDeviceUtcSeconds());
+            if (event.getReceiveTime() != null) {
+                long receiveUtc = estimatedUtcAtReceive(event.getReceiveTime());
+                status.setReceiveUtcSeconds(receiveUtc);
+                status.setDeviceClockSkewSeconds(reply.getDeviceUtcSeconds() - receiveUtc);
+            }
             status.setState(reply.getResultCode()==1?"B0_EXECUTION_SUCCESS":"B0_EXECUTION_FAILED");
             status.setMessage(reply.getResultCode()==1
                     ? "门锁B0报告执行成功；B1物理日志尚未与本次命令唯一关联"
+                    : reply.getResultCode()==0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
                     : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
-            if (reply.getResultCode() != 1) status.setErrorCode(REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+            if (reply.getResultCode() != 1)
+                status.setErrorCode(reply.getResultCode()==0xE5
+                        ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
             return status;
+        }
+        // 回执未知时，不能把超时当作门锁明确拒绝；防止触发客户端盲目重发。
+        if (Integer.valueOf(4).equals(command.getStatus())
+                || (status.getValidUntilUtcSeconds() != null
+                    && Instant.now().getEpochSecond() > status.getValidUntilUtcSeconds() + 10)) {
+            status.setState("RESULT_UNKNOWN");
+            status.setMessage("开锁回执未确认（可能已执行），请核验门锁状态，勿自动重复开锁");
+        } else if (Integer.valueOf(3).equals(command.getStatus())) {
+            status.setState("DELIVERY_OR_DEVICE_FAILED");
+            status.setMessage("指令投递失败或设备拒绝，请检查命令结果和设备日志");
         }
         return status;
     }
