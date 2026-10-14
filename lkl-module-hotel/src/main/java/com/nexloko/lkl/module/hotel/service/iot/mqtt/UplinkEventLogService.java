@@ -19,6 +19,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckMatcher;
+import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -96,6 +97,14 @@ public class UplinkEventLogService {
             log.warn("[LKL网关MQTT上行][认证关系不匹配已隔离][productKey={}, gatewayMac={}]",
                     context.getProductKey(), context.getGatewayMac());
             return;
+        }
+
+        // 服务端无法替设备提高 MQTT QoS：识别 QoS0 的关键B0并告警，要求网关固件
+        // 将 C4/01 发布改为 QoS1。保留接收与持久化，不因为告警丢弃真实设备结果。
+        if (BleRemoteCommandAckSupport.extractB0(context) != null
+                && (context.getMqttQos() == null || context.getMqttQos() < 1)) {
+            log.warn("[remoteUnlock][B0_UPLINK_QOS0][gatewayMac={}, lockMac={}, logId={}] 关键设备回执存在丢包风险，请升级网关C4/01上行QoS1",
+                    context.getGatewayMac(), context.getContentHex().substring(0, 12), context.getLogIdHex());
         }
 
         // ACK/事务收敛必须先于事件去重。QoS1、网关重发或历史脏数据都可能让事件表命中唯一键；

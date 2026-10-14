@@ -1,6 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import java.time.Instant;
+import java.util.Map;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +29,23 @@ public class SelfIotCommandDeliveryService {
     @Resource
     private CommandAckPolicyResolver ackPolicyResolver;
 
+    @SuppressWarnings("unchecked")
+    static boolean isRemoteA4Expiring(SelfIotCommandDO command, long safetySeconds) {
+        if (command == null || !("remote_normal_unlock".equals(command.getAction())
+                || "remote_emergency_unlock".equals(command.getAction()))) return false;
+        try {
+            Map<String, Object> json = JsonUtils.parseObject(command.getPayloadJson(), Map.class);
+            if (json == null || !(json.get("businessMetadata") instanceof Map)) return true;
+            Object expiry = ((Map<?, ?>) json.get("businessMetadata")).get("validUntilUtcSeconds");
+            if (expiry == null) return true;
+            long epoch = Long.parseLong(String.valueOf(expiry));
+            return epoch - Instant.now().getEpochSecond() <= safetySeconds;
+        } catch (RuntimeException ex) {
+            // 签名有效期元数据缺失/损坏，默认拒绝发送，不能靠网关猜测或继续投递。
+            return true;
+        }
+    }
+
     public boolean dispatchById(Long commandId) {
         if (commandId == null) return false;
         SelfIotCommandDO command = commandMapper.selectById(commandId);
@@ -37,6 +57,13 @@ public class SelfIotCommandDeliveryService {
             commandMapper.markTimeout(command.getId(), "命令在投递前已过期：commandNo=" + command.getCommandNo());
             return false;
         }
+        // A4 帧本身带有签名/有效期，数据库 expire_time 尚未到期不代表传输后仍有效。
+        // 剩余时间不足时禁止实际发布，更不能复用旧帧或自动重签重发。
+        if (isRemoteA4Expiring(command, 3L)) {
+            commandMapper.markPublishFailed(command.getId(), "BLE_A4_EXPIRED_BEFORE_PUBLISH",
+                    "开锁指令有效期不足3秒，已禁止向设备发送过期报文，请重新发起操作");
+            return false;
+        }
         if (commandMapper.claimForDelivery(command.getId()) == 0) {
             // afterCommit、定时补偿、多实例可能同时扫描同一条命令；CAS领取失败者绝不能重复发布。
             return false;
@@ -46,6 +73,11 @@ public class SelfIotCommandDeliveryService {
 
         boolean accepted;
         try {
+            if (isRemoteA4Expiring(command, 3L)) {
+                commandMapper.markPublishFailed(command.getId(), "BLE_A4_EXPIRED_BEFORE_PUBLISH",
+                        "发布前发现A4剩余有效时间不足，已禁止发送");
+                return false;
+            }
             accepted = commandDispatcher.dispatch(command);
         } catch (Exception ex) {
             command.setResultCode("PUBLISH_FAILED");

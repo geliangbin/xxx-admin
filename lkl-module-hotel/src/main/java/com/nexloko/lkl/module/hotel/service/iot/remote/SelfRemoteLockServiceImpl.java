@@ -219,7 +219,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         result.setCommandNo(sent.getPersistedCommand().getCommandNo());
         result.setProtocolCommandId(sent.getPersistedCommand().getProtocolCommandId());
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
-        result.setMessage("开锁命令已提交，不代表门锁已打开；请通过B0/B1日志确认");
+        result.setMessage("开锁命令已提交，正在等待门锁B0执行回执；物理开门另以B1日志确认");
         return result;
     }
 
@@ -449,7 +449,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         SelfRemoteLockStatus status=new SelfRemoteLockStatus();
         status.setCommandNo(commandNo);
         status.setState("NO_MATCHED_B0_YET");
-        status.setMessage("尚无匹配该次开锁的门锁B0结果；不能认定已开门");
+        status.setMessage("等待本轮A4指令的门锁B0回执；Broker接受不代表实际开门");
         Map<String,Object> req=JsonUtils.parseObject(command.getPayloadJson(), Map.class);
         Object metaValue=req==null?null:req.get("businessMetadata");
         if(!(metaValue instanceof Map)) return status;
@@ -472,6 +472,11 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 .eq(SelfIotDeviceEventDO::getDeleted,false)
                 .orderByDesc(SelfIotDeviceEventDO::getId).last("LIMIT 200"));
         for(SelfIotDeviceEventDO event:events){
+            // 其他命令已认领的日志禁止复用；事件时间必须在本次有效窗口附近。
+            if (event.getMatchedCommandNo() != null
+                    && !commandNo.equals(event.getMatchedCommandNo())) continue;
+            if (event.getReceiveTime() != null && command.getExpireTime() != null
+                    && event.getReceiveTime().isAfter(command.getExpireTime().plusSeconds(10))) continue;
             BleLockReplyCodec.B0 reply=BleLockReplyCodec.decodeB0(event.getContentHex(),command.getDeviceMac());
             if(reply==null || reply.getInstruction()!=0xA4 || reply.getSequence()!=targetSeq)continue;
             status.setB0EventId(event.getId());
@@ -491,6 +496,16 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 status.setErrorCode(reply.getResultCode()==0xE5
                         ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
             return status;
+        }
+        // 回执未知时，不能把超时当作门锁明确拒绝；防止触发客户端盲目重发。
+        if (Integer.valueOf(4).equals(command.getStatus())
+                || (status.getValidUntilUtcSeconds() != null
+                    && Instant.now().getEpochSecond() > status.getValidUntilUtcSeconds() + 10)) {
+            status.setState("RESULT_UNKNOWN");
+            status.setMessage("开锁回执未确认（可能已执行），请核验门锁状态，勿自动重复开锁");
+        } else if (Integer.valueOf(3).equals(command.getStatus())) {
+            status.setState("DELIVERY_OR_DEVICE_FAILED");
+            status.setMessage("指令投递失败或设备拒绝，请检查命令结果和设备日志");
         }
         return status;
     }
