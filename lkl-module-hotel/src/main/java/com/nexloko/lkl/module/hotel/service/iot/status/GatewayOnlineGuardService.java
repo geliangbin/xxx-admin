@@ -89,13 +89,19 @@ public class GatewayOnlineGuardService {
                 iotDeviceSessionMapper.selectByProductKeyAndDeviceMac(normalizedProductKey, normalizedGatewayMac);
 
         boolean sessionFound = session != null;
-        boolean online = sessionFound && Integer.valueOf(ONLINE).equals(session.getOnlineStatus());
+        boolean heartbeatExpired = sessionFound && session.getHeartbeatDeadlineAt() != null
+                && !session.getHeartbeatDeadlineAt().isAfter(LocalDateTime.now());
+        boolean online = sessionFound && Integer.valueOf(ONLINE).equals(session.getOnlineStatus())
+                && !heartbeatExpired;
 
         String statusCode;
         String statusMessage;
         if (!sessionFound) {
             statusCode = "SESSION_NOT_FOUND";
             statusMessage = "网关已入库，但未找到 MQTT/心跳在线会话";
+        } else if (heartbeatExpired) {
+            statusCode = "HEARTBEAT_EXPIRED";
+            statusMessage = "网关心跳截止时间已过，禁止下发开锁指令";
         } else if (online) {
             statusCode = "ONLINE";
             statusMessage = "当前网关已入库且在线";
