@@ -295,6 +295,7 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
                 resp.setDeviceName(StrUtil.blankToDefault(record.getDeviceMac(), "历史设备"));
             }
             if (device != null) {
+                resp.setOnlineStatus(Integer.valueOf(1).equals(device.getOnlineStatus()) ? 1 : 0);
                 resp.setDeviceMac(StrUtil.blankToDefault(device.getDeviceMac(), record.getDeviceMac()));
                 resp.setDeviceType(device.getDeviceType() == null ? record.getDeviceType() : device.getDeviceType());
                 resp.setProductName(StrUtil.blankToDefault(device.getProductName(), record.getProductName()));
@@ -323,6 +324,12 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             }
 
             DeviceDO gateway = deviceMap.get(record.getGatewayDeviceId());
+            if (gateway != null && RELATION_GATEWAY.equals(relationType)) {
+                int gatewayOnline = Integer.valueOf(1).equals(gateway.getOnlineStatus()) ? 1 : 0;
+                resp.setGatewayOnlineStatus(gatewayOnline);
+                // 网关断线，即使门锁自身缓存还标为在线也不可认为可达。
+                if (gatewayOnline == 0) resp.setOnlineStatus(0);
+            }
             String gatewayName = gateway == null ? null : gateway.getDeviceName();
             resp.setGatewayName(StrUtil.blankToDefault(gatewayName,
                     StrUtil.isNotBlank(record.getGatewayMac()) ? "历史网关" : null));

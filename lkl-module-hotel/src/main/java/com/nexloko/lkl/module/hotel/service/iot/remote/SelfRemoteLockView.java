@@ -15,6 +15,12 @@ public class SelfRemoteLockView {
     private String gatewayName;
     private String lockName;
     private Integer lockOnline;
+    /** 网关状态取 MQTT 真实会话，不能用门锁 BLE 状态代替。 */
+    private boolean gatewayOnline;
+    /** 网关独占一行；没有门锁时也可以展示此绑定网关。 */
+    private boolean gatewayOnly;
+    /** 后台物理绑定 ACK 已经确认有效。 */
+    private boolean physicalConfirmed;
     private java.time.LocalDateTime lockLastSeenTime;
     private Integer configuredFlag;
     private String linkMode;

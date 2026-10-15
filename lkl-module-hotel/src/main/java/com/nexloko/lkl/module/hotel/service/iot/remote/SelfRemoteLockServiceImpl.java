@@ -91,8 +91,18 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         for(Long roomId:new LinkedHashSet<>(roomIds)) {
             if(roomId==null || roomId<=0) continue;
             SelfRemoteLockAvailability item=new SelfRemoteLockAvailability();
-            item.setSelf(!readyRoomDevices(storeId,roomId,onlineCache,false).isEmpty());
-            item.setBeancomm(selfRemoteLockMapper.countOnlineBeancomm(storeId,roomId)>0);
+            List<SelfRemoteLockView> gateways = selfRemoteLockMapper.selectBoundGateways(storeId, roomId);
+            item.setSelf(!gateways.isEmpty());
+            boolean gatewayOnline = false;
+            for (SelfRemoteLockView gateway : gateways) {
+                if (gatewayIsOnline(gateway.getGatewayDeviceId(), gateway.getGatewayMac(), onlineCache)) {
+                    gatewayOnline = true;
+                    break;
+                }
+            }
+            item.setSelfOnline(gatewayOnline);
+            item.setBeancomm(selfRemoteLockMapper.countBoundBeancomm(storeId,roomId)>0);
+            item.setBeancommOnline(selfRemoteLockMapper.countOnlineBeancomm(storeId,roomId)>0);
             out.put(roomId,item);
         }
         return out;
@@ -102,7 +112,60 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     public List<SelfRemoteLockView> listRoomDevices(Long storeId, Long roomId) {
         requireStore(storeId);
         if(roomId==null || roomId<=0) throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
-        return readyRoomDevices(storeId,roomId,new HashMap<>(),true);
+        return boundRoomDeviceViews(storeId, roomId);
+    }
+
+    /** 房态只读列表：先查有效房间绑定，再单独计算在线和开锁能力。 */
+    private List<SelfRemoteLockView> boundRoomDeviceViews(Long storeId, Long roomId) {
+        Map<String, Boolean> onlineCache = new HashMap<>();
+        List<SelfRemoteLockView> result = new ArrayList<>();
+        List<SelfRemoteLockView> gateways = selfRemoteLockMapper.selectBoundGateways(storeId, roomId);
+        Map<Long, Boolean> onlineByGatewayId = new HashMap<>();
+        for (SelfRemoteLockView gateway : gateways) {
+            boolean online = gatewayIsOnline(gateway.getGatewayDeviceId(), gateway.getGatewayMac(), onlineCache);
+            onlineByGatewayId.put(gateway.getGatewayDeviceId(), online);
+            gateway.setGatewayOnly(true);
+            gateway.setGatewayOnline(online);
+            gateway.setReady(false);
+            gateway.setUnlockEnabled(false);
+            result.add(gateway);
+        }
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        for (SelfRemoteLockView lock : selfRemoteLockMapper.selectBoundRoomLocks(storeId, roomId)) {
+            boolean gatewayOnline = Boolean.TRUE.equals(onlineByGatewayId.get(lock.getGatewayDeviceId()));
+            boolean bleOnline = Integer.valueOf(1).equals(lock.getLockOnline())
+                    && lock.getLockLastSeenTime() != null
+                    && !lock.getLockLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
+                    && !lock.getLockLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1));
+            boolean ready = gatewayOnline && lock.isPhysicalConfirmed() && bleOnline;
+            lock.setGatewayOnline(gatewayOnline);
+            lock.setReady(ready);
+            List<String> reasons = new ArrayList<>();
+            if (!lock.isPhysicalConfirmed()) reasons.add("门锁物理拓扑未确认");
+            if (!gatewayOnline) reasons.add("网关离线或会话无效");
+            if (!bleOnline) reasons.add("门锁BLE离线或心跳超时");
+            reasons.addAll(unlockBlockReasons(store));
+            lock.setUnlockEnabled(ready && reasons.isEmpty());
+            lock.setUnlockDisabledReason(String.join("；", reasons));
+            result.add(lock);
+        }
+        return result;
+    }
+
+    /** 会话核验失败时只影响当前在线态，不影响房间设备绑定可见性。 */
+    private boolean gatewayIsOnline(Long gatewayId, String gatewayMac, Map<String, Boolean> cache) {
+        if (gatewayId == null || gatewayMac == null || !gatewayMac.matches("(?i)[0-9a-f]{12}")) return false;
+        IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gatewayId);
+        if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus())
+                || !isGatewayProductMatched(auth.getProductKey())) return false;
+        String key = auth.getProductKey() + ":" + gatewayMac;
+        return cache.computeIfAbsent(key, ignored -> {
+            try { return onlineGuard.query(auth.getProductKey(), gatewayMac).isOnline(); }
+            catch (RuntimeException ex) {
+                log.warn("[房态设备][网关状态查询失败] gatewayMac={}", gatewayMac, ex);
+                return false;
+            }
+        });
     }
 
     @Override

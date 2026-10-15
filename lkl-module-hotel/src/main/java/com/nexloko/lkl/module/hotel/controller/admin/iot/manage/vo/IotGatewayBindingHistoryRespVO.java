@@ -42,6 +42,9 @@ public class IotGatewayBindingHistoryRespVO {
 
     /** BOUND / UNBOUND。 */
     private String relationStatus;
+    /** 仅当前有效拓扑有实时状态；历史已解绑不展示当下在线状态。 */
+    private Integer gatewayOnlineStatus;
+    private Integer childOnlineStatus;
 
     private LocalDateTime bindTime;
     private String bindOperator;

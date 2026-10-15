@@ -116,4 +116,9 @@ public class DeviceBindRecordRespVO {
 
     @Schema(description = "网关拓扑当前关系状态：1当前仍绑定，0历史已解绑；仅 GATEWAY 详情使用")
     private Integer currentBindStatus;
+
+    @Schema(description = "设备当前在线状态：1在线、0离线；不是绑定操作发生时的历史状态")
+    private Integer onlineStatus;
+    @Schema(description = "上级网关当前在线状态：1在线、0离线，非网关关系为空")
+    private Integer gatewayOnlineStatus;
 }

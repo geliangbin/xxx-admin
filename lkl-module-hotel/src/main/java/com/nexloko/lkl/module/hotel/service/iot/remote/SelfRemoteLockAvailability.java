@@ -4,4 +4,7 @@ import lombok.Data;
 public class SelfRemoteLockAvailability {
     private boolean self;
     private boolean beancomm;
+    /** 真实会话快照；不决定“设备”入口是否存在。 */
+    private boolean selfOnline;
+    private boolean beancommOnline;
 }

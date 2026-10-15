@@ -986,6 +986,17 @@ public class IotDeviceManagementService {
                     + "，关系：" + linkLabel;
             item.setBindContent("绑定 " + relation);
             item.setUnbindContent(unbound ? "解绑 " + relation : null);
+            // 绑定历史不变；实时状态从现有设备主表投影，网关一离线子设备立即视为不可达。
+            if (!unbound) {
+                int gatewayOnline = gateway != null && Integer.valueOf(1).equals(gateway.getOnlineStatus()) ? 1 : 0;
+                boolean recentBle = topology.getLastSeenTime() != null
+                        && !topology.getLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(960))
+                        && !topology.getLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1));
+                item.setGatewayOnlineStatus(gatewayOnline);
+                item.setChildOnlineStatus(gatewayOnline == 1
+                        && Integer.valueOf(1).equals(topology.getDirectConnectStatus() == null
+                        ? topology.getOnlineStatus() : topology.getDirectConnectStatus()) && recentBle ? 1 : 0);
+            }
             result.add(item);
         }
 
@@ -1170,6 +1181,17 @@ public class IotDeviceManagementService {
                     + "，关系：" + linkLabel;
             item.setBindContent("绑定 " + relation);
             item.setUnbindContent(unbound ? "解绑 " + relation : null);
+            // 绑定历史不变；实时状态从现有设备主表投影，网关一离线子设备立即视为不可达。
+            if (!unbound) {
+                int gatewayOnline = gateway != null && Integer.valueOf(1).equals(gateway.getOnlineStatus()) ? 1 : 0;
+                boolean recentBle = topology.getLastSeenTime() != null
+                        && !topology.getLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(960))
+                        && !topology.getLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1));
+                item.setGatewayOnlineStatus(gatewayOnline);
+                item.setChildOnlineStatus(gatewayOnline == 1
+                        && Integer.valueOf(1).equals(topology.getDirectConnectStatus() == null
+                        ? topology.getOnlineStatus() : topology.getDirectConnectStatus()) && recentBle ? 1 : 0);
+            }
             result.add(item);
         }
         return result;
