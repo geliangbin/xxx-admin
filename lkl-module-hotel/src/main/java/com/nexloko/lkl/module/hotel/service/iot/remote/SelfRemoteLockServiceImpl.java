@@ -107,8 +107,28 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     @Override
     public SelfRemoteLockSubmitResp unlock(Long storeId, Long roomId, Long lockDeviceId, boolean emergency) {
+        return unlockCore(storeId, roomId, lockDeviceId, emergency, false);
+    }
+
+    /** 仅供 X-Internal-Token 强认证的 C端内部控制器调用，不复用管理员身份。 */
+    public SelfRemoteLockSubmitResp unlockForInternal(Long storeId, Long roomId, Long lockDeviceId) {
+        return unlockCore(storeId, roomId, lockDeviceId, false, true);
+    }
+
+    public List<SelfRemoteLockView> listRoomDevicesForInternal(Long storeId, Long roomId) {
+        if (storeId == null || storeId <= 0 || roomId == null || roomId <= 0)
+            throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
+        return readyRoomDevices(storeId, roomId, new HashMap<>(), true);
+    }
+
+    private SelfRemoteLockSubmitResp unlockCore(Long storeId, Long roomId, Long lockDeviceId,
+                                                boolean emergency, boolean internal) {
         final long unlockStartedNanos = System.nanoTime();
-        requireStore(storeId);
+        if (internal) {
+            if (storeId == null || storeId <= 0) throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
+        } else {
+            requireStore(storeId);
+        }
         if (roomId == null || roomId <= 0) throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
         if (lockDeviceId == null || lockDeviceId <= 0) throw exception(REMOTE_UNLOCK_LOCK_ID_INVALID);
         // 每次开锁重新查询，杜绝相信浏览器中的可见按钮、绑定ID或在线快照。
@@ -471,15 +491,34 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     }
     /** 查看本次B0反馈。B1日志不带下发的A4序号，不可用B1推断本次操作成功。 */
     @Override
-    @SuppressWarnings("unchecked")
     public SelfRemoteLockStatus status(String commandNo) {
+        return statusCore(commandNo, null, null, null, false);
+    }
+
+    /** C端只能查询自己已获授权房间内本次门锁命令，不能通过命令号枚举别的房间。 */
+    public SelfRemoteLockStatus statusForInternal(String commandNo, Long storeId, Long roomId, Long lockDeviceId) {
+        if (storeId == null || roomId == null || lockDeviceId == null)
+            throw exception(REMOTE_UNLOCK_COMMAND_NOT_FOUND);
+        return statusCore(commandNo, storeId, roomId, lockDeviceId, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private SelfRemoteLockStatus statusCore(String commandNo, Long expectedStoreId, Long expectedRoomId,
+                                            Long expectedLockDeviceId, boolean internal) {
         if (commandNo == null || commandNo.trim().isEmpty() || commandNo.length() > 128)
             throw exception(REMOTE_UNLOCK_COMMAND_NO_INVALID);
         SelfIotCommandDO command=commandMapper.selectByCommandNo(commandNo);
         if(command==null || !("remote_normal_unlock".equals(command.getAction())
                 || "remote_emergency_unlock".equals(command.getAction())))
             throw exception(REMOTE_UNLOCK_COMMAND_NOT_FOUND);
-        requireStore(command.getStoreId());
+        if (internal) {
+            if (!Objects.equals(command.getStoreId(), expectedStoreId)
+                    || !Objects.equals(command.getRoomId(), expectedRoomId)
+                    || !Objects.equals(command.getDeviceId(), expectedLockDeviceId))
+                throw exception(REMOTE_UNLOCK_COMMAND_NOT_FOUND);
+        } else {
+            requireStore(command.getStoreId());
+        }
         SelfRemoteLockStatus status=new SelfRemoteLockStatus();
         status.setCommandNo(commandNo);
         status.setState("NO_MATCHED_B0_YET");

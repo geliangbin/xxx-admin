@@ -241,9 +241,12 @@ public class BeancommInternalDoorLockController {
         try {
             // 1）先查网关真实在线。只查数据库 online 不够：网关刚断电时，定时任务还没同步，DB 仍可能是 online。
             RoomDeviceBindDO gatewayBind = selectOnlineGatewayBind(reqVO.getStoreId(), reqVO.getRoomId());
+            if (gatewayBind == null) {
+                return buildActualOfflineResp(reqVO, bind, "房间没有在线翼数网关，禁止下发", null, null);
+            }
             if (gatewayBind != null) {
                 BeancommRemoteControlRespVO gatewayStatusVO = beancommOpenService.getDeviceStatus(reqVO.getStoreId(), reqVO.getRoomId(), gatewayBind.getId(), reqVO.getOrderId());
-                if (isRcuActuallyOffline(gatewayStatusVO)) {
+                if (isRcuActuallyOffline(gatewayStatusVO) || !isRcuDefinitelyOnline(gatewayStatusVO)) {
                     String message = "网络开锁失败，网关设备已离线";
                     log.warn("【C端RCU远程开锁】下发前实时状态已确认网关离线，直接返回兜底，storeId={}, roomId={}, orderId={}, gatewayBindId={}, gatewayMac={}, phone={}, status={}, payload={}",
                             reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), gatewayBind.getId(),
@@ -256,8 +259,8 @@ public class BeancommInternalDoorLockController {
 
             // 2）再查真正下发通道（门锁相关插卡取电/干接点）的实时在线。
             BeancommRemoteControlRespVO statusVO = beancommOpenService.getDeviceStatus(reqVO.getStoreId(), reqVO.getRoomId(), bind.getId(), reqVO.getOrderId());
-            if (isRcuActuallyOffline(statusVO)) {
-                String message = "网络开锁失败，插卡取电/干接点设备已离线";
+            if (isRcuActuallyOffline(statusVO) || !isRcuDefinitelyOnline(statusVO)) {
+                String message = "网络开锁失败，插卡取电/干接点设备离线或状态未知";
                 log.warn("【C端RCU远程开锁】下发前实时状态已确认下发通道离线，直接返回兜底，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, status={}, payload={}",
                         reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), bind.getId(), bind.getBeancommDeviceType(), bind.getBindRole(),
                         firstNotBlank(bind.getBeancommMac(), bind.getDeviceMac(), bind.getActiveDeviceMac()), maskPhone(reqVO.getPhone()),
@@ -865,7 +868,8 @@ public class BeancommInternalDoorLockController {
 
     private boolean checkToken(String token) {
         if (StrUtil.isBlank(profileApiToken)) {
-            return true;
+            // 生产开锁接口禁止无令牌放行；须与 profileapi 的 internal-token 同步配置。
+            return false;
         }
         return StrUtil.equals(profileApiToken.trim(), StrUtil.trimToEmpty(token));
     }
