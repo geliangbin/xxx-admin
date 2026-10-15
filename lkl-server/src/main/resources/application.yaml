@@ -147,6 +147,10 @@ spring:
 
 
 lkl:
+  internal:
+    # dev/test/prod 统一访问 127.0.0.1:48080；所有内部桥接 Controller 对本机地址二次校验。
+    # 仅免 Token，不放开公网远程开锁权限。
+    loopback-port: 48080
   # 真实门锁必须已完成A4算法、B0/B1回包及设备/门店协议验收后，才允许设置 true。
   # 全局仍默认关闭，防止仅为解禁房态按钮而绕过实际门锁安全校验。
   self-iot:
@@ -177,6 +181,9 @@ lkl:
       - /admin-api/internal/lock-log/create
       - /internal/beancomm/**
       - /admin-api/internal/beancomm/**
+      # 仅免登录态；Controller 要求真实 TCP 对端为 127.0.0.1，禁止外部调用。
+      - /internal/self-iot/remote-lock/**
+      - /admin-api/internal/self-iot/remote-lock/**
       - /hotel/beancomm/callback/device-notify
       - /admin-api/hotel/beancomm/callback/device-notify
 

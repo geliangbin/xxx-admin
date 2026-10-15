@@ -110,7 +110,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         return unlockCore(storeId, roomId, lockDeviceId, emergency, false);
     }
 
-    /** 仅供 X-Internal-Token 强认证的 C端内部控制器调用，不复用管理员身份。 */
+    /** 仅供已通过 127.0.0.1 本机桥接校验的 C端内部控制器调用，不复用管理员身份。 */
     public SelfRemoteLockSubmitResp unlockForInternal(Long storeId, Long roomId, Long lockDeviceId) {
         return unlockCore(storeId, roomId, lockDeviceId, false, true);
     }

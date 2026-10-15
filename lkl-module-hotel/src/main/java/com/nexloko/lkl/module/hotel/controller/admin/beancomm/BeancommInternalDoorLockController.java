@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.beancomm;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.module.hotel.controller.admin.internal.LocalProfileApiBridgeAccess;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDevicePassthroughReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.beancomm.vo.BeancommDoorLockPassthroughReqVO;
@@ -21,11 +22,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
 import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 import javax.validation.constraints.NotNull;
@@ -75,17 +76,17 @@ public class BeancommInternalDoorLockController {
     @Resource
     private LiveOrderMapper liveOrderMapper;
 
-    @Value("${lkl.internal.profileapi-token:}")
-    private String profileApiToken;
+    @Value("${lkl.internal.loopback-port:48080}")
+    private int loopbackPort;
 
     @PostMapping("/door-lock/open")
     @Operation(summary = "C端小程序RCU远程开锁", description = "内部接口：profileapi 权限校验通过后调用；自动选择房间内门锁-插卡取电/干接点或门锁模块，默认普通开门。")
-    public CommonResult<BeancommRemoteControlRespVO> openDoorLock(@RequestHeader(value = "X-Internal-Token", required = false) String token,
-                                                                  @Valid @RequestBody InternalDoorLockOpenReqVO reqVO) {
-        if (!checkToken(token)) {
-            log.warn("【C端RCU远程开锁】内部令牌校验失败，storeId={}, roomId={}, orderId={}, phone={}, deviceMac={}",
-                    reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), maskPhone(reqVO.getPhone()), reqVO.getDeviceMac());
-            return error(401, "内部接口令牌错误");
+    public CommonResult<BeancommRemoteControlRespVO> openDoorLock(@Valid @RequestBody InternalDoorLockOpenReqVO reqVO,
+                                                                  HttpServletRequest request) {
+        if (!LocalProfileApiBridgeAccess.isLocal(request, loopbackPort)) {
+            log.warn("【C端RCU远程开锁桥接】非本机请求拒绝，port={}, remoteAddr={}",
+                    request.getLocalPort(), request.getRemoteAddr());
+            return error(403, "内部桥接仅允许本机访问");
         }
 
         String command = normalizeCommand(reqVO.getCommand());
@@ -209,12 +210,12 @@ public class BeancommInternalDoorLockController {
 
     @PostMapping("/door-lock/actual-status")
     @Operation(summary = "C端小程序RCU远程开锁前实时状态检查", description = "内部接口：只查翼数实时状态，不下发A0/A4；用于数据库在线但真实设备断电时，点一次即拦截网络开锁。")
-    public CommonResult<BeancommRemoteControlRespVO> checkDoorLockActualStatus(@RequestHeader(value = "X-Internal-Token", required = false) String token,
-                                                                               @Valid @RequestBody InternalDoorLockOpenReqVO reqVO) {
-        if (!checkToken(token)) {
-            log.warn("【C端RCU远程开锁状态检查】内部令牌校验失败，storeId={}, roomId={}, orderId={}, phone={}, deviceMac={}",
-                    reqVO.getStoreId(), reqVO.getRoomId(), reqVO.getOrderId(), maskPhone(reqVO.getPhone()), reqVO.getDeviceMac());
-            return error(401, "内部接口令牌错误");
+    public CommonResult<BeancommRemoteControlRespVO> checkDoorLockActualStatus(@Valid @RequestBody InternalDoorLockOpenReqVO reqVO,
+                                                                               HttpServletRequest request) {
+        if (!LocalProfileApiBridgeAccess.isLocal(request, loopbackPort)) {
+            log.warn("【C端RCU远程开锁桥接】非本机请求拒绝，port={}, remoteAddr={}",
+                    request.getLocalPort(), request.getRemoteAddr());
+            return error(403, "内部桥接仅允许本机访问");
         }
 
         CommonResult<BeancommRemoteControlRespVO> orderCheck = validateOrderRoomIfPresent(reqVO);
@@ -864,14 +865,6 @@ public class BeancommInternalDoorLockController {
             return COMMAND_EMERGENCY;
         }
         return COMMAND_NORMAL;
-    }
-
-    private boolean checkToken(String token) {
-        if (StrUtil.isBlank(profileApiToken)) {
-            // 生产开锁接口禁止无令牌放行；须与 profileapi 的 internal-token 同步配置。
-            return false;
-        }
-        return StrUtil.equals(profileApiToken.trim(), StrUtil.trimToEmpty(token));
     }
 
     private String firstNotBlank(String... values) {

@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.log;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.module.hotel.controller.admin.internal.LocalProfileApiBridgeAccess;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
@@ -14,10 +15,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
 import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 
@@ -46,11 +47,9 @@ public class InternalLockLogController {
     @Resource
     private BeancommRcuOpenAckService beancommRcuOpenAckService;
 
-    /**
-     * 内部调用令牌。为空时兼容旧环境不校验；生产建议配置相同值到 profileapi 和 lkl-admin。
-     */
-    @Value("${lkl.internal.profileapi-token:}")
-    private String profileApiToken;
+    /** dev/test/prod 仅允许同机访问内部日志接口，免 Token。 */
+    @Value("${lkl.internal.loopback-port:48080}")
+    private int loopbackPort;
 
     /**
      * profileapi 提交门锁日志。
@@ -64,15 +63,11 @@ public class InternalLockLogController {
     @PostMapping({"/hotel/log/create", "/internal/lock-log/create"})
     @Operation(summary = "内部接口：profileapi提交门锁日志并触发飞房预警")
     public CommonResult<Long> createFromProfileApi(@Valid @RequestBody LogSaveReqVO reqVO,
-                                                   @RequestHeader(value = "X-Internal-Token", required = false) String token) {
-        if (!checkToken(token)) {
-            log.warn("[createFromProfileApi][内部令牌校验失败 storeId={} room={} cmd={} messageId={} deviceMac={}]",
-                    reqVO == null ? null : reqVO.getStoreId(),
-                    reqVO == null ? null : reqVO.getRoom(),
-                    reqVO == null ? null : reqVO.getCmd(),
-                    reqVO == null ? null : reqVO.getMessageId(),
-                    reqVO == null ? null : reqVO.getDeviceMac());
-            return CommonResult.error(401, "内部接口令牌错误");
+                                                   HttpServletRequest request) {
+        if (!LocalProfileApiBridgeAccess.isLocal(request, loopbackPort)) {
+            log.warn("[createFromProfileApi][非本机请求已拒绝 port={} remoteAddr={}]",
+                    request.getLocalPort(), request.getRemoteAddr());
+            return CommonResult.error(403, "内部桥接仅允许本机访问");
         }
         normalizeProfileLog(reqVO);
         Long id = logService.createLog(reqVO);
@@ -107,10 +102,4 @@ public class InternalLockLogController {
         }
     }
 
-    private boolean checkToken(String token) {
-        if (StrUtil.isBlank(profileApiToken)) {
-            return true;
-        }
-        return StrUtil.equals(profileApiToken, token);
-    }
 }

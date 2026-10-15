@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfRemoteLockMapper;
+import com.nexloko.lkl.module.hotel.controller.admin.internal.LocalProfileApiBridgeAccess;
 import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockServiceImpl;
 import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,13 +12,12 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
+import javax.servlet.http.HttpServletRequest;
 
 import javax.annotation.Resource;
 import javax.annotation.security.PermitAll;
 import javax.validation.Valid;
 import javax.validation.constraints.NotNull;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,7 +27,11 @@ import java.util.LinkedHashMap;
 import java.util.Objects;
 import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
 
-/** profileapi 经内部强令牌访问；业务核验在 profileapi 完成，设备拓扑及在线状态在这里复验。 */
+/**
+ * profileapi 内部接口。
+ * dev/test/prod 统一使用 127.0.0.1:48080 免 Token 的同机桥接入口。
+ * 非本机 HTTP 请求拒绝，业务与设备在线校验保持不变。
+ */
 @Tag(name = "内部接口 - C端自有网关远程开锁")
 @Slf4j
 @RestController
@@ -39,22 +43,39 @@ public class SelfInternalRemoteLockController {
     @Resource private SelfRemoteLockServiceImpl service;
     @Resource private SelfRemoteLockMapper mapper;
     @Resource private StringRedisTemplate redis;
-    @Value("${lkl.internal.profileapi-token:}") private String internalToken;
+    @Value("${lkl.internal.loopback-port:48080}") private int loopbackPort;
+
+    /** 最小化联通性探针：本机直连，无数据库查询，不会下发任何设备指令。 */
+    @PostMapping("/ping")
+    @Operation(summary = "内部网关桥接本机路由检查（不触发开锁）")
+    public CommonResult<Map<String, Object>> ping(
+            HttpServletRequest request) {
+        if (!isLocalBridgeRequest(request)) {
+            log.warn("【C端自有网关桥接】ping 非本机请求已拒绝，localPort={}, remoteAddr={}",
+                    request.getLocalPort(), request.getRemoteAddr());
+            return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(),
+                    REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
+        }
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("bridgeReady", true);
+        state.put("service", "SELF_GATEWAY_REMOTE_LOCK");
+        return CommonResult.success(state);
+    }
 
     @PostMapping("/availability")
     @Operation(summary = "C端自有门锁在线预检（不下发）")
     public CommonResult<Map<String, Object>> availability(
-            @RequestHeader(value = "X-Internal-Token", required = false) String token,
-            @Valid @RequestBody RemoteLockReq req) {
-        if (!authenticated(token)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
+            @Valid @RequestBody RemoteLockReq req,
+            HttpServletRequest request) {
+        if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
         return CommonResult.success(resolve(req));
     }
 
     @PostMapping("/open")
     @Operation(summary = "C端自有门锁普通开锁，禁止应急开锁")
-    public CommonResult<Object> open(@RequestHeader(value = "X-Internal-Token", required = false) String token,
-                                      @Valid @RequestBody RemoteLockReq req) {
-        if (!authenticated(token)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
+    public CommonResult<Object> open(@Valid @RequestBody RemoteLockReq req,
+                                      HttpServletRequest request) {
+        if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
         // 校验实体锁、房间、网关实时在线与门锁BLE心跳；不接受浏览器提供的网关地址。
         Map<String, Object> available = resolve(req);
         if (!Boolean.TRUE.equals(available.get("available")))
@@ -81,9 +102,9 @@ public class SelfInternalRemoteLockController {
 
     @PostMapping("/status")
     @Operation(summary = "C端自有门锁本轮B0执行状态查询")
-    public CommonResult<Object> status(@RequestHeader(value = "X-Internal-Token", required = false) String token,
-                                        @Valid @RequestBody RemoteLockReq req) {
-        if (!authenticated(token)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
+    public CommonResult<Object> status(@Valid @RequestBody RemoteLockReq req,
+                                        HttpServletRequest request) {
+        if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
         if (req.getCommandNo() == null || req.getCommandNo().trim().isEmpty()
                 || req.getLockDeviceId() == null || req.getLockDeviceId() <= 0)
             return CommonResult.error(REMOTE_UNLOCK_COMMAND_NO_INVALID.getCode(), REMOTE_UNLOCK_COMMAND_NO_INVALID.getMsg());
@@ -139,12 +160,8 @@ public class SelfInternalRemoteLockController {
         return mac.matches("[0-9A-F]{12}") ? mac : null;
     }
 
-    private boolean authenticated(String token) {
-        // 配置缺失必拒绝，不能使用“未配置令牌即放行”的旧桥接惯例。
-        if (internalToken == null || internalToken.trim().isEmpty() || token == null || token.trim().isEmpty())
-            return false;
-        return MessageDigest.isEqual(internalToken.trim().getBytes(StandardCharsets.UTF_8),
-                token.trim().getBytes(StandardCharsets.UTF_8));
+    private boolean isLocalBridgeRequest(HttpServletRequest request) {
+        return LocalProfileApiBridgeAccess.isLocal(request, loopbackPort);
     }
 
     @Data
