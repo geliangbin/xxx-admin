@@ -23,8 +23,10 @@ import java.time.LocalDateTime;
 /**
  * 酒店权益券 / 核销券 DO
  *
- * <p>一条 h_coupon 代表一次发放给某个入住订单的券。number 表示总可用数量，couponCount 表示已核销数量。
- * 当 couponCount >= number 时，status 置为 0 已使用；否则 status 为 1 未使用。</p>
+ * <p>
+ * 一条 h_coupon 代表一次发放给某个入住订单的券。number 表示总可用数量，couponCount 表示已核销数量。
+ * 当 couponCount >= number 时，status 置为 0 已使用；否则 status 为 1 未使用。
+ * </p>
  *
  * @author jack
  */
@@ -111,6 +113,14 @@ public class CouponDO extends BaseDO {
 
     /** 备注 */
     private String remark;
+
+    /** 核销开始时间（格式：HH:mm） */
+    @TableField("verify_start_time")
+    private String verifyStartTime;
+
+    /** 核销结束时间（格式：HH:mm） */
+    @TableField("verify_end_time")
+    private String verifyEndTime;
 
     /** 剩余数量，接口返回用 */
     @TableField(exist = false)

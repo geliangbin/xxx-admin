@@ -26,18 +26,22 @@ public class CouponSaveReqVO {
     private String type;
 
     @Schema(description = "开始时间", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotNull(message = "开始时间不能为空")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
     @JsonDeserialize(using = LocalDateTimeUtils.JacksonDeserializer.class)
     private LocalDateTime beginTime;
 
     @Schema(description = "截止时间", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotNull(message = "有效时间不能为空")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     @JsonSerialize(using = LocalDateTimeUtils.JacksonSerializer.class)
     @JsonDeserialize(using = LocalDateTimeUtils.JacksonDeserializer.class)
     private LocalDateTime endTime;
+
+    @Schema(description = "生效日期（格式：yyyy-MM-dd，前端传入，后端拼接beginTime）", example = "2026-07-21")
+    private String beginDate;
+
+    @Schema(description = "失效日期（格式：yyyy-MM-dd，前端传入，后端拼接endTime）", example = "2026-07-22")
+    private String endDate;
 
     @Schema(description = "使用状态：1=未使用，0=已使用，2=已过期", example = "1")
     private Integer status;
@@ -80,4 +84,10 @@ public class CouponSaveReqVO {
 
     @Schema(description = "备注")
     private String remark;
+
+    @Schema(description = "核销开始时间（格式：HH:mm）")
+    private String verifyStartTime;
+
+    @Schema(description = "核销结束时间（格式：HH:mm）")
+    private String verifyEndTime;
 }
