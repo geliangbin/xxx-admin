@@ -118,4 +118,10 @@ public class CouponRespVO {
     @Schema(description = "备注")
     @ExcelProperty("备注")
     private String remark;
+
+    @Schema(description = "核销开始时间（格式：HH:mm）")
+    private String verifyStartTime;
+
+    @Schema(description = "核销结束时间（格式：HH:mm）")
+    private String verifyEndTime;
 }

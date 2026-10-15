@@ -45,4 +45,10 @@ public class CouponTypeSaveReqVO {
     @Schema(description = "备注", example = "你说的对")
     private String remark;
 
+    @Schema(description = "核销开始时间（格式：HH:mm）", example = "06:30")
+    private String verifyStartTime;
+
+    @Schema(description = "核销结束时间（格式：HH:mm）", example = "10:30")
+    private String verifyEndTime;
+
 }
