@@ -13,7 +13,7 @@ import com.nexloko.lkl.framework.mybatis.core.dataobject.BaseDO;
  * @author jack
  */
 @TableName("h_coupon_type")
-@KeySequence("h_coupon_type_seq") 
+@KeySequence("h_coupon_type_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
 @ToString(callSuper = true)
@@ -67,6 +67,5 @@ public class CouponTypeDO extends BaseDO {
      * 备注
      */
     private String remark;
-
 
 }

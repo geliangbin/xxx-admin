@@ -28,6 +28,7 @@ import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
@@ -74,6 +75,7 @@ public class CouponServiceImpl implements CouponService {
     @Transactional(rollbackFor = Exception.class)
     public Long createCoupon(CouponSaveReqVO createReqVO) {
         normalizeReqVO(createReqVO);
+        resolveBeginEndTime(createReqVO);
         validateCouponForCreateOrUpdate(createReqVO, true);
 
         CouponDO coupon = BeanUtils.toBean(createReqVO, CouponDO.class);
@@ -99,6 +101,7 @@ public class CouponServiceImpl implements CouponService {
         }
         CouponDO dbCoupon = validateCouponExists(updateReqVO.getId());
         normalizeReqVO(updateReqVO);
+        resolveBeginEndTime(updateReqVO);
         if (updateReqVO.getCouponCount() == null) {
             updateReqVO.setCouponCount(dbCoupon.getCouponCount());
         }
@@ -204,6 +207,9 @@ public class CouponServiceImpl implements CouponService {
             throw exception(COUPON_EXPIRED);
         }
 
+        // 校验核销时段（券类型配置的 verifyStartTime ~ verifyEndTime）
+        validateVerifyTimeRange(coupon, now);
+
         int total = defaultInt(coupon.getNumber(), 1);
         int beforeCount = defaultInt(coupon.getCouponCount(), 0);
         int remainingCount = total - beforeCount;
@@ -220,8 +226,7 @@ public class CouponServiceImpl implements CouponService {
 
         int updateRows = couponMapper.updateVerifySummaryByCount(
                 coupon.getId(), coupon.getStoreId(), beforeCount, newStatus, afterCount,
-                verifyUser, now, verifySource, getCurrentUsername()
-        );
+                verifyUser, now, verifySource, getCurrentUsername());
         if (updateRows <= 0) {
             // 一般是并发核销导致 couponCount 已被其他请求改动。前端重新扫码/刷新后再核销即可。
             throw exception(COUPON_VERIFY_FAILED);
@@ -262,7 +267,6 @@ public class CouponServiceImpl implements CouponService {
                 .verifyTime(now)
                 .build();
     }
-
 
     private void fillOrderIdByOrderCode(CouponPageReqVO reqVO) {
         if (reqVO == null || StrUtil.isBlank(reqVO.getOrderCode()) || reqVO.getOrderId() != null) {
@@ -306,6 +310,36 @@ public class CouponServiceImpl implements CouponService {
         reqVO.setPhone(StrUtil.trim(reqVO.getPhone()));
         reqVO.setVerifyUser(StrUtil.trim(reqVO.getVerifyUser()));
         reqVO.setRemark(StrUtil.trim(reqVO.getRemark()));
+        reqVO.setBeginDate(StrUtil.trim(reqVO.getBeginDate()));
+        reqVO.setEndDate(StrUtil.trim(reqVO.getEndDate()));
+    }
+
+    /**
+     * 根据券自身的核销时段，自动填充 beginTime / endTime：
+     * - 前端只传 beginDate / endDate（yyyy-MM-dd）
+     * - 后端从券自身的 verifyStartTime / verifyEndTime 获取时间
+     * - 拼接成 yyyy-MM-dd HH:mm:ss 格式的 LocalDateTime
+     */
+    private void resolveBeginEndTime(CouponSaveReqVO reqVO) {
+        if (reqVO == null || reqVO.getTypeId() == null) {
+            return;
+        }
+
+        String startTime = reqVO.getVerifyStartTime();
+        String endTime = reqVO.getVerifyEndTime();
+
+        if (StrUtil.isBlank(startTime) || StrUtil.isBlank(endTime)) {
+            return;
+        }
+
+        if (StrUtil.isNotBlank(reqVO.getBeginDate())) {
+            reqVO.setBeginTime(LocalDateTime.parse(reqVO.getBeginDate() + " " + startTime,
+                    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+        }
+        if (StrUtil.isNotBlank(reqVO.getEndDate())) {
+            reqVO.setEndTime(LocalDateTime.parse(reqVO.getEndDate() + " " + endTime,
+                    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+        }
     }
 
     private void validateCouponForCreateOrUpdate(CouponSaveReqVO reqVO, boolean create) {
@@ -359,7 +393,6 @@ public class CouponServiceImpl implements CouponService {
         }
     }
 
-
     /**
      * 后台页面已经把“订单ID”改为“订单编号”，这里兼容两种入参：
      * 1. orderId：旧页面/订单详情页仍可传内部主键；
@@ -405,7 +438,8 @@ public class CouponServiceImpl implements CouponService {
         if (coupon == null) {
             return;
         }
-        coupon.setRemainingCount(Math.max(defaultInt(coupon.getNumber(), 0) - defaultInt(coupon.getCouponCount(), 0), 0));
+        coupon.setRemainingCount(
+                Math.max(defaultInt(coupon.getNumber(), 0) - defaultInt(coupon.getCouponCount(), 0), 0));
         if (StrUtil.isBlank(coupon.getStoreName()) && coupon.getStoreId() != null) {
             StoreDO store = storeMapper.selectById(coupon.getStoreId());
             if (store != null) {
@@ -423,7 +457,8 @@ public class CouponServiceImpl implements CouponService {
                 coupon.setOrderCode(liveOrder.getCode());
             }
 
-            List<GuestsDO> guests = guestsMapper.selectListByOrderIdAndStoreId(coupon.getOrderId(), coupon.getStoreId());
+            List<GuestsDO> guests = guestsMapper.selectListByOrderIdAndStoreId(coupon.getOrderId(),
+                    coupon.getStoreId());
             if (CollUtil.isNotEmpty(guests)) {
                 GuestsDO displayGuest = selectDisplayGuestForCoupon(guests, coupon.getPhone());
                 if (displayGuest != null) {
@@ -491,6 +526,35 @@ public class CouponServiceImpl implements CouponService {
             return;
         }
         coupon.setStatus(used >= number ? STATUS_USED : STATUS_UNUSED);
+    }
+
+    /**
+     * 校验当前时间是否在券配置的核销时段内。
+     * 使用券自身的 verifyStartTime / verifyEndTime 进行校验。
+     * 例如：核销时段为 06:30 ~ 10:30（早餐），
+     * 如果当前时间是 11:00，则不允许核销。
+     */
+    private void validateVerifyTimeRange(CouponDO coupon, LocalDateTime now) {
+        if (coupon == null) {
+            return;
+        }
+
+        String startTime = coupon.getVerifyStartTime();
+        String endTime = coupon.getVerifyEndTime();
+
+        // 如果券没有配置核销时段，则不校验
+        if (StrUtil.isBlank(startTime) || StrUtil.isBlank(endTime)) {
+            return;
+        }
+
+        LocalTime currentTime = now.toLocalTime();
+        LocalTime verifyStart = LocalTime.parse(startTime, DateTimeFormatter.ofPattern("HH:mm"));
+        LocalTime verifyEnd = LocalTime.parse(endTime, DateTimeFormatter.ofPattern("HH:mm"));
+
+        // 闭区间判断：等于边界点时允许核销
+        if (currentTime.isBefore(verifyStart) || currentTime.isAfter(verifyEnd)) {
+            throw exception(COUPON_VERIFY_TIME_NOT_MATCH);
+        }
     }
 
     private int defaultInt(Integer value, int defaultValue) {

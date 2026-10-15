@@ -132,6 +132,8 @@ public class CouponTypeServiceImpl implements CouponTypeService {
         reqVO.setName(StrUtil.trim(reqVO.getName()));
         reqVO.setDescription(StrUtil.trim(reqVO.getDescription()));
         reqVO.setRemark(StrUtil.trim(reqVO.getRemark()));
+        reqVO.setVerifyStartTime(StrUtil.trim(reqVO.getVerifyStartTime()));
+        reqVO.setVerifyEndTime(StrUtil.trim(reqVO.getVerifyEndTime()));
     }
 
     /**
