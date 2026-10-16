@@ -362,6 +362,23 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 查询门店网关列表（room_id 为 NULL 的网关绑定记录）
+     */
+    default List<RoomDeviceBindDO> selectActiveStoreGateways(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .isNull(RoomDeviceBindDO::getRoomId)
+                .eq(RoomDeviceBindDO::getDeviceType, 7)
+                .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByAsc(RoomDeviceBindDO::getPosition));
+    }
+
+
     static String normalizeMac(String mac) {
         if (mac == null) {
             return null;

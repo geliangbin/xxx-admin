@@ -60,14 +60,11 @@ public interface RoomDeviceBindService {
      */
     PageResult<RoomDeviceBindDO> getRoomDeviceBindPage(RoomDeviceBindPageReqVO pageReqVO);
 
-
     void bindDevice(@Valid RoomBindDeviceReqVO reqVO);
-
 
     void unbindDevice(@Valid RoomUnbindDeviceReqVO reqVO);
 
     List<RoomDeviceBindInfoRespVO> getRoomDeviceBindList(Long storeId, Long roomId);
-
 
     /**
      * 根据设备 MAC 全局查询当前绑定位置。
@@ -85,7 +82,7 @@ public interface RoomDeviceBindService {
      * 根据门店ID和房间ID获取主门锁详情
      *
      * @param storeId 门店ID
-     * @param roomId 房间ID
+     * @param roomId  房间ID
      * @return 门锁详情，包含设备信息
      */
     AppLockDetailRespVO getLockDetail(Long storeId, Long roomId);
@@ -93,12 +90,37 @@ public interface RoomDeviceBindService {
     /**
      * 根据门店ID和房间ID获取设备详情
      *
-     * @param storeId 门店ID
-     * @param roomId 房间ID
+     * @param storeId    门店ID
+     * @param roomId     房间ID
      * @param deviceType 设备类型
-     * @param subType 设备子类型
+     * @param subType    设备子类型
      * @return 设备详情，包含设备信息
      */
     AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType, String subType);
+
+    /**
+     * 网关绑定门店
+     *
+     * @param storeId   门店ID
+     * @param deviceId  设备ID
+     * @param deviceMac 设备MAC
+     * @param subType   子类型：BLE或WIFI
+     */
+    void bindGatewayToStore(Long storeId, Long deviceId, String deviceMac, String subType, String position);
+
+    /**
+     * 网关解绑门店
+     *
+     * @param bindId 绑定记录ID
+     */
+    void unbindGatewayFromStore(Long bindId);
+
+    /**
+     * 查询门店网关列表
+     *
+     * @param storeId 门店ID
+     * @return 网关列表
+     */
+    List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(Long storeId);
 
 }

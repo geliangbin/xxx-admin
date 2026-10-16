@@ -33,6 +33,7 @@ public class RoomDeviceBindDO extends BaseDO {
     /**
      * 房间ID
      */
+    @TableField(insertStrategy = FieldStrategy.ALWAYS, updateStrategy = FieldStrategy.NOT_NULL)
     private Long roomId;
     /**
      * 楼栋ID
@@ -70,6 +71,10 @@ public class RoomDeviceBindDO extends BaseDO {
      * 同角色设备序号，例如取电开关1、取电开关2
      */
     private Integer positionNo;
+    /**
+     * 网关位置：如"大堂"、"一楼"等
+     */
+    private String position;
     /**
      * 是否主设备：0否，1是
      */
@@ -155,8 +160,6 @@ public class RoomDeviceBindDO extends BaseDO {
      */
     @TableField(value = "active_position_no", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Integer activePositionNo;
-
-
 
     /**
      * 翼数设备MAC。

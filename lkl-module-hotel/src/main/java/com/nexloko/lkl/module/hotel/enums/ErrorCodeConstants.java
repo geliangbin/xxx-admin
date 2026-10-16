@@ -907,6 +907,20 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION = new ErrorCode(1_023_006_102, "该门锁已经绑定");
     ErrorCode ROOM_STORE_PERMISSION_DENIED = new ErrorCode(1_023_006_103, "当前账号没有该门店权限");
 
+    // ========== 网关门店绑定相关 1_020_030_xxx ==========
+
+    ErrorCode GATEWAY_BIND_PARAM_ERROR = new ErrorCode(1_020_030_001, "网关绑定参数不能为空");
+
+    ErrorCode GATEWAY_SUBTYPE_NOT_SUPPORTED = new ErrorCode(1_020_030_002, "不支持的网关子类型：{}");
+
+    ErrorCode GATEWAY_ALREADY_BOUND = new ErrorCode(1_020_030_003, "该网关设备已绑定到其他位置，请勿重复绑定");
+
+    ErrorCode GATEWAY_UNBIND_PARAM_ERROR = new ErrorCode(1_020_030_004, "网关解绑参数不能为空");
+
+    ErrorCode GATEWAY_BIND_NOT_FOUND = new ErrorCode(1_020_030_005, "网关绑定记录不存在");
+
+    ErrorCode GATEWAY_UNBIND_ROOM_ERROR = new ErrorCode(1_020_030_006, "该网关绑定在房间上，请使用房间解绑接口");
+
     ErrorCode LIVE_ORDER_REQ_REQUIRED = new ErrorCode(1020000001, "入住单请求参数不能为空");
 
     ErrorCode LIVE_ORDER_STORE_ID_REQUIRED = new ErrorCode(1020000003, "请选择门店后再操作入住单");

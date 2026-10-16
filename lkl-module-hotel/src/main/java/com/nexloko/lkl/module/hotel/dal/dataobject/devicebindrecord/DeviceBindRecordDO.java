@@ -99,6 +99,10 @@ public class DeviceBindRecordDO extends BaseDO {
      */
     private Integer positionNo;
     /**
+     * 网关位置名称，如"大堂"、"一楼"等
+     */
+    private String position;
+    /**
      * 是否主设备：0否，1是
      */
     private Integer primaryFlag;
@@ -144,7 +148,6 @@ public class DeviceBindRecordDO extends BaseDO {
      * 备注
      */
     private String remark;
-
 
     /** 查询网关拓扑历史时由 SQL 计算，不落库。 */
     @TableField(exist = false)
