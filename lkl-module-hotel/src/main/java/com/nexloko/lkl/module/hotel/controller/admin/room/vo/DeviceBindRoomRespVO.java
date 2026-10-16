@@ -30,4 +30,19 @@ public class DeviceBindRoomRespVO {
 
     @Schema(description = "已绑定设备硬件版本，多个用、分隔；未知则空", example = "11")
     private String hardwareVersion;
+
+    @Schema(description = "当前网关的唯一设备ID，仅设备类型7有值")
+    private Long gatewayDeviceId;
+
+    @Schema(description = "当前房间网关绑定ID，仅设备类型7有值")
+    private Long gatewayBindId;
+
+    @Schema(description = "已确认的有效网关门锁数量（去重），仅设备类型7有值")
+    private Integer gatewayLockCount;
+
+    @Schema(description = "网关全部有效子设备拓扑条数，包含待确认与非门锁，用于解绑阻断")
+    private Integer gatewayActiveChildCount;
+
+    @Schema(description = "是否允许解除当前网关房间归属：必须无有效子设备拓扑及从属房间绑定")
+    private Boolean gatewayRoomUnbindAllowed;
 }

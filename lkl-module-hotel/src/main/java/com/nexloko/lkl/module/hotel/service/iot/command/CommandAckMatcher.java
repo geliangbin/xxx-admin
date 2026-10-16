@@ -710,15 +710,18 @@ public class CommandAckMatcher {
         record.setProductName(child.getProductName());
         record.setActionType(actionType);
         record.setRelationType("GATEWAY");
+        // MQTT ACK 可能发生于库存门锁，无房间归属；用已授权网关的门店作为审计可见性兜底。
+        Long auditStoreId = childBind == null ? (topology == null ? null : topology.getStoreId()) : childBind.getStoreId();
+        if (auditStoreId == null && gatewayBind != null) auditStoreId = gatewayBind.getStoreId();
         if (actionType == 2) {
             record.setOldBindId(childBind == null ? (topology == null ? null : topology.getChildBindId()) : childBind.getId());
-            record.setOldStoreId(childBind == null ? (topology == null ? null : topology.getStoreId()) : childBind.getStoreId());
+            record.setOldStoreId(auditStoreId);
             record.setOldRoomId(childBind == null ? (topology == null ? null : topology.getRoomId()) : childBind.getRoomId());
             record.setOldBuildId(childBind == null ? null : childBind.getBuildId());
             record.setOldFloorId(childBind == null ? null : childBind.getFloorId());
         } else {
             record.setNewBindId(childBind == null ? (topology == null ? null : topology.getChildBindId()) : childBind.getId());
-            record.setNewStoreId(childBind == null ? (topology == null ? null : topology.getStoreId()) : childBind.getStoreId());
+            record.setNewStoreId(auditStoreId);
             record.setNewRoomId(childBind == null ? (topology == null ? null : topology.getRoomId()) : childBind.getRoomId());
             record.setNewBuildId(childBind == null ? null : childBind.getBuildId());
             record.setNewFloorId(childBind == null ? null : childBind.getFloorId());

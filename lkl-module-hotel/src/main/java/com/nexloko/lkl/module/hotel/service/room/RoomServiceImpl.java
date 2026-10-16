@@ -22,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
@@ -2822,6 +2823,63 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
         }
 
+        // 网关统计必须以“当前有效 GATEWAY 房间绑定”为锚点，禁止拼接历史多个 MAC。
+        // 只做一次批量拓扑查询，避免对每个房间执行一次数据库查询。
+        Map<Long, RoomDeviceBindDO> currentGatewayByRoom = new HashMap<>();
+        for (RoomDeviceBindDO bind : binds) {
+            if (!Integer.valueOf(7).equals(bind.getDeviceType())
+                    || !"GATEWAY".equals(bind.getBindRole())
+                    || bind.getRoomId() == null || bind.getDeviceId() == null) {
+                continue;
+            }
+            RoomDeviceBindDO previous = currentGatewayByRoom.get(bind.getRoomId());
+            if (previous == null || (Integer.valueOf(1).equals(bind.getPrimaryFlag())
+                    && !Integer.valueOf(1).equals(previous.getPrimaryFlag()))
+                    || (Objects.equals(bind.getPrimaryFlag(), previous.getPrimaryFlag())
+                    && bind.getId() != null && (previous.getId() == null || bind.getId() > previous.getId()))) {
+                currentGatewayByRoom.put(bind.getRoomId(), bind);
+            }
+        }
+        Set<Long> gatewayDeviceIds = currentGatewayByRoom.values().stream()
+                .map(RoomDeviceBindDO::getDeviceId).collect(Collectors.toSet());
+        Map<Long, List<SelfIotGatewayTopologyDO>> topologyByGateway = new HashMap<>();
+        Set<Long> topologyChildIds = new HashSet<>();
+        if (!gatewayDeviceIds.isEmpty()) {
+            List<SelfIotGatewayTopologyDO> topologies = selfIotGatewayTopologyMapper.selectList(
+                    new LambdaQueryWrapperX<SelfIotGatewayTopologyDO>()
+                            .in(SelfIotGatewayTopologyDO::getGatewayDeviceId, gatewayDeviceIds)
+                            .eq(SelfIotGatewayTopologyDO::getDeleted, false));
+            for (SelfIotGatewayTopologyDO topology : topologies) {
+                topologyByGateway.computeIfAbsent(topology.getGatewayDeviceId(), k -> new ArrayList<>()).add(topology);
+                if (topology.getChildDeviceId() != null) topologyChildIds.add(topology.getChildDeviceId());
+            }
+        }
+        // 部分历史拓扑未写 child_device_type，用 h_device 的类型兜底；不把库存设备错算成门锁。
+        Map<Long, Integer> childDeviceTypes = topologyChildIds.isEmpty() ? Collections.emptyMap()
+                : deviceMapper.selectBatchIds(topologyChildIds).stream()
+                .filter(Objects::nonNull).filter(d -> d.getId() != null && d.getDeviceType() != null)
+                .collect(Collectors.toMap(DeviceDO::getId, DeviceDO::getDeviceType, (a, b) -> a));
+        Map<Long, Long> roomBoundChildrenByGatewayBindId = new HashMap<>();
+        Map<Long, Long> roomBoundChildrenByGatewayDeviceId = new HashMap<>();
+        Set<Long> gatewayBindIds = currentGatewayByRoom.values().stream()
+                .map(RoomDeviceBindDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (!gatewayDeviceIds.isEmpty() && !gatewayBindIds.isEmpty()) {
+            // 子设备允许位于其它房间或库存；解除网关房间归属不能仅查当前房间记录。
+            List<RoomDeviceBindDO> linkedChildren = roomDeviceBindMapper.selectList(
+                    new LambdaQueryWrapperX<RoomDeviceBindDO>()
+                            .eq(RoomDeviceBindDO::getDeleted, false)
+                            .and(w -> w.in(RoomDeviceBindDO::getGatewayBindId, gatewayBindIds)
+                                    .or().in(RoomDeviceBindDO::getGatewayDeviceId, gatewayDeviceIds)));
+            for (RoomDeviceBindDO child : linkedChildren) {
+                if (child.getGatewayBindId() != null) {
+                    roomBoundChildrenByGatewayBindId.merge(child.getGatewayBindId(), 1L, Long::sum);
+                }
+                if (child.getGatewayDeviceId() != null) {
+                    roomBoundChildrenByGatewayDeviceId.merge(child.getGatewayDeviceId(), 1L, Long::sum);
+                }
+            }
+        }
+
         // 4.1 预取全部已绑定设备的 hardware_version：取电开关(4)/网关(7) 用于推导子类型 BLE/WIFI，同时为所有类型展示「硬件版本」字段
         Set<Long> needDeviceIds = new HashSet<>();
         Set<String> needDeviceMacs = new HashSet<>();
@@ -2899,7 +2957,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         for (Integer dt : types) {
             DeviceTypeEnum typeEnum = DeviceTypeEnum.ofType(dt);
             Map<Long, List<String>> roomMacMap = bindMap.getOrDefault(dt, Collections.emptyMap());
-            Set<Long> boundRoomIds = roomMacMap.keySet();
+            Set<Long> boundRoomIds = dt == 7 ? currentGatewayByRoom.keySet() : roomMacMap.keySet();
 
             List<DeviceBindRoomRespVO> boundRooms = new ArrayList<>();
             List<DeviceBindRoomRespVO> unboundRooms = new ArrayList<>();
@@ -2914,11 +2972,46 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 roomVO.setRoomStatus(room.getStatus());
                 if (boundRoomIds.contains(roomId)) {
                     List<String> macList = roomMacMap.get(roomId);
-                    roomVO.setDeviceMac(CollUtil.join(macList, "、"));
+                    if (dt == 7) {
+                        RoomDeviceBindDO gatewayBind = currentGatewayByRoom.get(roomId);
+                        if (gatewayBind != null) {
+                            String currentMac = normalizeDeviceMac(gatewayBind.getDeviceMac());
+                            roomVO.setDeviceMac(currentMac);
+                            roomVO.setGatewayDeviceId(gatewayBind.getDeviceId());
+                            roomVO.setGatewayBindId(gatewayBind.getId());
+                            List<SelfIotGatewayTopologyDO> children = topologyByGateway.getOrDefault(
+                                    gatewayBind.getDeviceId(), Collections.emptyList());
+                            long confirmedLockCount = children.stream()
+                                    .filter(t -> Integer.valueOf(1).equals(t.getConfiguredFlag()))
+                                    .filter(t -> Integer.valueOf(1).equals(t.getChildDeviceType())
+                                            || (t.getChildDeviceType() == null && t.getChildDeviceId() != null
+                                            && Integer.valueOf(1).equals(childDeviceTypes.get(t.getChildDeviceId()))))
+                                    .map(t -> t.getChildDeviceId() != null ? "ID:" + t.getChildDeviceId()
+                                            : "MAC:" + normalizeDeviceMac(t.getChildMac()))
+                                    .filter(key -> !"MAC:".equals(key))
+                                    .distinct().count();
+                            roomVO.setGatewayLockCount((int) confirmedLockCount);
+                            roomVO.setGatewayActiveChildCount(children.size());
+                            roomVO.setGatewayRoomUnbindAllowed(children.isEmpty()
+                                    && roomBoundChildrenByGatewayBindId.getOrDefault(gatewayBind.getId(), 0L) == 0L
+                                    && roomBoundChildrenByGatewayDeviceId.getOrDefault(gatewayBind.getDeviceId(), 0L) == 0L);
+                        } else {
+                            // 同房间存在异常非 GATEWAY 角色的网关绑定；不臆选其它 MAC。
+                            roomVO.setDeviceMac("");
+                            roomVO.setGatewayLockCount(0);
+                            roomVO.setGatewayActiveChildCount(0);
+                            roomVO.setGatewayRoomUnbindAllowed(false);
+                        }
+                    } else {
+                        roomVO.setDeviceMac(CollUtil.join(macList, "、"));
+                    }
                     // 硬件版本：按各绑定设备 MAC 反查 h_device.hardware_version，多个用、分隔；未知则空串（前端展示 -）
                     List<String> hwList = new ArrayList<>();
-                    if (macList != null) {
-                        for (String mac : macList) {
+                    List<String> displayMacs = dt == 7
+                            ? (StrUtil.isBlank(roomVO.getDeviceMac()) ? Collections.emptyList()
+                            : Collections.singletonList(roomVO.getDeviceMac())) : macList;
+                    if (displayMacs != null) {
+                        for (String mac : displayMacs) {
                             String hw = deviceMacHwMap.get(normalizeDeviceMac(mac));
                             if (hw != null) {
                                 hwList.add(hw);
@@ -3267,8 +3360,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         long totalRooms = roomList.size();
 
-        java.time.LocalDateTime startDate = getStartDateByPeriod(period);
-        java.time.LocalDateTime endDate = getEndDateByPeriod(period);
+        LocalDateTime startDate = getStartDateByPeriod(period);
+        LocalDateTime endDate = getEndDateByPeriod(period);
 
         if (startDate == null || endDate == null) {
             result.setTotalRooms(totalRooms);
@@ -3387,7 +3480,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 || "thisMonth".equals(period) || "lastMonth".equals(period);
     }
 
-    private java.time.LocalDateTime getStartDateByPeriod(String period) {
+    private LocalDateTime getStartDateByPeriod(String period) {
         java.time.LocalDate now = java.time.LocalDate.now();
 
         switch (period) {
@@ -3408,7 +3501,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
     }
 
-    private java.time.LocalDateTime getEndDateByPeriod(String period) {
+    private LocalDateTime getEndDateByPeriod(String period) {
         java.time.LocalDate now = java.time.LocalDate.now();
 
         switch (period) {
@@ -3431,7 +3524,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
     }
 
-    private long calculateDaysBetween(java.time.LocalDateTime start, java.time.LocalDateTime end) {
+    private long calculateDaysBetween(LocalDateTime start, LocalDateTime end) {
         if (start == null || end == null) {
             return 1;
         }
@@ -3474,7 +3567,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     private List<RoomStatusStatsRespVO.DailyStatsVO> calculateDailyStats(
             Long storeId, long totalRooms,
-            java.time.LocalDateTime startDate, java.time.LocalDateTime endDate,
+            LocalDateTime startDate, LocalDateTime endDate,
             List<LiveOrderDO> orders) {
 
         List<RoomStatusStatsRespVO.DailyStatsVO> dailyStats = new ArrayList<>();
@@ -3483,8 +3576,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         java.time.LocalDate endLocalDate = endDate.toLocalDate();
 
         while (!currentDate.isAfter(endLocalDate)) {
-            java.time.LocalDateTime dayStart = currentDate.atStartOfDay();
-            java.time.LocalDateTime dayEnd = currentDate.atTime(23, 59, 59);
+            LocalDateTime dayStart = currentDate.atStartOfDay();
+            LocalDateTime dayEnd = currentDate.atTime(23, 59, 59);
 
             long occupiedRooms = 0;
             for (LiveOrderDO order : orders) {
@@ -3496,7 +3589,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
 
             RoomStatusStatsRespVO.DailyStatsVO dayStat = new RoomStatusStatsRespVO.DailyStatsVO();
-            dayStat.setDate(currentDate.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+            dayStat.setDate(currentDate.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")));
             dayStat.setOccupiedRooms(occupiedRooms);
             dayStat.setTotalRooms(totalRooms);
             dayStat.setOccupancyRate(calculatePercentage(occupiedRooms, totalRooms));

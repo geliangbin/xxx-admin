@@ -187,6 +187,33 @@ public class IotDeviceManagementService {
         return resp(check(id));
     }
 
+    /**
+     * Room statistics gateway entry; resolve its authoritative device ID from active room ownership.
+     * Do not resolve a gateway by a client-provided MAC or by an unscoped device search.
+     */
+    public IotDeviceRespVO getRoomGatewayForBinding(Long storeId, Long roomId) {
+        if (storeId == null || roomId == null || storeId <= 0 || roomId <= 0) {
+            throw new IllegalArgumentException("必须指定有效的门店ID及房间ID");
+        }
+        validateCurrentStorePermission(storeId);
+        RoomDeviceBindDO bind = bindMapper.selectActiveGatewayByRoom(storeId, roomId);
+        if (bind == null || bind.getDeviceId() == null) {
+            throw new IllegalStateException("房间当前未绑定网关，请先在设备统计绑定网关");
+        }
+        DeviceDO gateway = check(bind.getDeviceId());
+        if (connectType(gateway) != 2 || !Integer.valueOf(7).equals(gateway.getDeviceType())) {
+            throw new IllegalStateException("房间关联的设备不是有效网关，请检查设备类型和型号");
+        }
+        // The active record may have changed between the room statistics request and this lookup.
+        RoomDeviceBindDO actual = bindMapper.selectActiveByDeviceId(gateway.getId());
+        if (actual == null || !Objects.equals(storeId, actual.getStoreId())
+                || !Objects.equals(roomId, actual.getRoomId())
+                || !Objects.equals(bind.getId(), actual.getId())) {
+            throw new IllegalStateException("网关房间归属已发生变化，请刷新设备统计后重试");
+        }
+        return resp(gateway);
+    }
+
     public long count(Long productId) {
         IotProductDO p = checkProduct(productId);
 
@@ -1228,6 +1255,8 @@ public class IotDeviceManagementService {
         // 以业务硬件类型筛选门锁，不以产品 connect_type 排除型号配置不正确的历史门锁。
         // 型号不可绑定时仍返回候选，并显示准确阻断原因。
         req.setKeyword(keyword);
+        // 新的房间网关绑定入口按门锁硬件类型全局检索：不要求、不继承任何产品筛选。
+        req.setProductId(null);
         req.setDeviceType(null);
         req.setBusinessDeviceType(1);
         req.setBindStatus(null);
@@ -2650,8 +2679,10 @@ public class IotDeviceManagementService {
             return;
         }
 
+        // 库存门锁可能尚无 room/store，审计事件仍须归属网关所属门店，否则门店审计分页无法查到。
         Long storeId = childBind != null ? childBind.getStoreId()
                 : (topology == null ? null : topology.getStoreId());
+        if (storeId == null && gatewayBind != null) storeId = gatewayBind.getStoreId();
         Long roomId = childBind != null ? childBind.getRoomId()
                 : (topology == null ? null : topology.getRoomId());
         Long buildId = childBind == null ? null : childBind.getBuildId();
