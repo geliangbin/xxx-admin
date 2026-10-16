@@ -264,6 +264,17 @@ public class IotDeviceManagementController {
     }
 
     /**
+     * 房间管理 -> 设备统计 -> 网关 -> 门锁绑定入口。
+     * 仅按授权门店和房间的当前有效绑定查出主网关，严禁依赖前端 MAC 猜 ID。
+     */
+    @GetMapping("/room-gateway-for-binding")
+    @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query')")
+    public CommonResult<IotDeviceRespVO> roomGatewayForBinding(
+            @RequestParam Long storeId, @RequestParam Long roomId) {
+        return success(service.getRoomGatewayForBinding(storeId, roomId));
+    }
+
+    /**
      * 获取指定网关下的子设备列表
      */
     @GetMapping("/sub-device-list")
