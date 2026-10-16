@@ -8,6 +8,8 @@ import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomDeviceBindPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -18,6 +20,15 @@ import java.util.List;
  */
 @Mapper
 public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
+
+    /** Current-read locks used only in platform emergency unbind transaction. */
+    @Select("SELECT * FROM h_room_device_bind WHERE device_id = #{gatewayId} AND deleted=0 FOR UPDATE")
+    List<RoomDeviceBindDO> selectActiveGatewayRowsForUpdate(@Param("gatewayId") Long gatewayId);
+
+    @Select("SELECT * FROM h_room_device_bind WHERE deleted=0 AND id <> #{gatewayBindId} " +
+            "AND (gateway_device_id=#{gatewayId} OR gateway_bind_id=#{gatewayBindId}) FOR UPDATE")
+    List<RoomDeviceBindDO> selectGatewayChildRoomRoutesForUpdate(
+            @Param("gatewayId") Long gatewayId, @Param("gatewayBindId") Long gatewayBindId);
 
     default PageResult<RoomDeviceBindDO> selectPage(RoomDeviceBindPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<RoomDeviceBindDO>()

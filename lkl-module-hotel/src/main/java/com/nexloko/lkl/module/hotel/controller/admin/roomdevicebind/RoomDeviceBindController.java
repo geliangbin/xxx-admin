@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind;
 
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
+import com.nexloko.lkl.module.hotel.service.roomdevicebind.GatewayEmergencyUnbindService;
 import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
 import org.springframework.validation.annotation.Validated;
@@ -37,6 +38,9 @@ public class RoomDeviceBindController {
 
     @Resource
     private RoomDeviceBindService roomDeviceBindService;
+
+    @Resource
+    private GatewayEmergencyUnbindService emergencyUnbindService;
 
     @PostMapping("/create")
     @Operation(summary = "创建房间设备当前绑定")
@@ -99,6 +103,27 @@ public class RoomDeviceBindController {
         // 导出 Excel
         ExcelUtils.write(response, "房间设备当前绑定.xls", "数据", RoomDeviceBindRespVO.class,
                         BeanUtils.toBean(list, RoomDeviceBindRespVO.class));
+    }
+
+    /** Preview platform-only impact; requires separate operation permission. */
+    @GetMapping("/gateway-emergency-unbind-preview")
+    @Operation(summary = "预览无需设备在线的网关平台解绑影响范围")
+    @PreAuthorize("@ss.hasPermission('hotel:room:force-unbind')")
+    public CommonResult<Map<String, Object>> gatewayEmergencyUnbindPreview(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam("gatewayDeviceId") Long gatewayDeviceId,
+            @RequestParam("mode") String mode,
+            @RequestParam(value = "childDeviceId", required = false) Long childDeviceId,
+            @RequestParam(value = "roomId", required = false) Long roomId) {
+        return success(emergencyUnbindService.preview(storeId, gatewayDeviceId, mode, childDeviceId, roomId));
+    }
+
+    @PostMapping("/gateway-emergency-unbind")
+    @Operation(summary = "强制解除网关平台关系，不发送MQTT，不要求在线")
+    @PreAuthorize("@ss.hasPermission('hotel:room:force-unbind')")
+    public CommonResult<Map<String, Object>> gatewayEmergencyUnbind(
+            @Valid @RequestBody GatewayEmergencyUnbindReqVO reqVO) {
+        return success(emergencyUnbindService.execute(reqVO));
     }
 
     @PutMapping("/bind-device")
