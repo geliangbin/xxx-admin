@@ -2679,8 +2679,10 @@ public class IotDeviceManagementService {
             return;
         }
 
+        // 库存门锁可能尚无 room/store，审计事件仍须归属网关所属门店，否则门店审计分页无法查到。
         Long storeId = childBind != null ? childBind.getStoreId()
                 : (topology == null ? null : topology.getStoreId());
+        if (storeId == null && gatewayBind != null) storeId = gatewayBind.getStoreId();
         Long roomId = childBind != null ? childBind.getRoomId()
                 : (topology == null ? null : topology.getRoomId());
         Long buildId = childBind == null ? null : childBind.getBuildId();

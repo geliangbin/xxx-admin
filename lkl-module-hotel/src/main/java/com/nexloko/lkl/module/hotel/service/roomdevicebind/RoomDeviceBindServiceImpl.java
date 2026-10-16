@@ -15,6 +15,8 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
@@ -65,6 +67,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     private DeviceBindRecordMapper deviceBindRecordMapper;
 
     @Resource
+    private SelfIotGatewayTopologyMapper topologyMapper;
+
+    @Resource
     private RoomMapper roomMapper;
 
     @Resource
@@ -87,19 +92,47 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateRoomDeviceBind(RoomDeviceBindSaveReqVO updateReqVO) {
-        validateRoomDeviceBindExists(updateReqVO.getId());
+        RoomDeviceBindDO existing = roomDeviceBindMapper.selectById(updateReqVO.getId());
+        if (existing == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (!hasStorePermission(existing.getStoreId()) || !hasStorePermission(updateReqVO.getStoreId())) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
+        boolean involvedGateway = Integer.valueOf(7).equals(existing.getDeviceType())
+                || Integer.valueOf(7).equals(updateReqVO.getDeviceType())
+                || "GATEWAY".equals(existing.getBindRole()) || "GATEWAY".equals(updateReqVO.getBindRole());
+        if (involvedGateway && (!Objects.equals(existing.getRoomId(), updateReqVO.getRoomId())
+                || !Objects.equals(existing.getStoreId(), updateReqVO.getStoreId())
+                || !Objects.equals(existing.getDeviceId(), updateReqVO.getDeviceId())
+                || !Objects.equals(existing.getDeviceMac(), updateReqVO.getDeviceMac())
+                || !Objects.equals(existing.getBindRole(), updateReqVO.getBindRole())
+                || !Objects.equals(existing.getDeviceType(), updateReqVO.getDeviceType()))) {
+            throw new IllegalStateException("不允许通过通用编辑接口变更网关归属、身份或设备类型，请使用房间管理的正式绑定/解绑入口");
+        }
         RoomDeviceBindDO updateObj = BeanUtils.toBean(updateReqVO, RoomDeviceBindDO.class);
         roomDeviceBindMapper.updateById(updateObj);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteRoomDeviceBind(Long id) {
-        validateRoomDeviceBindExists(id);
-        roomDeviceBindMapper.logicDeleteById(id, getOperatorName());
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectById(id);
+        if (bind == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (!hasStorePermission(bind.getStoreId())) throw exception(ROOM_STORE_PERMISSION_DENIED);
+        // 兼容旧版通用删除接口：网关房间解绑同样不能绕过物理拓扑保护。
+        ensureGatewayHasNoChildren(bind);
+        // 统一进入带审计日志的正式业务解绑链路，不直接修改 deleted 字段。
+        RoomUnbindDeviceReqVO req = new RoomUnbindDeviceReqVO();
+        req.setBindId(bind.getId());
+        req.setStoreId(bind.getStoreId());
+        req.setRoomId(bind.getRoomId());
+        req.setRemark("通用绑定关系删除接口转为受控解绑");
+        unbindDevice(req);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteRoomDeviceBindListByIds(List<Long> ids) {
         if (CollUtil.isEmpty(ids)) {
             return;
@@ -192,6 +225,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         //    2）前端二次确认后传 forceRebind=true，才能解除原绑定并换绑。
         //    如果没有原绑定门店权限，只提示“该门锁已经绑定”，不能泄露原门店/房间，也不能强制换绑。
         if (existsDeviceBind != null) {
+            // “强制换绑”同样不能跳过现有子设备的物理解绑。
+            ensureGatewayHasNoChildren(existsDeviceBind);
             if (!hasStorePermission(existsDeviceBind.getStoreId())) {
                 throw exception(ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION);
             }
@@ -332,6 +367,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             }
         }
 
+        // 先查拓扑，再改变房间归属；即使从通用 bindId 入口也不能绕过保护。
+        ensureGatewayHasNoChildren(bind);
         int rows = roomDeviceBindMapper.logicDeleteById(bind.getId(), operator);
         if (rows <= 0) {
             throw exception(ROOM_UPDATE_FAILED);
@@ -369,6 +406,38 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setUpdateTime(now);
         record.setDeleted(false);
         deviceBindRecordMapper.insert(record);
+    }
+
+    /**
+     * 网关与房间解绑的最终服务端保护。两张表分别存储“网关→子设备”与“房间→设备”，
+     * 必须同时确认没有仍生效的物理拓扑与从属房间绑定。
+     * 不按 roomId 判断拓扑：子设备允许跨房间、甚至尚未绑定房间。
+     * deleted=0（包括配置待确认状态）全部阻断；物理解绑 ACK 成功后方可继续。
+     */
+    private void ensureGatewayHasNoChildren(RoomDeviceBindDO bind) {
+        if (bind == null || (!Integer.valueOf(7).equals(bind.getDeviceType())
+                && !"GATEWAY".equals(bind.getBindRole()))) return;
+        if (bind.getDeviceId() == null) {
+            throw new IllegalStateException("当前网关缺少设备ID，禁止直接解绑房间，请先修复网关绑定数据");
+        }
+        // 正式物理命令与本操作均以 h_device 网关行为事务锁，降低并发绑定/解绑窗口。
+        Long lockedGatewayId = deviceMapper.lockGatewayForPhysicalBinding(bind.getDeviceId());
+        if (lockedGatewayId == null) {
+            throw new IllegalStateException("网关设备不存在，禁止直接解绑房间");
+        }
+        List<SelfIotGatewayTopologyDO> active = topologyMapper.selectGatewayChildrenForUpdate(bind.getDeviceId());
+        Long linkedCount = roomDeviceBindMapper.selectCount(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                // 不将网关自己的房间归属记录误判为从属子设备。
+                .ne(RoomDeviceBindDO::getId, bind.getId())
+                .and(w -> w.eq(RoomDeviceBindDO::getGatewayBindId, bind.getId())
+                        .or().eq(RoomDeviceBindDO::getGatewayDeviceId, bind.getDeviceId())));
+        long linkedRoomChildren = linkedCount == null ? 0L : linkedCount;
+        if (!active.isEmpty() || linkedRoomChildren > 0) {
+            throw new IllegalStateException("无法解除房间网关：当前仍有" + active.size()
+                    + "条有效子设备拓扑和" + linkedRoomChildren
+                    + "条从属房间设备绑定。请进入『绑定/解绑门锁』，逐一等待设备物理解绑成功回执，然后刷新重试");
+        }
     }
 
     @Override
