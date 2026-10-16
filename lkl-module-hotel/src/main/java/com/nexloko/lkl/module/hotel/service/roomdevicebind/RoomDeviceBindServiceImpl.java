@@ -188,9 +188,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
 
         // 3. 设备已绑定其它房间时，必须同时满足：
-        //    1）当前账号拥有“原绑定门店”的权限，才能看到绑定位置；
-        //    2）前端二次确认后传 forceRebind=true，才能解除原绑定并换绑。
-        //    如果没有原绑定门店权限，只提示“该门锁已经绑定”，不能泄露原门店/房间，也不能强制换绑。
+        // 1）当前账号拥有“原绑定门店”的权限，才能看到绑定位置；
+        // 2）前端二次确认后传 forceRebind=true，才能解除原绑定并换绑。
+        // 如果没有原绑定门店权限，只提示“该门锁已经绑定”，不能泄露原门店/房间，也不能强制换绑。
         if (existsDeviceBind != null) {
             if (!hasStorePermission(existsDeviceBind.getStoreId())) {
                 throw exception(ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION);
@@ -270,8 +270,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         record.setOperatorPhone(null);
         record.setRemark(StrUtil.blankToDefault(
                 reqVO.getRemark(),
-                existsDeviceBind == null ? "后台房间管理绑定主门锁" : "后台房间管理换绑主门锁"
-        ));
+                existsDeviceBind == null ? "后台房间管理绑定主门锁" : "后台房间管理换绑主门锁"));
         record.setCreator(operator);
         record.setUpdater(operator);
         record.setCreateTime(now);
@@ -310,7 +309,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             }
             String bindRole = StrUtil.blankToDefault(StrUtil.trim(reqVO.getBindRole()), MASTER_LOCK);
             Integer positionNo = reqVO.getPositionNo() == null ? 1 : reqVO.getPositionNo();
-            bind = roomDeviceBindMapper.selectActiveByRoomRolePosition(storeId, reqVO.getRoomId(), bindRole, positionNo);
+            bind = roomDeviceBindMapper.selectActiveByRoomRolePosition(storeId, reqVO.getRoomId(), bindRole,
+                    positionNo);
         }
 
         if (bind == null) {
@@ -390,7 +390,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (bind == null) {
             return null;
         }
-        return hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind) : buildHiddenBoundRespVO(normalizedDeviceMac);
+        return hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind)
+                : buildHiddenBoundRespVO(normalizedDeviceMac);
     }
 
     @Override
@@ -402,7 +403,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             return Collections.emptyList();
         }
         return list.stream()
-                .map(bind -> hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind) : buildHiddenBoundRespVO(bind.getDeviceMac()))
+                .map(bind -> hasStorePermission(bind.getStoreId()) ? buildInfoRespVO(bind)
+                        : buildHiddenBoundRespVO(bind.getDeviceMac()))
                 .collect(Collectors.toList());
     }
 
@@ -461,7 +463,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
         FloorDO floor = respVO.getFloorId() == null ? null : floorMapper.selectById(respVO.getFloorId());
         if (floor != null) {
-            respVO.setFloorName(StrUtil.blankToDefault(floor.getName(), floor.getFloorNumber() == null ? null : floor.getFloorNumber() + "层"));
+            respVO.setFloorName(StrUtil.blankToDefault(floor.getName(),
+                    floor.getFloorNumber() == null ? null : floor.getFloorNumber() + "层"));
         }
 
         return respVO;
@@ -469,22 +472,34 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     private String buildBindLocation(RoomDeviceBindDO bind) {
         RoomDeviceBindInfoRespVO info = buildInfoRespVO(bind);
-        String storeText = StrUtil.blankToDefault(info.getStoreName(), info.getStoreId() == null ? "未知门店" : "门店ID：" + info.getStoreId());
-        String buildText = StrUtil.blankToDefault(info.getBuildName(), info.getBuildId() == null ? "未知楼栋" : "楼栋ID：" + info.getBuildId());
-        String floorText = StrUtil.blankToDefault(info.getFloorName(), info.getFloorId() == null ? "未知楼层" : "楼层ID：" + info.getFloorId());
-        String roomText = StrUtil.blankToDefault(info.getRoomNickNum(), StrUtil.blankToDefault(info.getRoomNum(), info.getRoomId() == null ? "未知房间" : "房间ID：" + info.getRoomId()));
+        String storeText = StrUtil.blankToDefault(info.getStoreName(),
+                info.getStoreId() == null ? "未知门店" : "门店ID：" + info.getStoreId());
+        String buildText = StrUtil.blankToDefault(info.getBuildName(),
+                info.getBuildId() == null ? "未知楼栋" : "楼栋ID：" + info.getBuildId());
+        String floorText = StrUtil.blankToDefault(info.getFloorName(),
+                info.getFloorId() == null ? "未知楼层" : "楼层ID：" + info.getFloorId());
+        String roomText = StrUtil.blankToDefault(info.getRoomNickNum(), StrUtil.blankToDefault(info.getRoomNum(),
+                info.getRoomId() == null ? "未知房间" : "房间ID：" + info.getRoomId()));
         return storeText + " / " + buildText + " / " + floorText + " / " + roomText;
     }
 
     private String resolveBindRoleName(String bindRole) {
-        if ("MASTER_LOCK".equals(bindRole)) return "主门锁";
-        if ("POWER_SWITCH".equals(bindRole)) return "取电开关";
-        if ("GATEWAY".equals(bindRole)) return "网关";
-        if ("ACCESS_CONTROL".equals(bindRole)) return "门禁";
-        if ("ELEVATOR".equals(bindRole)) return "梯禁";
-        if ("BLE_485".equals(bindRole)) return "蓝牙485模块";
-        if ("DRY_CONTACT".equals(bindRole)) return "干接点模块";
-        if ("DOOR_LOCK_MODULE".equals(bindRole)) return "门锁模块";
+        if ("MASTER_LOCK".equals(bindRole))
+            return "主门锁";
+        if ("POWER_SWITCH".equals(bindRole))
+            return "取电开关";
+        if ("GATEWAY".equals(bindRole))
+            return "网关";
+        if ("ACCESS_CONTROL".equals(bindRole))
+            return "门禁";
+        if ("ELEVATOR".equals(bindRole))
+            return "梯禁";
+        if ("BLE_485".equals(bindRole))
+            return "蓝牙485模块";
+        if ("DRY_CONTACT".equals(bindRole))
+            return "干接点模块";
+        if ("DOOR_LOCK_MODULE".equals(bindRole))
+            return "门锁模块";
         return "其他";
     }
 
@@ -535,8 +550,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setDeviceType(device.getDeviceType());
         respVO.setBindRole(lockBind.getBindRole());
         respVO.setLockStatus(device.getLockStatus());
-        //电量取room表
-        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower() : Integer.valueOf(roomDO.getPower()));
+        // 电量取room表
+        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower()
+                : Integer.valueOf(roomDO.getPower()));
         respVO.setOnlineStatus(device.getOnlineStatus());
         respVO.setActivationStatus(device.getActivationStatus());
         respVO.setBindTime(lockBind.getBindTime());
@@ -544,7 +560,6 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setFirmwareVersion(device.getFirmwareVersion());
         return respVO;
     }
-
 
     @Override
     public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType, String subType) {
@@ -565,7 +580,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (device == null) {
             return null;
         }
-        
+
         // 如果传了 subType，需要校验设备的 hardware_version 是否匹配
         if (StrUtil.isNotBlank(subType)) {
             DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.ofType(deviceType.intValue());
@@ -577,7 +592,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 }
             }
         }
-        
+
         RoomDO roomDO = roomMapper.selectByIdAndStoreId(roomId, storeId);
         AppLockDetailRespVO respVO = new AppLockDetailRespVO();
         respVO.setBindId(deviceBindDo.getId());
@@ -590,8 +605,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setBindRole(deviceBindDo.getBindRole());
         respVO.setLockStatus(device.getLockStatus());
         respVO.setFirmwareVersion(device.getFirmwareVersion());
-        //电量取room表
-        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower() : Integer.valueOf(roomDO.getPower()));
+        // 电量取room表
+        respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower()
+                : Integer.valueOf(roomDO.getPower()));
         respVO.setOnlineStatus(device.getOnlineStatus());
         respVO.setActivationStatus(device.getActivationStatus());
         respVO.setBindTime(deviceBindDo.getBindTime());
@@ -599,5 +615,162 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         return respVO;
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindGatewayToStore(Long storeId, Long deviceId, String deviceMac, String subType, String position) {
+        // 1. 校验参数
+        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType)) {
+            throw exception(GATEWAY_BIND_PARAM_ERROR);
+        }
+
+        // 2. 根据 subType 获取 hardware_version
+        DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.GATEWAY;
+        List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(subType);
+        if (hardwareVersions == null || hardwareVersions.isEmpty()) {
+            throw exception(GATEWAY_SUBTYPE_NOT_SUPPORTED, subType);
+        }
+
+        // 3. 校验设备是否已绑定
+        String normalizedMac = normalizeMac(deviceMac);
+        RoomDeviceBindDO existingBind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizedMac);
+        if (existingBind != null) {
+            // 设备已绑定到其他位置
+            throw exception(GATEWAY_ALREADY_BOUND);
+        }
+
+        // 4. 查询设备信息，获取 model_id 等字段
+        DeviceDO device = deviceMapper.selectById(deviceId);
+        if (device == null) {
+            throw exception(DEVICE_NOT_EXISTS);
+        }
+
+        // 5. 创建设备绑定记录
+        RoomDeviceBindDO bind = RoomDeviceBindDO.builder()
+                .storeId(storeId)
+                .roomId(0L)
+                .deviceId(deviceId)
+                .deviceMac(normalizedMac)
+                .deviceType(7)
+                .deviceSn(device.getDeviceSn())
+                .productName(device.getProductName())
+                .modelId(device.getModelId())
+                .bindRole("GATEWAY")
+                .position(position)
+                .bindTime(LocalDateTime.now())
+                .operatorName(getOperatorName())
+                .build();
+        roomDeviceBindMapper.insert(bind);
+
+        // 6. 记录绑定流水
+        DeviceBindRecordDO record = DeviceBindRecordDO.builder()
+                .newStoreId(storeId)
+                .newRoomId(0L)
+                .deviceId(deviceId)
+                .deviceMac(normalizedMac)
+                .deviceType(7)
+                .bindRole("GATEWAY")
+                .positionNo(0)
+                .position(position)
+                .actionType(1)
+                .build();
+        record.setCreateTime(LocalDateTime.now());
+        record.setOperatorName(getOperatorName());
+        deviceBindRecordMapper.insert(record);
+
+        // 7. 更新设备状态为已绑定
+        deviceMapper.updateBindStatus(deviceId, 1, getOperatorName());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unbindGatewayFromStore(Long bindId) {
+        if (bindId == null) {
+            throw exception(GATEWAY_UNBIND_PARAM_ERROR);
+        }
+
+        // 1. 查询绑定记录
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectById(bindId);
+        if (bind == null || bind.getDeleted()) {
+            throw exception(GATEWAY_BIND_NOT_FOUND);
+        }
+
+        // 校验是否为门店级网关绑定（room_id 为 0）
+        if (bind.getRoomId() != null && bind.getRoomId() != 0L) {
+            throw exception(GATEWAY_UNBIND_ROOM_ERROR);
+        }
+
+        Long deviceId = bind.getDeviceId();
+        String deviceMac = bind.getDeviceMac();
+
+        // 2. 逻辑删除绑定记录
+        roomDeviceBindMapper.logicDeleteById(bindId, getOperatorName());
+
+        // 3. 记录解绑流水
+        DeviceBindRecordDO record = DeviceBindRecordDO.builder()
+                .newStoreId(bind.getStoreId())
+                .newRoomId(0L)
+                .deviceId(deviceId)
+                .deviceMac(deviceMac)
+                .deviceType(7)
+                .bindRole("GATEWAY")
+                .positionNo(0)
+                .position(bind.getPosition())
+                .actionType(2)
+                .build();
+        record.setCreateTime(LocalDateTime.now());
+        record.setOperatorName(getOperatorName());
+        deviceBindRecordMapper.insert(record);
+
+        // 4. 更新设备状态为未绑定
+        if (deviceId != null) {
+            deviceMapper.updateBindStatus(deviceId, 0, getOperatorName());
+        }
+    }
+
+    @Override
+    public List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(
+            Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+
+        // 查询门店网关列表
+        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveStoreGateways(storeId);
+        if (CollUtil.isEmpty(binds)) {
+            return Collections.emptyList();
+        }
+
+        return binds.stream().map(bind -> {
+            com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO vo = new com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO();
+            vo.setBindId(bind.getId());
+            vo.setDeviceId(bind.getDeviceId());
+            vo.setDeviceMac(bind.getDeviceMac());
+            vo.setPosition(bind.getPosition());
+            vo.setBindTime(bind.getBindTime() != null ? bind.getBindTime().toString() : null);
+
+            // 查询设备详情
+            DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
+            if (device != null) {
+                vo.setDeviceName(device.getDeviceName());
+                vo.setHardwareVersion(device.getHardwareVersion());
+                vo.setOnlineStatus(device.getOnlineStatus() != null && device.getOnlineStatus() == 1 ? "在线" : "离线");
+
+                // 根据 hardware_version 判断 subType
+                String hw = device.getHardwareVersion();
+                if ("51".equals(hw)) {
+                    vo.setSubType("BLE");
+                    vo.setSubTypeName("蓝牙网关");
+                } else if ("50".equals(hw)) {
+                    vo.setSubType("WIFI");
+                    vo.setSubTypeName("WiFi网关");
+                } else {
+                    vo.setSubType("UNKNOWN");
+                    vo.setSubTypeName("未知类型");
+                }
+            }
+
+            return vo;
+        }).collect(Collectors.toList());
+    }
 
 }
