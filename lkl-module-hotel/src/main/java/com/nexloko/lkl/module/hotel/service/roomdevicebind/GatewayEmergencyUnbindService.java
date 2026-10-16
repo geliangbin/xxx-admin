@@ -7,16 +7,17 @@ import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.GatewayEm
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.GatewayEmergencyUnbindLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.devicebindrecord.DeviceBindRecordMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.GatewayEmergencyUnbindLogMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,11 +42,31 @@ public class GatewayEmergencyUnbindService {
     @Resource private DeviceBindRecordMapper recordMapper;
     @Resource private RoomDeviceBindService roomDeviceBindService;
     @Resource private UserStoreService userStoreService;
-    @Resource private JdbcTemplate jdbcTemplate;
+    @Resource private GatewayEmergencyUnbindLogMapper emergencyUnbindLogMapper;
 
     private static final String CHILD_ONLY = "CHILD_ONLY";
     private static final String ROOM_CASCADE = "ROOM_CASCADE";
-    private static final Set<String> REASONS = new HashSet<>(Arrays.asList("DAMAGED", "WRONG_BIND", "REPLACEMENT", "OTHER"));
+    // 由服务端固定写入原因，不能信任客户端上传的审计原因。
+    private static final String DEFAULT_REASON_TYPE = "OTHER";
+
+    private static String defaultReason(String mode) {
+        return ROOM_CASCADE.equals(mode)
+                ? "管理员二次确认紧急移除房间网关及全部子设备的平台关系；未向设备下发MQTT解绑指令"
+                : "管理员二次确认紧急解除门锁与网关的平台关系；未向设备下发MQTT解绑指令";
+    }
+
+    private Map<String, Object> previousResult(GatewayEmergencyUnbindReqVO req) {
+        GatewayEmergencyUnbindLogDO prior = emergencyUnbindLogMapper.selectById(req.getRequestId());
+        if (prior == null) return null;
+        if (!Objects.equals(prior.getStoreId(), req.getStoreId())
+                || !Objects.equals(prior.getGatewayDeviceId(), req.getGatewayDeviceId())
+                || !Objects.equals(prior.getMode(), req.getMode())
+                || !Objects.equals(prior.getChildDeviceId(), req.getChildDeviceId())
+                || (ROOM_CASCADE.equals(req.getMode()) && !Objects.equals(prior.getRoomId(), req.getRoomId()))) {
+            throw new IllegalStateException("请求ID已用于其他操作，不允许复用");
+        }
+        return outcome(prior.getChildCount(), prior.getRoomRouteCount(), req.getMode(), true);
+    }
 
     /** Preview is non-mutating; snapshot is checked again after locking during commit. */
     public Map<String, Object> preview(Long storeId, Long gatewayDeviceId, String mode,
@@ -55,38 +76,17 @@ public class GatewayEmergencyUnbindService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> execute(GatewayEmergencyUnbindReqVO req) {
-        if (req == null || !REASONS.contains(req.getReasonType())) {
-            throw new IllegalArgumentException("请选择有效的强制解绑原因");
-        }
-        if (req.getReason().trim().length() < 8) {
-            throw new IllegalArgumentException("操作说明至少8个字符，须填写工单或现场情况");
-        }
-        if (!req.getRequestId().matches("[0-9a-fA-F-]{36}")) {
+        if (req == null || req.getRequestId() == null || !req.getRequestId().matches("[0-9a-fA-F-]{36}")) {
             throw new IllegalArgumentException("操作请求ID不合法");
         }
-        // A repeated request must be readable even after its original gateway-room binding was removed.
-        // Still require the CURRENT caller to have access to the original store.
+        // 重试幂等：原房间关系可能已经删除，查询审计前仍须校验调用者当前门店权限。
         if (req.getStoreId() != null && userStoreService.hasStorePermission(req.getStoreId())) {
-            List<Map<String, Object>> prior = jdbcTemplate.queryForList(
-                    "SELECT store_id, gateway_device_id, mode, child_count, room_route_count FROM h_gateway_emergency_unbind_log WHERE request_id = ?",
-                    req.getRequestId());
-            if (!prior.isEmpty()) {
-                Map<String, Object> item = prior.get(0);
-                if (!Objects.equals(((Number) item.get("store_id")).longValue(), req.getStoreId())
-                        || !Objects.equals(((Number) item.get("gateway_device_id")).longValue(), req.getGatewayDeviceId())
-                        || !Objects.equals(item.get("mode"), req.getMode())) {
-                    throw new IllegalStateException("请求ID已用于其他操作，不允许复用");
-                }
-                return outcome(((Number) item.get("child_count")).intValue(),
-                        ((Number) item.get("room_route_count")).intValue(), req.getMode(), true);
-            }
+            Map<String, Object> prior = previousResult(req);
+            if (prior != null) return prior;
         }
         // Derive ownership from an active gateway ROOM binding, never from client-provided child/store alone.
         Snapshot before = snapshot(req.getStoreId(), req.getGatewayDeviceId(), req.getMode(),
                 req.getChildDeviceId(), req.getRoomId(), false);
-        if (!normalize(req.getConfirmMac()).equals(before.gatewayMac)) {
-            throw new IllegalArgumentException("请输入完整且正确的网关MAC以确认强制解绑");
-        }
         if (!Objects.equals(before.fingerprint, req.getSnapshot())) {
             throw new IllegalStateException("绑定关系已变化，请重新打开确认窗口并检查影响范围");
         }
@@ -107,19 +107,8 @@ public class GatewayEmergencyUnbindService {
         if (!Objects.equals(before.fingerprint, locked.fingerprint)) {
             throw new IllegalStateException("绑定关系正在变化，未进行任何修改；请刷新后重试");
         }
-        List<Map<String, Object>> previous = jdbcTemplate.queryForList(
-                "SELECT store_id, gateway_device_id, mode, child_count, room_route_count FROM h_gateway_emergency_unbind_log WHERE request_id = ?",
-                req.getRequestId());
-        if (!previous.isEmpty()) {
-            Map<String, Object> item = previous.get(0);
-            if (!Objects.equals(((Number) item.get("store_id")).longValue(), req.getStoreId())
-                    || !Objects.equals(((Number) item.get("gateway_device_id")).longValue(), req.getGatewayDeviceId())
-                    || !Objects.equals(item.get("mode"), req.getMode())) {
-                throw new IllegalStateException("请求ID已用于其他操作，不允许复用");
-            }
-            return outcome(((Number) item.get("child_count")).intValue(),
-                    ((Number) item.get("room_route_count")).intValue(), req.getMode(), true);
-        }
+        Map<String, Object> priorAfterLock = previousResult(req);
+        if (priorAfterLock != null) return priorAfterLock;
 
         int topologyCount = 0;
         int routeCount = 0;
@@ -149,19 +138,32 @@ public class GatewayEmergencyUnbindService {
             roomReq.setBindId(locked.gatewayBind.getId());
             roomReq.setStoreId(locked.storeId);
             roomReq.setRoomId(locked.roomId);
-            roomReq.setRemark("[平台强制移除网关][无MQTT] " + req.getReasonType() + ": " +
-                    abbreviate(req.getReason(), 120) + " requestId=" + req.getRequestId());
+            roomReq.setRemark("[平台强制移除网关][无MQTT] " + DEFAULT_REASON_TYPE + ": " +
+                    abbreviate(defaultReason(req.getMode()), 120) + " requestId=" + req.getRequestId());
             // Reuse normal room-detach pathway (device.bind_status + ROOM audit).
             roomDeviceBindService.unbindDevice(roomReq);
         }
-        jdbcTemplate.update("INSERT INTO h_gateway_emergency_unbind_log " +
-                        "(request_id, store_id, room_id, gateway_device_id, gateway_mac, child_device_id, mode, " +
-                        "reason_type, reason_detail, snapshot_hash, child_count, topology_count, room_route_count, cancelled_command_count, " +
-                        "operator_id, operator_name, create_time) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                req.getRequestId(), locked.storeId, locked.roomId, locked.gatewayDeviceId, locked.gatewayMac,
-                req.getChildDeviceId(), req.getMode(), req.getReasonType(), req.getReason(), req.getSnapshot(),
-                locked.targetIds.size(), topologyCount, routeCount, cancelled,
-                SecurityFrameworkUtils.getLoginUserId(), operator, LocalDateTime.now());
+        GatewayEmergencyUnbindLogDO log = new GatewayEmergencyUnbindLogDO();
+        log.setRequestId(req.getRequestId());
+        log.setStoreId(locked.storeId);
+        log.setRoomId(locked.roomId);
+        log.setGatewayDeviceId(locked.gatewayDeviceId);
+        log.setGatewayMac(locked.gatewayMac);
+        log.setChildDeviceId(req.getChildDeviceId());
+        log.setMode(req.getMode());
+        log.setReasonType(DEFAULT_REASON_TYPE);
+        log.setReasonDetail(defaultReason(req.getMode()));
+        log.setSnapshotHash(req.getSnapshot());
+        log.setChildCount(locked.targetIds.size());
+        log.setTopologyCount(topologyCount);
+        log.setRoomRouteCount(routeCount);
+        log.setCancelledCommandCount(cancelled);
+        log.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        log.setOperatorName(operator);
+        log.setCreateTime(LocalDateTime.now());
+        if (emergencyUnbindLogMapper.insert(log) != 1) {
+            throw new IllegalStateException("强制解绑审计记录写入失败，事务已回滚");
+        }
         return outcome(locked.targetIds.size(), routeCount, req.getMode(), false);
     }
 
@@ -318,8 +320,8 @@ public class GatewayEmergencyUnbindService {
         audit.setControlChannel(route == null ? "MANUAL" : route.getControlChannel());
         audit.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
         audit.setOperatorName(operator);
-        audit.setRemark("[平台强制解绑][设备侧未操作] " + req.getReasonType() + ": " +
-                abbreviate(req.getReason(), 110) + " requestId=" + req.getRequestId());
+        audit.setRemark("[平台强制解绑][设备侧未操作] " + DEFAULT_REASON_TYPE + ": " +
+                abbreviate(defaultReason(req.getMode()), 110) + " requestId=" + req.getRequestId());
         audit.setCreator(operator); audit.setUpdater(operator);
         audit.setCreateTime(LocalDateTime.now()); audit.setUpdateTime(LocalDateTime.now());
         audit.setDeleted(false);

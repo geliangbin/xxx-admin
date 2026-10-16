@@ -2,27 +2,24 @@ package com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
-import javax.validation.constraints.Size;
 
-/** Explicit administrative platform-only cleanup. Never publishes an MQTT command. */
+/** 仅平台关系解绑；前端二次确认，原因与审计内容由服务端生成。 */
 @Data
-@Schema(description = "网关强制解除平台关系（无需设备在线）")
+@Schema(description = "网关强制解除平台关系（无需设备在线、不发送MQTT）")
 public class GatewayEmergencyUnbindReqVO {
     @NotNull private Long storeId;
     @NotNull private Long gatewayDeviceId;
     /** CHILD_ONLY / ROOM_CASCADE */
     @NotBlank private String mode;
-    /** Required for CHILD_ONLY. */
+    /** 仅 CHILD_ONLY 要求。 */
     private Long childDeviceId;
-    /** Required for ROOM_CASCADE. */
+    /** 仅 ROOM_CASCADE 要求。 */
     private Long roomId;
+    /** 预览接口返回的关系快照，用于服务端防并发误删。 */
     @NotBlank private String snapshot;
-    /** Entire gateway MAC must be typed manually. */
-    @NotBlank private String confirmMac;
-    /** DAMAGED / WRONG_BIND / REPLACEMENT / OTHER */
-    @NotBlank private String reasonType;
-    @NotBlank @Size(min = 8, max = 500) private String reason;
+    /** 仅用于重试幂等，不允许跨操作复用。 */
     @NotBlank private String requestId;
 }
