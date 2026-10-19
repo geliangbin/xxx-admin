@@ -48,7 +48,10 @@ public class AppGatewayStoreController {
 
     @PostMapping("/list")
     @Operation(summary = "查询门店网关列表")
-    public CommonResult<List<GatewayStoreRespVO>> getStoreGatewayList(@RequestBody java.util.Map<String, Long> params) {
-        return success(roomDeviceBindService.getStoreGatewayList(params.get("storeId")));
+    public CommonResult<List<GatewayStoreRespVO>> getStoreGatewayList(
+            @RequestBody java.util.Map<String, Object> params) {
+        Long storeId = params.get("storeId") != null ? Long.valueOf(params.get("storeId").toString()) : null;
+        String subType = params.get("subType") != null ? params.get("subType").toString() : null;
+        return success(roomDeviceBindService.getStoreGatewayList(storeId, subType));
     }
 }

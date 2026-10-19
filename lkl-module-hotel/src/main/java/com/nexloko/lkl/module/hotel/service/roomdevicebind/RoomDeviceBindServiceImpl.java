@@ -38,6 +38,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
@@ -53,6 +54,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
  */
 @Service
 @Validated
+@Slf4j
 public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     private static final String MASTER_LOCK = "MASTER_LOCK";
@@ -95,7 +97,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void updateRoomDeviceBind(RoomDeviceBindSaveReqVO updateReqVO) {
         RoomDeviceBindDO existing = roomDeviceBindMapper.selectById(updateReqVO.getId());
-        if (existing == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (existing == null)
+            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
         if (!hasStorePermission(existing.getStoreId()) || !hasStorePermission(updateReqVO.getStoreId())) {
             throw exception(ROOM_STORE_PERMISSION_DENIED);
         }
@@ -118,8 +121,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoomDeviceBind(Long id) {
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectById(id);
-        if (bind == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
-        if (!hasStorePermission(bind.getStoreId())) throw exception(ROOM_STORE_PERMISSION_DENIED);
+        if (bind == null)
+            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (!hasStorePermission(bind.getStoreId()))
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
         // 兼容旧版通用删除接口：网关房间解绑同样不能绕过物理拓扑保护。
         ensureGatewayHasNoChildren(bind);
         // 统一进入带审计日志的正式业务解绑链路，不直接修改 deleted 字段。
@@ -416,7 +421,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
      */
     private void ensureGatewayHasNoChildren(RoomDeviceBindDO bind) {
         if (bind == null || (!Integer.valueOf(7).equals(bind.getDeviceType())
-                && !"GATEWAY".equals(bind.getBindRole()))) return;
+                && !"GATEWAY".equals(bind.getBindRole())))
+            return;
         if (bind.getDeviceId() == null) {
             throw new IllegalStateException("当前网关缺少设备ID，禁止直接解绑房间，请先修复网关绑定数据");
         }
@@ -798,15 +804,49 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Override
     public List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(
-            Long storeId) {
+            Long storeId, String subType) {
         if (storeId == null) {
             return Collections.emptyList();
         }
 
         // 查询门店网关列表
         List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveStoreGateways(storeId);
+        log.info("查询门店网关列表: storeId={}, subType={}, 查询结果数量={}", storeId, subType,
+                binds == null ? 0 : binds.size());
         if (CollUtil.isEmpty(binds)) {
+            log.warn("未查询到门店网关列表: storeId={}", storeId);
             return Collections.emptyList();
+        }
+
+        // 如果指定了 subType，进行过滤
+        final String filterSubType = subType;
+        if (filterSubType != null && !filterSubType.isEmpty()) {
+            log.info("开始按 subType={} 过滤网关", filterSubType);
+            List<RoomDeviceBindDO> filteredBinds = new java.util.ArrayList<>();
+            for (RoomDeviceBindDO bind : binds) {
+                DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
+                log.info("绑定记录: bindId={}, deviceId={}", bind.getId(), bind.getDeviceId());
+                if (device == null) {
+                    log.warn("设备不存在: deviceId={}", bind.getDeviceId());
+                    continue;
+                }
+                String hw = device.getHardwareVersion();
+                log.info("设备信息: deviceId={}, hardwareVersion='{}', 期望={}",
+                        bind.getDeviceId(), hw, filterSubType);
+                if ("BLE".equals(filterSubType)) {
+                    if ("51".equals(hw)) {
+                        filteredBinds.add(bind);
+                    }
+                } else if ("WIFI".equals(filterSubType)) {
+                    if ("50".equals(hw)) {
+                        filteredBinds.add(bind);
+                    }
+                } else {
+                    filteredBinds.add(bind);
+                }
+            }
+            binds = filteredBinds;
+            log.info("过滤后网关数量: {}", binds.size());
         }
 
         return binds.stream().map(bind -> {
