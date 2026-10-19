@@ -2979,6 +2979,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                             roomVO.setDeviceMac(currentMac);
                             roomVO.setGatewayDeviceId(gatewayBind.getDeviceId());
                             roomVO.setGatewayBindId(gatewayBind.getId());
+                            roomVO.setGatewayBindTime(gatewayBind.getBindTime());
                             List<SelfIotGatewayTopologyDO> children = topologyByGateway.getOrDefault(
                                     gatewayBind.getDeviceId(), Collections.emptyList());
                             long confirmedLockCount = children.stream()
