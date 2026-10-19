@@ -8,12 +8,14 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
@@ -25,6 +27,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.GatewaySubTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.apache.commons.lang3.StringUtils;
@@ -34,11 +37,14 @@ import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.Objects;
 import java.util.stream.Collectors;
-import lombok.extern.slf4j.Slf4j;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
@@ -54,10 +60,10 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
  */
 @Service
 @Validated
-@Slf4j
 public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     private static final String MASTER_LOCK = "MASTER_LOCK";
+    private static final DateTimeFormatter STORE_GATEWAY_BIND_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
@@ -70,6 +76,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Resource
     private SelfIotGatewayTopologyMapper topologyMapper;
+
+    @Resource
+    private com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper selfIotCommandMapper;
 
     @Resource
     private RoomMapper roomMapper;
@@ -97,8 +106,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void updateRoomDeviceBind(RoomDeviceBindSaveReqVO updateReqVO) {
         RoomDeviceBindDO existing = roomDeviceBindMapper.selectById(updateReqVO.getId());
-        if (existing == null)
-            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (existing == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
         if (!hasStorePermission(existing.getStoreId()) || !hasStorePermission(updateReqVO.getStoreId())) {
             throw exception(ROOM_STORE_PERMISSION_DENIED);
         }
@@ -121,10 +129,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoomDeviceBind(Long id) {
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectById(id);
-        if (bind == null)
-            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
-        if (!hasStorePermission(bind.getStoreId()))
-            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        if (bind == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (!hasStorePermission(bind.getStoreId())) throw exception(ROOM_STORE_PERMISSION_DENIED);
         // 兼容旧版通用删除接口：网关房间解绑同样不能绕过物理拓扑保护。
         ensureGatewayHasNoChildren(bind);
         // 统一进入带审计日志的正式业务解绑链路，不直接修改 deleted 字段。
@@ -421,8 +427,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
      */
     private void ensureGatewayHasNoChildren(RoomDeviceBindDO bind) {
         if (bind == null || (!Integer.valueOf(7).equals(bind.getDeviceType())
-                && !"GATEWAY".equals(bind.getBindRole())))
-            return;
+                && !"GATEWAY".equals(bind.getBindRole()))) return;
         if (bind.getDeviceId() == null) {
             throw new IllegalStateException("当前网关缺少设备ID，禁止直接解绑房间，请先修复网关绑定数据");
         }
@@ -694,7 +699,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void bindGatewayToStore(Long storeId, Long deviceId, String deviceMac, String subType, String position) {
         // 1. 校验参数
-        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType)) {
+        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType) || StrUtil.isBlank(position) || position.trim().length() > 100) {
             throw exception(GATEWAY_BIND_PARAM_ERROR);
         }
 
@@ -715,8 +720,20 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
         // 4. 查询设备信息，获取 model_id 等字段
         DeviceDO device = deviceMapper.selectById(deviceId);
-        if (device == null) {
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
             throw exception(DEVICE_NOT_EXISTS);
+        }
+        if (!Integer.valueOf(7).equals(device.getDeviceType())
+                || !normalizedMac.equals(normalizeMac(device.getDeviceMac()))
+                || !hardwareVersions.contains(device.getHardwareVersion())) {
+            throw exception(GATEWAY_BIND_PARAM_ERROR);
+        }
+        if (storeMapper.selectById(storeId) == null) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+        // 不能仅依赖 MAC；设备 ID 必须没有其它当前归属（包括历史异常 MAC）。
+        if (roomDeviceBindMapper.selectActiveByDeviceId(deviceId) != null) {
+            throw exception(GATEWAY_ALREADY_BOUND);
         }
 
         // 5. 创建设备绑定记录
@@ -730,7 +747,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .productName(device.getProductName())
                 .modelId(device.getModelId())
                 .bindRole("GATEWAY")
-                .position(position)
+                .position(position.trim())
                 .bindTime(LocalDateTime.now())
                 .operatorName(getOperatorName())
                 .build();
@@ -774,8 +791,27 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(GATEWAY_UNBIND_ROOM_ERROR);
         }
 
+        if (!Integer.valueOf(7).equals(bind.getDeviceType()) || !"GATEWAY".equals(bind.getBindRole())) {
+            throw exception(GATEWAY_UNBIND_ROOM_ERROR);
+        }
         Long deviceId = bind.getDeviceId();
         String deviceMac = bind.getDeviceMac();
+        // 检查并锁定有效拓扑/子设备房间关联，避免删除父绑定后留下无主关系。
+        if (deviceId != null) {
+            if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) { throw exception(DEVICE_NOT_EXISTS); }
+            if (!selfIotCommandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                    .eq(SelfIotCommandDO::getGatewayDeviceId, deviceId)
+                    .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                    .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                    .in(SelfIotCommandDO::getStatus, 0, 1)
+                    .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                            .or().ge(SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                    .eq(SelfIotCommandDO::getDeleted, false)).isEmpty()
+                    || !topologyMapper.selectGatewayChildrenForUpdate(deviceId).isEmpty()
+                    || !roomDeviceBindMapper.selectGatewayChildRoomRoutesForUpdate(deviceId, bindId).isEmpty()) {
+                throw new IllegalStateException("当前网关仍存在有效子设备关系，请先完成物理解绑并确认回执；如设备损坏请使用平台授权的强制解绑流程");
+            }
+        }
 
         // 2. 逻辑删除绑定记录
         roomDeviceBindMapper.logicDeleteById(bindId, getOperatorName());
@@ -802,84 +838,80 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
     }
 
+    /**
+     * 小程序：查询门店在固定位置已绑定的指定类型网关。
+     *
+     * <p>绑定口径与 PC 端一致：room_id = 0 / NULL、bind_role = GATEWAY、未删除。
+     * 子类型映射使用 DeviceTypeEnum 的既有规则，避免在本方法硬编码硬件版本。</p>
+     * <p>数据库访问固定为两次：一次查位置绑定，一次批量查设备（杜绝 N+1 查询）。</p>
+     */
     @Override
-    public List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(
-            Long storeId, String subType) {
-        if (storeId == null) {
-            return Collections.emptyList();
+    public List<GatewayStoreRespVO> getStoreGatewayList(Long storeId, String subType) {
+        if (storeId == null || storeId <= 0) {
+            throw exception(GATEWAY_BIND_PARAM_ERROR);
+        }
+        GatewaySubTypeEnum requestedType = GatewaySubTypeEnum.fromCode(subType);
+        if (requestedType == null || requestedType.getHardwareVersions().isEmpty()) {
+            throw exception(GATEWAY_SUBTYPE_NOT_SUPPORTED, subType);
+        }
+        // 与 PC 端位置管理保持一致：当前登录用户只能读取自己有权限的门店。
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
         }
 
-        // 查询门店网关列表
         List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveStoreGateways(storeId);
-        log.info("查询门店网关列表: storeId={}, subType={}, 查询结果数量={}", storeId, subType,
-                binds == null ? 0 : binds.size());
         if (CollUtil.isEmpty(binds)) {
-            log.warn("未查询到门店网关列表: storeId={}", storeId);
             return Collections.emptyList();
         }
 
-        // 如果指定了 subType，进行过滤
-        final String filterSubType = subType;
-        if (filterSubType != null && !filterSubType.isEmpty()) {
-            log.info("开始按 subType={} 过滤网关", filterSubType);
-            List<RoomDeviceBindDO> filteredBinds = new java.util.ArrayList<>();
-            for (RoomDeviceBindDO bind : binds) {
-                DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
-                log.info("绑定记录: bindId={}, deviceId={}", bind.getId(), bind.getDeviceId());
-                if (device == null) {
-                    log.warn("设备不存在: deviceId={}", bind.getDeviceId());
-                    continue;
-                }
-                String hw = device.getHardwareVersion();
-                log.info("设备信息: deviceId={}, hardwareVersion='{}', 期望={}",
-                        bind.getDeviceId(), hw, filterSubType);
-                if ("BLE".equals(filterSubType)) {
-                    if ("51".equals(hw)) {
-                        filteredBinds.add(bind);
-                    }
-                } else if ("WIFI".equals(filterSubType)) {
-                    if ("50".equals(hw)) {
-                        filteredBinds.add(bind);
-                    }
-                } else {
-                    filteredBinds.add(bind);
-                }
-            }
-            binds = filteredBinds;
-            log.info("过滤后网关数量: {}", binds.size());
+        // 先根据门店绑定范围收集 ID，再在数据库中按网关类型、型号和有效状态筛选，
+        // 不扫描全平台设备，也不在 stream 中调用 selectById。
+        Set<Long> deviceIds = binds.stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (deviceIds.isEmpty()) {
+            return Collections.emptyList();
         }
 
-        return binds.stream().map(bind -> {
-            com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO vo = new com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO();
-            vo.setBindId(bind.getId());
-            vo.setDeviceId(bind.getDeviceId());
-            vo.setDeviceMac(bind.getDeviceMac());
-            vo.setPosition(bind.getPosition());
-            vo.setBindTime(bind.getBindTime() != null ? bind.getBindTime().toString() : null);
+        List<DeviceDO> devices = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                .in(DeviceDO::getId, deviceIds)
+                .eq(DeviceDO::getDeviceType, DeviceTypeEnum.GATEWAY.getType())
+                .in(DeviceDO::getHardwareVersion, requestedType.getHardwareVersions())
+                .eq(DeviceDO::getDeleted, false));
+        if (CollUtil.isEmpty(devices)) {
+            return Collections.emptyList();
+        }
+        Map<Long, DeviceDO> deviceById = devices.stream().collect(Collectors.toMap(
+                DeviceDO::getId, Function.identity(), (first, ignored) -> first));
 
-            // 查询设备详情
-            DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
-            if (device != null) {
-                vo.setDeviceName(device.getDeviceName());
-                vo.setHardwareVersion(device.getHardwareVersion());
-                vo.setOnlineStatus(device.getOnlineStatus() != null && device.getOnlineStatus() == 1 ? "在线" : "离线");
-
-                // 根据 hardware_version 判断 subType
-                String hw = device.getHardwareVersion();
-                if ("51".equals(hw)) {
-                    vo.setSubType("BLE");
-                    vo.setSubTypeName("蓝牙网关");
-                } else if ("50".equals(hw)) {
-                    vo.setSubType("WIFI");
-                    vo.setSubTypeName("WiFi网关");
-                } else {
-                    vo.setSubType("UNKNOWN");
-                    vo.setSubTypeName("未知类型");
-                }
-            }
-
-            return vo;
-        }).collect(Collectors.toList());
+        return binds.stream()
+                .map(bind -> {
+                    DeviceDO device = deviceById.get(bind.getDeviceId());
+                    if (device == null) {
+                        return null;
+                    }
+                    // 以项目现有设备类型映射回填实际类型，防止返回值和筛选条件不一致。
+                    GatewaySubTypeEnum actualType = GatewaySubTypeEnum.fromHardwareVersion(device.getHardwareVersion());
+                    if (actualType != requestedType) {
+                        return null;
+                    }
+                    GatewayStoreRespVO vo = new GatewayStoreRespVO();
+                    vo.setBindId(bind.getId());
+                    vo.setDeviceId(bind.getDeviceId());
+                    vo.setDeviceMac(bind.getDeviceMac());
+                    vo.setPosition(bind.getPosition());
+                    vo.setBindTime(bind.getBindTime() == null ? null
+                            : bind.getBindTime().format(STORE_GATEWAY_BIND_TIME_FORMAT));
+                    vo.setDeviceName(device.getDeviceName());
+                    vo.setHardwareVersion(device.getHardwareVersion());
+                    vo.setOnlineStatus(Integer.valueOf(1).equals(device.getOnlineStatus()) ? "在线" : "离线");
+                    vo.setSubType(actualType.getCode());
+                    vo.setSubTypeName(actualType.getDisplayName());
+                    return vo;
+                })
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
     }
 
 }

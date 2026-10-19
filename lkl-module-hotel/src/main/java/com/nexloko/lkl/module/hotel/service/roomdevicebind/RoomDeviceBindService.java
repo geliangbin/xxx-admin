@@ -119,10 +119,9 @@ public interface RoomDeviceBindService {
      * 查询门店网关列表
      *
      * @param storeId 门店ID
-     * @param subType 子类型：BLE或WIFI
-     * @return 网关列表
+     * @param subType 网关子类型：WIFI 或 BLE
+     * @return 对应子类型的当前有效位置绑定网关列表
      */
-    List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(Long storeId,
-            String subType);
+    List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(Long storeId, String subType);
 
 }

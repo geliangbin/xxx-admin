@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.app.device;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreListReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreUnbindReqVO;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
@@ -48,10 +49,7 @@ public class AppGatewayStoreController {
 
     @PostMapping("/list")
     @Operation(summary = "查询门店网关列表")
-    public CommonResult<List<GatewayStoreRespVO>> getStoreGatewayList(
-            @RequestBody java.util.Map<String, Object> params) {
-        Long storeId = params.get("storeId") != null ? Long.valueOf(params.get("storeId").toString()) : null;
-        String subType = params.get("subType") != null ? params.get("subType").toString() : null;
-        return success(roomDeviceBindService.getStoreGatewayList(storeId, subType));
+    public CommonResult<List<GatewayStoreRespVO>> getStoreGatewayList(@Valid @RequestBody GatewayStoreListReqVO reqVO) {
+        return success(roomDeviceBindService.getStoreGatewayList(reqVO.getStoreId(), reqVO.getSubType()));
     }
 }
