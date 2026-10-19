@@ -70,6 +70,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     private SelfIotGatewayTopologyMapper topologyMapper;
 
     @Resource
+    private com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper selfIotCommandMapper;
+
+    @Resource
     private RoomMapper roomMapper;
 
     @Resource
@@ -688,7 +691,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void bindGatewayToStore(Long storeId, Long deviceId, String deviceMac, String subType, String position) {
         // 1. 校验参数
-        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType)) {
+        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType) || StrUtil.isBlank(position) || position.trim().length() > 100) {
             throw exception(GATEWAY_BIND_PARAM_ERROR);
         }
 
@@ -709,8 +712,20 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
         // 4. 查询设备信息，获取 model_id 等字段
         DeviceDO device = deviceMapper.selectById(deviceId);
-        if (device == null) {
+        if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
             throw exception(DEVICE_NOT_EXISTS);
+        }
+        if (!Integer.valueOf(7).equals(device.getDeviceType())
+                || !normalizedMac.equals(normalizeMac(device.getDeviceMac()))
+                || !hardwareVersions.contains(device.getHardwareVersion())) {
+            throw exception(GATEWAY_BIND_PARAM_ERROR);
+        }
+        if (storeMapper.selectById(storeId) == null) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+        // 不能仅依赖 MAC；设备 ID 必须没有其它当前归属（包括历史异常 MAC）。
+        if (roomDeviceBindMapper.selectActiveByDeviceId(deviceId) != null) {
+            throw exception(GATEWAY_ALREADY_BOUND);
         }
 
         // 5. 创建设备绑定记录
@@ -724,7 +739,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .productName(device.getProductName())
                 .modelId(device.getModelId())
                 .bindRole("GATEWAY")
-                .position(position)
+                .position(position.trim())
                 .bindTime(LocalDateTime.now())
                 .operatorName(getOperatorName())
                 .build();
@@ -768,8 +783,27 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(GATEWAY_UNBIND_ROOM_ERROR);
         }
 
+        if (!Integer.valueOf(7).equals(bind.getDeviceType()) || !"GATEWAY".equals(bind.getBindRole())) {
+            throw exception(GATEWAY_UNBIND_ROOM_ERROR);
+        }
         Long deviceId = bind.getDeviceId();
         String deviceMac = bind.getDeviceMac();
+        // 检查并锁定有效拓扑/子设备房间关联，避免删除父绑定后留下无主关系。
+        if (deviceId != null) {
+            if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) { throw exception(DEVICE_NOT_EXISTS); }
+            if (!selfIotCommandMapper.selectList(new LambdaQueryWrapper<com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO>()
+                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getGatewayDeviceId, deviceId)
+                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getSourceType, "BUSINESS")
+                    .in(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                    .in(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getStatus, 0, 1)
+                    .and(w -> w.isNull(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getExpireTime)
+                            .or().ge(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getDeleted, false)).isEmpty()
+                    || !topologyMapper.selectGatewayChildrenForUpdate(deviceId).isEmpty()
+                    || !roomDeviceBindMapper.selectGatewayChildRoomRoutesForUpdate(deviceId, bindId).isEmpty()) {
+                throw new IllegalStateException("当前网关仍存在有效子设备关系，请先完成物理解绑并确认回执；如设备损坏请使用平台授权的强制解绑流程");
+            }
+        }
 
         // 2. 逻辑删除绑定记录
         roomDeviceBindMapper.logicDeleteById(bindId, getOperatorName());

@@ -363,7 +363,7 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
     }
 
     /**
-     * 查询门店网关列表（room_id 为 NULL 的网关绑定记录）
+     * 查询固定位置网关：兼容小程序 room_id=0 和历史 room_id=NULL。
      */
     default List<RoomDeviceBindDO> selectActiveStoreGateways(Long storeId) {
         if (storeId == null) {
@@ -371,7 +371,8 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
         }
         return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
-                .isNull(RoomDeviceBindDO::getRoomId)
+                .and(w -> w.eq(RoomDeviceBindDO::getRoomId, 0L)
+                        .or().isNull(RoomDeviceBindDO::getRoomId))
                 .eq(RoomDeviceBindDO::getDeviceType, 7)
                 .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
                 .eq(RoomDeviceBindDO::getDeleted, false)
