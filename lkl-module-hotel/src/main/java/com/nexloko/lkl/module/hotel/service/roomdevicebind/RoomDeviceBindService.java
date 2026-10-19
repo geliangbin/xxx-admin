@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.roomdevicebind;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 
 import javax.validation.Valid;
@@ -119,8 +120,9 @@ public interface RoomDeviceBindService {
      * 查询门店网关列表
      *
      * @param storeId 门店ID
-     * @return 网关列表
+     * @param subType 网关子类型：WIFI 或 BLE
+     * @return 对应子类型的当前有效位置绑定网关列表
      */
-    List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(Long storeId);
+    List<GatewayStoreRespVO> getStoreGatewayList(Long storeId, String subType);
 
 }

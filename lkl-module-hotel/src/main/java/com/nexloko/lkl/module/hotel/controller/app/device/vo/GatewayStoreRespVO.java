@@ -34,6 +34,6 @@ public class GatewayStoreRespVO {
     @Schema(description = "在线状态", example = "在线")
     private String onlineStatus;
 
-    @Schema(description = "绑定时间", example = "2026-10-16 10:00:00")
+    @Schema(description = "绑定时间，格式 yyyy-MM-dd HH:mm:ss", example = "2026-10-16 10:00:00")
     private String bindTime;
 }
