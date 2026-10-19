@@ -46,11 +46,14 @@ public class GatewayEmergencyUnbindService {
 
     private static final String CHILD_ONLY = "CHILD_ONLY";
     private static final String ROOM_CASCADE = "ROOM_CASCADE";
+    private static final String POSITION_CASCADE = "POSITION_CASCADE";
     // 由服务端固定写入原因，不能信任客户端上传的审计原因。
     private static final String DEFAULT_REASON_TYPE = "OTHER";
 
     private static String defaultReason(String mode) {
-        return ROOM_CASCADE.equals(mode)
+        return POSITION_CASCADE.equals(mode)
+                ? "管理员二次确认紧急移除固定位置网关及全部子设备的平台关系；未向设备下发MQTT解绑指令"
+                : ROOM_CASCADE.equals(mode)
                 ? "管理员二次确认紧急移除房间网关及全部子设备的平台关系；未向设备下发MQTT解绑指令"
                 : "管理员二次确认紧急解除门锁与网关的平台关系；未向设备下发MQTT解绑指令";
     }
@@ -62,6 +65,7 @@ public class GatewayEmergencyUnbindService {
                 || !Objects.equals(prior.getGatewayDeviceId(), req.getGatewayDeviceId())
                 || !Objects.equals(prior.getMode(), req.getMode())
                 || !Objects.equals(prior.getChildDeviceId(), req.getChildDeviceId())
+                || !Objects.equals(prior.getSnapshotHash(), req.getSnapshot())
                 || (ROOM_CASCADE.equals(req.getMode()) && !Objects.equals(prior.getRoomId(), req.getRoomId()))) {
             throw new IllegalStateException("请求ID已用于其他操作，不允许复用");
         }
@@ -70,8 +74,8 @@ public class GatewayEmergencyUnbindService {
 
     /** Preview is non-mutating; snapshot is checked again after locking during commit. */
     public Map<String, Object> preview(Long storeId, Long gatewayDeviceId, String mode,
-                                        Long childDeviceId, Long roomId) {
-        return snapshot(storeId, gatewayDeviceId, mode, childDeviceId, roomId, false).asMap();
+                                        Long childDeviceId, Long roomId, Long positionBindId) {
+        return snapshot(storeId, gatewayDeviceId, mode, childDeviceId, roomId, positionBindId, false).asMap();
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -86,7 +90,7 @@ public class GatewayEmergencyUnbindService {
         }
         // Derive ownership from an active gateway ROOM binding, never from client-provided child/store alone.
         Snapshot before = snapshot(req.getStoreId(), req.getGatewayDeviceId(), req.getMode(),
-                req.getChildDeviceId(), req.getRoomId(), false);
+                req.getChildDeviceId(), req.getRoomId(), req.getPositionBindId(), false);
         if (!Objects.equals(before.fingerprint, req.getSnapshot())) {
             throw new IllegalStateException("绑定关系已变化，请重新打开确认窗口并检查影响范围");
         }
@@ -101,9 +105,12 @@ public class GatewayEmergencyUnbindService {
             throw new IllegalStateException("网关不存在，禁止强制解绑");
         }
         // ACK also changes command status before touching topology. Follow command -> topology order.
-        int cancelled = cancelPendingCommands(req.getGatewayDeviceId(), before.gatewayMac, before.targetIds);
+        // 位置级联必须覆盖尚未形成拓扑/路由的在途绑定命令，防止“残留指令”阻塞父网关解绑。
+        int cancelled = POSITION_CASCADE.equals(req.getMode())
+                ? cancelPendingGatewayCommands(req.getGatewayDeviceId())
+                : cancelPendingCommands(req.getGatewayDeviceId(), before.gatewayMac, before.targetIds);
         Snapshot locked = snapshot(req.getStoreId(), req.getGatewayDeviceId(), req.getMode(),
-                req.getChildDeviceId(), req.getRoomId(), true);
+                req.getChildDeviceId(), req.getRoomId(), req.getPositionBindId(), true);
         if (!Objects.equals(before.fingerprint, locked.fingerprint)) {
             throw new IllegalStateException("绑定关系正在变化，未进行任何修改；请刷新后重试");
         }
@@ -132,6 +139,10 @@ public class GatewayEmergencyUnbindService {
                 routeCount += changed;
             }
             saveChildAudit(locked, child, childBind, topology, req, operator);
+        }
+        if (POSITION_CASCADE.equals(req.getMode())) {
+            // 依赖同一事务内已清理的拓扑、路由、待处理指令，走现有门店级解绑与审计流程。
+            roomDeviceBindService.unbindGatewayFromStore(locked.gatewayBind.getId());
         }
         if (ROOM_CASCADE.equals(req.getMode())) {
             RoomUnbindDeviceReqVO roomReq = new RoomUnbindDeviceReqVO();
@@ -173,9 +184,32 @@ public class GatewayEmergencyUnbindService {
         result.put("affectedChildren", childCount);
         result.put("clearedRoomRoutes", routeCount);
         result.put("roomGatewayRemoved", ROOM_CASCADE.equals(mode));
+        result.put("positionGatewayRemoved", POSITION_CASCADE.equals(mode));
         result.put("duplicateRequest", duplicate);
         result.put("deviceSideChanged", false);
         return result;
+    }
+
+    /** 位置级联：取消当前网关全部待完成的业务绑定/解绑命令（包括尚无有效拓扑的目标）。 */
+    private int cancelPendingGatewayCommands(Long gatewayId) {
+        int cancelled = 0;
+        List<SelfIotCommandDO> commands = commandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayDeviceId, gatewayId)
+                .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false));
+        for (SelfIotCommandDO cmd : commands) {
+            cancelled += commandMapper.update(null, new LambdaUpdateWrapper<SelfIotCommandDO>()
+                    .set(SelfIotCommandDO::getStatus, 4)
+                    .set(SelfIotCommandDO::getResultCode, "PLATFORM_FORCE_UNBIND")
+                    .set(SelfIotCommandDO::getResultMsg, "固定位置网关强制移除，等待指令已终止")
+                    .set(SelfIotCommandDO::getUpdateTime, LocalDateTime.now())
+                    .eq(SelfIotCommandDO::getId, cmd.getId())
+                    .in(SelfIotCommandDO::getStatus, 0, 1)
+                    .eq(SelfIotCommandDO::getDeleted, false));
+        }
+        return cancelled;
     }
 
     /** Command status CAS happens before topology FOR UPDATE to follow ACK's lock order. */
@@ -205,8 +239,8 @@ public class GatewayEmergencyUnbindService {
     }
 
     private Snapshot snapshot(Long storeId, Long gatewayId, String mode, Long childId, Long roomId,
-                              boolean currentRead) {
-        if (storeId == null || gatewayId == null || (!CHILD_ONLY.equals(mode) && !ROOM_CASCADE.equals(mode))) {
+                              Long positionBindId, boolean currentRead) {
+        if (storeId == null || gatewayId == null || (!CHILD_ONLY.equals(mode) && !ROOM_CASCADE.equals(mode) && !POSITION_CASCADE.equals(mode))) {
             throw new IllegalArgumentException("请提供门店、网关和有效操作模式");
         }
         if (userStoreService == null || !userStoreService.hasStorePermission(storeId)) {
@@ -229,10 +263,15 @@ public class GatewayEmergencyUnbindService {
         if (gatewayBind == null || !Objects.equals(gatewayBind.getStoreId(), storeId)) {
             throw new IllegalStateException("当前网关未绑定到所选门店的房间，不允许从该入口操作");
         }
-        if (!Integer.valueOf(7).equals(gatewayBind.getDeviceType()) && !"GATEWAY".equals(gatewayBind.getBindRole())) {
+        if (!Integer.valueOf(7).equals(gatewayBind.getDeviceType()) || !"GATEWAY".equals(gatewayBind.getBindRole())) {
             throw new IllegalStateException("当前房间绑定并非网关，拒绝执行");
         }
-        if (ROOM_CASCADE.equals(mode) && (roomId == null || !Objects.equals(roomId, gatewayBind.getRoomId()))) {
+        if (POSITION_CASCADE.equals(mode) &&
+                (positionBindId == null || !Objects.equals(positionBindId, gatewayBind.getId())
+                        || (gatewayBind.getRoomId() != null && gatewayBind.getRoomId() != 0L))) {
+            throw new IllegalStateException("固定位置网关绑定已变化，请刷新列表后再操作");
+        }
+        if (ROOM_CASCADE.equals(mode) && (roomId == null || roomId <= 0L || !Objects.equals(roomId, gatewayBind.getRoomId()))) {
             throw new IllegalStateException("房间网关关系已变化，请刷新统计后再操作");
         }
         if (CHILD_ONLY.equals(mode) && childId == null) {
@@ -283,7 +322,7 @@ public class GatewayEmergencyUnbindService {
         }
         // Fingerprint includes both sides of the relation; request is invalidated by concurrent rebind.
         String base = storeId + "|" + gatewayId + "|" + gatewayBind.getId() + ":" + gatewayBind.getRoomId()
-                + ":" + gatewayBind.getDeviceMac() + "|" + mode + "|" +
+                + ":" + gatewayBind.getDeviceMac() + ":" + gatewayBind.getPosition() + "|" + mode + "|" +
                 (childId == null ? "-" : childId) + "|" +
                 topologies.stream().map(t -> t.getId() + ":" + t.getChildDeviceId() + ":" + t.getGatewayMac()
                         + ":" + t.getChildMac() + ":" + t.getConfiguredFlag() + ":" + t.getRoomId()).sorted().collect(Collectors.joining(",")) + "|" +
@@ -356,6 +395,7 @@ public class GatewayEmergencyUnbindService {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("storeId", storeId); result.put("roomId", roomId);
             result.put("gatewayDeviceId", gatewayDeviceId); result.put("gatewayMac", gatewayMac);
+            result.put("position", gatewayBind.getPosition()); result.put("positionBindId", gatewayBind.getId());
             result.put("childCount", targetIds.size());
             result.put("topologyCount", topologies.size()); result.put("roomRouteCount", routes.size());
             result.put("childDeviceIds", targetIds); result.put("snapshot", fingerprint);

@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.room.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import java.time.LocalDateTime;
 
 @Schema(description = "管理后台 - 房间设备绑定统计中的房间明细 VO")
 @Data
@@ -36,6 +37,9 @@ public class DeviceBindRoomRespVO {
 
     @Schema(description = "当前房间网关绑定ID，仅设备类型7有值")
     private Long gatewayBindId;
+
+    @Schema(description = "当前房间网关绑定时间（数据库 LocalDateTime，北京时间）")
+    private LocalDateTime gatewayBindTime;
 
     @Schema(description = "已确认的有效网关门锁数量（去重），仅设备类型7有值")
     private Integer gatewayLockCount;

@@ -114,8 +114,9 @@ public class RoomDeviceBindController {
             @RequestParam("gatewayDeviceId") Long gatewayDeviceId,
             @RequestParam("mode") String mode,
             @RequestParam(value = "childDeviceId", required = false) Long childDeviceId,
-            @RequestParam(value = "roomId", required = false) Long roomId) {
-        return success(emergencyUnbindService.preview(storeId, gatewayDeviceId, mode, childDeviceId, roomId));
+            @RequestParam(value = "roomId", required = false) Long roomId,
+            @RequestParam(value = "positionBindId", required = false) Long positionBindId) {
+        return success(emergencyUnbindService.preview(storeId, gatewayDeviceId, mode, childDeviceId, roomId, positionBindId));
     }
 
     @PostMapping("/gateway-emergency-unbind")

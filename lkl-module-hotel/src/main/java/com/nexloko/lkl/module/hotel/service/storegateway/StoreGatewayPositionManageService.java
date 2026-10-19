@@ -9,9 +9,11 @@ import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReq
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.springframework.stereotype.Service;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import java.util.*;
+import java.time.LocalDateTime;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -28,6 +31,7 @@ public class StoreGatewayPositionManageService {
     @Resource private RoomDeviceBindMapper bindMapper;
     @Resource private DeviceMapper deviceMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
+    @Resource private SelfIotCommandMapper commandMapper;
     @Resource private RoomDeviceBindService roomDeviceBindService;
     @Resource private UserStoreService userStoreService;
 
@@ -132,6 +136,37 @@ public class StoreGatewayPositionManageService {
         }
         Map<Long, Integer> fallbackTypes = childIds.isEmpty() ? Collections.emptyMap() : deviceMapper.selectBatchIds(childIds)
                 .stream().filter(d -> d.getId()!=null && d.getDeviceType()!=null).collect(Collectors.toMap(DeviceDO::getId, DeviceDO::getDeviceType, (a, b) -> a));
+        // 普通解绑的 UI 判定必须包含后端真正的三重保护：拓扑、房间子路由、在途业务命令。
+        Set<Long> bindIds = binds.stream().map(RoomDeviceBindDO::getId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Long> routeByGateway = new HashMap<>();
+        Map<Long, Long> routeByBind = new HashMap<>();
+        if (!ids.isEmpty() && !bindIds.isEmpty()) {
+            List<RoomDeviceBindDO> routes = bindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .and(w -> w.in(RoomDeviceBindDO::getGatewayDeviceId, ids)
+                            .or().in(RoomDeviceBindDO::getGatewayBindId, bindIds)));
+            for (RoomDeviceBindDO route : routes) {
+                if (route.getGatewayDeviceId() != null)
+                    routeByGateway.merge(route.getGatewayDeviceId(), 1L, Long::sum);
+                if (route.getGatewayBindId() != null)
+                    routeByBind.merge(route.getGatewayBindId(), 1L, Long::sum);
+            }
+        }
+        Map<Long, Long> pendingByGateway = new HashMap<>();
+        if (!ids.isEmpty()) {
+            List<SelfIotCommandDO> pending = commandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                    .in(SelfIotCommandDO::getGatewayDeviceId, ids)
+                    .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                    .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                    .in(SelfIotCommandDO::getStatus, 0, 1)
+                    .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                            .or().ge(SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                    .eq(SelfIotCommandDO::getDeleted, false));
+            for (SelfIotCommandDO cmd : pending) {
+                pendingByGateway.merge(cmd.getGatewayDeviceId(), 1L, Long::sum);
+            }
+        }
         List<StoreGatewayPositionRespVO> rows = new ArrayList<>();
         for (RoomDeviceBindDO bind : binds) {
             DeviceDO device = deviceMap.get(bind.getDeviceId());
@@ -148,7 +183,11 @@ public class StoreGatewayPositionManageService {
             vo.setPendingTopologyCount((int) children.stream().filter(t -> !Integer.valueOf(1).equals(t.getConfiguredFlag())).count());
             vo.setConfirmedLockCount((int) children.stream().filter(t -> Integer.valueOf(1).equals(t.getConfiguredFlag())
                     && Integer.valueOf(1).equals(t.getChildDeviceType() == null ? fallbackTypes.get(t.getChildDeviceId()) : t.getChildDeviceType())).count());
-            vo.setUnbindAllowed(children.isEmpty()); // 最终以解绑接口二次校验为准
+            long routes = routeByGateway.getOrDefault(bind.getDeviceId(), 0L)
+                    + routeByBind.getOrDefault(bind.getId(), 0L);
+            long pending = pendingByGateway.getOrDefault(bind.getDeviceId(), 0L);
+            vo.setUnbindAllowed(children.isEmpty() && routes == 0L && pending == 0L);
+            // 最终权限、归属、待处理指令与关系仍由事务内解绑接口重新校验。
             rows.add(vo);
         }
         return rows;

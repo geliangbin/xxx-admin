@@ -18,6 +18,8 @@ public class GatewayEmergencyUnbindReqVO {
     private Long childDeviceId;
     /** 仅 ROOM_CASCADE 要求。 */
     private Long roomId;
+    /** POSITION_CASCADE 模式：固定位置 h_room_device_bind.id。 */
+    private Long positionBindId;
     /** 预览接口返回的关系快照，用于服务端防并发误删。 */
     @NotBlank private String snapshot;
     /** 仅用于重试幂等，不允许跨操作复用。 */

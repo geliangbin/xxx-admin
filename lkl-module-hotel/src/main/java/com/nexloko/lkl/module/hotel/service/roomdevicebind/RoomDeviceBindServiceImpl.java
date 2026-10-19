@@ -8,12 +8,14 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.*;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.AppLockDetailRespVO;
+import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.devicebindrecord.DeviceBindRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.floor.FloorDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
@@ -791,14 +793,14 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         // 检查并锁定有效拓扑/子设备房间关联，避免删除父绑定后留下无主关系。
         if (deviceId != null) {
             if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) { throw exception(DEVICE_NOT_EXISTS); }
-            if (!selfIotCommandMapper.selectList(new LambdaQueryWrapper<com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO>()
-                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getGatewayDeviceId, deviceId)
-                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getSourceType, "BUSINESS")
-                    .in(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getAction, "bind_child", "unbind_child")
-                    .in(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getStatus, 0, 1)
-                    .and(w -> w.isNull(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getExpireTime)
-                            .or().ge(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
-                    .eq(com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO::getDeleted, false)).isEmpty()
+            if (!selfIotCommandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                    .eq(SelfIotCommandDO::getGatewayDeviceId, deviceId)
+                    .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                    .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                    .in(SelfIotCommandDO::getStatus, 0, 1)
+                    .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                            .or().ge(SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                    .eq(SelfIotCommandDO::getDeleted, false)).isEmpty()
                     || !topologyMapper.selectGatewayChildrenForUpdate(deviceId).isEmpty()
                     || !roomDeviceBindMapper.selectGatewayChildRoomRoutesForUpdate(deviceId, bindId).isEmpty()) {
                 throw new IllegalStateException("当前网关仍存在有效子设备关系，请先完成物理解绑并确认回执；如设备损坏请使用平台授权的强制解绑流程");
@@ -831,7 +833,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     }
 
     @Override
-    public List<com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO> getStoreGatewayList(
+    public List<GatewayStoreRespVO> getStoreGatewayList(
             Long storeId) {
         if (storeId == null) {
             return Collections.emptyList();
@@ -844,7 +846,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
 
         return binds.stream().map(bind -> {
-            com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO vo = new com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreRespVO();
+            GatewayStoreRespVO vo = new GatewayStoreRespVO();
             vo.setBindId(bind.getId());
             vo.setDeviceId(bind.getDeviceId());
             vo.setDeviceMac(bind.getDeviceMac());
