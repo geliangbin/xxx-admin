@@ -787,6 +787,17 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
             }
         }
 
+        // 与首页统计共用 h_live_order.status=1 的有效入住单，并在 SQL 中分页。
+        // 必须在数据库查询阶段加条件，不能加载一页后在前端过滤，否则 total 会不一致。
+        if (Boolean.TRUE.equals(reqVO.getDueToday())) {
+            LocalDateTime start = java.time.LocalDate.now().atStartOfDay();
+            wrapper.isNotNull(LiveOrderDO::getId)
+                    .ge(LiveOrderDO::getLiveOutAt, start)
+                    .lt(LiveOrderDO::getLiveOutAt, start.plusDays(1));
+        } else if (Boolean.TRUE.equals(reqVO.getOverdue())) {
+            wrapper.isNotNull(LiveOrderDO::getId)
+                    .lt(LiveOrderDO::getLiveOutAt, LocalDateTime.now());
+        }
         wrapper.orderByAsc(RoomDO::getNickNum);
 
         return selectJoinPage(reqVO, RoomStatusJoinRespVO.class, wrapper);

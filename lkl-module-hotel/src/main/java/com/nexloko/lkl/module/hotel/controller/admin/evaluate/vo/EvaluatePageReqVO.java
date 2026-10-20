@@ -43,6 +43,9 @@ public class EvaluatePageReqVO extends PageParam {
     @Schema(description = "评分（1-5）")
     private Integer score;
 
+    @Schema(description = "最高评分（首页低分评价使用 2），可与时间筛选组合")
+    private Integer scoreMax;
+
     @Schema(description = "评价开始时间", example = "2026-03-01 00:00:00")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime beginCreateTime;

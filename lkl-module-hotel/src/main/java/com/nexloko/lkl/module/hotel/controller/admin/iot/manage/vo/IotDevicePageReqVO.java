@@ -39,6 +39,9 @@ public class IotDevicePageReqVO extends PageParam {
     private Integer status;
     /** 在线状态：0 离线，1 在线；设备管理新页面优先使用该字段。 */
     private Integer onlineStatus;
+
+    /** 首页门锁低电量专用筛选：仅当前有效主门锁绑定且电量 0-19%。 */
+    private Boolean lowPowerOnly;
     private String nickname;
     private Long groupId;
     /** 房间关键字：匹配房间号、房间别名或房间名称。 */

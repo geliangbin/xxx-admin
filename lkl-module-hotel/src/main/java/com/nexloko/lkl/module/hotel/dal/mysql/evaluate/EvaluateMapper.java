@@ -100,6 +100,8 @@ public interface EvaluateMapper extends BaseMapperX<EvaluateDO> {
                 .like(StrUtil.isNotBlank(reqVO.getContent()), EvaluateDO::getContent, StrUtil.trim(reqVO.getContent()))
                 .eq(reqVO.getStatus() != null, EvaluateDO::getStatus, reqVO.getStatus())
                 .eq(reqVO.getScore() != null, EvaluateDO::getScore, reqVO.getScore())
+                .le(reqVO.getScoreMax() != null, EvaluateDO::getScore, reqVO.getScoreMax())
+                .ge(reqVO.getScoreMax() != null, EvaluateDO::getScore, 1)
                 .ge(reqVO.getBeginCreateTime() != null, EvaluateDO::getCreateTime, reqVO.getBeginCreateTime())
                 .le(reqVO.getEndCreateTime() != null, EvaluateDO::getCreateTime, reqVO.getEndCreateTime())
                 .eq(StrUtil.isNotBlank(reqVO.getUpdateBy()), EvaluateDO::getUpdateBy, StrUtil.trim(reqVO.getUpdateBy()));

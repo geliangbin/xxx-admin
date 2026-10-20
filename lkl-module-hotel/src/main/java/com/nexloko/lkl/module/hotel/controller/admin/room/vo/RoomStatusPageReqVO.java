@@ -37,6 +37,12 @@ public class RoomStatusPageReqVO extends PageParam {
     @Schema(description = "入住筛选：1=入住中，0=空房/非入住中", example = "1")
     private Integer liveStatus;
 
+    @Schema(description = "首页今日应退：仅显示今日到期且入住中的房间")
+    private Boolean dueToday;
+
+    @Schema(description = "首页逾期未退：仅显示退房时间早于当前时刻的在住房间")
+    private Boolean overdue;
+
     @Schema(description = "启用状态：1=启用，0=停用", example = "1")
     private String status;
 

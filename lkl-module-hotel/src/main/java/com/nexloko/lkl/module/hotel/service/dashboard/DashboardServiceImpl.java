@@ -708,7 +708,7 @@ public class DashboardServiceImpl implements DashboardService {
         addQuickEntry(resp, "制卡中心", "制房卡、通卡、删卡、分析卡片", "ep:credit-card", getRoute(routeMap, "writeCard"), null, "gold");
         addQuickEntry(resp, "设备管理", "绑定网关/门锁，查看在线和电量", "ep:cpu", getRoute(routeMap, "selfIotDevice"), null, "purple");
         addQuickEntry(resp, "飞房告警", "处理非入住期开锁、通电、制卡等风险", "ep:warning", getRoute(routeMap, "flyRoom"), String.valueOf(resp.getTodaySummary().getPendingAlertCount()), "red");
-        addQuickEntry(resp, "客需消息", "查看客人聊天、送物、续住和换房消息", "ep:chat-dot-round", firstNotBlank(getRoute(routeMap, "chatRecord"), getRoute(routeMap, "roomExtension")), null, "purple");
+        addQuickEntry(resp, "客需消息", "查看客人聊天、送物、续住和换房消息", "ep:chat-dot-round", firstNotBlank(getRoute(routeMap, "chatMessage"), getRoute(routeMap, "roomExtension")), null, "purple");
     }
 
     private void addQuickEntry(DashboardOverviewRespVO resp, String title, String description, String icon,
@@ -731,7 +731,7 @@ public class DashboardServiceImpl implements DashboardService {
         addTaskIfNeeded(resp, "ALERT", "待处理飞房/异常告警", "有未处理风险事件，请优先查看", getRoute(routeMap, "flyRoom"), 3, today.getPendingAlertCount());
         addTaskIfNeeded(resp, "FLY", "疑似飞房预警", "非入住时段疑似飞房事件", getRoute(routeMap, "flyRoom"), 3, today.getFlyRoomAlertCount());
         addTaskIfNeeded(resp, "WORK_ORDER", "待处理客需/工单", "客人提交的续住、换房、送物、清洁等需求", firstNotBlank(getRoute(routeMap, "roomExtension"), getRoute(routeMap, "chatRecord")), 2, today.getPendingWorkOrderCount());
-        addTaskIfNeeded(resp, "CHAT", "未读聊天消息", "客人与前台沟通消息未读", getRoute(routeMap, "chatRecord"), 2, today.getUnreadChatCount());
+        addTaskIfNeeded(resp, "CHAT", "未读聊天消息", "客人与前台沟通消息未读", getRoute(routeMap, "chatMessage"), 2, today.getUnreadChatCount());
         addTaskIfNeeded(resp, "CHECKOUT", "今日应退房", "建议前台提前确认续住或退房", getRoute(routeMap, "liveOrder"), 1, today.getTodayCheckoutDueCount());
         addTaskIfNeeded(resp, "OVERDUE", "已过退房时间", "入住单已过离店时间但仍未退房", getRoute(routeMap, "liveOrder"), 3, today.getOverdueCheckoutCount());
         addTaskIfNeeded(resp, "CARD", "待写卡确认", "存在待写卡确认记录", getRoute(routeMap, "cardRecord"), 2, today.getPendingWriteCardCount());
@@ -863,9 +863,14 @@ public class DashboardServiceImpl implements DashboardService {
         putRoute(routes, menus, "liveOrder", "hotel/liveorder/index");
         putRoute(routes, menus, "writeCard", "hotel/writecard/index");
         putRoute(routes, menus, "cardRecord", "hotel/cardrecord/index");
-        putRoute(routes, menus, "selfIotDevice", "hotel/selfIot/device/index");
+        // 实际启用的硬件设备菜单是 iot/device/device/index (system_menu.id=4008)，
+        // 旧 hotel/selfIot/device/index 对应的菜单 5152 已禁用。
+        putRoute(routes, menus, "iotDevice", "iot/device/device/index");
+        putRoute(routes, menus, "selfIotDevice", "iot/device/device/index");
         putRoute(routes, menus, "flyRoom", "hotel/flyroom/index");
         putRoute(routes, menus, "chatRecord", "hotel/chatrecord/index");
+        putRoute(routes, menus, "evaluate", "hotel/evaluate/index");
+        putRoute(routes, menus, "chatMessage", "hotel/chatMessage/index");
         putRoute(routes, menus, "roomExtension", "hotel/roomextension/index");
         return routes;
     }
@@ -1080,8 +1085,9 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private Integer resolvePower(SelfIotDeviceStatusDO status, DeviceDO device, RoomDO room) {
-        if (status != null && status.getPower() != null) {
-            return normalizePower(status.getPower());
+        Integer latestPower = status == null ? null : normalizePower(status.getPower());
+        if (latestPower != null) {
+            return latestPower;
         }
         Integer devicePower = device == null ? null : normalizePower(device.getPower());
         if (devicePower != null) {

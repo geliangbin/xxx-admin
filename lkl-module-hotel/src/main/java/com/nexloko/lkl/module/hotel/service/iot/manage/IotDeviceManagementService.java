@@ -175,6 +175,21 @@ public class IotDeviceManagementService {
     public PageResult<IotDeviceRespVO> managementPage(IotDevicePageReqVO req) {
         LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(req);
         appendManagementStoreScope(wrapper, req.getStoreId());
+        if (Boolean.TRUE.equals(req.getLowPowerOnly())) {
+            // 数据库端过滤保证分页 total 与页面实际记录一致；只统计有效门锁绑定。
+            // 状态快照不存在时使用设备基础电量兜底，且拒绝 255/未知等协议占位值。
+            wrapper.eq(DeviceDO::getDeviceType, 1)
+                    .exists("SELECT 1 FROM h_room_device_bind rb WHERE rb.deleted=0 " +
+                            "AND rb.store_id IS NOT NULL AND rb.room_id IS NOT NULL " +
+                            "AND (rb.bind_role='MASTER_LOCK' OR rb.device_type=1) " +
+                            "AND (rb.device_id=h_device.id OR rb.device_mac=h_device.device_mac)")
+                    .apply("((EXISTS (SELECT 1 FROM h_self_iot_device_status ds " +
+                            "WHERE ds.device_id=h_device.id AND ds.deleted=0 " +
+                            "AND ds.power >= 0 AND ds.power < 20)) " +
+                            "OR (NOT EXISTS (SELECT 1 FROM h_self_iot_device_status ds " +
+                            "WHERE ds.device_id=h_device.id AND ds.deleted=0 AND ds.power BETWEEN 0 AND 100) " +
+                            "AND h_device.power >= 0 AND h_device.power < 20))");
+        }
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
 
         return new PageResult<>(
