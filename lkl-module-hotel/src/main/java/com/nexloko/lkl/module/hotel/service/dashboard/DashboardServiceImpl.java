@@ -631,6 +631,52 @@ public class DashboardServiceImpl implements DashboardService {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的首页详情类型");
     }
 
+    @Override
+    public DashboardDetailsRespVO getChatMessagePage(Long storeId, Integer pageNo, Integer pageSize,
+            String keyword, Integer status, String source, String orderCode, String roomNo,
+            Long recordId, LocalDateTime beginTime, LocalDateTime endTime) {
+        verifyStoreAccess(storeId);
+        if (status != null && status != 0 && status != 1 && status != 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息状态");
+        }
+        if (source != null && !source.isEmpty() && !"CHAT_RECORD".equals(source) && !"MESSAGE".equals(source)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息来源");
+        }
+        if (recordId != null && recordId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "记录ID必须大于0");
+        }
+        if (beginTime != null && endTime != null && beginTime.isAfter(endTime)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "开始时间不能晚于结束时间");
+        }
+        if (source != null && source.isEmpty()) source = null;
+        String search = normalizeChatFilter(keyword, 64, "关键词");
+        String order = normalizeChatFilter(orderCode, 64, "订单编号");
+        String room = normalizeChatFilter(roomNo, 50, "房号");
+        int pn = pageNo == null ? 1 : Math.max(1, pageNo);
+        int ps = pageSize == null ? 20 : Math.max(1, Math.min(50, pageSize));
+        long total = dashboardMessageMapper.countMessagesFiltered(storeId, status, source, search,
+                order, room, recordId, beginTime, endTime);
+        long offset = ((long) pn - 1) * ps;
+        List<DashboardDetailsRespVO.ItemVO> items = offset >= total
+                ? Collections.emptyList()
+                : dashboardMessageMapper.selectMessagesFiltered(storeId, status, source, search,
+                order, room, recordId, beginTime, endTime, offset, ps);
+        DashboardDetailsRespVO result = new DashboardDetailsRespVO();
+        result.setType("CHAT_ALL");
+        result.setPageNo(pn);
+        result.setPageSize(ps);
+        return pageDetails(storeId, result, total, items);
+    }
+
+    private String normalizeChatFilter(String raw, int limit, String name) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        String value = raw.trim();
+        if (value.length() > limit) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, name + "长度不能超过" + limit + "字符");
+        }
+        return value;
+    }
+
     private boolean matchesKeyword(String q, DashboardDetailsRespVO.ItemVO item) {
         return containsLower(item.getRoomNo(), q) || containsLower(item.getTitle(), q)
                 || containsLower(item.getDescription(), q) || containsLower(item.getDeviceMac(), q);

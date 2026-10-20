@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import org.springframework.format.annotation.DateTimeFormat;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -28,12 +30,22 @@ public class ChatMessageManagementController {
     @PreAuthorize("@ss.hasPermission('hotel:chat-message:query')")
     public CommonResult<DashboardDetailsRespVO> page(
             @RequestParam("storeId") Long storeId,
-            @RequestParam(value = "unreadOnly", defaultValue = "false") Boolean unreadOnly,
+            @RequestParam(value = "unreadOnly", required = false) Boolean unreadOnly,
+            @RequestParam(value = "status", required = false) Integer status,
+            @RequestParam(value = "source", required = false) String source,
+            @RequestParam(value = "orderCode", required = false) String orderCode,
+            @RequestParam(value = "roomNo", required = false) String roomNo,
+            @RequestParam(value = "recordId", required = false) Long recordId,
+            @RequestParam(value = "beginTime", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime beginTime,
+            // endTime 是排他上界，例如查询 10 月 20 日需传 10 月 21 日 00:00:00。
+            @RequestParam(value = "endTime", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime,
             @RequestParam(value = "pageNo", defaultValue = "1") Integer pageNo,
             @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize,
             @RequestParam(value = "keyword", required = false) String keyword) {
-        // DashboardService 内再次验证当前用户的门店访问权限，严禁跨店读取。
-        return success(dashboardService.getDetails(storeId,
-                Boolean.TRUE.equals(unreadOnly) ? "CHAT" : "CHAT_ALL", pageNo, pageSize, keyword));
+        // 兼容旧页面 unreadOnly=1；明确指定 status 时优先按 status 查询。
+        Integer effectiveStatus = status != null ? status : (Boolean.TRUE.equals(unreadOnly) ? 0 : null);
+        // Service 必须复查当前用户对 storeId 的门店访问权限。
+        return success(dashboardService.getChatMessagePage(storeId, pageNo, pageSize, keyword,
+                effectiveStatus, source, orderCode, roomNo, recordId, beginTime, endTime));
     }
 }

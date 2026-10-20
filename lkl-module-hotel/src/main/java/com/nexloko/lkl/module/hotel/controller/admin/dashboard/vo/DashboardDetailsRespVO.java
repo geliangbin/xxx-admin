@@ -28,6 +28,8 @@ public class DashboardDetailsRespVO {
         /** CHAT/CHAT_ALL: CHAT_RECORD or MESSAGE */
         private String source;
         private Long orderId;
+        /** 真实业务订单编号，来自 h_live_order.code */
+        private String orderCode;
         private LocalDateTime occurredAt;
     }
 }
