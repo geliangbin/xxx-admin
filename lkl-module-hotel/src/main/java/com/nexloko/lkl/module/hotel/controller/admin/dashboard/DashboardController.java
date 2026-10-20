@@ -7,7 +7,6 @@ import com.nexloko.lkl.module.hotel.service.dashboard.DashboardService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,19 +34,18 @@ public class DashboardController {
     @GetMapping("/overview")
     @Operation(summary = "获得当前门店首页驾驶舱总览")
     @Parameter(name = "storeId", description = "当前访问门店ID", required = true, example = "47")
-    @PreAuthorize("@ss.hasPermission('hotel:dashboard:query')")
     public CommonResult<DashboardOverviewRespVO> getOverview(@RequestParam("storeId") Long storeId) {
         return success(dashboardService.getOverview(storeId));
     }
 
     @GetMapping("/details")
     @Operation(summary = "首页指标/待办详情，返回真实数据分页")
-    @PreAuthorize("@ss.hasPermission('hotel:dashboard:query')")
     public CommonResult<DashboardDetailsRespVO> getDetails(
             @RequestParam("storeId") Long storeId,
             @RequestParam("type") String type,
             @RequestParam(value = "pageNo", defaultValue = "1") Integer pageNo,
-            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize) {
-        return success(dashboardService.getDetails(storeId, type, pageNo, pageSize));
+            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(dashboardService.getDetails(storeId, type, pageNo, pageSize, keyword));
     }
 }

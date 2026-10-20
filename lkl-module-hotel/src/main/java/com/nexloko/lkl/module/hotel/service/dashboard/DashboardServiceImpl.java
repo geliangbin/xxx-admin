@@ -31,6 +31,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.dashboard.DashboardMessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
@@ -113,6 +114,8 @@ public class DashboardServiceImpl implements DashboardService {
     private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
     @Resource
     private MenuMapper menuMapper;
+    @Resource
+    private DashboardMessageMapper dashboardMessageMapper;
 
     @Override
     public DashboardOverviewRespVO getOverview(Long storeId) {
@@ -288,15 +291,12 @@ public class DashboardServiceImpl implements DashboardService {
                 .filter(item -> item.getRoomId() != null)
                 .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, Function.identity(), (a, b) -> a));
 
-        long lowPower = lockBindMap.values().stream()
+        long lowPower = binds.stream().filter(this::isMasterLockBind)
+                .filter(bind -> bind.getRoomId() != null)
                 .filter(bind -> {
                     Integer power = resolvePower(bind, deviceMap, statusMap, roomMap.get(bind.getRoomId()));
                     return power != null && power < LOW_POWER_THRESHOLD;
-                })
-                .map(RoomDeviceBindDO::getRoomId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .count();
+                }).map(RoomDeviceBindDO::getRoomId).distinct().count();
 
         vo.setTotalRooms(total);
         vo.setEnabledRooms(enabled);
@@ -473,8 +473,14 @@ public class DashboardServiceImpl implements DashboardService {
 
     /** 首页各数字均可点击。详情与汇总使用同一套状态口径；分页限制防止一次拉取海量数据。 */
     @Override
-    public DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize) {
+    public DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize, String keyword) {
         verifyStoreAccess(storeId);
+        // 仅允许轻量关键词查询；分页在过滤后执行，确保 total 与列表一致。
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "关键词不能超过64字符");
+        }
+        final String search = normalizedKeyword != null && !normalizedKeyword.isEmpty() ? normalizedKeyword : null;
         int pn = pageNo == null ? 1 : Math.max(1, pageNo);
         int ps = pageSize == null ? 20 : Math.max(1, Math.min(pageSize, 50));
         DashboardDetailsRespVO result = new DashboardDetailsRespVO();
@@ -511,13 +517,13 @@ public class DashboardServiceImpl implements DashboardService {
                 Map<Long, SelfIotDeviceStatusDO> statuses = selectStatusMap(binds);
                 Set<Long> usedRoomIds = new HashSet<>();
                 for (RoomDeviceBindDO bind : binds) {
-                    if ("LOW_POWER".equals(type) && (!isMasterLockBind(bind) || bind.getRoomId() == null
-                            || !usedRoomIds.add(bind.getRoomId()))) continue;
+                    if ("LOW_POWER".equals(type) && (!isMasterLockBind(bind) || bind.getRoomId() == null)) continue;
                     DeviceDO device = devices.get(bind.getDeviceId());
                     SelfIotDeviceStatusDO status = statuses.get(bind.getDeviceId());
                     RoomDO room = roomMap.get(bind.getRoomId());
                     Integer power = resolvePower(status, device, room);
-                    if ("LOW_POWER".equals(type) && (power == null || power >= LOW_POWER_THRESHOLD)) continue;
+                    if ("LOW_POWER".equals(type) && (power == null || power >= LOW_POWER_THRESHOLD
+                            || !usedRoomIds.add(bind.getRoomId()))) continue;
                     if ("OFFLINE".equals(type) && !Objects.equals(resolveOnlineStatus(status, bind, device), 0)) continue;
                     DashboardDetailsRespVO.ItemVO item = room == null ? new DashboardDetailsRespVO.ItemVO() : baseRoomDetail(room);
                     item.setId(bind.getId());
@@ -530,6 +536,10 @@ public class DashboardServiceImpl implements DashboardService {
                     items.add(item);
                 }
             }
+            if (search != null) {
+                String q = search.toLowerCase(Locale.ROOT);
+                items.removeIf(item -> !matchesKeyword(q, item));
+            }
             return sliceDetails(result, items, pn, ps);
         }
         if ("DUE".equals(type) || "OVERDUE".equals(type)) {
@@ -538,6 +548,7 @@ public class DashboardServiceImpl implements DashboardService {
                     .eq(LiveOrderDO::getDeleted, false);
             if ("DUE".equals(type)) w.ge(LiveOrderDO::getLiveOutAt, dayStart).lt(LiveOrderDO::getLiveOutAt, dayEnd);
             else w.lt(LiveOrderDO::getLiveOutAt, now);
+            if (search != null) w.like(LiveOrderDO::getCode, search);
             w.orderByAsc(LiveOrderDO::getLiveOutAt).orderByAsc(LiveOrderDO::getId);
             IPage<LiveOrderDO> page = liveOrderMapper.selectPage(new Page<>(pn, ps), w);
             List<DashboardDetailsRespVO.ItemVO> items = page.getRecords().stream().map(x -> {
@@ -553,6 +564,11 @@ public class DashboardServiceImpl implements DashboardService {
                     .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)
                     .eq("FLY".equals(type), AlertEventDO::getEventType, "SUSPECTED_FLY_ROOM")
                     .orderByDesc(AlertEventDO::getEventTime).orderByDesc(AlertEventDO::getId);
+            if (search != null) {
+                w.and(n -> n.like(AlertEventDO::getRoomNo, search)
+                        .or().like(AlertEventDO::getEventTitle, search)
+                        .or().like(AlertEventDO::getEventBrief, search));
+            }
             IPage<AlertEventDO> page = alertEventMapper.selectPage(new Page<>(pn, ps), w);
             return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x -> {
                 DashboardDetailsRespVO.ItemVO item = detailItem(x.getId(), x.getRoomId(),
@@ -569,6 +585,7 @@ public class DashboardServiceImpl implements DashboardService {
                     .ge(EvaluateDO::getCreateTime, reviewFrom).lt(EvaluateDO::getCreateTime, dayEnd)
                     .le("POOR_REVIEW".equals(type), EvaluateDO::getScore, 2)
                     .orderByDesc(EvaluateDO::getCreateTime).orderByDesc(EvaluateDO::getId);
+            if (search != null) w.like(EvaluateDO::getContent, search);
             IPage<EvaluateDO> page = evaluateMapper.selectPage(new Page<>(pn, ps), w);
             return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x -> {
                 DashboardDetailsRespVO.ItemVO item = detailItem(x.getId(), x.getRoomId(), "住客评价", firstNotBlank(x.getContent(), "无文字评价"),
@@ -578,36 +595,49 @@ public class DashboardServiceImpl implements DashboardService {
             }).collect(Collectors.toList()));
         }
         if ("WORK_ORDER".equals(type)) {
-            IPage<RoomExtensionDO> page = roomExtensionMapper.selectPage(new Page<>(pn, ps), new LambdaQueryWrapper<RoomExtensionDO>()
+            LambdaQueryWrapper<RoomExtensionDO> w = new LambdaQueryWrapper<RoomExtensionDO>()
                     .eq(RoomExtensionDO::getStoreId, storeId).eq(RoomExtensionDO::getStatus, 0)
-                    .eq(RoomExtensionDO::getDeleted, false).orderByDesc(RoomExtensionDO::getCreateTime).orderByDesc(RoomExtensionDO::getId));
+                    .eq(RoomExtensionDO::getDeleted, false);
+            if (search != null) w.and(q -> q.like(RoomExtensionDO::getRemark, search).or().like(RoomExtensionDO::getReason, search));
+            IPage<RoomExtensionDO> page = roomExtensionMapper.selectPage(new Page<>(pn, ps),
+                    w.orderByDesc(RoomExtensionDO::getCreateTime).orderByDesc(RoomExtensionDO::getId));
             return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x ->
                     detailItem(x.getId(), x.getRoomId(), "客需待办", firstNotBlank(x.getRemark(), x.getReason(), "等待处理"), "待处理", x.getCreateTime()))
                     .collect(Collectors.toList()));
         }
-        if ("CARD".equals(type)) {
-            IPage<CardRecordDO> page = cardRecordMapper.selectPage(new Page<>(pn, ps), new LambdaQueryWrapper<CardRecordDO>()
-                    .eq(CardRecordDO::getStoreId, storeId).eq(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE)
-                    .eq(CardRecordDO::getDeleted, false).orderByDesc(CardRecordDO::getCreateTime).orderByDesc(CardRecordDO::getId));
+        if ("CARD".equals(type) || "CARD_ALL".equals(type)) {
+            LambdaQueryWrapper<CardRecordDO> w = new LambdaQueryWrapper<CardRecordDO>()
+                    .eq(CardRecordDO::getStoreId, storeId)
+                    .eq("CARD".equals(type), CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE)
+                    .eq(CardRecordDO::getDeleted, false);
+            if (search != null) w.like(CardRecordDO::getCardType, search);
+            IPage<CardRecordDO> page = cardRecordMapper.selectPage(new Page<>(pn, ps),
+                    w.orderByDesc(CardRecordDO::getCreateTime).orderByDesc(CardRecordDO::getId));
             return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x ->
-                    detailItem(x.getId(), x.getRoomId(), "待写卡确认", firstNotBlank(x.getCardType(), "房卡"), "待确认", x.getCreateTime()))
+                    detailItem(x.getId(), x.getRoomId(), "CARD".equals(type) ? "待写卡确认" : "制卡记录",
+                            firstNotBlank(x.getCardType(), "房卡"), "CARD".equals(type) ? "待确认" : "状态" + x.getStatus(), x.getCreateTime()))
                     .collect(Collectors.toList()));
         }
-        if ("CHAT".equals(type)) {
-            // 两张消息表都需纳入未读数；合并后排序分页，避免只展示其中一种造成不一致。
-            List<DashboardDetailsRespVO.ItemVO> items = new ArrayList<>();
-            chatRecordMapper.selectList(new LambdaQueryWrapper<ChatRecordDO>()
-                    .eq(ChatRecordDO::getStoreId, storeId).eq(ChatRecordDO::getStatus, 0).eq(ChatRecordDO::getDeleted, false))
-                    .forEach(x -> items.add(detailItem(x.getId(), null, "客人聊天消息", firstNotBlank(x.getText(), "未读消息"), "未读", x.getCreateTime())));
-            messageMapper.selectList(new LambdaQueryWrapper<MessageDO>()
-                    .eq(MessageDO::getStoreId, storeId).eq(MessageDO::getStatus, 0).eq(MessageDO::getDeleted, false))
-                    .forEach(x -> items.add(detailItem(x.getId(), null, firstNotBlank(x.getTitle(), "客需消息"),
-                            firstNotBlank(x.getContent(), "未读消息"), "未读", x.getCreateTime())));
-            items.sort(Comparator.comparing(DashboardDetailsRespVO.ItemVO::getOccurredAt,
-                    Comparator.nullsLast(Comparator.reverseOrder())));
-            return sliceDetails(result, items, pn, ps);
+        if ("CHAT".equals(type) || "CHAT_ALL".equals(type)) {
+            // 在 MySQL 层 UNION ALL + LIMIT，避免全表加载到 JVM 再分页。
+            boolean unreadOnly = "CHAT".equals(type);
+            long total = dashboardMessageMapper.countMessages(storeId, unreadOnly, search);
+            long offset = ((long) pn - 1) * ps;
+            List<DashboardDetailsRespVO.ItemVO> items = offset >= total
+                    ? Collections.emptyList()
+                    : dashboardMessageMapper.selectMessages(storeId, unreadOnly, search, offset, ps);
+            return pageDetails(storeId, result, total, items);
         }
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的首页详情类型");
+    }
+
+    private boolean matchesKeyword(String q, DashboardDetailsRespVO.ItemVO item) {
+        return containsLower(item.getRoomNo(), q) || containsLower(item.getTitle(), q)
+                || containsLower(item.getDescription(), q) || containsLower(item.getDeviceMac(), q);
+    }
+
+    private boolean containsLower(String value, String keyword) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(keyword);
     }
 
     private DashboardDetailsRespVO.ItemVO baseRoomDetail(RoomDO x) {

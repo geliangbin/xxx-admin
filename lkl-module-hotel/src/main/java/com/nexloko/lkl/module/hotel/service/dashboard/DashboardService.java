@@ -18,5 +18,5 @@ public interface DashboardService {
 
 
 
-    DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize);
+    DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize, String keyword);
 }

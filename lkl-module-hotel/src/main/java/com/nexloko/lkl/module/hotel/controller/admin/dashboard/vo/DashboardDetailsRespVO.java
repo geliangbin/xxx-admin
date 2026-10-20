@@ -25,6 +25,9 @@ public class DashboardDetailsRespVO {
         private String deviceMac;
         private Integer power;
         private Integer score;
+        /** CHAT/CHAT_ALL: CHAT_RECORD or MESSAGE */
+        private String source;
+        private Long orderId;
         private LocalDateTime occurredAt;
     }
 }
