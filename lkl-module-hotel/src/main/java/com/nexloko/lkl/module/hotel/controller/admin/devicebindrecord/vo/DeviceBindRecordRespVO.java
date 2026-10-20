@@ -61,7 +61,7 @@ public class DeviceBindRecordRespVO {
     private Long oldRoomId;
     private Long oldBuildId;
     private Long oldFloorId;
-    @ExcelProperty("原房间")
+    @ExcelProperty("原房间/位置")
     private String oldRoomLabel;
 
     private Long newStoreId;
@@ -71,11 +71,21 @@ public class DeviceBindRecordRespVO {
     private Long newRoomId;
     private Long newBuildId;
     private Long newFloorId;
-    @ExcelProperty("新房间")
+    @ExcelProperty("新房间/位置")
     private String newRoomLabel;
 
     @ExcelProperty("绑定角色")
     private String bindRole;
+
+    @Schema(description = "网关位置历史快照：来自当次流水的 position，不使用当前绑定位置")
+    @ExcelProperty("网关位置")
+    private String position;
+
+    @Schema(description = "原门店级网关位置；固定房间流转为空")
+    private String oldPosition;
+
+    @Schema(description = "新门店级网关位置；固定房间流转为空")
+    private String newPosition;
 
     private Integer positionNo;
     private Integer primaryFlag;

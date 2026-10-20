@@ -757,12 +757,14 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         DeviceBindRecordDO record = DeviceBindRecordDO.builder()
                 .newStoreId(storeId)
                 .newRoomId(0L)
+                .newBindId(bind.getId())
+                .relationType("ROOM")
                 .deviceId(deviceId)
                 .deviceMac(normalizedMac)
                 .deviceType(7)
                 .bindRole("GATEWAY")
                 .positionNo(0)
-                .position(position)
+                .position(position.trim())
                 .actionType(1)
                 .build();
         record.setCreateTime(LocalDateTime.now());
@@ -818,8 +820,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
         // 3. 记录解绑流水
         DeviceBindRecordDO record = DeviceBindRecordDO.builder()
-                .newStoreId(bind.getStoreId())
-                .newRoomId(0L)
+                .oldStoreId(bind.getStoreId())
+                .oldRoomId(0L)
+                .oldBindId(bind.getId())
+                .relationType("ROOM")
                 .deviceId(deviceId)
                 .deviceMac(deviceMac)
                 .deviceType(7)

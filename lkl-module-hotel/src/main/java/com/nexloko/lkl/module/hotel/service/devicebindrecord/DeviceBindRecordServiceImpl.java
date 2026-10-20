@@ -264,11 +264,11 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             addIfNotNull(deviceIds, record.getGatewayDeviceId());
             if (isAuthorized(authorizedStoreIds, record.getOldStoreId())) {
                 addIfNotNull(storeIds, record.getOldStoreId());
-                addIfNotNull(roomIds, record.getOldRoomId());
+                addRealRoomId(roomIds, record.getOldRoomId());
             }
             if (isAuthorized(authorizedStoreIds, record.getNewStoreId())) {
                 addIfNotNull(storeIds, record.getNewStoreId());
-                addIfNotNull(roomIds, record.getNewRoomId());
+                addRealRoomId(roomIds, record.getNewRoomId());
             }
         }
 
@@ -307,6 +307,9 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             resp.setRelationType(relationType);
             resp.setRelationTypeName(RELATION_GATEWAY.equals(relationType) ? "网关绑定" : "房间绑定");
             resp.setBindSourceName(bindSourceName(record.getBindSource()));
+            // position 是发生动作时的历史快照，不允许用设备当前绑定位置替换。
+            // 在授权门店判断后再暴露给客户端，避免跨门店历史位置泄漏。
+            resp.setPosition(null);
 
             boolean oldAuthorized = isAuthorized(authorizedStoreIds, record.getOldStoreId());
             boolean newAuthorized = isAuthorized(authorizedStoreIds, record.getNewStoreId());
@@ -322,6 +325,9 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             } else {
                 maskNewLocation(resp);
             }
+            // 门店位置网关的 room_id=0 不是实际房间。这里统一处理历史/新流水，
+            // 同时规范化早期解绑流水误写 new_store_id/new_room_id 的展示方向。
+            decorateStorePositionBinding(record, resp, relationType, oldAuthorized, newAuthorized);
 
             DeviceDO gateway = deviceMap.get(record.getGatewayDeviceId());
             if (gateway != null && RELATION_GATEWAY.equals(relationType)) {
@@ -355,6 +361,59 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
             result.add(resp);
         }
         return result;
+    }
+
+    /**
+     * 门店级网关位置展示（非网关-子设备 GATEWAY 拓扑记录）。
+     * room_id=0 是位置绑定哨兵值，不能作为真实房间 ID 参与展示。
+     *
+     * 历史版本的解绑事件曾把原归属错误写入 new_store_id；仅在解绑且
+     * old_store_id 为空时把它调整为“原门店/位置”，不改动历史数据库内容。
+     * 位置为空的历史记录只显示“位置未记录”，绝不推测过去的位置。
+     */
+    static void decorateStorePositionBinding(DeviceBindRecordDO record, DeviceBindRecordRespVO resp,
+                                             String relationType, boolean oldAuthorized, boolean newAuthorized) {
+        if (!RELATION_ROOM.equals(relationType)
+                || !"GATEWAY".equalsIgnoreCase(StrUtil.nullToEmpty(record.getBindRole()))
+                || !(Objects.equals(record.getOldRoomId(), 0L)
+                     || Objects.equals(record.getNewRoomId(), 0L))) {
+            return;
+        }
+
+        String position = StrUtil.trimToNull(record.getPosition());
+        String locationLabel = StrUtil.isBlank(position) ? "位置未记录" : "位置：" + position;
+        boolean unbind = Objects.equals(record.getActionType(), 2);
+
+        if (unbind && record.getOldStoreId() == null && !oldAuthorized && newAuthorized) {
+            // 兼容旧版本解绑流水：解绑时原归属被放在 new_* 字段。
+            resp.setOldStoreId(resp.getNewStoreId());
+            resp.setOldRoomId(null);
+            resp.setOldStoreName(resp.getNewStoreName());
+            resp.setOldRoomLabel(locationLabel);
+            resp.setOldPosition(position);
+            resp.setNewStoreId(null);
+            resp.setNewRoomId(null);
+            resp.setNewStoreName(null);
+            resp.setNewRoomLabel(null);
+            resp.setNewPosition(null);
+            resp.setPosition(position);
+            return;
+        }
+
+        if (oldAuthorized && Objects.equals(record.getOldRoomId(), 0L)) {
+            resp.setOldRoomId(null);
+            resp.setOldRoomLabel(locationLabel);
+            resp.setOldPosition(position);
+            resp.setPosition(position);
+        }
+        if (newAuthorized && Objects.equals(record.getNewRoomId(), 0L)) {
+            // 正常绑定只展示在“新位置”；如果是极端旧解绑流水但旧侧已有值，
+            // 不覆盖原始两侧归属，避免拼造没有依据的流转信息。
+            resp.setNewRoomId(null);
+            resp.setNewRoomLabel(locationLabel);
+            resp.setNewPosition(position);
+            resp.setPosition(position);
+        }
     }
 
     /**
@@ -496,6 +555,10 @@ public class DeviceBindRecordServiceImpl implements DeviceBindRecordService {
 
     private static boolean isAuthorized(Set<Long> authorizedStoreIds, Long storeId) {
         return storeId != null && authorizedStoreIds.contains(storeId);
+    }
+
+    private static void addRealRoomId(Set<Long> set, Long value) {
+        if (value != null && value > 0L) set.add(value);
     }
 
     private static void addIfNotNull(Set<Long> set, Long value) {
