@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.dashboard;
 
 import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardDetailsRespVO;
 
 /**
  * 酒店首页驾驶舱 Service。
@@ -14,4 +15,8 @@ public interface DashboardService {
      * @return 首页总览
      */
     DashboardOverviewRespVO getOverview(Long storeId);
+
+
+
+    DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize);
 }

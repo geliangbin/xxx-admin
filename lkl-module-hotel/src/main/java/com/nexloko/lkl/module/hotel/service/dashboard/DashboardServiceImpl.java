@@ -5,6 +5,14 @@ import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
 import com.nexloko.lkl.module.hotel.constant.CardRecordStatusConstants;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.evaluate.EvaluateDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.evaluate.EvaluateMapper;
+import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardDetailsRespVO;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.NotifyRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
@@ -78,6 +86,10 @@ public class DashboardServiceImpl implements DashboardService {
     @Resource
     private StoreMapper storeMapper;
     @Resource
+    private EvaluateMapper evaluateMapper;
+    @Resource
+    private UserStoreService userStoreService;
+    @Resource
     private RoomMapper roomMapper;
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
@@ -109,6 +121,7 @@ public class DashboardServiceImpl implements DashboardService {
             return resp;
         }
 
+        verifyStoreAccess(storeId);
         StoreDO store = storeMapper.selectByIdAndStoreId(storeId);
         fillStore(resp, storeId, store);
 
@@ -123,6 +136,7 @@ public class DashboardServiceImpl implements DashboardService {
         fillRoomSummary(resp, rooms, binds, deviceMap, statusMap, activeLiveRoomIds);
         fillDeviceSummary(resp, binds, deviceMap, statusMap);
         fillTodaySummary(resp, storeId);
+        fillReviewSummary(resp, storeId);
         fillRoomStatusChart(resp);
         fillQuickEntries(resp, routeMap);
         fillPendingTasks(resp, routeMap);
@@ -415,6 +429,11 @@ public class DashboardServiceImpl implements DashboardService {
                 .eq(RoomExtensionDO::getStoreId, storeId)
                 .eq(RoomExtensionDO::getStatus, 0)));
 
+        vo.setFlyRoomAlertCount(countAlert(new LambdaQueryWrapper<AlertEventDO>()
+                .eq(AlertEventDO::getStoreId, storeId)
+                .eq(AlertEventDO::getEventType, "SUSPECTED_FLY_ROOM")
+                .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)));
+
         vo.setPendingAlertCount(countAlert(new LambdaQueryWrapper<AlertEventDO>()
                 .eq(AlertEventDO::getStoreId, storeId)
                 .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)));
@@ -422,6 +441,226 @@ public class DashboardServiceImpl implements DashboardService {
         vo.setFailedNotifyCount(countNotify(new LambdaQueryWrapper<NotifyRecordDO>()
                 .eq(NotifyRecordDO::getStoreId, storeId)
                 .eq(NotifyRecordDO::getSendStatus, NotifyStatusEnum.FAILED)));
+    }
+
+    /** 近7个自然日有效评价；无评价不伪造0分，前端显示「暂无」。 */
+    private void fillReviewSummary(DashboardOverviewRespVO resp, Long storeId) {
+        LocalDateTime from = LocalDate.now().minusDays(6).atStartOfDay();
+        LocalDateTime to = LocalDate.now().plusDays(1).atStartOfDay();
+        List<EvaluateDO> reviews = evaluateMapper.selectList(new LambdaQueryWrapper<EvaluateDO>()
+                .select(EvaluateDO::getScore)
+                .eq(EvaluateDO::getStoreId, storeId)
+                .eq(EvaluateDO::getDeleted, false)
+                .eq(EvaluateDO::getStatus, 1)
+                .ge(EvaluateDO::getCreateTime, from)
+                .lt(EvaluateDO::getCreateTime, to)
+                .between(EvaluateDO::getScore, 1, 5));
+        DashboardOverviewRespVO.ReviewSummaryVO target = resp.getReviewSummary();
+        target.setReviewCount((long) reviews.size());
+        target.setNegativeCount(reviews.stream().filter(r -> r.getScore() <= 2).count());
+        if (!reviews.isEmpty()) {
+            target.setAverageScore(BigDecimal.valueOf(reviews.stream().mapToInt(EvaluateDO::getScore).average().orElse(0.0))
+                    .setScale(1, RoundingMode.HALF_UP));
+        }
+    }
+
+    /** 店铺权限使用当前后台的门店授权规则，不允许仅凭 storeId 横向读取其他门店。 */
+    private void verifyStoreAccess(Long storeId) {
+        if (storeId == null || !userStoreService.getLoginAuthorizedStoreIds().contains(storeId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该门店数据");
+        }
+    }
+
+    /** 首页各数字均可点击。详情与汇总使用同一套状态口径；分页限制防止一次拉取海量数据。 */
+    @Override
+    public DashboardDetailsRespVO getDetails(Long storeId, String type, Integer pageNo, Integer pageSize) {
+        verifyStoreAccess(storeId);
+        int pn = pageNo == null ? 1 : Math.max(1, pageNo);
+        int ps = pageSize == null ? 20 : Math.max(1, Math.min(pageSize, 50));
+        DashboardDetailsRespVO result = new DashboardDetailsRespVO();
+        result.setType(type);
+        result.setPageNo(pn);
+        result.setPageSize(ps);
+        LocalDateTime dayStart = LocalDate.now().atStartOfDay();
+        LocalDateTime dayEnd = dayStart.plusDays(1);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime reviewFrom = LocalDate.now().minusDays(6).atStartOfDay();
+
+        if (Arrays.asList("OCCUPIED", "VACANT", "DIRTY", "LOW_POWER", "OFFLINE").contains(type)) {
+            List<RoomDO> rooms = selectRooms(storeId);
+            List<RoomDeviceBindDO> binds = selectBinds(storeId);
+            Map<Long, RoomDO> roomMap = rooms.stream().filter(x -> x.getId() != null)
+                    .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (a, b) -> a));
+            Set<Long> active = selectActiveLiveRoomIds(storeId);
+            List<DashboardDetailsRespVO.ItemVO> items = new ArrayList<>();
+            if ("OCCUPIED".equals(type) || "VACANT".equals(type) || "DIRTY".equals(type)) {
+                for (RoomDO room : rooms) {
+                    boolean occupied = active.contains(room.getId());
+                    boolean included = "OCCUPIED".equals(type) ? occupied : "VACANT".equals(type)
+                            ? !occupied && ROOM_ENABLED.equals(room.getStatus()) && CLEAN_STATE_CLEAN.equals(room.getCleanState())
+                            : CLEAN_STATE_DIRTY.equals(room.getCleanState());
+                    if (!included) continue;
+                    DashboardDetailsRespVO.ItemVO item = baseRoomDetail(room);
+                    item.setTitle("OCCUPIED".equals(type) ? "正在入住" : "VACANT".equals(type) ? "可用空房" : "待清洁房间");
+                    item.setStatus(occupied ? "入住中" : "未入住");
+                    item.setDescription("清洁状态：" + firstNotBlank(room.getCleanState(), "未设置"));
+                    items.add(item);
+                }
+            } else {
+                Map<Long, DeviceDO> devices = selectDeviceMap(binds);
+                Map<Long, SelfIotDeviceStatusDO> statuses = selectStatusMap(binds);
+                Set<Long> usedRoomIds = new HashSet<>();
+                for (RoomDeviceBindDO bind : binds) {
+                    if ("LOW_POWER".equals(type) && (!isMasterLockBind(bind) || bind.getRoomId() == null
+                            || !usedRoomIds.add(bind.getRoomId()))) continue;
+                    DeviceDO device = devices.get(bind.getDeviceId());
+                    SelfIotDeviceStatusDO status = statuses.get(bind.getDeviceId());
+                    RoomDO room = roomMap.get(bind.getRoomId());
+                    Integer power = resolvePower(status, device, room);
+                    if ("LOW_POWER".equals(type) && (power == null || power >= LOW_POWER_THRESHOLD)) continue;
+                    if ("OFFLINE".equals(type) && !Objects.equals(resolveOnlineStatus(status, bind, device), 0)) continue;
+                    DashboardDetailsRespVO.ItemVO item = room == null ? new DashboardDetailsRespVO.ItemVO() : baseRoomDetail(room);
+                    item.setId(bind.getId());
+                    item.setRoomId(bind.getRoomId());
+                    item.setDeviceMac(firstNotBlank(bind.getDeviceMac(), device == null ? null : device.getDeviceMac()));
+                    item.setPower(power);
+                    item.setTitle(firstNotBlank(bind.getBeancommDeviceName(), device == null ? null : device.getDeviceName(), "LOW_POWER".equals(type) ? "门锁" : "绑定设备"));
+                    item.setDescription("LOW_POWER".equals(type) ? "门锁电量低于" + LOW_POWER_THRESHOLD + "%" : "设备当前离线");
+                    item.setStatus("LOW_POWER".equals(type) ? "低电量" : "离线");
+                    items.add(item);
+                }
+            }
+            return sliceDetails(result, items, pn, ps);
+        }
+        if ("DUE".equals(type) || "OVERDUE".equals(type)) {
+            LambdaQueryWrapper<LiveOrderDO> w = new LambdaQueryWrapper<LiveOrderDO>()
+                    .eq(LiveOrderDO::getStoreId, storeId).eq(LiveOrderDO::getStatus, 1)
+                    .eq(LiveOrderDO::getDeleted, false);
+            if ("DUE".equals(type)) w.ge(LiveOrderDO::getLiveOutAt, dayStart).lt(LiveOrderDO::getLiveOutAt, dayEnd);
+            else w.lt(LiveOrderDO::getLiveOutAt, now);
+            w.orderByAsc(LiveOrderDO::getLiveOutAt).orderByAsc(LiveOrderDO::getId);
+            IPage<LiveOrderDO> page = liveOrderMapper.selectPage(new Page<>(pn, ps), w);
+            List<DashboardDetailsRespVO.ItemVO> items = page.getRecords().stream().map(x -> {
+                DashboardDetailsRespVO.ItemVO item = detailItem(x.getId(), x.getRoomId(), "入住单 " + firstNotBlank(x.getCode(), String.valueOf(x.getId())),
+                        "DUE".equals(type) ? "今日应退房" : "超时未退房", "待退房", x.getLiveOutAt());
+                return item;
+            }).collect(Collectors.toList());
+            return pageDetails(storeId, result, page.getTotal(), items);
+        }
+        if ("ALERT".equals(type) || "FLY".equals(type)) {
+            LambdaQueryWrapper<AlertEventDO> w = new LambdaQueryWrapper<AlertEventDO>()
+                    .eq(AlertEventDO::getStoreId, storeId).eq(AlertEventDO::getDeleted, false)
+                    .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)
+                    .eq("FLY".equals(type), AlertEventDO::getEventType, "SUSPECTED_FLY_ROOM")
+                    .orderByDesc(AlertEventDO::getEventTime).orderByDesc(AlertEventDO::getId);
+            IPage<AlertEventDO> page = alertEventMapper.selectPage(new Page<>(pn, ps), w);
+            return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x -> {
+                DashboardDetailsRespVO.ItemVO item = detailItem(x.getId(), x.getRoomId(),
+                        firstNotBlank(x.getEventTitle(), "风险告警"), firstNotBlank(x.getEventBrief(), "等待核查"), "待处理", x.getEventTime());
+                item.setRoomNo(x.getRoomNo());
+                item.setDeviceMac(x.getDeviceMac());
+                return item;
+            }).collect(Collectors.toList()));
+        }
+        if ("REVIEW".equals(type) || "POOR_REVIEW".equals(type)) {
+            LambdaQueryWrapper<EvaluateDO> w = new LambdaQueryWrapper<EvaluateDO>()
+                    .eq(EvaluateDO::getStoreId, storeId).eq(EvaluateDO::getDeleted, false)
+                    .eq(EvaluateDO::getStatus, 1).between(EvaluateDO::getScore, 1, 5)
+                    .ge(EvaluateDO::getCreateTime, reviewFrom).lt(EvaluateDO::getCreateTime, dayEnd)
+                    .le("POOR_REVIEW".equals(type), EvaluateDO::getScore, 2)
+                    .orderByDesc(EvaluateDO::getCreateTime).orderByDesc(EvaluateDO::getId);
+            IPage<EvaluateDO> page = evaluateMapper.selectPage(new Page<>(pn, ps), w);
+            return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x -> {
+                DashboardDetailsRespVO.ItemVO item = detailItem(x.getId(), x.getRoomId(), "住客评价", firstNotBlank(x.getContent(), "无文字评价"),
+                        x.getScore() <= 2 ? "差评待关注" : "已评价", x.getCreateTime());
+                item.setScore(x.getScore());
+                return item;
+            }).collect(Collectors.toList()));
+        }
+        if ("WORK_ORDER".equals(type)) {
+            IPage<RoomExtensionDO> page = roomExtensionMapper.selectPage(new Page<>(pn, ps), new LambdaQueryWrapper<RoomExtensionDO>()
+                    .eq(RoomExtensionDO::getStoreId, storeId).eq(RoomExtensionDO::getStatus, 0)
+                    .eq(RoomExtensionDO::getDeleted, false).orderByDesc(RoomExtensionDO::getCreateTime).orderByDesc(RoomExtensionDO::getId));
+            return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x ->
+                    detailItem(x.getId(), x.getRoomId(), "客需待办", firstNotBlank(x.getRemark(), x.getReason(), "等待处理"), "待处理", x.getCreateTime()))
+                    .collect(Collectors.toList()));
+        }
+        if ("CARD".equals(type)) {
+            IPage<CardRecordDO> page = cardRecordMapper.selectPage(new Page<>(pn, ps), new LambdaQueryWrapper<CardRecordDO>()
+                    .eq(CardRecordDO::getStoreId, storeId).eq(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE)
+                    .eq(CardRecordDO::getDeleted, false).orderByDesc(CardRecordDO::getCreateTime).orderByDesc(CardRecordDO::getId));
+            return pageDetails(storeId, result, page.getTotal(), page.getRecords().stream().map(x ->
+                    detailItem(x.getId(), x.getRoomId(), "待写卡确认", firstNotBlank(x.getCardType(), "房卡"), "待确认", x.getCreateTime()))
+                    .collect(Collectors.toList()));
+        }
+        if ("CHAT".equals(type)) {
+            // 两张消息表都需纳入未读数；合并后排序分页，避免只展示其中一种造成不一致。
+            List<DashboardDetailsRespVO.ItemVO> items = new ArrayList<>();
+            chatRecordMapper.selectList(new LambdaQueryWrapper<ChatRecordDO>()
+                    .eq(ChatRecordDO::getStoreId, storeId).eq(ChatRecordDO::getStatus, 0).eq(ChatRecordDO::getDeleted, false))
+                    .forEach(x -> items.add(detailItem(x.getId(), null, "客人聊天消息", firstNotBlank(x.getText(), "未读消息"), "未读", x.getCreateTime())));
+            messageMapper.selectList(new LambdaQueryWrapper<MessageDO>()
+                    .eq(MessageDO::getStoreId, storeId).eq(MessageDO::getStatus, 0).eq(MessageDO::getDeleted, false))
+                    .forEach(x -> items.add(detailItem(x.getId(), null, firstNotBlank(x.getTitle(), "客需消息"),
+                            firstNotBlank(x.getContent(), "未读消息"), "未读", x.getCreateTime())));
+            items.sort(Comparator.comparing(DashboardDetailsRespVO.ItemVO::getOccurredAt,
+                    Comparator.nullsLast(Comparator.reverseOrder())));
+            return sliceDetails(result, items, pn, ps);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的首页详情类型");
+    }
+
+    private DashboardDetailsRespVO.ItemVO baseRoomDetail(RoomDO x) {
+        DashboardDetailsRespVO.ItemVO item = new DashboardDetailsRespVO.ItemVO();
+        item.setId(x.getId());
+        item.setRoomId(x.getId());
+        item.setRoomNo(firstNotBlank(x.getNickNum(), x.getNum(), String.valueOf(x.getId())));
+        return item;
+    }
+
+    private DashboardDetailsRespVO.ItemVO detailItem(Long id, Long roomId, String title, String description,
+                                                       String status, LocalDateTime occurredAt) {
+        DashboardDetailsRespVO.ItemVO item = new DashboardDetailsRespVO.ItemVO();
+        item.setId(id);
+        item.setRoomId(roomId);
+        item.setTitle(title);
+        item.setDescription(description);
+        item.setStatus(status);
+        item.setOccurredAt(occurredAt);
+        return item;
+    }
+
+    private DashboardDetailsRespVO pageDetails(Long storeId, DashboardDetailsRespVO result, long total,
+                                                List<DashboardDetailsRespVO.ItemVO> items) {
+        // 订单、评价、工单等实体仅存 roomId。按当前页房间 ID 批量补齐房号，杜绝显示房间#12345。
+        Set<Long> roomIds = items.stream()
+                .filter(item -> item.getRoomId() != null && isBlank(item.getRoomNo()))
+                .map(DashboardDetailsRespVO.ItemVO::getRoomId)
+                .collect(Collectors.toSet());
+        if (!roomIds.isEmpty()) {
+            Map<Long, RoomDO> map = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                    .eq(RoomDO::getStoreId, storeId).eq(RoomDO::getDeleted, false)
+                    .in(RoomDO::getId, roomIds)).stream()
+                    .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (a, b) -> a));
+            for (DashboardDetailsRespVO.ItemVO item : items) {
+                RoomDO room = map.get(item.getRoomId());
+                if (room != null && isBlank(item.getRoomNo())) {
+                    item.setRoomNo(firstNotBlank(room.getNickNum(), room.getNum(), String.valueOf(room.getId())));
+                }
+            }
+        }
+        result.setTotal(total);
+        result.setList(items);
+        return result;
+    }
+
+    private DashboardDetailsRespVO sliceDetails(DashboardDetailsRespVO result,
+                                                List<DashboardDetailsRespVO.ItemVO> items, int pn, int ps) {
+        result.setTotal((long) items.size());
+        long start = ((long) pn - 1) * ps;
+        if (start >= items.size()) return result;
+        result.setList(items.subList((int) start, (int) Math.min(items.size(), start + ps)));
+        return result;
     }
 
     private void fillRoomStatusChart(DashboardOverviewRespVO resp) {
@@ -460,6 +699,7 @@ public class DashboardServiceImpl implements DashboardService {
     private void fillPendingTasks(DashboardOverviewRespVO resp, Map<String, String> routeMap) {
         DashboardOverviewRespVO.TodaySummaryVO today = resp.getTodaySummary();
         addTaskIfNeeded(resp, "ALERT", "待处理飞房/异常告警", "有未处理风险事件，请优先查看", getRoute(routeMap, "flyRoom"), 3, today.getPendingAlertCount());
+        addTaskIfNeeded(resp, "FLY", "疑似飞房预警", "非入住时段疑似飞房事件", getRoute(routeMap, "flyRoom"), 3, today.getFlyRoomAlertCount());
         addTaskIfNeeded(resp, "WORK_ORDER", "待处理客需/工单", "客人提交的续住、换房、送物、清洁等需求", firstNotBlank(getRoute(routeMap, "roomExtension"), getRoute(routeMap, "chatRecord")), 2, today.getPendingWorkOrderCount());
         addTaskIfNeeded(resp, "CHAT", "未读聊天消息", "客人与前台沟通消息未读", getRoute(routeMap, "chatRecord"), 2, today.getUnreadChatCount());
         addTaskIfNeeded(resp, "CHECKOUT", "今日应退房", "建议前台提前确认续住或退房", getRoute(routeMap, "liveOrder"), 1, today.getTodayCheckoutDueCount());

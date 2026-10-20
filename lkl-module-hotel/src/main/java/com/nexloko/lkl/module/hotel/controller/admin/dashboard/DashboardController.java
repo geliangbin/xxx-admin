@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.dashboard;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardDetailsRespVO;
 import com.nexloko.lkl.module.hotel.service.dashboard.DashboardService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -37,5 +38,16 @@ public class DashboardController {
     @PreAuthorize("@ss.hasPermission('hotel:dashboard:query')")
     public CommonResult<DashboardOverviewRespVO> getOverview(@RequestParam("storeId") Long storeId) {
         return success(dashboardService.getOverview(storeId));
+    }
+
+    @GetMapping("/details")
+    @Operation(summary = "首页指标/待办详情，返回真实数据分页")
+    @PreAuthorize("@ss.hasPermission('hotel:dashboard:query')")
+    public CommonResult<DashboardDetailsRespVO> getDetails(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam("type") String type,
+            @RequestParam(value = "pageNo", defaultValue = "1") Integer pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize) {
+        return success(dashboardService.getDetails(storeId, type, pageNo, pageSize));
     }
 }

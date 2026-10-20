@@ -51,6 +51,16 @@ public class DashboardOverviewRespVO {
     @Schema(description = "房态图表数据")
     private List<NameValueVO> roomStatusChart = new ArrayList<>();
 
+    @Schema(description = "近7个自然日已评价住客体验")
+    private ReviewSummaryVO reviewSummary = new ReviewSummaryVO();
+
+    @Data
+    public static class ReviewSummaryVO {
+        private Long reviewCount = 0L;
+        private Long negativeCount = 0L;
+        private BigDecimal averageScore = BigDecimal.ZERO;
+    }
+
     @Schema(description = "首页可跳转路由，key 为业务入口，value 为 system_menu 中解析出的真实路由")
     private Map<String, String> routes = new LinkedHashMap<>();
 
@@ -109,6 +119,8 @@ public class DashboardOverviewRespVO {
         private Long unreadChatCount = 0L;
         private Long pendingWorkOrderCount = 0L;
         private Long pendingAlertCount = 0L;
+        /** 未处理的疑似飞房事件，不混入其他告警。 */
+        private Long flyRoomAlertCount = 0L;
         private Long failedNotifyCount = 0L;
     }
 
