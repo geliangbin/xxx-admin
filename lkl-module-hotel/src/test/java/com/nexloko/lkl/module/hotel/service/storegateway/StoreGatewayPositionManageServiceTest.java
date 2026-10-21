@@ -129,6 +129,37 @@ class StoreGatewayPositionManageServiceTest {
     }
 
     @Test
+    void legacyUniqueSlotMustBlockEvenAnUnboundGateway() {
+        when(userStoreService.hasStorePermission(100L)).thenReturn(true);
+        when(deviceMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.singletonList(device("50")));
+        when(bindMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.emptyList());
+        when(bindMapper.countLegacyPositionSlotIndex()).thenReturn(1);
+        when(bindMapper.countLegacyPositionSlotOccupancy()).thenReturn(1);
+
+        StoreGatewayCandidateRespVO row = service.candidates(100L, null, "000D").get(0);
+        assertFalse(row.getBindable());
+        assertEquals("INDEX_BLOCKED", row.getBindStatus());
+        assertTrue(row.getBindHint().contains("索引升级"));
+    }
+
+    @Test
+    void migratedUniqueSlotAllowsAnotherUnboundGateway() {
+        when(userStoreService.hasStorePermission(100L)).thenReturn(true);
+        when(deviceMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.singletonList(device("50")));
+        when(bindMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.emptyList());
+        when(bindMapper.countLegacyPositionSlotIndex()).thenReturn(0);
+
+        StoreGatewayCandidateRespVO row = service.candidates(100L, null, "000D").get(0);
+        assertTrue(row.getBindable());
+        assertEquals("AVAILABLE", row.getBindStatus());
+        verify(bindMapper, never()).countLegacyPositionSlotOccupancy();
+    }
+
+    @Test
     void unsupportedHardwareVersionIsVisibleButNotBindable() {
         when(userStoreService.hasStorePermission(100L)).thenReturn(true);
         when(deviceMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.singletonList(device("99")));

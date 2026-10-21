@@ -31,6 +31,8 @@ import com.nexloko.lkl.module.hotel.enums.GatewaySubTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.dao.DuplicateKeyException;
+import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -756,7 +758,14 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(GATEWAY_ALREADY_BOUND);
         }
 
-        // 5. 创建设备绑定记录
+        // 5. DB constraint preflight: legacy uk_active_room_role_position reserves
+        // only one slot (0, GATEWAY, 1) across the whole database, unrelated to
+        // device occupancy. Fail with an actionable error rather than raw SQL 500.
+        if (roomDeviceBindMapper.countLegacyPositionSlotIndex() > 0
+                && roomDeviceBindMapper.countLegacyPositionSlotOccupancy() > 0) {
+            throw exception(GATEWAY_POSITION_INDEX_NEEDS_UPGRADE);
+        }
+
         RoomDeviceBindDO bind = RoomDeviceBindDO.builder()
                 .storeId(storeId)
                 .roomId(0L)
@@ -771,7 +780,20 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .bindTime(LocalDateTime.now())
                 .operatorName(getOperatorName())
                 .build();
-        roomDeviceBindMapper.insert(bind);
+        try {
+            roomDeviceBindMapper.insert(bind);
+        } catch (DuplicateKeyException duplicate) {
+            // A simultaneous request may bind this device after our previous read.
+            // Preserve the database as the final arbiter; do not insert a record.
+            if (HotelUniqueCodeUtils.isDuplicateForIndex(duplicate, "uk_active_room_role_position")) {
+                throw exception(GATEWAY_POSITION_INDEX_NEEDS_UPGRADE);
+            }
+            if (HotelUniqueCodeUtils.isDuplicateForIndex(duplicate, "uk_active_device_id")
+                    || HotelUniqueCodeUtils.isDuplicateForIndex(duplicate, "uk_active_device_mac")) {
+                throw exception(GATEWAY_ALREADY_BOUND);
+            }
+            throw duplicate;
+        }
 
         // 6. 记录绑定流水
         DeviceBindRecordDO record = DeviceBindRecordDO.builder()

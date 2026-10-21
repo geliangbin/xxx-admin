@@ -921,6 +921,9 @@ public interface ErrorCodeConstants {
 
     ErrorCode GATEWAY_UNBIND_ROOM_ERROR = new ErrorCode(1_020_030_006, "该网关绑定在房间上，请使用房间解绑接口");
 
+    ErrorCode GATEWAY_POSITION_INDEX_NEEDS_UPGRADE = new ErrorCode(1_020_030_007,
+            "位置网关数据库唯一索引尚未升级，请联系管理员执行位置网关索引迁移脚本");
+
     ErrorCode LIVE_ORDER_REQ_REQUIRED = new ErrorCode(1020000001, "入住单请求参数不能为空");
 
     ErrorCode LIVE_ORDER_STORE_ID_REQUIRED = new ErrorCode(1020000003, "请选择门店后再操作入住单");

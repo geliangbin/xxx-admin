@@ -276,6 +276,11 @@ public class StoreGatewayPositionManageService {
                 : roomMapper.selectBatchIds(allowedRoomIds).stream()
                 .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (x,y) -> x));
 
+        // Display and submission must honor the SAME physical constraint.
+        // Before the DB migration, the original index reserves (0,GATEWAY,1)
+        // for a single location gateway across all stores, even if the device is free.
+        boolean legacySlotOccupied = bindMapper.countLegacyPositionSlotIndex() > 0
+                && bindMapper.countLegacyPositionSlotOccupancy() > 0;
         List<StoreGatewayCandidateRespVO> result = new ArrayList<>(devices.size());
         for (DeviceDO d : devices) {
             StoreGatewayCandidateRespVO vo = new StoreGatewayCandidateRespVO();
@@ -320,9 +325,13 @@ public class StoreGatewayPositionManageService {
                 vo.setBindingDescription("未绑定");
                 vo.setBindHint(gatewayType == null ? "硬件版本不属于支持的 WiFi/蓝牙网关，请核对产品型号"
                         : "设备 MAC 必须为 12 位十六进制字符");
+            } else if (legacySlotOccupied) {
+                vo.setBindable(false); vo.setBindStatus("INDEX_BLOCKED");
+                vo.setBindingDescription("设备未绑定 · 暂不可用");
+                vo.setBindHint("当前数据库仍使用旧版位置唯一索引，需管理员完成索引升级");
             } else {
                 vo.setBindable(true); vo.setBindStatus("AVAILABLE");
-                vo.setBindingDescription("未绑定"); vo.setBindHint("可绑定到当前门店的固定位置");
+                vo.setBindingDescription("未绑定"); vo.setBindHint("可绑定");
             }
             result.add(vo);
         }

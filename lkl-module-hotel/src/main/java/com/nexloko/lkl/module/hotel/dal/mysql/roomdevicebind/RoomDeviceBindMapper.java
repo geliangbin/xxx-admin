@@ -21,6 +21,21 @@ import java.util.List;
 @Mapper
 public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
 
+    /**
+     * Detect the legacy room-slot index: it treats every room_id=0 position gateway as
+     * the same room/role/slot. The migration replaces that key with a room-only
+     * functional index. This read is intentionally non-mutating.
+     */
+    @Select("SELECT COUNT(*) FROM information_schema.STATISTICS " +
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'h_room_device_bind' " +
+            "AND INDEX_NAME = 'uk_active_room_role_position' AND COLUMN_NAME = 'active_room_id'")
+    int countLegacyPositionSlotIndex();
+
+    /** Exact indexed key that caused Duplicate entry '0-GATEWAY-1'. */
+    @Select("SELECT COUNT(*) FROM h_room_device_bind " +
+            "WHERE active_room_id = 0 AND active_bind_role = 'GATEWAY' AND active_position_no = 1")
+    int countLegacyPositionSlotOccupancy();
+
     /** Current-read locks used only in platform emergency unbind transaction. */
     @Select("SELECT * FROM h_room_device_bind WHERE device_id = #{gatewayId} AND deleted=0 FOR UPDATE")
     List<RoomDeviceBindDO> selectActiveGatewayRowsForUpdate(@Param("gatewayId") Long gatewayId);
@@ -380,7 +395,7 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
         }
         return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
                 .eq(RoomDeviceBindDO::getStoreId, storeId)
-                .eq(RoomDeviceBindDO::getRoomId, 0)
+                .and(w -> w.eq(RoomDeviceBindDO::getRoomId, 0L).or().isNull(RoomDeviceBindDO::getRoomId))
                 .eq(RoomDeviceBindDO::getDeviceType, 7)
                 .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
                 .eq(RoomDeviceBindDO::getDeleted, false)
