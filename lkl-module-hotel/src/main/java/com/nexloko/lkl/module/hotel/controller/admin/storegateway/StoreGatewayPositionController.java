@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionSummaryVO;
+import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayCandidateRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
 import com.nexloko.lkl.module.hotel.service.storegateway.StoreGatewayPositionManageService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
+import java.util.List;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -37,6 +39,16 @@ public class StoreGatewayPositionController {
     @PreAuthorize("@ss.hasPermission('hotel:room:query')")
     public CommonResult<PageResult<StoreGatewayPositionRespVO>> page(@Valid StoreGatewayPositionPageReqVO req) {
         return success(service.page(req));
+    }
+
+    @GetMapping("/candidates")
+    @Operation(summary = "按类型和关键词搜索可绑定的固定位置网关，最多 50 条")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<List<StoreGatewayCandidateRespVO>> candidates(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam("subType") String subType,
+            @RequestParam("keyword") String keyword) {
+        return success(service.candidates(storeId, subType, keyword));
     }
 
     @PostMapping("/bind")

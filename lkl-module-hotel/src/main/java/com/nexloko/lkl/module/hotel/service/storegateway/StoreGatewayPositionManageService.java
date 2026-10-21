@@ -5,6 +5,7 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionSummaryVO;
+import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayCandidateRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -191,6 +192,49 @@ public class StoreGatewayPositionManageService {
             rows.add(vo);
         }
         return rows;
+    }
+
+
+    /**
+     * PC 位置绑定候选设备。按网关硬件类型 + 搜索词查询，固定上限 50 条；
+     * 不依赖 h_device.bind_status（可能滞后），而是查询真实有效绑定关系。
+     * 仅查询未被任何门店或房间绑定的网关；不提供跨门店已绑定设备搜索。
+     */
+    public List<StoreGatewayCandidateRespVO> candidates(Long storeId, String subType, String keyword) {
+        requireStore(storeId);
+        String type = subType == null ? "" : subType.trim().toUpperCase(Locale.ROOT);
+        if (!"WIFI".equals(type) && !"BLE".equals(type)) {
+            throw new IllegalArgumentException("请选择 WiFi 或 BLE 网关类型");
+        }
+        String raw = keyword == null ? "" : keyword.trim();
+        if (raw.length() < 4 || raw.length() > 100) {
+            throw new IllegalArgumentException("请输入至少 4 位且不超过 100 位的设备标识、名称或 MAC");
+        }
+        String normalizedMacKeyword = raw.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
+        LambdaQueryWrapper<DeviceDO> wrapper = new LambdaQueryWrapper<DeviceDO>()
+                .eq(DeviceDO::getDeviceType, 7)
+                .eq(DeviceDO::getDeleted, false)
+                .eq(DeviceDO::getHardwareVersion, "WIFI".equals(type) ? "50" : "51")
+                .and(w -> {
+                    w.like(DeviceDO::getDeviceName, raw)
+                            .or().like(DeviceDO::getDeviceSn, raw);
+                    if (!normalizedMacKeyword.isEmpty()) {
+                        w.or().like(DeviceDO::getDeviceMac, normalizedMacKeyword);
+                    }
+                })
+                .notExists("SELECT 1 FROM h_room_device_bind b WHERE b.deleted = 0 "
+                        + "AND (b.device_id = h_device.id OR b.device_mac = h_device.device_mac)")
+                .orderByDesc(DeviceDO::getId)
+                .last("LIMIT 50"); // 上限是代码常量，不接受客户端的 SQL 参数
+        return deviceMapper.selectList(wrapper).stream().map(d -> {
+            StoreGatewayCandidateRespVO vo = new StoreGatewayCandidateRespVO();
+            vo.setId(d.getId());
+            vo.setDeviceMac(d.getDeviceMac());
+            vo.setDeviceName(d.getDeviceName());
+            vo.setHardwareVersion(d.getHardwareVersion());
+            vo.setOnlineStatus(d.getOnlineStatus());
+            return vo;
+        }).collect(Collectors.toList());
     }
 
     @Transactional(rollbackFor = Exception.class)

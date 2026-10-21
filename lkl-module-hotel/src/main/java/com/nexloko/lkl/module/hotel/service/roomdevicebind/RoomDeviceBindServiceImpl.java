@@ -213,6 +213,12 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (device == null) {
             throw exception(DEVICE_NOT_EXISTS);
         }
+        // 房间网关与固定位置网关共用设备行锁，防止跨入口并发争抢同一网关。
+        // 锁定后再检查 h_room_device_bind 的真实有效关系。
+        if (Integer.valueOf(7).equals(device.getDeviceType())
+                && deviceMapper.lockGatewayForPhysicalBinding(device.getId()) == null) {
+            throw exception(DEVICE_NOT_EXISTS);
+        }
 
         // 1. 查询该设备当前是否已经绑定到其它房间。
         RoomDeviceBindDO existsDeviceBind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
@@ -703,6 +709,16 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             throw exception(GATEWAY_BIND_PARAM_ERROR);
         }
 
+        // PC 和 B 端共用本方法：业务层必须校验门店，不能只依赖某个 Controller。
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
+        // 同一设备的房间绑定、位置绑定和物理绑定必须争用相同的行锁。
+        // 先锁后检查当前有效绑定，避免两个管理员并发通过“未绑定”校验。
+        if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) {
+            throw exception(DEVICE_NOT_EXISTS);
+        }
+
         // 2. 根据 subType 获取 hardware_version
         DeviceTypeEnum deviceTypeEnum = DeviceTypeEnum.GATEWAY;
         List<String> hardwareVersions = deviceTypeEnum.getHardwareVersions(subType);
@@ -796,11 +812,22 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (!Integer.valueOf(7).equals(bind.getDeviceType()) || !"GATEWAY".equals(bind.getBindRole())) {
             throw exception(GATEWAY_UNBIND_ROOM_ERROR);
         }
+        // B 端只有 bindId 入参，同样必须校验该 bindId 所属门店是否授权。
+        if (!hasStorePermission(bind.getStoreId())) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
         Long deviceId = bind.getDeviceId();
         String deviceMac = bind.getDeviceMac();
         // 检查并锁定有效拓扑/子设备房间关联，避免删除父绑定后留下无主关系。
         if (deviceId != null) {
             if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) { throw exception(DEVICE_NOT_EXISTS); }
+            // 加锁后重新确认未被并发请求删除/换绑，否则会产生重复解绑流水。
+            RoomDeviceBindDO lockedBind = roomDeviceBindMapper.selectById(bindId);
+            if (lockedBind == null || Boolean.TRUE.equals(lockedBind.getDeleted())
+                    || !Objects.equals(lockedBind.getDeviceId(), deviceId)
+                    || !Objects.equals(lockedBind.getStoreId(), bind.getStoreId())) {
+                throw exception(GATEWAY_BIND_NOT_FOUND);
+            }
             if (!selfIotCommandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
                     .eq(SelfIotCommandDO::getGatewayDeviceId, deviceId)
                     .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
@@ -816,7 +843,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
 
         // 2. 逻辑删除绑定记录
-        roomDeviceBindMapper.logicDeleteById(bindId, getOperatorName());
+        if (roomDeviceBindMapper.logicDeleteById(bindId, getOperatorName()) != 1) {
+            throw exception(GATEWAY_BIND_NOT_FOUND);
+        }
 
         // 3. 记录解绑流水
         DeviceBindRecordDO record = DeviceBindRecordDO.builder()
