@@ -42,11 +42,11 @@ public class StoreGatewayPositionController {
     }
 
     @GetMapping("/candidates")
-    @Operation(summary = "按类型和关键词搜索可绑定的固定位置网关，最多 50 条")
+    @Operation(summary = "模糊搜索网关设备（包含已绑定设备及占用位置），最多 50 条")
     @PreAuthorize("@ss.hasPermission('hotel:room:update')")
     public CommonResult<List<StoreGatewayCandidateRespVO>> candidates(
             @RequestParam("storeId") Long storeId,
-            @RequestParam("subType") String subType,
+            @RequestParam(value = "subType", required = false) String subType,
             @RequestParam("keyword") String keyword) {
         return success(service.candidates(storeId, subType, keyword));
     }

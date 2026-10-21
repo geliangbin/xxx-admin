@@ -8,10 +8,15 @@ import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewa
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayCandidateRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.GatewaySubTypeEnum;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
@@ -31,6 +36,8 @@ import java.util.stream.Collectors;
 public class StoreGatewayPositionManageService {
     @Resource private RoomDeviceBindMapper bindMapper;
     @Resource private DeviceMapper deviceMapper;
+    @Resource private StoreMapper storeMapper;
+    @Resource private RoomMapper roomMapper;
     @Resource private SelfIotGatewayTopologyMapper topologyMapper;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private RoomDeviceBindService roomDeviceBindService;
@@ -196,45 +203,135 @@ public class StoreGatewayPositionManageService {
 
 
     /**
-     * PC 位置绑定候选设备。按网关硬件类型 + 搜索词查询，固定上限 50 条；
-     * 不依赖 h_device.bind_status（可能滞后），而是查询真实有效绑定关系。
-     * 仅查询未被任何门店或房间绑定的网关；不提供跨门店已绑定设备搜索。
+     * 搜索 h_device 中的真实网关，绝不因为已绑定而在 SQL 中排除。
+     * 支持 MAC / SN / 名称 / 产品名模糊查询；按设备表硬件版本判别 WiFi/蓝牙。
+     * 最多 50 条；使用第二次批量查询匹配有效绑定（设备 ID 或 MAC），避免 N+1。
+     * 当前绑定的门店/房号仅对有对应门店权限的管理员展示。
      */
     public List<StoreGatewayCandidateRespVO> candidates(Long storeId, String subType, String keyword) {
         requireStore(storeId);
         String type = subType == null ? "" : subType.trim().toUpperCase(Locale.ROOT);
-        if (!"WIFI".equals(type) && !"BLE".equals(type)) {
-            throw new IllegalArgumentException("请选择 WiFi 或 BLE 网关类型");
+        if (!type.isEmpty() && GatewaySubTypeEnum.fromCode(type) == null) {
+            throw new IllegalArgumentException("仅支持全部类型、WiFi 网关或蓝牙网关");
         }
         String raw = keyword == null ? "" : keyword.trim();
         if (raw.length() < 4 || raw.length() > 100) {
-            throw new IllegalArgumentException("请输入至少 4 位且不超过 100 位的设备标识、名称或 MAC");
+            throw new IllegalArgumentException("请输入 4 至 100 位 MAC、SN、设备名称或产品名称");
         }
-        String normalizedMacKeyword = raw.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
-        LambdaQueryWrapper<DeviceDO> wrapper = new LambdaQueryWrapper<DeviceDO>()
+        // 不能从中文产品名称提取 A-F 拼凑 MAC 关键字，以免出现无关命中。
+        String macKey = raw.matches("[0-9a-fA-F:：\\-\\s]+")
+                ? raw.replaceAll("[^0-9a-fA-F]", "").toUpperCase(Locale.ROOT) : "";
+        LambdaQueryWrapper<DeviceDO> query = new LambdaQueryWrapper<DeviceDO>()
                 .eq(DeviceDO::getDeviceType, 7)
                 .eq(DeviceDO::getDeleted, false)
-                .eq(DeviceDO::getHardwareVersion, "WIFI".equals(type) ? "50" : "51")
                 .and(w -> {
                     w.like(DeviceDO::getDeviceName, raw)
-                            .or().like(DeviceDO::getDeviceSn, raw);
-                    if (!normalizedMacKeyword.isEmpty()) {
-                        w.or().like(DeviceDO::getDeviceMac, normalizedMacKeyword);
-                    }
-                })
-                .notExists("SELECT 1 FROM h_room_device_bind b WHERE b.deleted = 0 "
-                        + "AND (b.device_id = h_device.id OR b.device_mac = h_device.device_mac)")
-                .orderByDesc(DeviceDO::getId)
-                .last("LIMIT 50"); // 上限是代码常量，不接受客户端的 SQL 参数
-        return deviceMapper.selectList(wrapper).stream().map(d -> {
+                            .or().like(DeviceDO::getDeviceSn, raw)
+                            .or().like(DeviceDO::getProductName, raw);
+                    if (macKey.length() >= 4) w.or().like(DeviceDO::getDeviceMac, macKey);
+                });
+        if (!type.isEmpty()) {
+            query.in(DeviceDO::getHardwareVersion, GatewaySubTypeEnum.fromCode(type).getHardwareVersions());
+        }
+        query.orderByDesc(DeviceDO::getId).last("LIMIT 50");
+        List<DeviceDO> devices = deviceMapper.selectList(query);
+        if (devices == null || devices.isEmpty()) return Collections.emptyList();
+
+        Set<Long> ids = devices.stream().map(DeviceDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<String> macs = devices.stream().map(d -> normalizedMac(d.getDeviceMac()))
+                .filter(s -> !s.isEmpty()).collect(Collectors.toSet());
+        List<RoomDeviceBindDO> active = Collections.emptyList();
+        if (!ids.isEmpty() || !macs.isEmpty()) {
+            LambdaQueryWrapper<RoomDeviceBindDO> boundQuery = new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .and(w -> {
+                        if (!ids.isEmpty()) w.in(RoomDeviceBindDO::getDeviceId, ids);
+                        if (!ids.isEmpty() && !macs.isEmpty()) w.or();
+                        if (!macs.isEmpty()) w.in(RoomDeviceBindDO::getDeviceMac, macs);
+                    });
+            active = bindMapper.selectList(boundQuery);
+        }
+        if (active == null) active = Collections.emptyList();
+        Map<Long, List<RoomDeviceBindDO>> byId = new HashMap<>();
+        Map<String, List<RoomDeviceBindDO>> byMac = new HashMap<>();
+        for (RoomDeviceBindDO bind : active) {
+            if (bind.getDeviceId() != null) byId.computeIfAbsent(bind.getDeviceId(), x -> new ArrayList<>()).add(bind);
+            String mac = normalizedMac(bind.getDeviceMac());
+            if (!mac.isEmpty()) byMac.computeIfAbsent(mac, x -> new ArrayList<>()).add(bind);
+        }
+
+        // 只读取本账号有权限的门店、房间名字；绝不泄露其它门店的具体位置。
+        Set<Long> allowedStoreIds = new HashSet<>();
+        Set<Long> allowedRoomIds = new HashSet<>();
+        for (RoomDeviceBindDO b : active) {
+            if (b.getStoreId() != null && userStoreService.hasStorePermission(b.getStoreId())) {
+                allowedStoreIds.add(b.getStoreId());
+                if (b.getRoomId() != null && b.getRoomId() > 0) allowedRoomIds.add(b.getRoomId());
+            }
+        }
+        Map<Long, StoreDO> stores = allowedStoreIds.isEmpty() ? Collections.emptyMap()
+                : storeMapper.selectBatchIds(allowedStoreIds).stream()
+                .collect(Collectors.toMap(StoreDO::getId, Function.identity(), (x,y) -> x));
+        Map<Long, RoomDO> rooms = allowedRoomIds.isEmpty() ? Collections.emptyMap()
+                : roomMapper.selectBatchIds(allowedRoomIds).stream()
+                .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (x,y) -> x));
+
+        List<StoreGatewayCandidateRespVO> result = new ArrayList<>(devices.size());
+        for (DeviceDO d : devices) {
             StoreGatewayCandidateRespVO vo = new StoreGatewayCandidateRespVO();
-            vo.setId(d.getId());
-            vo.setDeviceMac(d.getDeviceMac());
-            vo.setDeviceName(d.getDeviceName());
-            vo.setHardwareVersion(d.getHardwareVersion());
+            vo.setId(d.getId()); vo.setDeviceMac(normalizedMac(d.getDeviceMac()));
+            vo.setDeviceName(d.getDeviceName()); vo.setProductName(d.getProductName());
+            vo.setDeviceSn(d.getDeviceSn()); vo.setHardwareVersion(d.getHardwareVersion());
             vo.setOnlineStatus(d.getOnlineStatus());
-            return vo;
-        }).collect(Collectors.toList());
+            GatewaySubTypeEnum gatewayType = GatewaySubTypeEnum.fromHardwareVersion(d.getHardwareVersion());
+            vo.setSubType(gatewayType == null ? "UNKNOWN" : gatewayType.getCode());
+            Set<RoomDeviceBindDO> matches = new LinkedHashSet<>();
+            matches.addAll(byId.getOrDefault(d.getId(), Collections.emptyList()));
+            matches.addAll(byMac.getOrDefault(normalizedMac(d.getDeviceMac()), Collections.emptyList()));
+            if (matches.size() > 1) {
+                vo.setBindable(false); vo.setBindStatus("CONFLICT");
+                vo.setBindingDescription("存在多条有效绑定关系");
+                vo.setBindHint("数据冲突，须先由管理员修复绑定关系");
+            } else if (!matches.isEmpty()) {
+                RoomDeviceBindDO bound = matches.iterator().next();
+                vo.setBindable(false);
+                boolean isRoom = bound.getRoomId() != null && bound.getRoomId() > 0L;
+                vo.setBindStatus(isRoom ? "ROOM" : "POSITION");
+                if (bound.getStoreId() == null || !allowedStoreIds.contains(bound.getStoreId())) {
+                    vo.setBindingDescription("已绑定其他门店（位置无权查看）");
+                } else {
+                    StoreDO store = stores.get(bound.getStoreId());
+                    String storeName = store == null ? "当前授权门店" : store.getName();
+                    if (isRoom) {
+                        RoomDO room = rooms.get(bound.getRoomId());
+                        String roomName = room == null ? null : room.getNum();
+                        if (roomName == null || roomName.trim().isEmpty()) roomName = room == null ? null : room.getNickNum();
+                        if (roomName == null || roomName.trim().isEmpty()) roomName = room == null ? null : room.getName();
+                        vo.setBindingDescription(storeName + " / 房间 " + (roomName == null ? "房号未记录" : roomName));
+                    } else {
+                        vo.setBindingDescription(storeName + " / 固定位置 " +
+                                (bound.getPosition() == null || bound.getPosition().trim().isEmpty()
+                                        ? "未记录位置" : bound.getPosition()));
+                    }
+                }
+                vo.setBindHint("该网关已有有效归属，必须先走正常解绑流程；不可直接覆盖绑定");
+            } else if (gatewayType == null || !normalizedMac(d.getDeviceMac()).matches("[0-9A-F]{12}")) {
+                vo.setBindable(false); vo.setBindStatus("INVALID");
+                vo.setBindingDescription("未绑定");
+                vo.setBindHint(gatewayType == null ? "硬件版本不属于支持的 WiFi/蓝牙网关，请核对产品型号"
+                        : "设备 MAC 必须为 12 位十六进制字符");
+            } else {
+                vo.setBindable(true); vo.setBindStatus("AVAILABLE");
+                vo.setBindingDescription("未绑定"); vo.setBindHint("可绑定到当前门店的固定位置");
+            }
+            result.add(vo);
+        }
+        return result;
+    }
+
+    private String normalizedMac(String mac) {
+        return mac == null ? "" : mac.replace(":", "").replace("-", "")
+                .replace(" ", "").trim().toUpperCase(Locale.ROOT);
     }
 
     @Transactional(rollbackFor = Exception.class)

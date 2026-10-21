@@ -728,6 +728,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
         // 3. 校验设备是否已绑定
         String normalizedMac = normalizeMac(deviceMac);
+        // 物理 MAC 为 6 字节，在管理系统中使用 12 位十六进制字符表达。
+        if (!normalizedMac.matches("[0-9A-F]{12}")) {
+            throw exception(GATEWAY_BIND_PARAM_ERROR);
+        }
         RoomDeviceBindDO existingBind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizedMac);
         if (existingBind != null) {
             // 设备已绑定到其他位置
@@ -778,6 +782,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .deviceId(deviceId)
                 .deviceMac(normalizedMac)
                 .deviceType(7)
+                .productName(device.getProductName())
                 .bindRole("GATEWAY")
                 .positionNo(0)
                 .position(position.trim())
@@ -856,6 +861,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 .deviceId(deviceId)
                 .deviceMac(deviceMac)
                 .deviceType(7)
+                .productName(bind.getProductName())
                 .bindRole("GATEWAY")
                 .positionNo(0)
                 .position(bind.getPosition())
