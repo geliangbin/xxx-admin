@@ -25,6 +25,9 @@ import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.service.chatrecord.ChatRecordService;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -183,6 +186,9 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     private RoomExtensionMapper roomExtensionMapper;
 
     @Resource
+    private UserStoreService userStoreService;
+
+    @Resource
     private ChatRecordMapper chatRecordMapper;
 
     @Resource
@@ -304,6 +310,11 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
     public PageResult<RoomExtensionDO> getRoomExtensionPage(RoomExtensionPageReqVO pageReqVO) {
         if (pageReqVO == null) {
             throw exception(ROOM_EXTENSION_PARAM_REQUIRED);
+        }
+        // 分类工单页必须按被授权的门店分页，防止通过请求参数跨门店读取订单/住客信息。
+        Long storeId = pageReqVO.getStoreId();
+        if (storeId == null || !userStoreService.getLoginAuthorizedStoreIds().contains(storeId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该门店工单");
         }
         return roomExtensionMapper.selectPage(pageReqVO);
     }

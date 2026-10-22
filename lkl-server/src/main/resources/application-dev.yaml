@@ -74,9 +74,9 @@ spring:
 # Quartz 配置项，对应 QuartzProperties 配置类
 spring:
   quartz:
-    auto-startup: ${LKL_SCHEDULING_ENABLED:false} # 本地 dev 默认关闭 Quartz；需要联调定时任务时设置 LKL_SCHEDULING_ENABLED=true
+    auto-startup: false # dev 强制不启动 Quartz；不允许环境变量覆盖
     scheduler-name: ${spring.application.name:lkl-server}-${spring.profiles.active:default}-scheduler # Scheduler 名字：按应用+环境隔离，避免不同环境共用 Quartz JDBC 表抢任务
-    job-store-type: jdbc # Job 存储器类型。默认为 memory 表示内存，可选 jdbc 使用数据库。
+    job-store-type: memory # dev 仅使用内存存储，绝不访问共享 QRTZ 表。
     wait-for-jobs-to-complete-on-shutdown: true # 应用关闭时，是否等待定时任务执行完成。默认为 false ，建议设置为 true
     properties: # 添加 Quartz Scheduler 附加属性，更多可以看 http://www.quartz-scheduler.org/documentation/2.4.0-SNAPSHOT/configuration.html 文档
       org:
@@ -85,13 +85,7 @@ spring:
           scheduler:
             instanceName: ${spring.quartz.scheduler-name}
             instanceId: AUTO # 自动生成 instance ID
-          # JobStore 相关配置
-          jobStore:
-            # JobStore 实现类。可见博客：https://blog.csdn.net/weixin_42458219/article/details/122247162
-            class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
-            isClustered: true # 是集群模式
-            clusterCheckinInterval: 15000 # 集群检查频率，单位：毫秒。默认为 15000，即 15 秒
-            misfireThreshold: 60000 # misfire 阀值，单位：毫秒。
+          # dev 使用 Spring Boot 默认 RAMJobStore，绝不能配置 JDBC JobStore/集群参数。
           # 线程池相关配置
           threadPool:
             threadCount: 25 # 线程池大小。默认为 10 。
@@ -101,10 +95,10 @@ spring:
       initialize-schema: NEVER # 是否自动使用 SQL 初始化 Quartz 表结构。这里设置成 never ，我们手动创建表结构。
 
 # 本地调试总开关：关闭 Redis @Scheduled 定时任务 Bean 的注册。
-# 如需临时联调定时任务，启动前设置环境变量 LKL_SCHEDULING_ENABLED=true。
+# 定时任务统一到 test/prod 环境联调。
 lkl:
   scheduling:
-    enabled: ${LKL_SCHEDULING_ENABLED:false}
+    enabled: false # dev 严格禁止 Quartz 操作与所有 Spring @Scheduled
 
 # 验证码组件自身也带定时清理逻辑；dev 默认设为 0，避免后台线程周期执行影响调试日志。
 aj:

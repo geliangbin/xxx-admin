@@ -22,6 +22,8 @@ public interface DashboardMessageMapper {
             " LEFT JOIN h_live_order lo ON lo.id = cr.order_id AND lo.store_id = #{storeId} AND lo.deleted = 0 " +
             " LEFT JOIN h_room r ON r.id = lo.room_id AND r.store_id = #{storeId} AND r.deleted = 0 " +
             " WHERE cr.store_id = #{storeId} AND cr.deleted = 0 " +
+            " AND (cr.message_type IS NULL OR cr.message_type IN (0,2,3)) " +
+            " <if test='senderType != null'> AND cr.type = #{senderType} </if> " +
             " <if test='source != null'> AND #{source} = 'CHAT_RECORD' </if> " +
             " <if test='status != null'> AND cr.status = #{status} </if> " +
             " <if test='keyword != null'> AND cr.text LIKE CONCAT('%', #{keyword}, '%') </if> " +
@@ -36,6 +38,7 @@ public interface DashboardMessageMapper {
             " LEFT JOIN h_live_order lo ON lo.id = m.order_id AND lo.store_id = #{storeId} AND lo.deleted = 0 " +
             " LEFT JOIN h_room r ON r.id = lo.room_id AND r.store_id = #{storeId} AND r.deleted = 0 " +
             " WHERE m.store_id = #{storeId} AND m.deleted = 0 " +
+            " <if test='senderType != null'> AND 1 = 0 </if> " +
             " <if test='source != null'> AND #{source} = 'MESSAGE' </if> " +
             " <if test='status != null'> AND m.status = #{status} </if> " +
             " <if test='keyword != null'> AND (m.title LIKE CONCAT('%', #{keyword}, '%') OR m.content LIKE CONCAT('%', #{keyword}, '%')) </if> " +
@@ -47,15 +50,15 @@ public interface DashboardMessageMapper {
 
     /** 兼容原有首页“未读/全部”详情，不改变调用方签名。 */
     default long countMessages(Long storeId, boolean unreadOnly, String keyword) {
-        return countMessagesFiltered(storeId, unreadOnly ? 0 : null, null, keyword,
-                null, null, null, null, null);
+        return countMessagesFiltered(storeId, unreadOnly ? 0 : null, "CHAT_RECORD", keyword,
+                null, null, null, null, null, 1);
     }
 
     /** 兼容原有首页聊天详情查询。 */
     default List<DashboardDetailsRespVO.ItemVO> selectMessages(Long storeId, boolean unreadOnly,
                                                                  String keyword, long offset, int limit) {
-        return selectMessagesFiltered(storeId, unreadOnly ? 0 : null, null, keyword,
-                null, null, null, null, null, offset, limit);
+        return selectMessagesFiltered(storeId, unreadOnly ? 0 : null, "CHAT_RECORD", keyword,
+                null, null, null, null, null, 1, offset, limit);
     }
 
     @Select("<script> SELECT (SELECT COUNT(*) " + CHAT_FILTER + ") + (SELECT COUNT(*) " + MESSAGE_FILTER + ") </script>")
@@ -64,7 +67,8 @@ public interface DashboardMessageMapper {
             @Param("source") String source, @Param("keyword") String keyword,
             @Param("orderCode") String orderCode, @Param("roomNo") String roomNo,
             @Param("recordId") Long recordId, @Param("beginTime") LocalDateTime beginTime,
-            @Param("endTime") LocalDateTime endTime);
+            @Param("endTime") LocalDateTime endTime,
+            @Param("senderType") Integer senderType);
 
     @Select("<script> " +
             " SELECT result.id, result.roomId, result.roomNo, result.orderId, result.orderCode, " +
@@ -100,5 +104,6 @@ public interface DashboardMessageMapper {
             @Param("orderCode") String orderCode, @Param("roomNo") String roomNo,
             @Param("recordId") Long recordId, @Param("beginTime") LocalDateTime beginTime,
             @Param("endTime") LocalDateTime endTime,
+            @Param("senderType") Integer senderType,
             @Param("offset") long offset, @Param("limit") int limit);
 }
