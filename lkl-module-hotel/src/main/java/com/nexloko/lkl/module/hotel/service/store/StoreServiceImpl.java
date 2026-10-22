@@ -403,7 +403,7 @@ public class StoreServiceImpl implements StoreService {
 
     @Override
     public StoreCardConfigRespVO getStoreCardConfig(Long storeId) {
-        assertCanManageStoreCardConfig();
+        //assertCanManageStoreCardConfig();
 
         StoreDO store = validateStoreExists(storeId);
         validateCurrentUserCanAccessStore(storeId);
@@ -417,7 +417,7 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_ID_REQUIRED);
         }
 
-        assertCanManageStoreCardConfig();
+        //assertCanManageStoreCardConfig();
 
         StoreDO store = validateStoreExists(reqVO.getStoreId());
         validateCurrentUserCanAccessStore(reqVO.getStoreId());
@@ -448,7 +448,7 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID);
         }
 
-        assertCanManageStoreCardConfig();
+       // assertCanManageStoreCardConfig();
 
         String type = normalizeBaseIdType(reqVO.getBaseIdType());
         String baseId = CardWriteConfigUtil.generateBaseId();
