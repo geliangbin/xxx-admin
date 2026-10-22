@@ -38,6 +38,13 @@ public class DashboardController {
         return success(dashboardService.getOverview(storeId));
     }
 
+    @GetMapping("/work-order-stats")
+    @Operation(summary = "当前门店待处理工单分类数量（6类及其他）")
+    public CommonResult<java.util.List<DashboardOverviewRespVO.WorkOrderTypeCountVO>> getWorkOrderStats(
+            @RequestParam("storeId") Long storeId) {
+        return success(dashboardService.getWorkOrderStats(storeId));
+    }
+
     @GetMapping("/details")
     @Operation(summary = "首页指标/待办详情，返回真实数据分页")
     public CommonResult<DashboardDetailsRespVO> getDetails(

@@ -53,23 +53,39 @@ public interface RoomExtensionMapper extends BaseMapperX<RoomExtensionDO> {
 
 
     default PageResult<RoomExtensionDO> selectPage(RoomExtensionPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<RoomExtensionDO>()
-                .eqIfPresent(RoomExtensionDO::getType, reqVO.getType())
-                .eqIfPresent(RoomExtensionDO::getStoreId, reqVO.getStoreId())
-                .eqIfPresent(RoomExtensionDO::getOrderId, reqVO.getOrderId())
-                .eqIfPresent(RoomExtensionDO::getRoomId, reqVO.getRoomId())
-                .eqIfPresent(RoomExtensionDO::getSubmitPhone, reqVO.getSubmitPhone())
-                .betweenIfPresent(RoomExtensionDO::getBeginTime, reqVO.getBeginTime())
-                .betweenIfPresent(RoomExtensionDO::getEndTime, reqVO.getEndTime())
-                .betweenIfPresent(RoomExtensionDO::getExtendStayTime, reqVO.getExtendStayTime())
-                .eqIfPresent(RoomExtensionDO::getRemark, reqVO.getRemark())
-                .betweenIfPresent(RoomExtensionDO::getCreateTime, reqVO.getCreateTime())
-                .eqIfPresent(RoomExtensionDO::getStatus, reqVO.getStatus())
-                .eqIfPresent(RoomExtensionDO::getUpdateBy, reqVO.getUpdateBy())
-                .eqIfPresent(RoomExtensionDO::getReason, reqVO.getReason())
-                .eqIfPresent(RoomExtensionDO::getArguments, reqVO.getArguments())
-                .eqIfPresent(RoomExtensionDO::getBillId, reqVO.getBillId())
-                .orderByDesc(RoomExtensionDO::getId));
+
+        LambdaQueryWrapperX<RoomExtensionDO> wrapper =
+                new LambdaQueryWrapperX<RoomExtensionDO>()
+                        .eqIfPresent(RoomExtensionDO::getType,
+                                Boolean.TRUE.equals(reqVO.getOtherOnly())
+                                        ? null : reqVO.getType())
+                        .eqIfPresent(RoomExtensionDO::getStoreId, reqVO.getStoreId())
+                        .eqIfPresent(RoomExtensionDO::getOrderId, reqVO.getOrderId())
+                        .eqIfPresent(RoomExtensionDO::getRoomId, reqVO.getRoomId())
+                        .eqIfPresent(RoomExtensionDO::getSubmitPhone, reqVO.getSubmitPhone())
+                        .betweenIfPresent(RoomExtensionDO::getBeginTime, reqVO.getBeginTime())
+                        .betweenIfPresent(RoomExtensionDO::getEndTime, reqVO.getEndTime())
+                        .betweenIfPresent(RoomExtensionDO::getExtendStayTime, reqVO.getExtendStayTime())
+                        .eqIfPresent(RoomExtensionDO::getRemark, reqVO.getRemark())
+                        .betweenIfPresent(RoomExtensionDO::getCreateTime, reqVO.getCreateTime())
+                        .eqIfPresent(RoomExtensionDO::getStatus, reqVO.getStatus())
+                        .eqIfPresent(RoomExtensionDO::getUpdateBy, reqVO.getUpdateBy())
+                        .eqIfPresent(RoomExtensionDO::getReason, reqVO.getReason())
+                        .eqIfPresent(RoomExtensionDO::getArguments, reqVO.getArguments())
+                        .eqIfPresent(RoomExtensionDO::getBillId, reqVO.getBillId());
+
+        // 仅查询其他类型
+        if (Boolean.TRUE.equals(reqVO.getOtherOnly())) {
+            wrapper.and(w -> w
+                    .isNull(RoomExtensionDO::getType)
+                    .or()
+                    .notIn(RoomExtensionDO::getType, 1, 2, 3, 4, 5, 6));
+        }
+
+        // 按 ID 倒序排列
+        wrapper.orderByDesc(RoomExtensionDO::getId);
+
+        return selectPage(reqVO, wrapper);
     }
     /**
      * 查询续住工单上下文（MPJ 联表）

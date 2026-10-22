@@ -1,9 +1,10 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
-/** Activates the persisted lock-log reconciliation loop. */
+/** 保留配置入口；@Scheduled 统一由 LklSchedulingAutoConfiguration 控制。 */
 @Configuration
-@EnableScheduling
-public class GatewayLockLogSchedulingConfiguration {}
+@ConditionalOnProperty(prefix = "lkl.scheduling", name = "enabled", havingValue = "true")
+public class GatewayLockLogSchedulingConfiguration {
+}

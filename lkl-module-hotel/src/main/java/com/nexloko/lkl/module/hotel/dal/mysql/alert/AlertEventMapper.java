@@ -14,13 +14,23 @@ import java.time.LocalDateTime;
 @Mapper
 public interface AlertEventMapper extends BaseMapperX<AlertEventDO> {
 
+
     default PageResult<AlertEventDO> selectPage(AlertEventPageReqVO reqVO) {
+        String excludeEventType = reqVO.getExcludeEventType();
+        if (excludeEventType != null) {
+            excludeEventType = excludeEventType.trim();
+            if (excludeEventType.isEmpty()) {
+                excludeEventType = null;
+            }
+        }
+
         return selectPage(reqVO, new LambdaQueryWrapperX<AlertEventDO>()
                 .eqIfPresent(AlertEventDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(AlertEventDO::getRoomId, reqVO.getRoomId())
                 .likeIfPresent(AlertEventDO::getRoomNo, reqVO.getRoomNo())
                 .likeIfPresent(AlertEventDO::getDeviceMac, reqVO.getDeviceMac())
                 .eqIfPresent(AlertEventDO::getEventType, reqVO.getEventType())
+                .neIfPresent(AlertEventDO::getEventType, excludeEventType)
                 .eqIfPresent(AlertEventDO::getEventLevel, reqVO.getEventLevel())
                 .eqIfPresent(AlertEventDO::getStatus, reqVO.getStatus())
                 .eqIfPresent(AlertEventDO::getNotifyStatus, reqVO.getNotifyStatus())
@@ -29,6 +39,7 @@ public interface AlertEventMapper extends BaseMapperX<AlertEventDO> {
                 .orderByDesc(AlertEventDO::getEventTime)
                 .orderByDesc(AlertEventDO::getId));
     }
+
 
     default AlertEventDO selectRecentDuplicate(Long storeId,
                                                String roomNo,

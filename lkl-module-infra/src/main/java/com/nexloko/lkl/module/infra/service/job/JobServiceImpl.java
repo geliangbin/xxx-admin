@@ -12,6 +12,8 @@ import com.nexloko.lkl.module.infra.dal.dataobject.job.JobDO;
 import com.nexloko.lkl.module.infra.dal.mysql.job.JobMapper;
 import com.nexloko.lkl.module.infra.enums.job.JobStatusEnum;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.stereotype.Service;
@@ -42,9 +44,13 @@ public class JobServiceImpl implements JobService {
     @Resource
     private SchedulerManager schedulerManager;
 
+    @Resource
+    private RedissonClient redissonClient;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createJob(JobSaveReqVO createReqVO) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         normalizeJobSaveReqVO(createReqVO);
         validateCronExpression(createReqVO.getCronExpression());
         // 1.1 校验唯一性
@@ -72,6 +78,7 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateJob(JobSaveReqVO updateReqVO) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         normalizeJobSaveReqVO(updateReqVO);
         validateCronExpression(updateReqVO.getCronExpression());
         // 1.1 校验存在
@@ -109,6 +116,7 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateJobStatus(Long id, Integer status) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         // 校验 status
         if (!containsAny(status, JobStatusEnum.NORMAL.getStatus(), JobStatusEnum.STOP.getStatus())) {
             throw exception(JOB_CHANGE_STATUS_INVALID);
@@ -125,7 +133,9 @@ public class JobServiceImpl implements JobService {
 
         // 更新状态 Job 到 Quartz 中
         if (JobStatusEnum.NORMAL.getStatus().equals(status)) { // 开启
-            schedulerManager.resumeJob(job.getHandlerName());
+            validateJobHandlerExists(job.getHandlerName());
+            schedulerManager.reconcileJob(job.getId(), job.getHandlerName(), job.getHandlerParam(),
+                    job.getCronExpression(), job.getRetryCount(), job.getRetryInterval(), true);
         } else { // 暂停
             schedulerManager.pauseJob(job.getHandlerName());
         }
@@ -133,37 +143,69 @@ public class JobServiceImpl implements JobService {
 
     @Override
     public void triggerJob(Long id) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         // 校验存在
         JobDO job = validateJobExists(id);
 
-        // 触发 Quartz 中的 Job
+        // 已暂停任务禁止人工触发，避免 Quartz 产生长期悬挂的 MT_* Simple Trigger。
+        if (!Objects.equals(job.getStatus(), JobStatusEnum.NORMAL.getStatus())) {
+            throw new SchedulerException("任务处于暂停/初始化状态，不允许立即触发：" + job.getHandlerName());
+        }
+        // 先恢复缺失的 JobDetail/Trigger，再进行人工触发。
+        validateJobHandlerExists(job.getHandlerName());
+        schedulerManager.reconcileJob(job.getId(), job.getHandlerName(), job.getHandlerParam(),
+                job.getCronExpression(), job.getRetryCount(), job.getRetryInterval(),
+                Objects.equals(job.getStatus(), JobStatusEnum.NORMAL.getStatus()));
         schedulerManager.triggerJob(job.getId(), job.getHandlerName(), job.getHandlerParam());
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void syncJob() throws SchedulerException {
-        // 1. 查询 Job 配置
-        List<JobDO> jobList = jobMapper.selectList();
-
-        // 2. 遍历处理
-        for (JobDO job : jobList) {
-            job.setHandlerName(normalizeHandlerName(job.getHandlerName()));
-            // 2.1 先删除，再创建
-            schedulerManager.deleteJob(job.getHandlerName());
-            schedulerManager.addJob(job.getId(), job.getHandlerName(), job.getHandlerParam(), job.getCronExpression(),
-                    job.getRetryCount(), job.getRetryInterval());
-            // 2.2 如果 status 为暂停，则需要暂停
-            if (Objects.equals(job.getStatus(), JobStatusEnum.STOP.getStatus())) {
-                schedulerManager.pauseJob(job.getHandlerName());
+        schedulerManager.requireActiveScheduler();
+        String schedulerName = schedulerManager.getSchedulerName();
+        RLock lock = redissonClient.getLock("lkl:quartz:job-reconcile:" + schedulerName);
+        // 多实例不能并发补注册。watchdog 续约，不能使用固定时间导致对账未完成就解锁。
+        if (!lock.tryLock()) {
+            log.info("[syncJob][另一个实例正在同步，scheduler={}，本次跳过]", schedulerName);
+            return;
+        }
+        int repaired = 0;
+        int errors = 0;
+        try {
+            List<JobDO> jobs = jobMapper.selectList();
+            for (JobDO job : jobs) {
+                String handler = normalizeHandlerName(job.getHandlerName());
+                try {
+                    // 已删除任务不从 Mapper 返回；有效任务（包含暂停）都需要在本环境存在。
+                    validateJobHandlerExists(handler);
+                    validateCronExpression(job.getCronExpression());
+                    schedulerManager.reconcileJob(job.getId(), handler, job.getHandlerParam(),
+                            job.getCronExpression(), job.getRetryCount(), job.getRetryInterval(),
+                            Objects.equals(job.getStatus(), JobStatusEnum.NORMAL.getStatus()));
+                    repaired++;
+                } catch (Exception e) {
+                    errors++;
+                    log.error("[syncJob][任务对账失败] scheduler={}, id={}, handler={}",
+                            schedulerName, job.getId(), handler, e);
+                }
             }
-            log.info("[syncJob][id({}) handlerName({}) 同步完成]", job.getId(), job.getHandlerName());
+            log.info("[syncJob][对账结束] scheduler={}, success={}, failed={}", schedulerName, repaired, errors);
+            // 让管理端知道有错误，不把错误伪装成同步成功。
+            if (errors > 0) {
+                throw new SchedulerException("Quartz 对账失败 " + errors + " 个任务，请检查服务日志和 Bean 注册情况");
+            }
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteJob(Long id) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         // 校验存在
         JobDO job = validateJobExists(id);
         // 更新
@@ -176,6 +218,7 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteJobList(List<Long> ids) throws SchedulerException {
+        schedulerManager.requireActiveScheduler();
         // 批量删除
         List<JobDO> jobs = jobMapper.selectByIds(ids);
         jobMapper.deleteByIds(ids);

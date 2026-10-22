@@ -39,6 +39,23 @@ public class DashboardOverviewRespVO {
     @Schema(description = "快捷入口")
     private List<QuickEntryVO> quickEntries = new ArrayList<>();
 
+    @Schema(description = "待处理工单的分类统计，按工单记录数计数，不叠加关联聊天消息")
+    private List<WorkOrderTypeCountVO> pendingWorkOrderTypes = new ArrayList<>();
+
+    @Data
+    public static class WorkOrderTypeCountVO {
+        private Integer type;
+        private String name;
+        private Long count = 0L;
+
+        public WorkOrderTypeCountVO() {}
+        public WorkOrderTypeCountVO(Integer type, String name, Long count) {
+            this.type = type;
+            this.name = name;
+            this.count = count;
+        }
+    }
+
     @Schema(description = "待处理事项")
     private List<PendingTaskVO> pendingTasks = new ArrayList<>();
 
@@ -118,8 +135,9 @@ public class DashboardOverviewRespVO {
         private Long pendingWriteCardCount = 0L;
         private Long unreadChatCount = 0L;
         private Long pendingWorkOrderCount = 0L;
+        /** 其他未处理异常告警数量（不含 SUSPECTED_FLY_ROOM）。 */
         private Long pendingAlertCount = 0L;
-        /** 未处理的疑似飞房事件，不混入其他告警。 */
+        /** 未处理的疑似飞房事件，独立于普通异常告警统计。 */
         private Long flyRoomAlertCount = 0L;
         private Long failedNotifyCount = 0L;
     }

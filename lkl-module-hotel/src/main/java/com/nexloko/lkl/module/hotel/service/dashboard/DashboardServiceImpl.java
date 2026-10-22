@@ -32,12 +32,14 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.message.MessageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.dashboard.DashboardMessageMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.dashboard.DashboardWorkOrderStatsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.NotifyStatusEnum;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.MenuDO;
@@ -116,6 +118,8 @@ public class DashboardServiceImpl implements DashboardService {
     private MenuMapper menuMapper;
     @Resource
     private DashboardMessageMapper dashboardMessageMapper;
+    @Resource
+    private DashboardWorkOrderStatsMapper dashboardWorkOrderStatsMapper;
 
     @Override
     public DashboardOverviewRespVO getOverview(Long storeId) {
@@ -418,29 +422,66 @@ public class DashboardServiceImpl implements DashboardService {
                 .eq(CardRecordDO::getStoreId, storeId)
                 .eq(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE)));
 
+        // 只计客人发来的未读聊天：0/2/3 分别是文字、文件、图片；1 是工单消息。
+        // h_message 属于独立业务通知，不叠加到聊天未读中。
         vo.setUnreadChatCount(countChatRecord(new LambdaQueryWrapper<ChatRecordDO>()
                 .eq(ChatRecordDO::getStoreId, storeId)
-                .eq(ChatRecordDO::getStatus, 0))
-                + countMessage(new LambdaQueryWrapper<MessageDO>()
-                .eq(MessageDO::getStoreId, storeId)
-                .eq(MessageDO::getStatus, 0)));
+                .eq(ChatRecordDO::getDeleted, false)
+                .eq(ChatRecordDO::getType, 1)
+                .eq(ChatRecordDO::getStatus, 0)
+                .and(w -> w.isNull(ChatRecordDO::getMessageType)
+                        .or().in(ChatRecordDO::getMessageType, 0, 2, 3))));
 
-        vo.setPendingWorkOrderCount(countRoomExtension(new LambdaQueryWrapper<RoomExtensionDO>()
-                .eq(RoomExtensionDO::getStoreId, storeId)
-                .eq(RoomExtensionDO::getStatus, 0)));
+        List<DashboardOverviewRespVO.WorkOrderTypeCountVO> stats = loadWorkOrderStats(storeId);
+        resp.setPendingWorkOrderTypes(stats);
+        vo.setPendingWorkOrderCount(stats.stream().mapToLong(x -> x.getCount() == null ? 0 : x.getCount()).sum());
 
+        // 首页右侧单独统计疑似飞房；左侧普通异常告警必须排除该事件类型，避免重复计数。
         vo.setFlyRoomAlertCount(countAlert(new LambdaQueryWrapper<AlertEventDO>()
                 .eq(AlertEventDO::getStoreId, storeId)
-                .eq(AlertEventDO::getEventType, "SUSPECTED_FLY_ROOM")
+                .eq(AlertEventDO::getDeleted, false)
+                .eq(AlertEventDO::getEventType, AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode())
                 .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)));
 
         vo.setPendingAlertCount(countAlert(new LambdaQueryWrapper<AlertEventDO>()
                 .eq(AlertEventDO::getStoreId, storeId)
-                .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)));
+                .eq(AlertEventDO::getDeleted, false)
+                .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)
+                .ne(AlertEventDO::getEventType, AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode())));
 
         vo.setFailedNotifyCount(countNotify(new LambdaQueryWrapper<NotifyRecordDO>()
                 .eq(NotifyRecordDO::getStoreId, storeId)
                 .eq(NotifyRecordDO::getSendStatus, NotifyStatusEnum.FAILED)));
+    }
+
+    /** 当前门店的工单待处理分布；固定展示6类（含0数量），异常类型并入“其他”。 */
+    @Override
+    public List<DashboardOverviewRespVO.WorkOrderTypeCountVO> getWorkOrderStats(Long storeId) {
+        verifyStoreAccess(storeId);
+        return loadWorkOrderStats(storeId);
+    }
+
+    private List<DashboardOverviewRespVO.WorkOrderTypeCountVO> loadWorkOrderStats(Long storeId) {
+        Map<Integer, Long> counts = new HashMap<>();
+        long other = 0L;
+        for (DashboardWorkOrderStatsMapper.PendingTypeCount row : dashboardWorkOrderStatsMapper.selectPendingTypeCounts(storeId)) {
+            long count = row.getCnt() == null ? 0 : row.getCnt();
+            Integer type = row.getType();
+            if (type != null && type >= 1 && type <= 6) {
+                counts.merge(type, count, Long::sum);
+            } else {
+                other += count;
+            }
+        }
+        String[] names = { "续住", "预约清洁", "换房", "送物", "开发票", "退房" };
+        List<DashboardOverviewRespVO.WorkOrderTypeCountVO> stats = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            stats.add(new DashboardOverviewRespVO.WorkOrderTypeCountVO(i, names[i - 1], counts.getOrDefault(i, 0L)));
+        }
+        if (other > 0) {
+            stats.add(new DashboardOverviewRespVO.WorkOrderTypeCountVO(0, "其他/未分类", other));
+        }
+        return stats;
     }
 
     /** 近7个自然日有效评价；无评价不伪造0分，前端显示「暂无」。 */
@@ -562,7 +603,8 @@ public class DashboardServiceImpl implements DashboardService {
             LambdaQueryWrapper<AlertEventDO> w = new LambdaQueryWrapper<AlertEventDO>()
                     .eq(AlertEventDO::getStoreId, storeId).eq(AlertEventDO::getDeleted, false)
                     .eq(AlertEventDO::getStatus, AlertStatusEnum.UNHANDLED)
-                    .eq("FLY".equals(type), AlertEventDO::getEventType, "SUSPECTED_FLY_ROOM")
+                    .eq("FLY".equals(type), AlertEventDO::getEventType, AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode())
+                    .ne("ALERT".equals(type), AlertEventDO::getEventType, AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode())
                     .orderByDesc(AlertEventDO::getEventTime).orderByDesc(AlertEventDO::getId);
             if (search != null) {
                 w.and(n -> n.like(AlertEventDO::getRoomNo, search)
@@ -634,13 +676,16 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     public DashboardDetailsRespVO getChatMessagePage(Long storeId, Integer pageNo, Integer pageSize,
             String keyword, Integer status, String source, String orderCode, String roomNo,
-            Long recordId, LocalDateTime beginTime, LocalDateTime endTime) {
+            Long recordId, LocalDateTime beginTime, LocalDateTime endTime, Integer senderType) {
         verifyStoreAccess(storeId);
         if (status != null && status != 0 && status != 1 && status != 2) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息状态");
         }
         if (source != null && !source.isEmpty() && !"CHAT_RECORD".equals(source) && !"MESSAGE".equals(source)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息来源");
+        }
+        if (senderType != null && senderType != 0 && senderType != 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息方向");
         }
         if (recordId != null && recordId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "记录ID必须大于0");
@@ -655,12 +700,12 @@ public class DashboardServiceImpl implements DashboardService {
         int pn = pageNo == null ? 1 : Math.max(1, pageNo);
         int ps = pageSize == null ? 20 : Math.max(1, Math.min(50, pageSize));
         long total = dashboardMessageMapper.countMessagesFiltered(storeId, status, source, search,
-                order, room, recordId, beginTime, endTime);
+                order, room, recordId, beginTime, endTime, senderType);
         long offset = ((long) pn - 1) * ps;
         List<DashboardDetailsRespVO.ItemVO> items = offset >= total
                 ? Collections.emptyList()
                 : dashboardMessageMapper.selectMessagesFiltered(storeId, status, source, search,
-                order, room, recordId, beginTime, endTime, offset, ps);
+                order, room, recordId, beginTime, endTime, senderType, offset, ps);
         DashboardDetailsRespVO result = new DashboardDetailsRespVO();
         result.setType("CHAT_ALL");
         result.setPageNo(pn);
@@ -753,8 +798,10 @@ public class DashboardServiceImpl implements DashboardService {
         addQuickEntry(resp, "入住订单", "查询入住、续住、换房、退房", "ep:calendar", getRoute(routeMap, "liveOrder"), null, "green");
         addQuickEntry(resp, "制卡中心", "制房卡、通卡、删卡、分析卡片", "ep:credit-card", getRoute(routeMap, "writeCard"), null, "gold");
         addQuickEntry(resp, "设备管理", "绑定网关/门锁，查看在线和电量", "ep:cpu", getRoute(routeMap, "selfIotDevice"), null, "purple");
-        addQuickEntry(resp, "飞房告警", "处理非入住期开锁、通电、制卡等风险", "ep:warning", getRoute(routeMap, "flyRoom"), String.valueOf(resp.getTodaySummary().getPendingAlertCount()), "red");
-        addQuickEntry(resp, "客需消息", "查看客人聊天、送物、续住和换房消息", "ep:chat-dot-round", firstNotBlank(getRoute(routeMap, "chatMessage"), getRoute(routeMap, "roomExtension")), null, "purple");
+        // 快捷入口仍代表“所有未处理告警”，故合并两类互斥计数；首页待办则仅显示其他异常告警。
+        addQuickEntry(resp, "飞房告警", "处理非入住期开锁、通电、制卡等风险", "ep:warning", getRoute(routeMap, "flyRoom"),
+                String.valueOf(resp.getTodaySummary().getPendingAlertCount() + resp.getTodaySummary().getFlyRoomAlertCount()), "red");
+        addQuickEntry(resp, "聊天与通知", "查看普通聊天及独立通知；工单请到客需工单", "ep:chat-dot-round", firstNotBlank(getRoute(routeMap, "chatMessage"), getRoute(routeMap, "roomExtension")), null, "purple");
     }
 
     private void addQuickEntry(DashboardOverviewRespVO resp, String title, String description, String icon,
@@ -774,13 +821,11 @@ public class DashboardServiceImpl implements DashboardService {
 
     private void fillPendingTasks(DashboardOverviewRespVO resp, Map<String, String> routeMap) {
         DashboardOverviewRespVO.TodaySummaryVO today = resp.getTodaySummary();
-        addTaskIfNeeded(resp, "ALERT", "待处理飞房/异常告警", "有未处理风险事件，请优先查看", getRoute(routeMap, "flyRoom"), 3, today.getPendingAlertCount());
-        addTaskIfNeeded(resp, "FLY", "疑似飞房预警", "非入住时段疑似飞房事件", getRoute(routeMap, "flyRoom"), 3, today.getFlyRoomAlertCount());
-        addTaskIfNeeded(resp, "WORK_ORDER", "待处理客需/工单", "客人提交的续住、换房、送物、清洁等需求", firstNotBlank(getRoute(routeMap, "roomExtension"), getRoute(routeMap, "chatRecord")), 2, today.getPendingWorkOrderCount());
-        addTaskIfNeeded(resp, "CHAT", "未读聊天消息", "客人与前台沟通消息未读", getRoute(routeMap, "chatMessage"), 2, today.getUnreadChatCount());
+        addTaskIfNeeded(resp, "ALERT", "待处理异常告警", "其他未处理风险事件", getRoute(routeMap, "flyRoom"), 3, today.getPendingAlertCount());
+        addTaskIfNeeded(resp, "WORK_ORDER", "待处理工单", "独立工单按续住、清洁、换房、送物、发票和退房分类", firstNotBlank(getRoute(routeMap, "roomExtension"), getRoute(routeMap, "chatRecord")), 2, today.getPendingWorkOrderCount());
+        addTaskIfNeeded(resp, "CHAT", "未读客人聊天", "仅统计客人发送且未读的普通聊天，不含工单与通知", getRoute(routeMap, "chatMessage"), 2, today.getUnreadChatCount());
         addTaskIfNeeded(resp, "CHECKOUT", "今日应退房", "建议前台提前确认续住或退房", getRoute(routeMap, "liveOrder"), 1, today.getTodayCheckoutDueCount());
         addTaskIfNeeded(resp, "OVERDUE", "已过退房时间", "入住单已过离店时间但仍未退房", getRoute(routeMap, "liveOrder"), 3, today.getOverdueCheckoutCount());
-        addTaskIfNeeded(resp, "CARD", "待写卡确认", "存在待写卡确认记录", getRoute(routeMap, "cardRecord"), 2, today.getPendingWriteCardCount());
         if (resp.getPendingTasks().isEmpty()) {
             DashboardOverviewRespVO.PendingTaskVO vo = new DashboardOverviewRespVO.PendingTaskVO();
             vo.setType("OK");

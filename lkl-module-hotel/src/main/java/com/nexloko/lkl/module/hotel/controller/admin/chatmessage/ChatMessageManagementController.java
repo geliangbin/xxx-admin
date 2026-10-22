@@ -33,6 +33,7 @@ public class ChatMessageManagementController {
             @RequestParam(value = "unreadOnly", required = false) Boolean unreadOnly,
             @RequestParam(value = "status", required = false) Integer status,
             @RequestParam(value = "source", required = false) String source,
+            @RequestParam(value = "senderType", required = false) Integer senderType,
             @RequestParam(value = "orderCode", required = false) String orderCode,
             @RequestParam(value = "roomNo", required = false) String roomNo,
             @RequestParam(value = "recordId", required = false) Long recordId,
@@ -46,6 +47,6 @@ public class ChatMessageManagementController {
         Integer effectiveStatus = status != null ? status : (Boolean.TRUE.equals(unreadOnly) ? 0 : null);
         // Service 必须复查当前用户对 storeId 的门店访问权限。
         return success(dashboardService.getChatMessagePage(storeId, pageNo, pageSize, keyword,
-                effectiveStatus, source, orderCode, roomNo, recordId, beginTime, endTime));
+                effectiveStatus, source, orderCode, roomNo, recordId, beginTime, endTime, senderType));
     }
 }
