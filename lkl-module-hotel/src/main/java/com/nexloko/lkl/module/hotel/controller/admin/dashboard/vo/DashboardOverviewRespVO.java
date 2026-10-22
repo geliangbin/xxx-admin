@@ -118,8 +118,9 @@ public class DashboardOverviewRespVO {
         private Long pendingWriteCardCount = 0L;
         private Long unreadChatCount = 0L;
         private Long pendingWorkOrderCount = 0L;
+        /** 其他未处理异常告警数量（不含 SUSPECTED_FLY_ROOM）。 */
         private Long pendingAlertCount = 0L;
-        /** 未处理的疑似飞房事件，不混入其他告警。 */
+        /** 未处理的疑似飞房事件，独立于普通异常告警统计。 */
         private Long flyRoomAlertCount = 0L;
         private Long failedNotifyCount = 0L;
     }
