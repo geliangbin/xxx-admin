@@ -325,7 +325,7 @@ lkl:
     # 生产环境关闭 MQTT 调试接口
     gateway:
       debug:
-        enabled: false
+        enabled: true
 
     # ========================================================
     # MQTT5 - 当前生产环境主 MQTT 客户端
@@ -352,9 +352,9 @@ lkl:
       # 避免与设备 ClientID 冲突导致互踢。
       # ------------------------------------------------------
 
-      client-id: e6cf1296.9A443D6E0096
-      username: 9A443D6E0096&e6cf1296
-      password: 18815b7e2462cf50564f820876144f61
+      client-id: e6cf1296.DC0D3080D2EA
+      username: DC0D3080D2EA&e6cf1296
+      password: 5d372619129201fe1cccedd44ae0d868
 
 
       # ======================================================
