@@ -7,6 +7,7 @@ import com.nexloko.lkl.module.infra.store.vo.UploadRetVo;
 import io.swagger.v3.oas.annotations.Operation;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -43,8 +44,8 @@ public class FileController {
         // 版本管理中仅 WiFi 网关继续使用固定 MinIO 对象。
         // 蓝牙网关即使传入旧 directory，也按普通文件上传，不再限制固定路径和 .bin。
         if ("gateway-firmware/wifi".equalsIgnoreCase(StringUtils.defaultString(directory))) {
-            UploadRetVo retVo = storageService.uploadFixedGatewayFirmware(file, "wifi");
-            return success(retVo.getUrl());
+            // 不允许通过普通文件上传接口绕过版本管理权限，当前 Vue3 使用下方专用端点。
+            throw new ServerException(400, "WiFi 网关固件请使用专用上传接口 /infra/file/upload-gateway-firmware");
         }
         String fileName = buildFileName(file.getOriginalFilename());
         UploadRetVo retVo = storageService.uploadFile(file, fileName);
@@ -53,6 +54,7 @@ public class FileController {
 
     @PostMapping("/upload-gateway-firmware")
     @Operation(summary = "上传固定路径的 WiFi 网关固件")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:version:create','hotel:version:update')")
     public CommonResult<UploadRetVo> uploadGatewayFirmware(@RequestParam("file") MultipartFile file,
                                                             @RequestParam("slot") String slot) {
         if (!"wifi".equalsIgnoreCase(StringUtils.defaultString(slot))) {

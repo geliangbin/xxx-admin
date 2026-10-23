@@ -473,7 +473,7 @@ public class MinioService {
      *
      * 1、检查 Bucket；
      * 2、计算 MD5；
-     * 3、删除旧对象；
+     * 3、直接以相同 Key 覆盖旧对象（不预先删除）；
      * 4、上传新对象；
      * 5、校验文件大小；
      * 6、返回固定 URL。
@@ -604,10 +604,10 @@ public class MinioService {
              *
              * 不采用用户上传时携带的原始文件名。
              */
-            minioClient.removeObject(
-                    minioProperties.getBucketName(),
-                    fileId
-            );
+            // 不要先删除旧固件：MinIO 同 key PUT 本身支持覆盖。
+            // 若在 PUT 前先删除，任何网络/权限/磁盘异常都会让现网 OTA URL 变成 404。
+            // 注意：固定 URL 覆盖仍存在“上传成功但 DB 保存失败”的一致性风险，
+            // 生产发布需要维护窗口/MinIO 对象版本回滚保护（见补丁说明）。
 
             /*
              * 固件统一使用二进制 Content-Type。

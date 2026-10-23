@@ -49,8 +49,10 @@ public interface DeviceModelMapper extends BaseMapperX<DeviceModelDO> {
         if (hardwareVersion == null || hardwareVersion.trim().isEmpty()) {
             return java.util.Collections.emptyList();
         }
+        // 兼容生产/测试库中历史写入的 0x50 / 0X50；不使用模糊 LIKE，避免错误匹配 50/501。
+        String normalized = normalizeVersion(hardwareVersion);
         return selectList(new LambdaQueryWrapperX<DeviceModelDO>()
-                .eq(DeviceModelDO::getHardwareVersion, normalizeVersion(hardwareVersion))
+                .in(DeviceModelDO::getHardwareVersion, normalized, "0x" + normalized, "0X" + normalized)
                 .eq(DeviceModelDO::getStatus, 1)
                 .eq(DeviceModelDO::getDeleted, false)
                 .orderByDesc(DeviceModelDO::getId));
@@ -63,8 +65,8 @@ public interface DeviceModelMapper extends BaseMapperX<DeviceModelDO> {
      * 两个事务同时通过检查，最终产生多个 release。</p>
      */
     @Select("SELECT id FROM h_device_model " +
-            "WHERE hardware_version = #{hardwareVersion} AND deleted = 0 " +
-            "FOR UPDATE")
+            "WHERE hardware_version IN (#{hardwareVersion}, CONCAT('0x', #{hardwareVersion}), " +
+            "CONCAT('0X', #{hardwareVersion})) AND deleted = 0 FOR UPDATE")
     List<Long> selectIdsByHardwareVersionForUpdate(@Param("hardwareVersion") String hardwareVersion);
 
     /**
@@ -85,6 +87,9 @@ public interface DeviceModelMapper extends BaseMapperX<DeviceModelDO> {
     }
 
     static String normalizeVersion(String value) {
-        return value == null ? null : value.trim().replace("0x", "").replace("0X", "").toUpperCase();
+        if (value == null) return null;
+        String normalized = value.trim();
+        if (normalized.regionMatches(true, 0, "0x", 0, 2)) normalized = normalized.substring(2);
+        return normalized.toUpperCase(java.util.Locale.ROOT);
     }
 }
