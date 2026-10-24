@@ -715,11 +715,8 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .selectAs(LiveOrderDO::getOriginalOrderId, RoomStatusJoinRespVO::getOriginalOrderId)
                 .selectAs(LiveOrderDO::getIsReplaced, RoomStatusJoinRespVO::getIsReplaced)
 
-                // ---------------------------
-                // 设备版本信息
-                // ---------------------------
-                .selectAs(DeviceDO::getHardwareVersion, RoomStatusJoinRespVO::getHardwareVersion)
-                .selectAs(DeviceDO::getFirmwareVersion, RoomStatusJoinRespVO::getFirmwareVersion)
+                // 设备版本字段由 Service 按当前页主门锁 MAC 批量补齐，
+                // 避免房态分页及 COUNT 额外关联设备绑定与设备表。
 
                 .leftJoin(StoreDO.class, on -> on
                         .eq(StoreDO::getId, RoomDO::getStoreId)
@@ -747,17 +744,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                         .eq(LiveOrderDO::getStatus, 1)
                         .eq(LiveOrderDO::getDeleted, false)
                 )
-                .leftJoin(RoomDeviceBindDO.class, on -> on
-                        .eq(RoomDeviceBindDO::getRoomId, RoomDO::getId)
-                        .eq(RoomDeviceBindDO::getStoreId, RoomDO::getStoreId)
-                        .eq(RoomDeviceBindDO::getStoreId, storeId)
-                        .eq(RoomDeviceBindDO::getBindRole, "MASTER_LOCK")
-                        .eq(RoomDeviceBindDO::getDeleted, false)
-                )
-                .leftJoin(DeviceDO.class, on -> on
-                        .eq(DeviceDO::getDeviceMac, RoomDeviceBindDO::getDeviceMac)
-                        .eq(DeviceDO::getDeleted, false)
-                )
+                // 此处不关联绑定/设备表：它们可能有一对多记录，导致分页行膨胀。
 
                 // ---------------------------
                 // 基础范围：当前门店 + 未删除房间

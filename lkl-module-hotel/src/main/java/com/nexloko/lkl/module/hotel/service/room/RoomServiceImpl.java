@@ -1929,7 +1929,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
         long sqlElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sqlStartedAt);
         long enrichmentStartedAt = System.nanoTime();
-        List<RoomStatusRespVO> list = buildRoomStatusRespList(pageReqVO.getStoreId(), joinPage.getList());
+        List<RoomStatusRespVO> list = buildRoomStatusRespList(pageReqVO.getStoreId(), joinPage.getList(), true);
         long enrichElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - enrichmentStartedAt);
         if (sqlElapsedMs + enrichElapsedMs >= 800L) {
             log.warn("[RoomStatusPage][slow] storeId={}, pageNo={}, pageSize={}, sqlMs={}, enrichMs={}, total={}, rows={}",
@@ -1945,6 +1945,16 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
      * 说明：列表接口和分页接口都走这里，避免两个接口返回字段不一致。
      */
     private List<RoomStatusRespVO> buildRoomStatusRespList(Long storeId, List<RoomStatusJoinRespVO> joinList) {
+        return buildRoomStatusRespList(storeId, joinList, false);
+    }
+
+    /**
+     * 分页接口需从当前页主门锁批量补全设备版本；全量/换房接口仍采用原 JOIN 字段。
+     * 不能对每间房逐条查询 h_device，以免产生 N+1 查询。
+     */
+    private List<RoomStatusRespVO> buildRoomStatusRespList(Long storeId,
+                                                            List<RoomStatusJoinRespVO> joinList,
+                                                            boolean hydratePageDeviceVersions) {
         if (CollUtil.isEmpty(joinList)) {
             return Collections.emptyList();
         }
@@ -1982,6 +1992,25 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 .selectActiveMasterLocksByRoomIds(storeId, roomIds).stream()
                 .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
 
+        // 仅分页需要这一步：按当前页的门锁 MAC 一次性获取硬件/固件版本。
+        Map<String, DeviceDO> pageDeviceVersions = Collections.emptyMap();
+        if (hydratePageDeviceVersions && !masterLockMap.isEmpty()) {
+            Set<String> deviceMacs = masterLockMap.values().stream()
+                    .map(RoomDeviceBindDO::getDeviceMac)
+                    .filter(StrUtil::isNotBlank)
+                    .collect(Collectors.toSet());
+            if (!deviceMacs.isEmpty()) {
+                pageDeviceVersions = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                                .select(DeviceDO::getDeviceMac,
+                                        DeviceDO::getHardwareVersion,
+                                        DeviceDO::getFirmwareVersion)
+                                .in(DeviceDO::getDeviceMac, deviceMacs)
+                                .eq(DeviceDO::getDeleted, false))
+                        .stream()
+                        .collect(Collectors.toMap(DeviceDO::getDeviceMac, device -> device, (a, b) -> a));
+            }
+        }
+
         // ---------------------------
         // 5. 组装返回结果
         // ---------------------------
@@ -2017,8 +2046,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             // ---------------------------
             // 设备版本信息
             // ---------------------------
-            respVO.setHardwareVersion(item.getHardwareVersion());
-            respVO.setFirmwareVersion(item.getFirmwareVersion());
+            DeviceDO pageDevice = masterLock == null ? null : pageDeviceVersions.get(masterLock.getDeviceMac());
+            respVO.setHardwareVersion(pageDevice != null ? pageDevice.getHardwareVersion() : item.getHardwareVersion());
+            respVO.setFirmwareVersion(pageDevice != null ? pageDevice.getFirmwareVersion() : item.getFirmwareVersion());
 
             // ---------------------------
             // 入住人数
