@@ -1925,8 +1925,17 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(STORE_ID_REQUIRED);
         }
 
+        long sqlStartedAt = System.nanoTime();
         PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
+        long sqlElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sqlStartedAt);
+        long enrichmentStartedAt = System.nanoTime();
         List<RoomStatusRespVO> list = buildRoomStatusRespList(pageReqVO.getStoreId(), joinPage.getList());
+        long enrichElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - enrichmentStartedAt);
+        if (sqlElapsedMs + enrichElapsedMs >= 800L) {
+            log.warn("[RoomStatusPage][slow] storeId={}, pageNo={}, pageSize={}, sqlMs={}, enrichMs={}, total={}, rows={}",
+                    pageReqVO.getStoreId(), pageReqVO.getPageNo(), pageReqVO.getPageSize(),
+                    sqlElapsedMs, enrichElapsedMs, joinPage.getTotal(), list.size());
+        }
         return new PageResult<>(list, joinPage.getTotal());
     }
 
@@ -1965,8 +1974,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         // ---------------------------
         // 4. 当前门店下主门锁绑定关系，用于返回 deviceId / hasMasterLock。
         // ---------------------------
-        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper.selectActiveListByStoreId(storeId).stream()
-                .filter(item -> "MASTER_LOCK".equals(item.getBindRole()))
+        Set<Long> roomIds = joinList.stream()
+                .map(RoomStatusJoinRespVO::getRoomId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, RoomDeviceBindDO> masterLockMap = roomDeviceBindMapper
+                .selectActiveMasterLocksByRoomIds(storeId, roomIds).stream()
                 .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
 
         // ---------------------------

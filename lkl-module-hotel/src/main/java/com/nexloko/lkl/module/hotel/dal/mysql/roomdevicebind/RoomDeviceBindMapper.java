@@ -181,6 +181,23 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .last("ORDER BY CASE WHEN device_type = 7 OR bind_role = 'GATEWAY' THEN 0 ELSE 1 END ASC, position_no ASC, device_type ASC, id ASC"));
     }
 
+    /**
+     * 房态分页仅需要当前页的主门锁绑定，避免扫描整家门店的所有绑定设备。
+     * 此方法是只读优化，保留原有全门店查询方法供其他业务使用。
+     */
+    default List<RoomDeviceBindDO> selectActiveMasterLocksByRoomIds(Long storeId, java.util.Collection<Long> roomIds) {
+        if (storeId == null || roomIds == null || roomIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getStoreId, storeId)
+                .in(RoomDeviceBindDO::getRoomId, roomIds)
+                .eq(RoomDeviceBindDO::getBindRole, "MASTER_LOCK")
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .orderByAsc(RoomDeviceBindDO::getRoomId)
+                .orderByAsc(RoomDeviceBindDO::getPositionNo));
+    }
+
     default List<RoomDeviceBindDO> selectActiveListByStoreId(Long storeId) {
         if (storeId == null) {
             return Collections.emptyList();
