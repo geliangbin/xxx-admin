@@ -4,9 +4,11 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockCmdRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
@@ -35,8 +37,12 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
 
+    @Resource
+    private DeviceMapper deviceMapper;
+
     /**
      * 根据roomId获取门锁mac地址
+     * 
      * @param roomId
      * @return
      */
@@ -48,7 +54,8 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
         if (room == null || room.getDeleted()) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_ROOM_NOT_EXISTS);
         }
-        RoomDeviceBindDO roomDeviceBindDO = roomDeviceBindMapper.selectDevcieByRoomId(room.getStoreId(), room.getId(), "MASTER_LOCK");
+        RoomDeviceBindDO roomDeviceBindDO = roomDeviceBindMapper.selectDevcieByRoomId(room.getStoreId(), room.getId(),
+                "MASTER_LOCK");
         if (roomDeviceBindDO == null || StrUtil.isBlank(roomDeviceBindDO.getDeviceMac())) {
             throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_ROOM_NOT_EXISTS);
         }
@@ -59,9 +66,9 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
         return mac;
     }
 
-
     /**
      * 根据storeId获取storeCode
+     * 
      * @param storeId
      * @return
      */
@@ -94,8 +101,7 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                     null,
                     null,
                     null,
-                    LockLogPlatformConstants.PLATFORM_OPEN_API
-            );
+                    LockLogPlatformConstants.PLATFORM_OPEN_API);
 
             Map<String, Object> data = new HashMap<>();
             data.put("command", result.getData());
@@ -125,8 +131,7 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                     null,
                     null,
                     null,
-                    LockLogPlatformConstants.PLATFORM_OPEN_API
-            );
+                    LockLogPlatformConstants.PLATFORM_OPEN_API);
 
             Map<String, Object> data = new HashMap<>();
             data.put("command", result.getData());
@@ -161,8 +166,7 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                     null,
                     null,
                     null,
-                    LockLogPlatformConstants.PLATFORM_OPEN_API
-            );
+                    LockLogPlatformConstants.PLATFORM_OPEN_API);
 
             Map<String, Object> data = new HashMap<>();
             data.put("command", result.getData());
@@ -191,8 +195,7 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                     null,
                     null,
                     null,
-                    LockLogPlatformConstants.PLATFORM_OPEN_API
-            );
+                    LockLogPlatformConstants.PLATFORM_OPEN_API);
 
             Map<String, Object> data = new HashMap<>();
             data.put("command", result.getData());
@@ -208,6 +211,9 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
         String macValue = getMacByRoomId(reqVO.getRoomId());
         validateMacAddress(macValue);
 
+        Integer validMinutes = reqVO.getValidMinutes();
+        Integer validSeconds = (validMinutes != null && validMinutes > 0) ? validMinutes * 60 : null;
+
         try {
             LockCmdRespVO result = appLockService.getLockCommand(
                     "PWD",
@@ -220,9 +226,8 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                     null,
                     null,
                     null,
-                    null,
-                    LockLogPlatformConstants.PLATFORM_OPEN_API
-            );
+                    validSeconds,
+                    LockLogPlatformConstants.PLATFORM_OPEN_API);
 
             Map<String, String> data = new HashMap<>();
             data.put("password", result.getPassword());
@@ -243,14 +248,27 @@ public class OpenApiLockServiceImpl implements OpenApiLockService {
                 reqVO.getStoreId(),
                 storeCode,
                 macValue,
-                null,  // phone
+                null, // phone
                 reqVO.getContent(),
-                LockLogPlatformConstants.PLATFORM_OPEN_API
-        );
+                LockLogPlatformConstants.PLATFORM_OPEN_API);
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("message", "指令结果已记录");
+        return CommonResult.success(result);
+    }
+
+    @Override
+    public CommonResult<Object> getPower(ActivateReqVO reqVO) {
+        String macValue = getMacByRoomId(reqVO.getRoomId());
+
+        DeviceDO device = deviceMapper.selectByDeviceMac(macValue);
+        if (device == null) {
+            throw ServiceExceptionUtil.exception(ErrorCodeConstants.OPEN_API_LOCK_NOT_BOUND);
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("power", device.getPower());
         return CommonResult.success(result);
     }
 

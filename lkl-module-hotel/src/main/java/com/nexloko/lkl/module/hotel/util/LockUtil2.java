@@ -38,19 +38,19 @@ public class LockUtil2 {
 
         log.info("{}", cmdA0("A0", storeId, deviceMac, messageId));
 
-        //a0 0000f7 6944c589 06eeb9 73 正确的
+        // a0 0000f7 6944c589 06eeb9 73 正确的
 
-        //A0 000001 D55CB7EC CEC429 E8 042683
+        // A0 000001 D55CB7EC CEC429 E8 042683
 
         String body = messageId + timeUTC + "0000000000000002";
-//        String body = "0000f76944c589";
-//        String body = "000001D55CB7ECCEC429E8";
+        // String body = "0000f76944c589";
+        // String body = "000001D55CB7ECCEC429E8";
 
-        //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
+        // a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
 
-        //a400002669463c9100000000000000020b08826d 正确的开锁
+        // a400002669463c9100000000000000020b08826d 正确的开锁
 
-        //生成3字节校验密码
+        // 生成3字节校验密码
         String pwd = secret(header + body + deviceMac + "000000000002");
         log.info("密码是：{}", pwd);
 
@@ -60,55 +60,70 @@ public class LockUtil2 {
 
         log.info("指令：{}", header + body + pwd + crcStr);
 
-        //A0123456694560845CBF614F
-        //A0 0000f86944e980074bc127 //正确的
+        // A0123456694560845CBF614F
+        // A0 0000f86944e980074bc127 //正确的
 
-        //A00000f86944e980
+        // A00000f86944e980
 
-        //A0 000001D55CB7ECCEC429E8042683
+        // A0 000001D55CB7ECCEC429E8042683
 
-        //0xA0,0x00,0x00,0x01,0xD5,0x5C,0xB7,0xEC,0xCE,0xC4,0x29,0xE8,0x04,0x26,0x83
-        //0xA0,0x00,0x00,0x01,0xD5,0x5C,0xB7,0xEC,0xCE,0xC4,0x29,0xE8
-        //A0000001D55CB7ECCEC4229E8
+        // 0xA0,0x00,0x00,0x01,0xD5,0x5C,0xB7,0xEC,0xCE,0xC4,0x29,0xE8,0x04,0x26,0x83
+        // 0xA0,0x00,0x00,0x01,0xD5,0x5C,0xB7,0xEC,0xCE,0xC4,0x29,0xE8
+        // A0000001D55CB7ECCEC4229E8
 
-        /////////////////////////////////////这里是校验密码的
+        ///////////////////////////////////// 这里是校验密码的
 
         String bleHex = "A0000001D55CB7ECCEC4229E8";
 
-        //a00000f76944c58906eeb973
+        // a00000f76944c58906eeb973
 
-        //a00000f76944c58906eeb9
+        // a00000f76944c58906eeb9
 
         offlineSecret("", "", "");
     }
 
     /**
-     * 离线密码计算规则
+     * 离线密码计算规则（默认5分钟有效期）
      *
      * @param storeId   店标识
      * @param deviceMac 设备mac
-     * @param lockCode  反锁标识  反锁可开:0x01，反锁不可开:0x00
+     * @param lockCode  反锁标识 反锁可开:0x01，反锁不可开:0x00
      * @return 6位数密码
      * @throws Exception 异常
      */
     public static String offlineSecret(String storeId, String deviceMac, String lockCode) throws Exception {
+        return offlineSecret(storeId, deviceMac, lockCode, TIME_PARAM_DIVISOR);
+    }
 
-//        deviceMac = "E2DDDA434D47";
-//        storeId = "FFFFFFFFFFFF";
+    /**
+     * 离线密码计算规则（自定义有效期）
+     *
+     * @param storeId      店标识
+     * @param deviceMac    设备mac
+     * @param lockCode     反锁标识 反锁可开:0x01，反锁不可开:0x00
+     * @param validSeconds 时间粒度（秒），默认300（5分钟），传600为10分钟，传900为15分钟
+     * @return 6位数密码
+     * @throws Exception 异常
+     */
+    public static String offlineSecret(String storeId, String deviceMac, String lockCode, int validSeconds)
+            throws Exception {
 
-//        deviceMac = "CF8763D80E30";
-//        storeId = "000000000002";
+        // deviceMac = "E2DDDA434D47";
+        // storeId = "FFFFFFFFFFFF";
 
-        String timeUTC = toTimeParamHex("");
+        // deviceMac = "CF8763D80E30";
+        // storeId = "000000000002";
+
+        String timeUTC = toTimeParamHex("", validSeconds);
 
         // 反锁可开:0x01，反锁不可开:0x00
         // 按当前逻辑保留：直接覆盖入参
         lockCode = DEFAULT_LOCK_CODE;
 
-//        String body="F29A788E82F4FFFFFFFFFFFF0000589CEA";
+        // String body="F29A788E82F4FFFFFFFFFFFF0000589CEA";
         String body = deviceMac + storeId + lockCode + timeUTC;
 
-        log.info("参数：{}", body);
+        log.info("参数：validSeconds={}, body={}", validSeconds, body);
 
         MessageDigest md5 = MessageDigest.getInstance("MD5");
         byte[] data = hexStringToBytes(body);
@@ -144,7 +159,6 @@ public class LockUtil2 {
         int random = (int) (Math.random() * 100);
         return seconds + String.format("%02d", random);
     }
-
 
     /**
      * 十六进制字符串规范化：去掉 0x、空格、冒号、横杠等分隔符，并转大写。
@@ -235,13 +249,13 @@ public class LockUtil2 {
      * 格式：A4 + 指令序号3B + 有效期UTC4B + 楼栋1B + 楼层2B + 基准ID4B + 功能模式1B + 校验密码3B + CRC1B。
      */
     public static String cmdA4(String storeId,
-                               String deviceMac,
-                               String messageId,
-                               String validUtcTime,
-                               String building,
-                               String floor,
-                               String baseId,
-                               String functionMode) throws Exception {
+            String deviceMac,
+            String messageId,
+            String validUtcTime,
+            String building,
+            String floor,
+            String baseId,
+            String functionMode) throws Exception {
         String header = "A4";
         String hotelUuid = normalizeStoreIdHex(storeId);
         String mac = normalizeDeviceMacHex(deviceMac);
@@ -269,8 +283,8 @@ public class LockUtil2 {
      * 0E = 开锁-干接点应急权限
      */
     public static String cmdA4DryContactOpen10(String messageId,
-                                                String validUtcTime,
-                                                String functionMode) throws Exception {
+            String validUtcTime,
+            String functionMode) throws Exception {
         String header = "A4";
         String body = leftPadHex(messageId, 3, "A4指令序号")
                 + leftPadHex(validUtcTime, 4, "A4有效期UTC时间")
@@ -284,8 +298,10 @@ public class LockUtil2 {
      * 翼数网关 A0 对时小指令。
      * 9B / 18 HEX：A0 + 指令序号(3B) + 当前UTC(4B) + 校验位(1B)。
      *
-     * <p>关键：校验位必须沿用当前项目已经验证通过的 calcCrc1，不能改成逐字节异或。
-     * 否则网关可能返回成功，但门锁端会丢弃指令或无 B4 执行回包。</p>
+     * <p>
+     * 关键：校验位必须沿用当前项目已经验证通过的 calcCrc1，不能改成逐字节异或。
+     * 否则网关可能返回成功，但门锁端会丢弃指令或无 B4 执行回包。
+     * </p>
      */
     public static String cmdA0GatewayTimeSync9(String messageId, String utcTime) throws Exception {
         String header = "A0";
@@ -301,7 +317,9 @@ public class LockUtil2 {
      * 字段合计 12B / 24 HEX：A2 + 指令序号(3B) + 模式(1B) + 内容(6B) + 校验位(1B)。
      * 文档标题写“10B”，但表格字段长度相加为 12B，这里按字段定义生成。
      *
-     * <p>校验位同样使用 calcCrc1，与 A4 已验证小指令保持一致。</p>
+     * <p>
+     * 校验位同样使用 calcCrc1，与 A4 已验证小指令保持一致。
+     * </p>
      */
     public static String cmdA2GatewaySetting10(String messageId, String mode, String content) throws Exception {
         String header = "A2";
@@ -315,16 +333,17 @@ public class LockUtil2 {
 
     /**
      * 动态生成 A4 开锁指令。默认功能模式 02。
+     * 
      * @param functionMode 功能模式，不传或为空时默认 "02"
      */
     public static String buildA4OpenLockCommand(String storeId,
-                                                String deviceMac,
-                                                String messageId,
-                                                String baseId,
-                                                String building,
-                                                String floor,
-                                                int validSeconds,
-                                                String functionMode) throws Exception {
+            String deviceMac,
+            String messageId,
+            String baseId,
+            String building,
+            String floor,
+            int validSeconds,
+            String functionMode) throws Exception {
         String mode = StrUtil.blankToDefault(functionMode, "02");
         return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, mode);
     }
@@ -333,12 +352,12 @@ public class LockUtil2 {
      * 动态生成 A4 关锁指令。默认功能模式 04；如果厂商后续确认关锁功能码不是 04，只需要改这里或在调用方传入 functionMode。
      */
     public static String buildA4CloseLockCommand(String storeId,
-                                                 String deviceMac,
-                                                 String messageId,
-                                                 String baseId,
-                                                 String building,
-                                                 String floor,
-                                                 int validSeconds) throws Exception {
+            String deviceMac,
+            String messageId,
+            String baseId,
+            String building,
+            String floor,
+            int validSeconds) throws Exception {
         return cmdA4(storeId, deviceMac, messageId, getFutureUTCTime(validSeconds), building, floor, baseId, "04");
     }
 
@@ -349,10 +368,10 @@ public class LockUtil2 {
         byte[] md5Result = md5.digest(data);
 
         String md5HexString = toUpperHex(md5Result);
-//        log.info("MD5 Hex: {}", md5HexString);
+        // log.info("MD5 Hex: {}", md5HexString);
 
-        //0F58F6A46431FDAC47756890CF96A9A6
-        //0F58F6A46431FDAC47756890CF96A9A6 //正确的
+        // 0F58F6A46431FDAC47756890CF96A9A6
+        // 0F58F6A46431FDAC47756890CF96A9A6 //正确的
 
         List<Integer> hmacs = new ArrayList<>();
         for (int i = 0; i < md5HexString.length(); i++) {
@@ -362,22 +381,23 @@ public class LockUtil2 {
         return totp4(hmacs.stream().mapToInt(Integer::intValue).toArray());
     }
 
-    public static String cmdA2(String header, String storeId, String deviceMac, String messageId, String mode, String content) throws Exception {
+    public static String cmdA2(String header, String storeId, String deviceMac, String messageId, String mode,
+            String content) throws Exception {
         String timeUTC = getUTCTime();
         String body = messageId + timeUTC;
         body = messageId + timeUTC + mode + content;
 
-        //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
-        //a400002669463c9100000000000000020b08826d 正确的开锁
+        // a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
+        // a400002669463c9100000000000000020b08826d 正确的开锁
 
         // 09 激活模式时，校验密码需要用 FFFFFFFF 计算（设备出厂状态）
         String pwdStoreId = mode.contains("09") ? "FFFFFFFFFFFF" : storeId;
 
         String pwd = LockUtil2.secret(header + body + deviceMac + pwdStoreId);
-//        log.info("密码是：{}", pwd);
+        // log.info("密码是：{}", pwd);
 
         byte crc = LockUtil2.calcCrc1(header, body + pwd);
-//        log.info("CRC = {}", String.format("%02X", crc));
+        // log.info("CRC = {}", String.format("%02X", crc));
         String crcStr = String.format("%02X", crc);
 
         String cmd = header + body + pwd + crcStr;
@@ -386,10 +406,10 @@ public class LockUtil2 {
     }
 
     public static String cmdA0(String header, String storeId, String deviceMac, String messageId) throws Exception {
-//        String header = "A0";
-//        String storeId = "000000000002";
-//        String deviceMac = "CCE555AAF091";
-//        String messageId = "123456";
+        // String header = "A0";
+        // String storeId = "000000000002";
+        // String deviceMac = "CCE555AAF091";
+        // String messageId = "123456";
 
         String timeUTC = getUTCTime();
         String body = messageId + timeUTC;
@@ -401,28 +421,28 @@ public class LockUtil2 {
         // 校验位1B
 
         // 生成3字节校验密码
-//        String pwd = secret(header+body+deviceMac+storeId);
-//        log.info("密码是：{}", pwd);
-//
-//        byte crc = calcCrc1(header, body + pwd);
-//        log.info("CRC = {}", String.format("%02X", crc));
-//        String crcStr = String.format("%02X", crc);
+        // String pwd = secret(header+body+deviceMac+storeId);
+        // log.info("密码是：{}", pwd);
+        //
+        // byte crc = calcCrc1(header, body + pwd);
+        // log.info("CRC = {}", String.format("%02X", crc));
+        // String crcStr = String.format("%02X", crc);
 
-//        String header = "A4";
-//        String timeUTC = getUTCTime();
-//        String deviceMac = device.getDeviceMac();
-//        String messageId = "123456";
+        // String header = "A4";
+        // String timeUTC = getUTCTime();
+        // String deviceMac = device.getDeviceMac();
+        // String messageId = "123456";
 
         body = messageId + timeUTC + "";
 
-        //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
-        //a400002669463c9100000000000000020b08826d 正确的开锁
+        // a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
+        // a400002669463c9100000000000000020b08826d 正确的开锁
 
         String pwd = LockUtil2.secret(header + body + deviceMac + storeId);
-//        log.info("密码是：{}", pwd);
+        // log.info("密码是：{}", pwd);
 
         byte crc = LockUtil2.calcCrc1(header, body + pwd);
-//        log.info("CRC = {}", String.format("%02X", crc));
+        // log.info("CRC = {}", String.format("%02X", crc));
         String crcStr = String.format("%02X", crc);
 
         String cmd = header + body + pwd + crcStr;
@@ -430,7 +450,8 @@ public class LockUtil2 {
         return cmd;
     }
 
-    public static String cmdA1(String header, String storeId, String deviceMac, String messageId, String fun) throws Exception {
+    public static String cmdA1(String header, String storeId, String deviceMac, String messageId, String fun)
+            throws Exception {
         String timeUTC = getUTCTime();
         String body = messageId + timeUTC + fun;
 
@@ -448,7 +469,8 @@ public class LockUtil2 {
         return cmd;
     }
 
-    public static String cmdA1(String header, String storeId, String deviceMac, String messageId, String fun,Integer validSeconds) throws Exception {
+    public static String cmdA1(String header, String storeId, String deviceMac, String messageId, String fun,
+            Integer validSeconds) throws Exception {
         String timeUTC = getFutureUTCTime(validSeconds);
         String body = messageId + timeUTC + fun;
 
@@ -466,29 +488,29 @@ public class LockUtil2 {
         return cmd;
     }
 
-    public static String cmdA2(String header, String storeId, String deviceMac, String messageId, String mode, String content,Integer validSeconds) throws Exception {
+    public static String cmdA2(String header, String storeId, String deviceMac, String messageId, String mode,
+            String content, Integer validSeconds) throws Exception {
         String timeUTC = getFutureUTCTime(validSeconds);
         String body = messageId + timeUTC;
         body = messageId + timeUTC + mode + content;
 
-        //a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
-        //a400002669463c9100000000000000020b08826d 正确的开锁
+        // a4 000026 69463c91 00 00 00000000 00 02 0b0882 6d
+        // a400002669463c9100000000000000020b08826d 正确的开锁
 
         // 09 激活模式时，校验密码需要用 FFFFFFFF 计算（设备出厂状态）
         String pwdStoreId = mode.contains("09") ? "FFFFFFFFFFFF" : storeId;
 
         String pwd = LockUtil2.secret(header + body + deviceMac + pwdStoreId);
-//        log.info("密码是：{}", pwd);
+        // log.info("密码是：{}", pwd);
 
         byte crc = LockUtil2.calcCrc1(header, body + pwd);
-//        log.info("CRC = {}", String.format("%02X", crc));
+        // log.info("CRC = {}", String.format("%02X", crc));
         String crcStr = String.format("%02X", crc);
 
         String cmd = header + body + pwd + crcStr;
         log.info("指令：{}", cmd);
         return cmd;
     }
-
 
     public static String cmdA3(String cardUuid) throws Exception {
         // A3升级卡指令规则：
@@ -555,7 +577,8 @@ public class LockUtil2 {
      * def totp(hmac)
      * offset = hmac[0] & 0x3F
      * offset = offset % (hmac.length - 5)
-     * bin_code = ((hmac[offset] & 0x7f) << 24) | (hmac[offset+1] & 0xff) << 16 | (hmac[offset+2] & 0xff) << 8 | (hmac[offset+3] & 0xff)
+     * bin_code = ((hmac[offset] & 0x7f) << 24) | (hmac[offset+1] & 0xff) << 16 |
+     * (hmac[offset+2] & 0xff) << 8 | (hmac[offset+3] & 0xff)
      * bin_code % (10 ** 6)
      * end
      */
@@ -644,7 +667,7 @@ public class LockUtil2 {
     }
 
     /**
-     * 计算 BLE CRC  校验位
+     * 计算 BLE CRC 校验位
      *
      * @param cmdHex  指令，16进制字符串，例如 "A0"
      * @param bodyHex 包内容，16进制字符串，例如 "0000f76944c58906eeb9"
@@ -676,7 +699,7 @@ public class LockUtil2 {
      * 计算扇区新密码（用于写卡后更新扇区密钥）
      * 算法规则：MD5(店标识 + 卡UUID)，取最后6字节作为新的A、B密钥
      * 
-     * @param storeIdHex 店标识（HEX字符串），例如 "1234567890AB"
+     * @param storeIdHex  店标识（HEX字符串），例如 "1234567890AB"
      * @param cardUuidHex 卡UUID（HEX字符串），例如 "7B6E715A"
      * @return 12位HEX字符串（6字节），例如 "8E5F716D" -> "8E5F716D8E5F" 不对，应该是取MD5最后6字节
      */
@@ -684,23 +707,23 @@ public class LockUtil2 {
         // 将HEX字符串转换为字节数组
         byte[] storeIdBytes = hexToBytes(storeIdHex);
         byte[] cardUuidBytes = hexToBytes(cardUuidHex);
-        
+
         // 拼接数据
         byte[] allBytes = new byte[storeIdBytes.length + cardUuidBytes.length];
         System.arraycopy(storeIdBytes, 0, allBytes, 0, storeIdBytes.length);
         System.arraycopy(cardUuidBytes, 0, allBytes, storeIdBytes.length, cardUuidBytes.length);
-        
+
         // MD5计算
         MessageDigest md5 = MessageDigest.getInstance("MD5");
         byte[] md5Bytes = md5.digest(allBytes);
-        
+
         // 取最后6字节
         byte[] last6Bytes = new byte[6];
         System.arraycopy(md5Bytes, md5Bytes.length - 6, last6Bytes, 0, 6);
-        
+
         // 转换为HEX字符串
         String result = bytesToHex(last6Bytes).toUpperCase(Locale.ROOT);
-        log.info("扇区新密码计算: storeId={}, cardUuid={}, md5={}, newKey={}", 
+        log.info("扇区新密码计算: storeId={}, cardUuid={}, md5={}, newKey={}",
                 storeIdHex, cardUuidHex, bytesToHex(md5Bytes).toUpperCase(Locale.ROOT), result);
         return result;
     }
@@ -769,7 +792,7 @@ public class LockUtil2 {
         c2.add(Calendar.MINUTE, +minute);
 
         Date date = c2.getTime();
-//        log.info("{}", df.format(date));
+        // log.info("{}", df.format(date));
 
         return df.format(date);
     }
@@ -779,19 +802,19 @@ public class LockUtil2 {
         String timeStr = now.format(DATE_TIME_FORMATTER);
 
         timeStr = subHour(timeStr, 8);
-//        timeStr = subMinute(timeStr, 5);
+        // timeStr = subMinute(timeStr, 5);
 
-//        String timeStr = "2025-12-18 05:29:25";
+        // String timeStr = "2025-12-18 05:29:25";
 
         LocalDateTime ldt = LocalDateTime.parse(timeStr, DATE_TIME_FORMATTER);
         long unixSeconds = ldt.toEpochSecond(ZoneOffset.UTC);
         String hex1 = String.format("%08X", unixSeconds);
 
-//        log.info("Unix秒 = {}", unixSeconds);
-//        log.info("HEX = {}", hex1);
+        // log.info("Unix秒 = {}", unixSeconds);
+        // log.info("HEX = {}", hex1);
 
-        //A2 696216 FA0900000000000207157863
-        //A0 696216 FA066EB792
+        // A2 696216 FA0900000000000207157863
+        // A0 696216 FA066EB792
 
         String hex = hex1;
         long unixSeconds1 = Long.parseUnsignedLong(hex, 16);
@@ -802,7 +825,7 @@ public class LockUtil2 {
                 .withZone(ZoneOffset.UTC)
                 .format(instant);
 
-//        log.info("Unix秒 = {}", unixSeconds);
+        // log.info("Unix秒 = {}", unixSeconds);
         log.info("UTC时间 = {}", utcTime);
 
         return hex1;
@@ -815,26 +838,26 @@ public class LockUtil2 {
      */
     public static String getUTCDateTime(String timeStr) throws Exception {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(DATE_TIME_PATTERN);
-//        LocalDateTime now = LocalDateTime.now();
-//        String timeStr = now.format(formatter);
+        // LocalDateTime now = LocalDateTime.now();
+        // String timeStr = now.format(formatter);
 
-//        LocalDateTime now =
-//                LocalDateTime.parse(timeStr, formatter);
+        // LocalDateTime now =
+        // LocalDateTime.parse(timeStr, formatter);
 
         timeStr = subHour(timeStr, 8);
-//        timeStr = subMinute(timeStr, 5);
+        // timeStr = subMinute(timeStr, 5);
 
-//        String timeStr = "2025-12-18 05:29:25";
+        // String timeStr = "2025-12-18 05:29:25";
 
         LocalDateTime ldt = LocalDateTime.parse(timeStr, formatter);
         long unixSeconds = ldt.toEpochSecond(ZoneOffset.UTC);
         String hex1 = String.format("%08X", unixSeconds);
 
-//        log.info("Unix秒 = {}", unixSeconds);
-//        log.info("HEX = {}", hex1);
+        // log.info("Unix秒 = {}", unixSeconds);
+        // log.info("HEX = {}", hex1);
 
-        //A2 696216 FA0900000000000207157863
-        //A0 696216 FA066EB792
+        // A2 696216 FA0900000000000207157863
+        // A0 696216 FA066EB792
 
         String hex = hex1;
         long unixSeconds1 = Long.parseUnsignedLong(hex, 16);
@@ -845,7 +868,7 @@ public class LockUtil2 {
                 .withZone(ZoneOffset.UTC)
                 .format(instant);
 
-//        log.info("Unix秒 = {}", unixSeconds);
+        // log.info("Unix秒 = {}", unixSeconds);
         log.info("UTC时间 = {}", utcTime);
 
         return hex1;
@@ -869,11 +892,11 @@ public class LockUtil2 {
         LocalDateTime now = LocalDateTime.now();
         String timeStr = now.format(DATE_TIME_FORMATTER);
 
-//        timeStr = subHour(timeStr, 8);
-//        timeStr = subMinute(timeStr, 5);
+        // timeStr = subHour(timeStr, 8);
+        // timeStr = subMinute(timeStr, 5);
 
         timeStr = "2025-03-17 16:53:30";
-//        timeStr = subMinute(timeStr, 5);
+        // timeStr = subMinute(timeStr, 5);
 
         LocalDateTime ldt = LocalDateTime.parse(timeStr, DATE_TIME_FORMATTER);
         long unixSeconds = ldt.toEpochSecond(ZoneOffset.UTC);
@@ -891,37 +914,48 @@ public class LockUtil2 {
         log.info("Unix秒 = {}", unixSeconds);
         log.info("HEX = {}", hex1);
 
-        //A2 696216 FA0900000000000207157863
-        //A0 696216 FA066EB792
+        // A2 696216 FA0900000000000207157863
+        // A0 696216 FA066EB792
 
         // 16进制 UTC 时间
-//        String hex = hex1;
+        // String hex = hex1;
 
-//        // 1. 转十进制（Unix 秒）
-//        long unixSeconds1 = Long.parseUnsignedLong(hex, 16);
-//
-//        // 2. 转 UTC 时间
-//        Instant instant = Instant.ofEpochSecond(unixSeconds1);
-//
-//        // 3. 格式化
-//        String utcTime = DateTimeFormatter
-//                .ofPattern("yyyy-MM-dd HH:mm:ss")
-//                .withZone(ZoneOffset.UTC)
-//                .format(instant);
-//
-//        log.info("Unix秒 = {}", unixSeconds);
-//        log.info("UTC时间 = {}", utcTime);
+        // // 1. 转十进制（Unix 秒）
+        // long unixSeconds1 = Long.parseUnsignedLong(hex, 16);
+        //
+        // // 2. 转 UTC 时间
+        // Instant instant = Instant.ofEpochSecond(unixSeconds1);
+        //
+        // // 3. 格式化
+        // String utcTime = DateTimeFormatter
+        // .ofPattern("yyyy-MM-dd HH:mm:ss")
+        // .withZone(ZoneOffset.UTC)
+        // .format(instant);
+        //
+        // log.info("Unix秒 = {}", unixSeconds);
+        // log.info("UTC时间 = {}", utcTime);
 
         return hex1;
     }
 
     /**
-     * yyyy-MM-dd HH:mm:ss → 4字节时间参数 Hex
+     * yyyy-MM-dd HH:mm:ss → 4字节时间参数 Hex（默认5分钟粒度）
      *
      * @param dateTimeStr 例如：2025-03-17 16:53:30
      * @return 例如：0x00589CEA
      */
     public static String toTimeParamHex(String dateTimeStr) {
+        return toTimeParamHex(dateTimeStr, TIME_PARAM_DIVISOR);
+    }
+
+    /**
+     * yyyy-MM-dd HH:mm:ss → 4字节时间参数 Hex（自定义时间粒度）
+     *
+     * @param dateTimeStr 例如：2025-03-17 16:53:30
+     * @param timeDivisor 时间粒度（秒），例如：300=5分钟，600=10分钟
+     * @return 例如：0x00589CEA
+     */
+    public static String toTimeParamHex(String dateTimeStr, int timeDivisor) {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(DATE_TIME_PATTERN);
         LocalDateTime now = LocalDateTime.now();
         String timeStr = now.format(formatter);
@@ -931,11 +965,11 @@ public class LockUtil2 {
         LocalDateTime dateTime = LocalDateTime.parse(dateTimeStr, formatter);
 
         long unixTime = dateTime.toEpochSecond(ZoneOffset.ofHours(8));
-        long timeParam = unixTime / TIME_PARAM_DIVISOR;
-//        String hex = String.format("0x%08X", timeParam);
+        long timeParam = unixTime / timeDivisor;
+        // String hex = String.format("0x%08X", timeParam);
         String hex = String.format("%08X", timeParam);
 
-        log.info("时间：{}", dateTimeStr);
+        log.info("时间：{}, 时间粒度：{}秒", dateTimeStr, timeDivisor);
         log.info("Unix 时间：{}", unixTime);
         log.info("时间参数：{}", timeParam);
         log.info("4 byte Hex：{}", hex);
@@ -946,18 +980,19 @@ public class LockUtil2 {
     public static String getTime() {
         LocalDateTime now = LocalDateTime.now();
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(DATE_TIME_PATTERN);
-//        log.info("当前时间: {}", now.format(formatter));
+        // log.info("当前时间: {}", now.format(formatter));
 
         long unixTimestamp = Instant.now().getEpochSecond();
-//        long unixTimestamp = 1742201610L; //案例的时间
+        // long unixTimestamp = 1742201610L; //案例的时间
 
-//        log.info("Unix时间戳(秒): {}", unixTimestamp);
+        // log.info("Unix时间戳(秒): {}", unixTimestamp);
 
         long timeParam = unixTimestamp / TIME_PARAM_DIVISOR;
-//        log.info("时间参数: {}", timeParam);
+        // log.info("时间参数: {}", timeParam);
 
         int intValue = (int) timeParam;
-//        log.info("int值: {} (0x{})", intValue, Integer.toHexString(intValue).toUpperCase());
+        // log.info("int值: {} (0x{})", intValue,
+        // Integer.toHexString(intValue).toUpperCase());
 
         return Integer.toHexString(intValue).toUpperCase() + "";
     }
@@ -975,15 +1010,13 @@ public class LockUtil2 {
 
         LocalDateTime dateTime = LocalDateTime.ofInstant(
                 Instant.ofEpochSecond(unixTime),
-                ZoneId.of("Asia/Shanghai")
-        );
+                ZoneId.of("Asia/Shanghai"));
 
         log.info("时间参数 = {}", timeParam);
         log.info("UnixTime = {}", unixTime);
         log.info("时间 = {}", dateTime);
         return "";
     }
-
 
     public static String addHour(String date1, Integer minute) throws Exception {
 
@@ -994,14 +1027,14 @@ public class LockUtil2 {
         Calendar c1 = Calendar.getInstance();
         Calendar c2 = Calendar.getInstance();
         Calendar c3 = Calendar.getInstance();
-        c1.setTime(updateDate);//要判断的日期
-        c2.setTime(updateDate);//初始日期
-        c3.setTime(updateDate);//也给初始日期 把分钟加五
+        c1.setTime(updateDate);// 要判断的日期
+        c2.setTime(updateDate);// 初始日期
+        c3.setTime(updateDate);// 也给初始日期 把分钟加五
         c3.add(Calendar.HOUR, minute);
-        c2.add(Calendar.HOUR, +minute);//减去五分钟
+        c2.add(Calendar.HOUR, +minute);// 减去五分钟
 
         Date date = c2.getTime();
-//        System.out.println(df.format(date));
+        // System.out.println(df.format(date));
 
         return df.format(date);
     }
