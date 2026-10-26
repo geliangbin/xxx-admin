@@ -145,6 +145,70 @@ public class UserStoreServiceImpl implements UserStoreService {
     }
 
     /**
+     * 批量读取显式门店授权。两次 DB 查询：关联表 + 有效门店表。
+     * 与 {@link #getAuthorizedStoreIds(Long)} 的语义不同：平台角色的隐式全店权限
+     * 不算分配记录，避免后台列表把全部门店误认为手动分配的门店。
+     */
+    @Override
+    @DataPermission(enable = false)
+    public Map<Long, List<UserStoreSimpleRespVO>> getAssignedStoreMap(Collection<Long> userIds) {
+        if (CollUtil.isEmpty(userIds)) {
+            return Collections.emptyMap();
+        }
+
+        List<Long> normalizedIds = userIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (normalizedIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        Map<Long, List<UserStoreSimpleRespVO>> result = new LinkedHashMap<>();
+        normalizedIds.forEach(userId -> result.put(userId, new ArrayList<>()));
+
+        List<UserStoreDO> relations = userStoreMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserStoreDO>()
+                        .in(UserStoreDO::getUserId, normalizedIds)
+                        .eq(UserStoreDO::getDeleted, false)
+                        .orderByAsc(UserStoreDO::getId));
+        if (CollUtil.isEmpty(relations)) {
+            return result;
+        }
+
+        List<Long> storeIds = relations.stream()
+                .map(UserStoreDO::getStoreId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (storeIds.isEmpty()) {
+            return result;
+        }
+
+        List<StoreDO> stores = storeMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<StoreDO>()
+                        .in(StoreDO::getId, storeIds)
+                        .eq(StoreDO::getDeleted, false));
+        Map<Long, UserStoreSimpleRespVO> storeMap = convertStoreList(stores).stream()
+                .collect(Collectors.toMap(UserStoreSimpleRespVO::getId, store -> store, (first, ignored) -> first));
+
+        // 去重且保持授权记录的顺序；没有授权或门店已删除的用户返回空数组。
+        Map<Long, Set<Long>> seenStoreIds = new HashMap<>();
+        for (UserStoreDO relation : relations) {
+            List<UserStoreSimpleRespVO> assigned = result.get(relation.getUserId());
+            UserStoreSimpleRespVO store = storeMap.get(relation.getStoreId());
+            if (assigned == null || store == null) {
+                continue;
+            }
+            if (seenStoreIds.computeIfAbsent(relation.getUserId(), key -> new HashSet<>())
+                    .add(relation.getStoreId())) {
+                assigned.add(store);
+            }
+        }
+        return result;
+    }
+
+    /**
      * 保存用户门店授权。
      *
      * 关闭多租户后：
