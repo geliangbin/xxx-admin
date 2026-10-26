@@ -18,4 +18,6 @@ public interface OpenApiLockService {
 
     CommonResult<Object> notifyResult(LockNotifyReqVO reqVO);
 
+    CommonResult<Object> getPower(ActivateReqVO reqVO);
+
 }

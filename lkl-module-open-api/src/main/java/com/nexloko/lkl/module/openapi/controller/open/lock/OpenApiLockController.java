@@ -74,4 +74,12 @@ public class OpenApiLockController {
         return lockService.notifyResult(reqVO);
     }
 
+    @PostMapping("/power")
+    @Operation(summary = "获取门锁电量")
+    @OpenApiSignature
+    @ApiLevel("basic")
+    public CommonResult<Object> getPower(@RequestBody @Valid ActivateReqVO reqVO) {
+        return lockService.getPower(reqVO);
+    }
+
 }
