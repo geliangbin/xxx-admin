@@ -60,6 +60,11 @@ public class VersionRespVO {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime createTime;
 
+    /** 继承自 BaseDO.updateTime，由 MyBatis-Plus INSERT_UPDATE 自动填充。 */
+    @ExcelProperty("更新时间")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private LocalDateTime updateTime;
+
     @ExcelProperty("备注")
     private String remark;
     @ExcelProperty("状态（1开启，0禁用）")
