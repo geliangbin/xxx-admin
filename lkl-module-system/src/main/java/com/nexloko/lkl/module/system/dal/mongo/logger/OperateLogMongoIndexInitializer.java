@@ -71,6 +71,36 @@ public class OperateLogMongoIndexInitializer implements ApplicationRunner {
                 .on("id", Sort.Direction.DESC)
                 .named("idx_system_operate_log_tenant_store_time_id"));
 
+        // Supports recent-first paging even while legacy tenantId/deleted OR compatibility is enabled.
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_store_time_id_fast"));
+
+        ensureIndex(new Index()
+                .on("scope_type", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_scope_time_id_fast"));
+
+        // For post-migration canonical-only queries (equality prefix + stable descending sort).
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("deleted", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_tenant_store_deleted_time_id"));
+
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("scope_type", Sort.Direction.ASC)
+                .on("deleted", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_tenant_scope_deleted_time_id"));
+
         ensureIndex(new Index()
                 .on("tenant_id", Sort.Direction.ASC)
                 .on("store_id", Sort.Direction.ASC)

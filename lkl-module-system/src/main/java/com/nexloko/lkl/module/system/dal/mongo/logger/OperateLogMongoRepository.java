@@ -11,6 +11,7 @@ import com.nexloko.lkl.module.system.api.logger.dto.OperateLogPageReqDTO;
 import com.nexloko.lkl.module.system.controller.admin.logger.vo.operatelog.OperateLogPageReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.logger.OperateLogDO;
 import org.bson.Document;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -43,7 +44,12 @@ public class OperateLogMongoRepository {
 
     public static final String COLLECTION_NAME = "system_operate_log";
     private static final Logger log = LoggerFactory.getLogger(OperateLogMongoRepository.class);
-    private static final long SLOW_QUERY_MS = 500L;
+    /** Allows old camelCase / missing-deleted records until an explicit migration is verified. */
+    @Value("${lkl.operate-log.query.legacy-field-compat:true}")
+    private boolean legacyFieldCompat;
+
+    @Value("${lkl.operate-log.query.slow-ms:200}")
+    private long slowQueryMs;
 
     /** 后台展示与历史 MySQL create_time 一致，统一按东八区处理。 */
     private static final ZoneId CHINA_ZONE_ID = ZoneId.of("Asia/Shanghai");
@@ -116,30 +122,71 @@ public class OperateLogMongoRepository {
         return toOperateLogDO(mongoTemplate.findOne(query, Document.class, COLLECTION_NAME));
     }
 
+    /**
+     * UI pagination: fetch the visible page first. For a short first page the number
+     * of returned rows IS the exact total, so an expensive Mongo count is unnecessary.
+     * For a full page, fetch one extra row to distinguish 10 from 11 results.
+     * Other pages keep exact count semantics (including out-of-range pages).
+     */
     public PageResult<OperateLogDO> selectPage(OperateLogPageReqVO reqVO) {
-        long startNs = System.nanoTime();
-        Query countQuery = buildPageQuery(reqVO);
-        long total = mongoTemplate.count(countQuery, COLLECTION_NAME);
-        long countMs = (System.nanoTime() - startNs) / 1_000_000;
-        if (total <= 0) {
-            return PageResult.empty();
-        }
+        long started = System.nanoTime();
+        boolean exportAll = PageParam.PAGE_SIZE_NONE.equals(reqVO.getPageSize());
+        int pageNo = reqVO.getPageNo() == null ? 1 : Math.max(1, reqVO.getPageNo());
+        int pageSize = reqVO.getPageSize() == null ? 10 : Math.max(1, reqVO.getPageSize());
 
         Query pageQuery = buildPageQuery(reqVO).with(defaultSort());
-        pageQuery.fields().exclude("extra").exclude("user_agent").exclude("userAgent").exclude("request_url").exclude("requestUrl");
-        long findStartNs = System.nanoTime();
-        applyPage(pageQuery, reqVO == null ? null : reqVO.getPageNo(), reqVO == null ? null : reqVO.getPageSize());
-
-        List<Document> documents = mongoTemplate.find(pageQuery, Document.class, COLLECTION_NAME);
-        long findMs = (System.nanoTime() - findStartNs) / 1_000_000;
-        if (countMs + findMs >= SLOW_QUERY_MS) {
-            log.warn("[operate-log][slow-page] scope={} storeId={} countMs={} findMs={} total={} pageNo={} pageSize={}",
-                    reqVO.getScopeType(), reqVO.getStoreId(), countMs, findMs, total, reqVO.getPageNo(), reqVO.getPageSize());
+        // Large payloads are fetched only when opening an individual audit detail.
+        pageQuery.fields().exclude("extra").exclude("user_agent").exclude("userAgent")
+                .exclude("request_url").exclude("requestUrl");
+        if (!exportAll) {
+            applyPage(pageQuery, pageNo, pageSize);
+            // Look ahead by one on the first page, without changing visible pageSize.
+            if (pageNo == 1) pageQuery.limit(pageSize + 1);
         }
-        List<OperateLogDO> list = documents.stream()
-                .map(this::toOperateLogDO)
-                .collect(Collectors.toList());
+
+        long findStarted = System.nanoTime();
+        List<Document> documents = mongoTemplate.find(pageQuery, Document.class, COLLECTION_NAME);
+        long findMs = elapsedMs(findStarted);
+        long countMs = 0;
+        boolean countSkipped = false;
+        long total;
+
+        if (exportAll) {
+            // Export keeps the old unpaged behavior but avoids a duplicate count scan.
+            total = documents.size();
+            countSkipped = true;
+        } else if (pageNo == 1 && documents.size() <= pageSize) {
+            total = documents.size();
+            countSkipped = true;
+        } else {
+            long countStarted = System.nanoTime();
+            total = mongoTemplate.count(buildPageQuery(reqVO), COLLECTION_NAME);
+            countMs = elapsedMs(countStarted);
+        }
+
+        if (!exportAll && documents.size() > pageSize) {
+            documents = documents.subList(0, pageSize);
+        }
+        long mapStarted = System.nanoTime();
+        List<OperateLogDO> list = documents.stream().map(this::toOperateLogDO).collect(Collectors.toList());
+        long mapMs = elapsedMs(mapStarted);
+        long totalMs = elapsedMs(started);
+        if (totalMs >= slowQueryMs) {
+            log.warn("[operate-log][slow-page] scope={} storeId={} legacyCompat={} pageNo={} pageSize={} "
+                            + "returned={} total={} countSkipped={} findMs={} countMs={} mapMs={} totalMs={}",
+                    reqVO.getScopeType(), reqVO.getStoreId(), legacyFieldCompat, pageNo, reqVO.getPageSize(),
+                    list.size(), total, countSkipped, findMs, countMs, mapMs, totalMs);
+        } else if (log.isDebugEnabled()) {
+            log.debug("[operate-log][page] scope={} storeId={} pageNo={} returned={} countSkipped={} "
+                            + "findMs={} countMs={} mapMs={} totalMs={}",
+                    reqVO.getScopeType(), reqVO.getStoreId(), pageNo, list.size(), countSkipped,
+                    findMs, countMs, mapMs, totalMs);
+        }
         return new PageResult<>(list, total);
+    }
+
+    private long elapsedMs(long startNs) {
+        return (System.nanoTime() - startNs) / 1_000_000L;
     }
 
     public PageResult<OperateLogDO> selectPage(OperateLogPageReqDTO reqDTO) {
@@ -179,14 +226,14 @@ public class OperateLogMongoRepository {
                 // Fail closed for a missing store context or legacy unassigned records.
                 add(criteriaList, Criteria.where("store_id").is(reqVO.getStoreId() == null ? -1L : reqVO.getStoreId()));
             }
-            add(criteriaList, eqAny(reqVO.getOperationType(), "operation_type", "operationType"));
-            add(criteriaList, eqAny(reqVO.getRequestMethod(), "request_method", "requestMethod"));
-            add(criteriaList, eqAny(reqVO.getUserId(), "user_id", "userId"));
-            add(criteriaList, eqAny(reqVO.getBizId(), "biz_id", "bizId"));
+            add(criteriaList, eqAny(reqVO.getOperationType(), fieldNames("operation_type", "operationType")));
+            add(criteriaList, eqAny(reqVO.getRequestMethod(), fieldNames("request_method", "requestMethod")));
+            add(criteriaList, eqAny(reqVO.getUserId(), fieldNames("user_id", "userId")));
+            add(criteriaList, eqAny(reqVO.getBizId(), fieldNames("biz_id", "bizId")));
             add(criteriaList, regexAny(reqVO.getType(), "type"));
-            add(criteriaList, regexAny(reqVO.getSubType(), "sub_type", "subType"));
+            add(criteriaList, regexAny(reqVO.getSubType(), fieldNames("sub_type", "subType")));
             add(criteriaList, regexAny(reqVO.getAction(), "action"));
-            addTimeRange(criteriaList, reqVO.getCreateTime(), "create_time", "createTime");
+            addTimeRange(criteriaList, reqVO.getCreateTime(), fieldNames("create_time", "createTime"));
         }
         return toQuery(criteriaList);
     }
@@ -203,19 +250,31 @@ public class OperateLogMongoRepository {
 
     private List<Criteria> baseCriteriaList() {
         List<Criteria> criteriaList = new ArrayList<>();
-        criteriaList.add(new Criteria().orOperator(
-                Criteria.where("deleted").exists(false),
-                Criteria.where("deleted").is(false)
-        ));
-
         Long tenantId = TenantContextHolder.getTenantId();
-        if (tenantId != null && !TenantContextHolder.isIgnore()) {
+        if (legacyFieldCompat) {
+            // Default: do not silently hide historical records using old field names.
             criteriaList.add(new Criteria().orOperator(
-                    Criteria.where("tenant_id").is(tenantId),
-                    Criteria.where("tenantId").is(tenantId)
+                    Criteria.where("deleted").exists(false),
+                    Criteria.where("deleted").is(false)
             ));
+            if (tenantId != null && !TenantContextHolder.isIgnore()) {
+                criteriaList.add(new Criteria().orOperator(
+                        Criteria.where("tenant_id").is(tenantId),
+                        Criteria.where("tenantId").is(tenantId)
+                ));
+            }
+        } else {
+            // FAST MODE REQUIRES A COMPLETED, VERIFIED LEGACY-DATA MIGRATION.
+            criteriaList.add(Criteria.where("deleted").is(false));
+            if (tenantId != null && !TenantContextHolder.isIgnore()) {
+                criteriaList.add(Criteria.where("tenant_id").is(tenantId));
+            }
         }
         return criteriaList;
+    }
+
+    private String[] fieldNames(String canonical, String legacy) {
+        return legacyFieldCompat ? new String[]{canonical, legacy} : new String[]{canonical};
     }
 
     private Criteria eqAny(Object value, String... fieldNames) {
