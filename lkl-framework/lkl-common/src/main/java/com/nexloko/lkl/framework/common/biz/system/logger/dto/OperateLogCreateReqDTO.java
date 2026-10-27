@@ -20,6 +20,19 @@ public class OperateLogCreateReqDTO {
      * 一般来说，通过链路追踪编号，可以将访问日志，错误日志，链路追踪日志，logger 打印日志等，结合在一起，从而进行排错。
      */
     private String traceId;
+    /** Unique audit event; not necessarily the distributed trace id. */
+    private String operationId;
+    /** Request-authorized store context. Global/system events intentionally have no store. */
+    private Long storeId;
+    /** Snapshot tenant context before asynchronous persistence. */
+    private Long tenantId;
+    /** STORE, GLOBAL or UNRESOLVED. */
+    private String scopeType;
+    /** CREATE, UPDATE, DELETE, QUERY, EXPORT, IMPORT, BIND, UNBIND, EXECUTE, OTHER. */
+    private String operationType;
+    /** SUCCESS, FAILED, PENDING. */
+    private String operationResult;
+
     /**
      * 用户编号
      *

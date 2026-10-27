@@ -1,6 +1,8 @@
 package com.nexloko.lkl.framework.operatelog.config;
 
 import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogCommonApi;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogStoreScope;
+import org.springframework.beans.factory.ObjectProvider;
 import com.nexloko.lkl.framework.operatelog.core.aop.ControllerOperateLogAspect;
 import com.nexloko.lkl.framework.operatelog.core.service.LogRecordServiceImpl;
 import com.mzt.logapi.service.ILogRecordService;
@@ -26,8 +28,9 @@ public class LklOperateLogConfiguration {
     }
 
     @Bean
-    public ControllerOperateLogAspect controllerOperateLogAspect(OperateLogCommonApi operateLogApi) {
-        return new ControllerOperateLogAspect(operateLogApi);
+    public ControllerOperateLogAspect controllerOperateLogAspect(OperateLogCommonApi operateLogApi,
+            ObjectProvider<OperateLogStoreScope> storeScopeProvider) {
+        return new ControllerOperateLogAspect(operateLogApi, storeScopeProvider);
     }
 
 }

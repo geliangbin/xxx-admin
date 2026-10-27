@@ -2,6 +2,10 @@ package com.nexloko.lkl.framework.operatelog.core.aop;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogCommonApi;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogStoreScope;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogOperationClassifier;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogRequestContext;
+import org.springframework.beans.factory.ObjectProvider;
 import com.nexloko.lkl.framework.common.biz.system.logger.dto.OperateLogCreateReqDTO;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -38,7 +42,7 @@ import java.util.*;
  * <p>说明：</p>
  * <ul>
  *     <li>已有 {@code @LogRecord} 的业务方法继续使用精细化日志，不重复记录；</li>
- *     <li>没有 {@code @LogRecord} 的后台接口，统一根据 {@code @Tag}、{@code @Operation}、请求参数补齐操作日志；</li>
+ *     <li>没有 {@code @LogRecord} 的写请求，仅对可识别的业务操作建立兜底日志；查询、轮询和无法识别的 POST 不盲目录入；</li>
  *     <li>主要解决新模块、新接口忘记手动补日志的问题。</li>
  * </ul>
  *
@@ -57,8 +61,8 @@ public class ControllerOperateLogAspect {
     private static final int EXTRA_MAX_LENGTH = 3000;
 
     private static final List<String> BIZ_ID_FIELD_CANDIDATES = Arrays.asList(
-            "id", "ids", "bizId", "orderId", "liveOrderId", "roomId", "storeId", "deviceId", "deviceModelId",
-            "writeCardId", "cardRecordId", "floorId", "buildId", "brandId", "tenantId", "userId", "roleId",
+            "id", "ids", "bizId", "orderId", "liveOrderId", "roomId", "deviceId", "deviceModelId",
+            "writeCardId", "cardRecordId", "floorId", "buildId", "brandId", "userId", "roleId",
             "menuId", "deptId", "postId", "configId", "jobId", "templateId", "clientId"
     );
 
@@ -78,9 +82,12 @@ public class ControllerOperateLogAspect {
     );
 
     private final OperateLogCommonApi operateLogApi;
+    private final ObjectProvider<OperateLogStoreScope> storeScopeProvider;
 
-    public ControllerOperateLogAspect(OperateLogCommonApi operateLogApi) {
+    public ControllerOperateLogAspect(OperateLogCommonApi operateLogApi,
+                                      ObjectProvider<OperateLogStoreScope> storeScopeProvider) {
         this.operateLogApi = operateLogApi;
+        this.storeScopeProvider = storeScopeProvider;
     }
 
     @Around("execution(public * com.nexloko.lkl.module..controller.admin..*Controller.*(..))")
@@ -112,22 +119,47 @@ public class ControllerOperateLogAspect {
             Class<?> targetClass = AopUtils.getTargetClass(joinPoint.getTarget());
             String type = buildType(targetClass);
             String subType = buildSubType(method, request);
+            String operationType = OperateLogOperationClassifier.classify(request.getMethod(), request.getRequestURI(), subType);
+            // The broad Controller fallback MUST NOT turn query/polling endpoints into business operations.
+            if ("QUERY".equals(operationType) || "OTHER".equals(operationType)) {
+                return;
+            }
             Long bizId = buildBizId(request, joinPoint.getArgs(), result);
 
             OperateLogCreateReqDTO reqDTO = new OperateLogCreateReqDTO();
             reqDTO.setTraceId(TracerUtils.getTraceId());
+            reqDTO.setOperationId(UUID.randomUUID().toString());
+            reqDTO.setOperationType(operationType);
+            reqDTO.setOperationResult(Objects.toString(OperateLogRequestContext.result(request), "SUCCESS"));
+            reqDTO.setTenantId(loginUser.getVisitTenantId() != null ? loginUser.getVisitTenantId() : loginUser.getTenantId());
+            // Cross-store user authorization is a platform operation. It must never be silently
+            // attributed to whichever store happens to be selected in the UI.
+            boolean platformAudit = request.getRequestURI() != null
+                    && request.getRequestURI().endsWith("/hotel/user-store/assign");
+            boolean storeBusiness = isStoreBusinessRequest(request) && !platformAudit;
+            OperateLogStoreScope storeScope = storeScopeProvider.getIfAvailable();
+            Long verifiedStoreId = !storeBusiness || storeScope == null ? null
+                    : storeScope.resolveAuthorizedStoreId(request, joinPoint.getArgs());
+            reqDTO.setStoreId(verifiedStoreId);
+            reqDTO.setScopeType(storeBusiness ? (verifiedStoreId == null ? "UNRESOLVED" : "STORE") : "GLOBAL");
             reqDTO.setUserId(loginUser.getId());
             reqDTO.setUserType(loginUser.getUserType());
             reqDTO.setType(type);
             reqDTO.setSubType(subType);
             reqDTO.setBizId(bizId);
-            reqDTO.setAction(buildAction(subType, request, bizId));
+            reqDTO.setAction(StrUtil.isNotBlank(OperateLogRequestContext.action(request))
+                    ? limit(OperateLogRequestContext.action(request), ACTION_MAX_LENGTH)
+                    : buildAction(subType, request, bizId));
             reqDTO.setExtra(buildExtra(joinPoint, method, targetClass, request));
             reqDTO.setRequestMethod(defaultIfBlank(request.getMethod(), "UNKNOWN"));
             reqDTO.setRequestUrl(defaultIfBlank(request.getRequestURI(), "UNKNOWN"));
             reqDTO.setUserIp(defaultIfBlank(ServletUtils.getClientIP(request), "UNKNOWN"));
             reqDTO.setUserAgent(defaultIfBlank(ServletUtils.getUserAgent(request), "UNKNOWN"));
 
+            log.info("[operate-audit][submit] operationId={} method={} uri={} type={} scope={} storeId={} userId={} result={}",
+                    reqDTO.getOperationId(), reqDTO.getRequestMethod(), reqDTO.getRequestUrl(),
+                    reqDTO.getOperationType(), reqDTO.getScopeType(), reqDTO.getStoreId(),
+                    reqDTO.getUserId(), reqDTO.getOperationResult());
             operateLogApi.createOperateLogAsync(reqDTO);
         } catch (Throwable ex) {
             // 操作日志不能影响主业务。
@@ -136,7 +168,12 @@ public class ControllerOperateLogAspect {
     }
 
     private boolean shouldSkipRequest(HttpServletRequest request) {
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+        // Explicit @LogRecord audit is handled in LogRecordServiceImpl, not here.
+        // Ordinary GET/HEAD/OPTIONS are excluded. Explicit GET exports are auditable.
+        String method = request.getMethod().toUpperCase(Locale.ROOT);
+        boolean explicitExport = "GET".equals(method) && request.getRequestURI() != null
+                && StrUtil.containsIgnoreCase(request.getRequestURI(), "/export");
+        if (!Arrays.asList("POST", "PUT", "PATCH", "DELETE").contains(method) && !explicitExport) {
             return true;
         }
         String uri = request.getRequestURI();
@@ -363,8 +400,12 @@ public class ControllerOperateLogAspect {
     }
 
     private String buildAction(String subType, HttpServletRequest request, Long bizId) {
-        String action = subType + "成功，业务编号：" + bizId + "，请求地址：" + request.getRequestURI();
-        return limit(action, ACTION_MAX_LENGTH);
+        return limit(subType + "成功" + (bizId == null || bizId == 0 ? "" : "，业务编号：" + bizId), ACTION_MAX_LENGTH);
+    }
+
+    private boolean isStoreBusinessRequest(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        return uri != null && (uri.contains("/hotel/") || uri.contains("/iot/"));
     }
 
     private String buildExtra(ProceedingJoinPoint joinPoint, Method method, Class<?> targetClass, HttpServletRequest request) {
@@ -373,8 +414,9 @@ public class ControllerOperateLogAspect {
         extra.put("method", method.getName());
         extra.put("requestMethod", request.getMethod());
         extra.put("requestUri", request.getRequestURI());
-        extra.put("query", sanitizeRequestParameterMap(request));
-        extra.put("args", sanitizeMethodArgs((MethodSignature) joinPoint.getSignature(), joinPoint.getArgs()));
+        // Do not serialize arbitrary Controller DTOs: nested API secrets or personal data can leak.
+        // Detailed business diffs belong in explicitly reviewed @LogRecord templates.
+        extra.put("auditSource", "controller-fallback");
         return limit(JsonUtils.toJsonString(extra), EXTRA_MAX_LENGTH);
     }
 

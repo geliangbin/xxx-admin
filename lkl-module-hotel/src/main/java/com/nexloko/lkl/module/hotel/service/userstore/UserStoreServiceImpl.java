@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.service.userstore;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogRequestContext;
 import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.userstore.UserStoreAssignReqVO;
@@ -270,7 +271,12 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 防止以后门店新增、删除时，授权表出现大量无意义历史数据。
          */
         if (isPlatformRoleUser(targetUserId)) {
+            List<Long> oldStoreIds = userStoreMapper.selectStoreIdsByUserId(targetUserId);
             userStoreMapper.deletePhysicalByUserId(targetUserId);
+            OperateLogRequestContext.describe(oldStoreIds.isEmpty() ? "NO_CHANGE" : "SUCCESS",
+                    oldStoreIds.isEmpty()
+                            ? "保存用户门店授权：目标用户 " + targetUserId + " 为平台角色，无需分配门店，未发生数据变更"
+                            : "保存用户门店授权：目标用户 " + targetUserId + " 为平台角色，已清理 " + oldStoreIds.size() + " 条旧门店授权");
             log.info("[assignUserStores][目标用户是平台端角色，无需保存门店授权，已清空旧授权，operatorUserId={}, targetUserId={}]",
                     loginUserId, targetUserId);
             scheduleWxBindingSyncAfterCommit(targetUserId);
@@ -287,6 +293,7 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 4. 保持原有顺序。
          */
         List<Long> storeIds = normalizeStoreIds(reqVO.getStoreIds());
+        List<Long> previousStoreIds = userStoreMapper.selectStoreIdsByUserId(targetUserId);
 
         /*
          * 第五步：校验门店是否存在。
@@ -314,6 +321,9 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 第七步：如果传空数组，表示清空授权。
          */
         if (CollUtil.isEmpty(storeIds)) {
+            OperateLogRequestContext.describe(previousStoreIds.isEmpty() ? "NO_CHANGE" : "SUCCESS",
+                    "保存用户门店授权：目标用户 " + targetUserId + "，清空门店授权，原关联 "
+                            + previousStoreIds.size() + " 家");
             log.info("[assignUserStores][清空用户门店授权，operatorUserId={}, targetUserId={}]",
                     loginUserId, targetUserId);
             scheduleWxBindingSyncAfterCommit(targetUserId);
@@ -337,6 +347,10 @@ public class UserStoreServiceImpl implements UserStoreService {
                 .collect(Collectors.toList());
 
         insertList.forEach(userStoreMapper::insert);
+        boolean sameStores = new HashSet<>(previousStoreIds).equals(new HashSet<>(storeIds));
+        OperateLogRequestContext.describe(sameStores ? "NO_CHANGE" : "SUCCESS",
+                "保存用户门店授权：目标用户 " + targetUserId + "，授权门店数 " + storeIds.size()
+                        + (sameStores ? "（与原授权相同，无业务变更）" : "（已更新）"));
 
         log.info("[assignUserStores][保存用户门店授权成功，operatorUserId={}, targetUserId={}, storeIds={}]",
                 loginUserId, targetUserId, storeIds);

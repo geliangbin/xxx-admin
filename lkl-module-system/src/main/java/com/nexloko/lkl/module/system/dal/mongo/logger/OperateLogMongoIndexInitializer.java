@@ -56,6 +56,26 @@ public class OperateLogMongoIndexInitializer implements ApplicationRunner {
                 .named("idx_system_operate_log_type_sub_time"));
 
         ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .named("idx_system_operate_log_tenant_store_time"));
+
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("operation_type", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .named("idx_system_operate_log_store_operation_time"));
+
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("request_method", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .named("idx_system_operate_log_store_method_time"));
+
+        ensureIndex(new Index()
                 .on("request_url", Sort.Direction.ASC)
                 .on("create_time", Sort.Direction.DESC)
                 .named("idx_system_operate_log_url_time"));

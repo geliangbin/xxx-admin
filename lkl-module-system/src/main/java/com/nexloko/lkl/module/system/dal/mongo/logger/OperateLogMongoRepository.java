@@ -65,6 +65,11 @@ public class OperateLogMongoRepository {
         Document document = new Document();
         document.put("id", id);
         document.put("trace_id", createReqDTO.getTraceId());
+        document.put("operation_id", createReqDTO.getOperationId());
+        document.put("store_id", createReqDTO.getStoreId());
+        document.put("scope_type", createReqDTO.getScopeType());
+        document.put("operation_type", createReqDTO.getOperationType());
+        document.put("operation_result", createReqDTO.getOperationResult());
         document.put("user_id", createReqDTO.getUserId());
         document.put("user_type", createReqDTO.getUserType());
         document.put("type", createReqDTO.getType());
@@ -76,7 +81,7 @@ public class OperateLogMongoRepository {
         document.put("request_url", createReqDTO.getRequestUrl());
         document.put("user_ip", createReqDTO.getUserIp());
         document.put("user_agent", createReqDTO.getUserAgent());
-        document.put("tenant_id", TenantContextHolder.getTenantId());
+        document.put("tenant_id", createReqDTO.getTenantId() != null ? createReqDTO.getTenantId() : TenantContextHolder.getTenantId());
         document.put("creator", creator);
         document.put("updater", creator);
         document.put("create_time", toDate(now));
@@ -88,12 +93,23 @@ public class OperateLogMongoRepository {
     }
 
     public OperateLogDO selectById(Long id) {
-        if (id == null) {
-            return null;
-        }
+        throw new UnsupportedOperationException("操作日志详情查询必须指定门店");
+    }
+
+    /** User-facing details require an explicit authorized store ID. */
+    public OperateLogDO selectById(Long id, Long storeId) {
+        return selectById(id, storeId, false);
+    }
+
+    public OperateLogDO selectById(Long id, Long storeId, boolean global) {
+        if (id == null || (!global && storeId == null)) return null;
         Query query = buildBusinessIdQuery(id);
-        Document document = mongoTemplate.findOne(query, Document.class, COLLECTION_NAME);
-        return toOperateLogDO(document);
+        if (global) {
+            query.addCriteria(Criteria.where("scope_type").is("GLOBAL"));
+        } else {
+            query.addCriteria(Criteria.where("store_id").is(storeId));
+        }
+        return toOperateLogDO(mongoTemplate.findOne(query, Document.class, COLLECTION_NAME));
     }
 
     public PageResult<OperateLogDO> selectPage(OperateLogPageReqVO reqVO) {
@@ -143,6 +159,15 @@ public class OperateLogMongoRepository {
     private Query buildPageQuery(OperateLogPageReqVO reqVO) {
         List<Criteria> criteriaList = baseCriteriaList();
         if (reqVO != null) {
+            // Only explicit platform-audit queries can see global audit events.
+            if ("GLOBAL".equals(reqVO.getScopeType())) {
+                add(criteriaList, Criteria.where("scope_type").is("GLOBAL"));
+            } else {
+                // Fail closed for a missing store context or legacy unassigned records.
+                add(criteriaList, Criteria.where("store_id").is(reqVO.getStoreId() == null ? -1L : reqVO.getStoreId()));
+            }
+            add(criteriaList, eqAny(reqVO.getOperationType(), "operation_type", "operationType"));
+            add(criteriaList, eqAny(reqVO.getRequestMethod(), "request_method", "requestMethod"));
             add(criteriaList, eqAny(reqVO.getUserId(), "user_id", "userId"));
             add(criteriaList, eqAny(reqVO.getBizId(), "biz_id", "bizId"));
             add(criteriaList, regexAny(reqVO.getType(), "type"));
@@ -262,6 +287,11 @@ public class OperateLogMongoRepository {
         OperateLogDO log = new OperateLogDO();
         log.setId(getLong(document, "id", "mysql_id", "mysqlId"));
         log.setTraceId(getString(document, "trace_id", "traceId"));
+        log.setOperationId(getString(document, "operation_id", "operationId"));
+        log.setStoreId(getLong(document, "store_id", "storeId"));
+        log.setScopeType(getString(document, "scope_type", "scopeType"));
+        log.setOperationType(getString(document, "operation_type", "operationType"));
+        log.setOperationResult(getString(document, "operation_result", "operationResult"));
         log.setUserId(getLong(document, "user_id", "userId"));
         log.setUserType(getInteger(document, "user_type", "userType"));
         log.setType(getString(document, "type"));
