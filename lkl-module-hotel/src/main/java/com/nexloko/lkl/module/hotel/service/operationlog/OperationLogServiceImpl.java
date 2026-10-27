@@ -20,6 +20,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -65,6 +67,9 @@ public class OperationLogServiceImpl
 
     @Resource
     private OperationLogMapper operationLogMapper;
+
+    @Resource
+    private UserStoreService userStoreService;
 
     /**
      * 订单 Mapper
@@ -223,6 +228,10 @@ public class OperationLogServiceImpl
         if (storeId == null) {
             throw exception(OPERATION_LOG_STORE_ID_REQUIRED);
         }
+        // 页面查询和 Excel 导出必须同样校验真实门店授权，不能信任请求中的 storeId。
+        if (!userStoreService.hasStorePermission(storeId)) {
+            throw new AccessDeniedException("无权限查看当前门店的订单操作日志");
+        }
 
         List<String> queryOperationTypeCodes = resolveQueryOperationTypeCodes(reqVO.getOperationType());
 
@@ -373,7 +382,8 @@ public class OperationLogServiceImpl
                         OperationLogDO::getCreateTime,
                         reqVO.getEndTime())
 
-                .orderByDesc(OperationLogDO::getCreateTime);
+                .orderByDesc(OperationLogDO::getCreateTime)
+                .orderByDesc(OperationLogDO::getId);
 
         Page<OperationLogPageRespVO> mpPage = operationLogMapper.selectJoinPage(
                 new Page<>(reqVO.getPageNo(), reqVO.getPageSize()),
