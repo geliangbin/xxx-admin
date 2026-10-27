@@ -135,6 +135,12 @@ public interface ErrorCodeConstants {
 
     ErrorCode STORE_CARD_CONFIG_BASE_ID_TYPE_INVALID = new ErrorCode(1_002_005_013, "门店写卡配置基准ID类型不正确");
 
+    ErrorCode STORE_BRAND_REQUIRED = new ErrorCode(1_002_005_014, "请选择所属品牌");
+
+    ErrorCode STORE_BRAND_NOT_EXISTS = new ErrorCode(1_002_005_015, "所属品牌不存在或已删除，请重新选择");
+
+    ErrorCode STORE_BRAND_DISABLED = new ErrorCode(1_002_005_016, "所属品牌已停用，不能新建或切换到该品牌");
+
     // ========== 楼栋 1-014-001-000 ==========
     ErrorCode BUILD_STORE_ID_REQUIRED = new ErrorCode(1_014_001_000, "请选择所属门店");
 

@@ -19,7 +19,6 @@ public interface BrandMapper extends BaseMapperX<BrandDO> {
 
     default PageResult<BrandDO> selectPage(BrandPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<BrandDO>()
-                .eqIfPresent(BrandDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(BrandDO::getGroupId, reqVO.getGroupId())
                 .likeIfPresent(BrandDO::getGroupName, reqVO.getGroupName())
                 .likeIfPresent(BrandDO::getName, reqVO.getName())
@@ -37,9 +36,9 @@ public interface BrandMapper extends BaseMapperX<BrandDO> {
                 .orderByDesc(BrandDO::getId));
     }
 
-    default List<BrandDO> selectListByStoreId(Long storeId) {
+    /** 品牌为平台级基础数据，不受顶部切换门店影响。 */
+    default List<BrandDO> selectAllBrands() {
         return selectList(new LambdaQueryWrapperX<BrandDO>()
-                .eqIfPresent(BrandDO::getStoreId, storeId)
                 .orderByDesc(BrandDO::getId));
     }
 

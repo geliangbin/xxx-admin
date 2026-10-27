@@ -11,8 +11,10 @@ import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.store.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.brand.BrandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.brand.BrandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
@@ -55,6 +57,9 @@ public class StoreServiceImpl implements StoreService {
 
     @Resource
     private StoreMapper storeMapper;
+
+    @Resource
+    private BrandMapper brandMapper;
 
     @Resource
     private BuildMapper buildMapper;
@@ -120,9 +125,28 @@ public class StoreServiceImpl implements StoreService {
     /** 门店写卡配置允许操作的角色：平台员工。 */
     private static final String STORE_CARD_CONFIG_ROLE_PLATFORM_STAFF = "platform_staff";
 
+    /**
+     * 关联校验必须在服务端执行，不能仅依赖前端必填。
+     *
+     * @param allowDisabled 仅用于编辑时继续保留自身已关联的停用品牌
+     */
+    private void validateStoreBrand(Integer brandId, boolean allowDisabled) {
+        if (brandId == null) {
+            throw exception(STORE_BRAND_REQUIRED);
+        }
+        BrandDO brand = brandMapper.selectById(brandId);
+        if (brand == null) {
+            throw exception(STORE_BRAND_NOT_EXISTS);
+        }
+        if (!allowDisabled && !CommonStatusEnum.ENABLE.getStatus().equals(brand.getStatus())) {
+            throw exception(STORE_BRAND_DISABLED);
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createStore(StoreSaveReqVO createReqVO) {
+        validateStoreBrand(createReqVO.getBrandId(), false);
         normalizeAndValidateStoreName(createReqVO);
         normalizeAndValidateHotelImageLimit(createReqVO);
         prepareCardWriteConfigForCreate(createReqVO);
@@ -160,6 +184,9 @@ public class StoreServiceImpl implements StoreService {
     @Transactional(rollbackFor = Exception.class)
     public void updateStore(StoreSaveReqVO updateReqVO) {
         StoreDO oldStore = validateStoreExists(updateReqVO.getId());
+        // 已关联的停用品牌允许继续保留；不允许改为其它停用品牌。
+        boolean unchangedBrand = Objects.equals(oldStore.getBrandId(), updateReqVO.getBrandId());
+        validateStoreBrand(updateReqVO.getBrandId(), unchangedBrand);
 
         normalizeAndValidateStoreName(updateReqVO);
         normalizeAndValidateHotelImageLimit(updateReqVO);
