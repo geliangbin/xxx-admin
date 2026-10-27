@@ -28,6 +28,19 @@ public class OperateLogDO extends BaseDO {
      * 一般来说，通过链路追踪编号，可以将访问日志，错误日志，链路追踪日志，logger 打印日志等，结合在一起，从而进行排错。
      */
     private String traceId;
+
+
+    private String operationId;
+
+
+    private Long storeId;
+
+    private String scopeType;
+
+    private String operationType;
+
+
+    private String operationResult;
     /**
      * 用户编号
      *

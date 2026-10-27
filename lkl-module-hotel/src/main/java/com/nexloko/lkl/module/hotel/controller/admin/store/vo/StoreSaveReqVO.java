@@ -17,7 +17,8 @@ public class StoreSaveReqVO {
     @Schema(description = "不再使用，所属公司", example = "12585")
     private Long groupId;
 
-    @Schema(description = "所属品牌", example = "2120")
+    @Schema(description = "所属品牌，必须为存在的品牌", requiredMode = Schema.RequiredMode.REQUIRED, example = "2120")
+    @NotNull(message = "请选择所属品牌")
     private Integer brandId;
 
     @Schema(description = "门店名称", example = "耐客斯")

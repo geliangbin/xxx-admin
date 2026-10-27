@@ -38,7 +38,11 @@ public class OperateLogServiceImpl implements OperateLogService {
             return;
         }
         try {
-            operateLogMongoRepository.insert(createReqDTO);
+            Long createdId = operateLogMongoRepository.insert(createReqDTO);
+            log.info("[operate-audit][persisted] id={} operationId={} method={} url={} scope={} storeId={} userId={}",
+                    createdId, createReqDTO.getOperationId(), createReqDTO.getRequestMethod(),
+                    createReqDTO.getRequestUrl(), createReqDTO.getScopeType(), createReqDTO.getStoreId(),
+                    createReqDTO.getUserId());
         } catch (Exception ex) {
             // 操作日志属于审计流水，写入失败不能影响主业务请求。
             log.error("[createOperateLog][操作日志写入 MongoDB 失败，type({}) subType({}) bizId({})]",
@@ -62,7 +66,17 @@ public class OperateLogServiceImpl implements OperateLogService {
 
     @Override
     public OperateLogDO getOperateLog(Long id) {
-        return operateLogMongoRepository.selectById(id);
+        // Never return data through an unscoped user-facing detail method.
+        throw new UnsupportedOperationException("操作日志详情查询必须指定并校验门店");
+    }
+
+    public OperateLogDO getOperateLog(Long id, Long authorizedStoreId) {
+        return operateLogMongoRepository.selectById(id, authorizedStoreId);
+    }
+
+    @Override
+    public OperateLogDO getOperateLog(Long id, Long storeId, boolean global) {
+        return operateLogMongoRepository.selectById(id, storeId, global);
     }
 
     @Override

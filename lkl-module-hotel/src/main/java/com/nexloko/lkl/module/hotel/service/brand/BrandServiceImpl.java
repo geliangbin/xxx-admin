@@ -46,11 +46,13 @@ public class BrandServiceImpl implements BrandService {
 
     @Override
     public Integer createBrand(BrandSaveReqVO createReqVO) {
-        // 1. 新增前校验品牌名称是否在当前门店下重复
-        validateBrandNameUnique(createReqVO.getName(), createReqVO.getStoreId(), null);
+        // 平台级品牌不依赖门店。历史客户端即使提交 storeId，也必须忽略。
+        createReqVO.setName(createReqVO.getName().trim());
+        createReqVO.setStoreId(null);
+        validateBrandNameUnique(createReqVO.getName(), null);
 
-        // 2. 转换对象
         BrandDO brand = BeanUtils.toBean(createReqVO, BrandDO.class);
+        brand.setStoreId(null);
 
         // 3. 插入
         int insertCount = brandMapper.insert(brand);
@@ -65,13 +67,11 @@ public class BrandServiceImpl implements BrandService {
     @Override
     public void updateBrand(BrandSaveReqVO updateReqVO) {
         // 1. 校验品牌是否存在
-        BrandDO oldBrand = validateBrandExists(updateReqVO.getId());
-
-        Long storeId = updateReqVO.getStoreId() != null ? updateReqVO.getStoreId() : oldBrand.getStoreId();
-        updateReqVO.setStoreId(storeId);
-
-        // 2. 修改前校验品牌名称是否在当前门店下重复（排除自己）
-        validateBrandNameUnique(updateReqVO.getName(), storeId, updateReqVO.getId());
+        validateBrandExists(updateReqVO.getId());
+        // 禁止调用方将品牌重新绑定到某个门店。
+        updateReqVO.setName(updateReqVO.getName().trim());
+        updateReqVO.setStoreId(null);
+        validateBrandNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         // 3. 更新
         BrandDO updateObj = BeanUtils.toBean(updateReqVO, BrandDO.class);
@@ -127,35 +127,19 @@ public class BrandServiceImpl implements BrandService {
         return brandDO;
     }
 
-    /**
-     * 校验品牌名称是否唯一。
-     *
-     * <p>品牌已经改为门店维度数据：同一个门店内不允许重名，不同门店可以使用同名品牌。</p>
-     *
-     * @param name      品牌名称
-     * @param storeId   门店 ID
-     * @param excludeId 排除的品牌ID，新增传 null，修改传当前ID
-     */
-    private void validateBrandNameUnique(String name, Long storeId, Integer excludeId) {
-        // 正常情况下名称非空应该由 VO 的 @NotBlank 校验处理
+    /** 全局唯一，避免同一品牌因为门店不同而产生重复主档。 */
+    private void validateBrandNameUnique(String name, Integer excludeId) {
         if (StrUtil.isBlank(name)) {
             return;
         }
-
-        BrandDO brandDO = brandMapper.selectOne(
+        BrandDO existing = brandMapper.selectOne(
                 Wrappers.<BrandDO>lambdaQuery()
                         .eq(BrandDO::getName, name.trim())
-                        .eq(storeId != null, BrandDO::getStoreId, storeId)
-                        .isNull(storeId == null, BrandDO::getStoreId)
                         .ne(excludeId != null, BrandDO::getId, excludeId)
                         .last("limit 1")
         );
-
-        if (brandDO != null) {
-            throw exception(
-                    BRAND_NAME_EXISTS.getCode(),
-                    "当前门店下品牌名称【" + name + "】已存在，请勿重复添加"
-            );
+        if (existing != null) {
+            throw exception(BRAND_NAME_EXISTS);
         }
     }
 
@@ -236,8 +220,8 @@ public class BrandServiceImpl implements BrandService {
     }
 
     @Override
-    public List<BrandDO> getBrandList(Long storeId) {
-        return brandMapper.selectListByStoreId(storeId);
+    public List<BrandDO> getBrandList() {
+        return brandMapper.selectAllBrands();
     }
 
 }

@@ -5,7 +5,10 @@ import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
-import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
+import cn.idev.excel.FastExcelFactory;
+import com.nexloko.lkl.framework.common.util.http.HttpUtils;
+import com.nexloko.lkl.framework.excel.core.handler.ColumnWidthMatchStyleStrategy;
+import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogExportRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogPageRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.operationlog.vo.OperationLogRespVO;
@@ -19,12 +22,18 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Collectors;
 import java.util.List;
 
 import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
@@ -35,6 +44,8 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @RequestMapping("/hotel/operation-log")
 @Validated
 public class OperationLogController {
+
+    private static final long MAX_EXPORT_ROWS = 20000L;
 
     @Resource
     private OperationLogService operationLogService;
@@ -167,9 +178,42 @@ public class OperationLogController {
     @ApiAccessLog(operateType = EXPORT)
     public void exportOperationLogExcel(@Valid OperationLogPageReqVO pageReqVO,
                                         HttpServletResponse response) throws IOException {
+        // 先检查规模，避免 -1 全量查询导致内存压力。且必须在写响应流前校验权限和数据。
+        pageReqVO.setPageNo(1);
+        pageReqVO.setPageSize(1);
+        PageResult<OperationLogPageRespVO> preview = operationLogService.getOperationLogPage(pageReqVO);
+        if (preview.getTotal() > MAX_EXPORT_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "导出记录超过 " + MAX_EXPORT_ROWS + " 条，请先通过订单ID或操作类型缩小范围");
+        }
+
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<OperationLogPageRespVO> list = operationLogService.getOperationLogPage(pageReqVO).getList();
-        ExcelUtils.write(response, "入住订单操作日志.xls", "数据", OperationLogPageRespVO.class, list);
+        List<OperationLogPageRespVO> rows = operationLogService.getOperationLogPage(pageReqVO).getList();
+        // 与首轮计数之间可能新增日志；二次检查避免竞态下出现意外超量。
+        if (rows.size() > MAX_EXPORT_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "导出记录超过 " + MAX_EXPORT_ROWS + " 条，请缩小筛选范围");
+        }
+        List<OperationLogExportRespVO> exportRows = rows.stream()
+                .map(OperationLogExportRespVO::from).collect(Collectors.toList());
+
+        // 先在临时文件中生成有效 XLSX，成功后再写 Servlet 响应；避免损坏的半截 Excel。
+        Path tempFile = Files.createTempFile("hotel-operation-log-", ".xlsx");
+        try {
+            try (OutputStream output = Files.newOutputStream(tempFile)) {
+                FastExcelFactory.write(output, OperationLogExportRespVO.class)
+                        .autoCloseStream(false)
+                        .registerWriteHandler(new ColumnWidthMatchStyleStrategy())
+                        .sheet("数据").doWrite(exportRows);
+            }
+            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            response.setHeader("Content-Disposition", "attachment;filename=" +
+                    HttpUtils.encodeUtf8("入住订单操作日志.xlsx"));
+            response.setContentLengthLong(Files.size(tempFile));
+            Files.copy(tempFile, response.getOutputStream());
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
     }
 
 }

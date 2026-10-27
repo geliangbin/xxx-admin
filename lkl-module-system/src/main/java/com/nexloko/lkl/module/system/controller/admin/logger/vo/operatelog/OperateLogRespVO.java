@@ -26,6 +26,20 @@ public class OperateLogRespVO implements VO {
     @Schema(description = "链路追踪编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "89aca178-a370-411c-ae02-3f0d672be4ab")
     private String traceId;
 
+    @Schema(description = "本次操作编号")
+    private String operationId;
+    @Schema(description = "日志归属门店编号")
+    @ExcelProperty("门店编号")
+    private Long storeId;
+    @Schema(description = "日志归属范围")
+    private String scopeType;
+    @Schema(description = "业务操作类型")
+    @ExcelProperty("操作类型")
+    private String operationType;
+    @Schema(description = "操作结果")
+    @ExcelProperty("操作结果")
+    private String operationResult;
+
     @Schema(description = "用户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
     @Trans(type = TransType.SIMPLE, target = AdminUserDO.class, fields = "nickname", ref = "userName")
     private Long userId;

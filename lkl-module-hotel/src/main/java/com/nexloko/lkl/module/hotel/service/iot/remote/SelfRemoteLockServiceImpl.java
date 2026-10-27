@@ -46,8 +46,6 @@ import java.util.*;
 @Service
 public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
-
-
     /**
      * 自有门锁正式业务的专用 Mapper。
      * 不能命名为 roomMapper：该名称已被房间模块 RoomMapper Bean 占用，

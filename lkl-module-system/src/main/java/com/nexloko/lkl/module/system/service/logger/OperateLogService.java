@@ -28,6 +28,12 @@ public interface OperateLogService {
      */
     OperateLogDO getOperateLog(Long id);
 
+    /** Public admin detail requests must pass the already-authorized selected store. */
+    OperateLogDO getOperateLog(Long id, Long storeId);
+
+
+    OperateLogDO getOperateLog(Long id, Long storeId, boolean global);
+
     /**
      * 获得操作日志分页列表
      *
