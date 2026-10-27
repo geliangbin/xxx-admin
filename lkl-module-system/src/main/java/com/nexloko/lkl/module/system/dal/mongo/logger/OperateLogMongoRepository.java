@@ -16,6 +16,8 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Repository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -40,6 +42,8 @@ import java.util.stream.Collectors;
 public class OperateLogMongoRepository {
 
     public static final String COLLECTION_NAME = "system_operate_log";
+    private static final Logger log = LoggerFactory.getLogger(OperateLogMongoRepository.class);
+    private static final long SLOW_QUERY_MS = 500L;
 
     /** 后台展示与历史 MySQL create_time 一致，统一按东八区处理。 */
     private static final ZoneId CHINA_ZONE_ID = ZoneId.of("Asia/Shanghai");
@@ -113,16 +117,25 @@ public class OperateLogMongoRepository {
     }
 
     public PageResult<OperateLogDO> selectPage(OperateLogPageReqVO reqVO) {
+        long startNs = System.nanoTime();
         Query countQuery = buildPageQuery(reqVO);
         long total = mongoTemplate.count(countQuery, COLLECTION_NAME);
+        long countMs = (System.nanoTime() - startNs) / 1_000_000;
         if (total <= 0) {
             return PageResult.empty();
         }
 
         Query pageQuery = buildPageQuery(reqVO).with(defaultSort());
+        pageQuery.fields().exclude("extra").exclude("user_agent").exclude("userAgent").exclude("request_url").exclude("requestUrl");
+        long findStartNs = System.nanoTime();
         applyPage(pageQuery, reqVO == null ? null : reqVO.getPageNo(), reqVO == null ? null : reqVO.getPageSize());
 
         List<Document> documents = mongoTemplate.find(pageQuery, Document.class, COLLECTION_NAME);
+        long findMs = (System.nanoTime() - findStartNs) / 1_000_000;
+        if (countMs + findMs >= SLOW_QUERY_MS) {
+            log.warn("[operate-log][slow-page] scope={} storeId={} countMs={} findMs={} total={} pageNo={} pageSize={}",
+                    reqVO.getScopeType(), reqVO.getStoreId(), countMs, findMs, total, reqVO.getPageNo(), reqVO.getPageSize());
+        }
         List<OperateLogDO> list = documents.stream()
                 .map(this::toOperateLogDO)
                 .collect(Collectors.toList());

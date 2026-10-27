@@ -55,6 +55,22 @@ public class OperateLogMongoIndexInitializer implements ApplicationRunner {
                 .on("create_time", Sort.Direction.DESC)
                 .named("idx_system_operate_log_type_sub_time"));
 
+        // Platform audit scope: equal tenant/scope then recent-first paging.
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("scope_type", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_tenant_scope_time_id"));
+
+        // Store-scoped recent-first paging: stable sort on create_time + id.
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("id", Sort.Direction.DESC)
+                .named("idx_system_operate_log_tenant_store_time_id"));
+
         ensureIndex(new Index()
                 .on("tenant_id", Sort.Direction.ASC)
                 .on("store_id", Sort.Direction.ASC)
