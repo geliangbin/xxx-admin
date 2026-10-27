@@ -1,6 +1,11 @@
 package com.nexloko.lkl.framework.operatelog.core.service;
 
 import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogCommonApi;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogStoreScope;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogOperationClassifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
+import java.util.UUID;
 import com.nexloko.lkl.framework.common.biz.system.logger.dto.OperateLogCreateReqDTO;
 import com.nexloko.lkl.framework.common.util.monitor.TracerUtils;
 import com.nexloko.lkl.framework.common.util.servlet.ServletUtils;
@@ -33,17 +38,31 @@ public class LogRecordServiceImpl implements ILogRecordService {
     @Resource
     private OperateLogCommonApi operateLogApi;
 
+    @Autowired
+    private ObjectProvider<OperateLogStoreScope> storeScopeProvider;
+
     @Override
     public void record(LogRecord logRecord) {
         OperateLogCreateReqDTO reqDTO = new OperateLogCreateReqDTO();
         try {
             reqDTO.setTraceId(TracerUtils.getTraceId());
+            reqDTO.setOperationId(UUID.randomUUID().toString());
+            reqDTO.setOperationResult("RECORDED"); // @LogRecord does not always imply business success
             // 补充用户信息
             fillUserFields(reqDTO);
             // 补全模块信息
             fillModuleFields(reqDTO, logRecord);
             // 补全请求信息
             fillRequestFields(reqDTO);
+            reqDTO.setOperationType(OperateLogOperationClassifier.classify(
+                    reqDTO.getRequestMethod(), reqDTO.getRequestUrl(), reqDTO.getSubType()));
+            HttpServletRequest currentRequest = ServletUtils.getRequest();
+            boolean isStoreBusiness = currentRequest != null && currentRequest.getRequestURI() != null
+                    && (currentRequest.getRequestURI().contains("/hotel/") || currentRequest.getRequestURI().contains("/iot/"));
+            OperateLogStoreScope storeScope = storeScopeProvider.getIfAvailable();
+            Long verifiedStoreId = storeScope == null ? null : storeScope.resolveAuthorizedStoreId(currentRequest, null);
+            reqDTO.setStoreId(verifiedStoreId);
+            reqDTO.setScopeType(isStoreBusiness ? (verifiedStoreId == null ? "UNRESOLVED" : "STORE") : "GLOBAL");
 
             // 2. 异步记录日志
             operateLogApi.createOperateLogAsync(reqDTO);
@@ -69,6 +88,7 @@ public class LogRecordServiceImpl implements ILogRecordService {
         }
         reqDTO.setUserId(loginUser.getId());
         reqDTO.setUserType(loginUser.getUserType());
+        reqDTO.setTenantId(loginUser.getVisitTenantId() != null ? loginUser.getVisitTenantId() : loginUser.getTenantId());
     }
 
     public static void fillModuleFields(OperateLogCreateReqDTO reqDTO, LogRecord logRecord) {

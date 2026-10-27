@@ -1,6 +1,13 @@
 package com.nexloko.lkl.module.system.controller.admin.logger;
 
 import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
+import com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogStoreScope;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import com.nexloko.lkl.framework.common.util.servlet.ServletUtils;
+import javax.servlet.http.HttpServletRequest;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
@@ -40,12 +47,54 @@ public class OperateLogController {
     @Resource
     private OperateLogService operateLogService;
 
+    @Autowired(required = false)
+    private OperateLogStoreScope storeScope;
+
+    @Resource
+    private SecurityFrameworkService securityFrameworkService;
+
+    /** No legacy missing-scope fallback: allow platform audits only with explicit permission. */
+    private boolean requireGlobalPermission(String scopeType) {
+        if (!"GLOBAL".equals(scopeType)) {
+            if (scopeType != null && !"STORE".equals(scopeType)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的日志查看范围");
+            }
+            return false;
+        }
+        if (!securityFrameworkService.hasPermission("system:operate-log:global-query")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看平台级操作日志");
+        }
+        return true;
+    }
+
+    /** Store header is an untrusted selection: every read is checked against server-side authorization. */
+    private Long requireAuthorizedStoreId() {
+        HttpServletRequest request = ServletUtils.getRequest();
+        if (request == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少门店请求上下文");
+        String storeHeader = request.getHeader("X-Store-Id");
+        if (storeHeader == null || storeHeader.trim().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先选择顶部门店");
+        }
+        Long storeId;
+        try {
+            storeId = Long.parseLong(storeHeader.trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效门店编号");
+        }
+        if (storeId <= 0 || storeScope == null || !storeScope.hasStorePermission(storeId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看当前门店的操作日志");
+        }
+        return storeId;
+    }
+
     @GetMapping("/get")
     @Operation(summary = "查看操作日志")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('system:operate-log:query')")
-    public CommonResult<OperateLogRespVO> getOperateLog(@RequestParam("id") Long id) {
-        OperateLogDO operateLog = operateLogService.getOperateLog(id);
+    public CommonResult<OperateLogRespVO> getOperateLog(@RequestParam("id") Long id,
+                                                           @RequestParam(value = "scopeType", defaultValue = "STORE") String scopeType) {
+        boolean global = requireGlobalPermission(scopeType);
+        OperateLogDO operateLog = operateLogService.getOperateLog(id, global ? null : requireAuthorizedStoreId(), global);
         return success(BeanUtils.toBean(operateLog, OperateLogRespVO.class));
     }
 
@@ -54,6 +103,9 @@ public class OperateLogController {
     @PreAuthorize("@ss.hasPermission('system:operate-log:query')")
     @TransMethodResult
     public CommonResult<PageResult<OperateLogRespVO>> pageOperateLog(@Valid OperateLogPageReqVO pageReqVO) {
+        boolean global = requireGlobalPermission(pageReqVO.getScopeType());
+        pageReqVO.setScopeType(global ? "GLOBAL" : "STORE");
+        pageReqVO.setStoreId(global ? null : requireAuthorizedStoreId());
         PageResult<OperateLogDO> pageResult = operateLogService.getOperateLogPage(pageReqVO);
         return success(BeanUtils.toBean(pageResult, OperateLogRespVO.class));
     }
@@ -64,6 +116,9 @@ public class OperateLogController {
     @TransMethodResult
     @ApiAccessLog(operateType = EXPORT)
     public void exportOperateLog(HttpServletResponse response, @Valid OperateLogPageReqVO exportReqVO) throws IOException {
+        boolean global = requireGlobalPermission(exportReqVO.getScopeType());
+        exportReqVO.setScopeType(global ? "GLOBAL" : "STORE");
+        exportReqVO.setStoreId(global ? null : requireAuthorizedStoreId());
         exportReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<OperateLogDO> list = operateLogService.getOperateLogPage(exportReqVO).getList();
         ExcelUtils.write(response, "操作日志.xls", "数据列表", OperateLogRespVO.class,

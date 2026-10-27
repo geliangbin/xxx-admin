@@ -16,6 +16,15 @@ public class OperateLogPageReqVO extends PageParam {
     @Schema(description = "用户编号", example = "耐客斯")
     private Long userId;
 
+    @Schema(description = "当前门店编号；后端从 X-Store-Id 进行强制覆盖和权限校验")
+    private Long storeId;
+    @Schema(description = "审计范围：STORE 当前门店；GLOBAL 平台全局，需要单独审计权限")
+    private String scopeType = "STORE";
+    @Schema(description = "业务操作类型", example = "UPDATE")
+    private String operationType;
+    @Schema(description = "HTTP 方法", example = "PUT")
+    private String requestMethod;
+
     @Schema(description = "操作模块业务编号", example = "1")
     private Long bizId;
 

@@ -39,8 +39,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Slf4j
 public class RoomController {
 
-
-
     @Resource
     private RoomService roomService;
 

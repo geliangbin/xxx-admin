@@ -16,7 +16,7 @@ public class BrandPageReqVO extends PageParam {
     @Schema(description = "不再使用，所属集团ID", example = "19422")
     private Long groupId;
 
-    @Schema(description = "所属门店ID", example = "1001")
+    @Schema(description = "历史兼容参数，品牌分页不再按门店过滤")
     private Long storeId;
 
     @Schema(description = "不再使用，所属集团", example = "赵六")

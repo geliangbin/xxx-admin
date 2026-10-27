@@ -3,7 +3,9 @@ package com.nexloko.lkl.module.hotel.service.userstore;
 import com.nexloko.lkl.module.hotel.controller.admin.userstore.UserStoreAssignReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.userstore.UserStoreSimpleRespVO;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用户门店授权 Service
@@ -28,6 +30,13 @@ public interface UserStoreService {
      * 查询指定用户已授权的门店 ID。
      */
     List<Long> getAuthorizedStoreIds(Long userId);
+
+    /**
+     * 批量查询用户显式分配的有效门店，用于用户列表悬停展示。
+     * 不在此接口展开平台角色默认拥有的全部门店（平台角色是隐式权限，不是分配记录）。
+     * 查询走批量 SQL，避免页面每行分别调用 authorized-store-ids。
+     */
+    Map<Long, List<UserStoreSimpleRespVO>> getAssignedStoreMap(Collection<Long> userIds);
 
     /**
      * 保存用户门店授权。

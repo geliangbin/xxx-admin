@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.system.dal.dataobject.logger.OperateLogDO;
 import com.nexloko.lkl.module.system.service.logger.OperateLogService;
 import com.fhs.core.trans.anno.TransMethodResult;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.validation.annotation.Validated;
 
 import javax.annotation.Resource;
@@ -27,6 +28,12 @@ public class OperateLogApiImpl implements OperateLogApi {
 
     @Override
     public void createOperateLog(OperateLogCreateReqDTO createReqDTO) {
+        operateLogService.createOperateLog(createReqDTO);
+    }
+
+    @Override
+    @Async
+    public void createOperateLogAsync(OperateLogCreateReqDTO createReqDTO) {
         operateLogService.createOperateLog(createReqDTO);
     }
 

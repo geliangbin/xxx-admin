@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.brand.vo.BrandPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.brand.vo.BrandRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.brand.vo.BrandSimpleRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.brand.vo.BrandSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.brand.BrandDO;
 import com.nexloko.lkl.module.hotel.service.brand.BrandService;
@@ -100,11 +101,19 @@ public class BrandController {
     }
 
     @GetMapping("/list")
-    @Operation(summary = "获得品牌列表")
+    @Operation(summary = "获得全局品牌完整列表（品牌管理使用）")
     @PreAuthorize("@ss.hasPermission('hotel:brand:query')")
-    public CommonResult<List<BrandRespVO>> getBrandList(@RequestParam(value = "storeId", required = false) Long storeId) {
-        List<BrandDO> list = brandService.getBrandList(storeId);
+    public CommonResult<List<BrandRespVO>> getBrandList() {
+        List<BrandDO> list = brandService.getBrandList();
         return success(BeanUtils.toBean(list, BrandRespVO.class));
+    }
+
+    /** 门店管理仅需要 id/name/status，不暴露品牌的内部维护字段。 */
+    @GetMapping("/simple-list")
+    @Operation(summary = "获取门店可选择的品牌基础信息")
+    @PreAuthorize("@ss.hasPermission('hotel:brand:query') || @ss.hasPermission('hotel:store:create') || @ss.hasPermission('hotel:store:update') || @ss.hasPermission('hotel:store:query')")
+    public CommonResult<List<BrandSimpleRespVO>> getBrandSimpleList() {
+        return success(BeanUtils.toBean(brandService.getBrandList(), BrandSimpleRespVO.class));
     }
 
 }

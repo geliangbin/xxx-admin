@@ -59,10 +59,6 @@ public interface BrandService {
     PageResult<BrandDO> getBrandPage(BrandPageReqVO pageReqVO);
 
 
-    /**
-     * 获得品牌列表
-     *
-     * @param storeId 当前门店 ID，为空时兼容查询全部
-     */
-    List<BrandDO> getBrandList(Long storeId);
+    /** 获取所有品牌基础档案（不按当前门店过滤）。 */
+    List<BrandDO> getBrandList();
 }
