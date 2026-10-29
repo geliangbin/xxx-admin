@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
+import com.nexloko.lkl.module.hotel.commont.StoreRequestUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceEventMapper;
@@ -691,6 +692,11 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     private void requireStore(Long storeId){
         if (storeId == null || storeId <= 0) throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
-        if (!scope.hasStorePermission(storeId)) throw exception(REMOTE_UNLOCK_STORE_FORBIDDEN);
+        // 永远保持真实后端鉴权：前端切店取消请求只是优化体验，不是安全边界。
+        if (!scope.hasStorePermission(storeId)) {
+            log.warn("[remoteUnlock][store permission denied] userId={}, requestStoreId={}, headerStoreId={}",
+                    SecurityFrameworkUtils.getLoginUserId(), storeId, StoreRequestUtils.getRequestStoreId());
+            throw exception(REMOTE_UNLOCK_STORE_FORBIDDEN);
+        }
     }
 }

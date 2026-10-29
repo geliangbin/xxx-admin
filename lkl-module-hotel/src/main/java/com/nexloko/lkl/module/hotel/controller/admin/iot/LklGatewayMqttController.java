@@ -128,8 +128,9 @@ public class LklGatewayMqttController {
 
     /** 房态页批量查询自有/翼数可用设备入口；只返回拥有门店权限的房间。 */
     @GetMapping("/remote-lock/room-availability")
-   // @PreAuthorize("@ss.hasAnyPermissions('iot:device:query','hotel:device:query') || @ss.hasAnyRoles('store_admin','store_manager')")
-    @PermitAll
+    // 此查询只要求已登录，细粒度门店权限由 Service.requireStore 强制执行。
+    // 不能使用 @PermitAll，以免暴露匿名查询入口。
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "房态查询：远程控制入口可用性")
     public CommonResult<Map<Long, SelfRemoteLockAvailability>> roomRemoteLockAvailability(
             @RequestParam(value = "storeId", required = false) Long storeId,
