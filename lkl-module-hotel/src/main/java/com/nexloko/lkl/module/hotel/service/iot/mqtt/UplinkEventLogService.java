@@ -30,6 +30,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -44,6 +45,9 @@ import java.util.Objects;
 @Slf4j
 @Component
 public class UplinkEventLogService {
+
+    @Resource
+    private GatewayLogCaptureService gatewayLogCaptureService;
 
     @Resource
     private CommandAckMatcher commandAckMatcher;
@@ -125,8 +129,19 @@ public class UplinkEventLogService {
         SelfIotDeviceEventDO event = persistEvent(context, resolution, resolveEventType(context),
                 context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
         if (event == null) {
+            afterCommit(() -> gatewayLogCaptureService.upResult(context.getAuditIngestId(),
+                    context, null, resolution.storeId, resolution.roomId,
+                    resolution.deviceMac, resolution.device == null ? null : resolution.device.getId(),
+                    resolution.device == null ? null : resolution.device.getDeviceName(), resolution.bindId,
+                    resolution.device == null ? null : resolution.device.getDeviceType(), "DUPLICATE"));
             return;
         }
+        // Only the committed MySQL Matcher/event outcome can enrich the Mongo ingress fact.
+        afterCommit(() -> gatewayLogCaptureService.upResult(context.getAuditIngestId(),
+                context, event.getId(), resolution.storeId, resolution.roomId,
+                resolution.deviceMac, resolution.device == null ? null : resolution.device.getId(),
+                resolution.device == null ? null : resolution.device.getDeviceName(), resolution.bindId,
+                resolution.device == null ? null : resolution.device.getDeviceType(), "PROCESSED"));
 
         // Unlike h_self_iot_device_event, the business lock-log list is backed by MongoDB.
         // This projection is explicitly retried from MySQL if MongoDB is unavailable.

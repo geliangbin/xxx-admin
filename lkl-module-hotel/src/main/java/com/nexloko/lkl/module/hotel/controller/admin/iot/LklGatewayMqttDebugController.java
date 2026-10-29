@@ -59,6 +59,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.annotation.PostConstruct;
 import javax.annotation.security.PermitAll;
 import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
@@ -103,6 +104,15 @@ public class LklGatewayMqttDebugController {
 
     @Resource private LklMqttTemplate lklMqttTemplate;
     @Resource private Environment environment;
+
+    /** Fail closed when a higher-priority config overrides production debug=false. */
+    @PostConstruct
+    public void rejectProductionDebugExposure() {
+        if (Arrays.asList(environment.getActiveProfiles()).contains("prod")) {
+            throw new IllegalStateException("P0 SECURITY: production MQTT debug endpoints must never be enabled");
+        }
+    }
+
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private SelfIotCommandMapper commandMapper;

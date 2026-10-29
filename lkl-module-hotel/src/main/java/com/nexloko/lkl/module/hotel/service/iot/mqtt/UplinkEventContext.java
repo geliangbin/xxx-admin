@@ -51,6 +51,8 @@ public class UplinkEventContext {
     private List<String> warnings;
     private Boolean commandAckMatched;
     private String matchedCommandNo;
+    /** Internal audit correlation across ingress -> ACK/business processing; not sourced from the device. */
+    private String auditIngestId;
 
     public static UplinkEventContext from(LklMqttMessage message,
                                           LklGatewayMqttFrame frame,

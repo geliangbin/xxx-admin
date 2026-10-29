@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
+import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +54,9 @@ public class GatewayHeartbeatService {
     private final IotDeviceProjectionService projectionService;
     private final LklMqttTemplate mqttTemplate;
     private final GatewayHeartbeatLeaseService leaseService;
+
+    @Resource
+    private GatewayLogCaptureService gatewayLogCaptureService;
 
     public boolean isHeartbeat(UplinkEventContext context) {
         return context != null
@@ -185,12 +190,17 @@ public class GatewayHeartbeatService {
 
         String payload = properties.getAckPayload() == null ? "nexloko" : properties.getAckPayload();
         String topic = LklMqttTopicBuilder.service(productKey, gatewayMac);
+        String auditIngestId = gatewayLogCaptureService.heartbeatAck(context, topic, payload, properties.effectiveAckQos());
         try {
             mqttTemplate.publish(topic, payload, properties.effectiveAckQos())
                     .get(properties.effectivePublishTimeoutMillis(), TimeUnit.MILLISECONDS);
+            gatewayLogCaptureService.downResult(auditIngestId, "BROKER_ACCEPTED", null);
             log.info("[网关心跳][ACK成功] productKey={}, gatewayMac={}, sessionEpoch={}, logId={}, topic={}, qos={}, payload={}",
                     productKey, gatewayMac, sessionEpoch, logIdHex, topic, properties.effectiveAckQos(), payload);
         } catch (Exception ex) {
+            gatewayLogCaptureService.downResult(auditIngestId,
+                    ex instanceof java.util.concurrent.TimeoutException ? "UNKNOWN" : "FAILED",
+                    ex.getClass().getSimpleName());
             // 失败必须释放幂等锁，否则上层 dispatchWithTransientRetry 无法再次发送 ACK。
             leaseService.releaseAckGuard(productKey, gatewayMac, sessionEpoch, logIdHex);
             throw new IllegalStateException("心跳ACK发布失败: gatewayMac=" + gatewayMac + ", topic=" + topic, ex);
