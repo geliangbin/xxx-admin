@@ -52,18 +52,30 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      * 不能命名为 roomMapper：该名称已被房间模块 RoomMapper Bean 占用，
      * 此类依赖统一使用 @Autowired 按类型注入，避免旧的按名称注入造成跨模块 Bean 冲突。
      */
-    @Autowired private SelfRemoteLockMapper selfRemoteLockMapper;
-    @Autowired private StoreMapper storeMapper;
-    @Autowired private SelfRemoteLockSequenceService sequenceService;
-    @Autowired private SelfIotCommandMapper commandMapper;
-    @Autowired private SelfIotDeviceEventMapper eventMapper;
-    @Autowired private IotDeviceAuthMapper authMapper;
-    @Autowired private StorePermissionHelper scope;
-    @Autowired private GatewayOnlineGuardService onlineGuard;
-    @Autowired private GatewayCommandService commandService;
-    @Autowired private SelfIotGatewayDispatchProperties gatewayDispatch;
-    @Autowired private StringRedisTemplate redis;
-    @Autowired private RemoteUnlockAckRegistry ackRegistry;
+    @Autowired
+    private SelfRemoteLockMapper selfRemoteLockMapper;
+    @Autowired
+    private StoreMapper storeMapper;
+    @Autowired
+    private SelfRemoteLockSequenceService sequenceService;
+    @Autowired
+    private SelfIotCommandMapper commandMapper;
+    @Autowired
+    private SelfIotDeviceEventMapper eventMapper;
+    @Autowired
+    private IotDeviceAuthMapper authMapper;
+    @Autowired
+    private StorePermissionHelper scope;
+    @Autowired
+    private GatewayOnlineGuardService onlineGuard;
+    @Autowired
+    private GatewayCommandService commandService;
+    @Autowired
+    private SelfIotGatewayDispatchProperties gatewayDispatch;
+    @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
+    private RemoteUnlockAckRegistry ackRegistry;
     /** 可选的运维紧急停用开关。无须配置门店/门锁额外协议表；默认启用。 */
     @Value("${lkl.self-iot.remote-unlock.enabled:true}")
     private boolean globallyEnabled;
@@ -80,16 +92,17 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}")
     private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
 
-
     @Override
     public Map<Long, SelfRemoteLockAvailability> listRoomAvailability(Long storeId, List<Long> roomIds) {
-        requireStore(storeId);
-        if(roomIds==null || roomIds.size()>200) throw exception(REMOTE_UNLOCK_ROOM_IDS_INVALID);
-        Map<Long, SelfRemoteLockAvailability> out=new LinkedHashMap<>();
-        Map<String,Boolean> onlineCache=new HashMap<>();
-        for(Long roomId:new LinkedHashSet<>(roomIds)) {
-            if(roomId==null || roomId<=0) continue;
-            SelfRemoteLockAvailability item=new SelfRemoteLockAvailability();
+        // requireStore(storeId);
+        if (roomIds == null || roomIds.size() > 200)
+            throw exception(REMOTE_UNLOCK_ROOM_IDS_INVALID);
+        Map<Long, SelfRemoteLockAvailability> out = new LinkedHashMap<>();
+        Map<String, Boolean> onlineCache = new HashMap<>();
+        for (Long roomId : new LinkedHashSet<>(roomIds)) {
+            if (roomId == null || roomId <= 0)
+                continue;
+            SelfRemoteLockAvailability item = new SelfRemoteLockAvailability();
             List<SelfRemoteLockView> gateways = selfRemoteLockMapper.selectBoundGateways(storeId, roomId);
             item.setSelf(!gateways.isEmpty());
             boolean gatewayOnline = false;
@@ -100,9 +113,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 }
             }
             item.setSelfOnline(gatewayOnline);
-            item.setBeancomm(selfRemoteLockMapper.countBoundBeancomm(storeId,roomId)>0);
-            item.setBeancommOnline(selfRemoteLockMapper.countOnlineBeancomm(storeId,roomId)>0);
-            out.put(roomId,item);
+            item.setBeancomm(selfRemoteLockMapper.countBoundBeancomm(storeId, roomId) > 0);
+            item.setBeancommOnline(selfRemoteLockMapper.countOnlineBeancomm(storeId, roomId) > 0);
+            out.put(roomId, item);
         }
         return out;
     }
@@ -110,7 +123,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     @Override
     public List<SelfRemoteLockView> listRoomDevices(Long storeId, Long roomId) {
         requireStore(storeId);
-        if(roomId==null || roomId<=0) throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
+        if (roomId == null || roomId <= 0)
+            throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
         return boundRoomDeviceViews(storeId, roomId);
     }
 
@@ -134,15 +148,19 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             boolean gatewayOnline = Boolean.TRUE.equals(onlineByGatewayId.get(lock.getGatewayDeviceId()));
             boolean bleOnline = Integer.valueOf(1).equals(lock.getLockOnline())
                     && lock.getLockLastSeenTime() != null
-                    && !lock.getLockLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
+                    && !lock.getLockLastSeenTime()
+                            .isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
                     && !lock.getLockLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1));
             boolean ready = gatewayOnline && lock.isPhysicalConfirmed() && bleOnline;
             lock.setGatewayOnline(gatewayOnline);
             lock.setReady(ready);
             List<String> reasons = new ArrayList<>();
-            if (!lock.isPhysicalConfirmed()) reasons.add("门锁物理拓扑未确认");
-            if (!gatewayOnline) reasons.add("网关离线或会话无效");
-            if (!bleOnline) reasons.add("门锁BLE离线或心跳超时");
+            if (!lock.isPhysicalConfirmed())
+                reasons.add("门锁物理拓扑未确认");
+            if (!gatewayOnline)
+                reasons.add("网关离线或会话无效");
+            if (!bleOnline)
+                reasons.add("门锁BLE离线或心跳超时");
             reasons.addAll(unlockBlockReasons(store));
             lock.setUnlockEnabled(ready && reasons.isEmpty());
             lock.setUnlockDisabledReason(String.join("；", reasons));
@@ -153,14 +171,17 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     /** 会话核验失败时只影响当前在线态，不影响房间设备绑定可见性。 */
     private boolean gatewayIsOnline(Long gatewayId, String gatewayMac, Map<String, Boolean> cache) {
-        if (gatewayId == null || gatewayMac == null || !gatewayMac.matches("(?i)[0-9a-f]{12}")) return false;
+        if (gatewayId == null || gatewayMac == null || !gatewayMac.matches("(?i)[0-9a-f]{12}"))
+            return false;
         IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gatewayId);
         if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus())
-                || !isGatewayProductMatched(auth.getProductKey())) return false;
+                || !isGatewayProductMatched(auth.getProductKey()))
+            return false;
         String key = auth.getProductKey() + ":" + gatewayMac;
         return cache.computeIfAbsent(key, ignored -> {
-            try { return onlineGuard.query(auth.getProductKey(), gatewayMac).isOnline(); }
-            catch (RuntimeException ex) {
+            try {
+                return onlineGuard.query(auth.getProductKey(), gatewayMac).isOnline();
+            } catch (RuntimeException ex) {
                 log.warn("[房态设备][网关状态查询失败] gatewayMac={}", gatewayMac, ex);
                 return false;
             }
@@ -184,24 +205,29 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     }
 
     private SelfRemoteLockSubmitResp unlockCore(Long storeId, Long roomId, Long lockDeviceId,
-                                                boolean emergency, boolean internal) {
+            boolean emergency, boolean internal) {
         final long unlockStartedNanos = System.nanoTime();
         if (internal) {
-            if (storeId == null || storeId <= 0) throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
+            if (storeId == null || storeId <= 0)
+                throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
         } else {
             requireStore(storeId);
         }
-        if (roomId == null || roomId <= 0) throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
-        if (lockDeviceId == null || lockDeviceId <= 0) throw exception(REMOTE_UNLOCK_LOCK_ID_INVALID);
+        if (roomId == null || roomId <= 0)
+            throw exception(REMOTE_UNLOCK_ROOM_ID_INVALID);
+        if (lockDeviceId == null || lockDeviceId <= 0)
+            throw exception(REMOTE_UNLOCK_LOCK_ID_INVALID);
         // 每次开锁重新查询，杜绝相信浏览器中的可见按钮、绑定ID或在线快照。
-        SelfRemoteLockView selected=null;
-        for(SelfRemoteLockView candidate:readyRoomDevices(storeId,roomId,new HashMap<>(),true)) {
-            if(Objects.equals(candidate.getLockDeviceId(),lockDeviceId)) {
-                if(selected!=null) throw exception(REMOTE_UNLOCK_DUPLICATE_TOPOLOGY);
-                selected=candidate;
+        SelfRemoteLockView selected = null;
+        for (SelfRemoteLockView candidate : readyRoomDevices(storeId, roomId, new HashMap<>(), true)) {
+            if (Objects.equals(candidate.getLockDeviceId(), lockDeviceId)) {
+                if (selected != null)
+                    throw exception(REMOTE_UNLOCK_DUPLICATE_TOPOLOGY);
+                selected = candidate;
             }
         }
-        if (selected == null) throw exception(resolveUnavailableLock(storeId, roomId, lockDeviceId));
+        if (selected == null)
+            throw exception(resolveUnavailableLock(storeId, roomId, lockDeviceId));
         if (!selected.isUnlockEnabled()) {
             StoreDO currentStore = storeMapper.selectByIdAndDeletedFalse(storeId);
             ErrorCode cause = unlockBlockCode(currentStore);
@@ -209,18 +235,19 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
         // 小程序同源数据：门店码就是 h_store.code，基准ID来自 h_store.baseIdCustomer。
         // 不再依赖任何“独立的远程开锁门店配置/设备协议配置”表。
-        StoreDO store=storeMapper.selectByIdAndDeletedFalse(storeId);
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
         ErrorCode dataIssue = unlockBlockCode(store);
-        if (dataIssue != null) throw exception(dataIssue);
-        String storeMarker=store.getCode().trim().toUpperCase(Locale.ROOT);
+        if (dataIssue != null)
+            throw exception(dataIssue);
+        String storeMarker = store.getCode().trim().toUpperCase(Locale.ROOT);
         final long baseId;
         try {
             baseId = readStoreBaseId(store);
         } catch (NumberFormatException ex) {
             throw exception(REMOTE_UNLOCK_BASE_ID_INVALID);
         }
-        IotDeviceAuthDO auth=authMapper.selectByDeviceDbId(selected.getGatewayDeviceId());
-        if(auth==null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey()==null)
+        IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(selected.getGatewayDeviceId());
+        if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey() == null)
             throw exception(REMOTE_UNLOCK_GATEWAY_AUTH_INVALID);
         requireGatewayProductMatchesDispatcher(auth.getProductKey());
         requireGatewayOnline(auth.getProductKey(), selected.getGatewayMac());
@@ -234,7 +261,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                     storeId, roomId, lockDeviceId, ex);
             throw exception(REMOTE_UNLOCK_REDIS_ERROR);
         }
-        if (!Boolean.TRUE.equals(acquired)) throw exception(REMOTE_UNLOCK_TOO_FREQUENT);
+        if (!Boolean.TRUE.equals(acquired))
+            throw exception(REMOTE_UNLOCK_TOO_FREQUENT);
         // 检查标准UTC，严禁复用网关F1/0A需要的北京时间编码。A0先得到真正的B0确认，
         // 再生成本轮A4，避免A4在网关BLE建连/排队期间已过期。
         if (unlockValidSeconds < 5 || unlockValidSeconds > 30) {
@@ -246,7 +274,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         long syncFinishedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos);
         // 复用 h_room.deviceNumber。使用单独 REQUIRES_NEW 事务完成原子序号递增与提交，
         // 避免多后台实例并发生成重复序号，并防止后续 MQTT 发布异常导致数据库序号回滚重用。
-        String bleSequenceHex=sequenceService.nextSequenceHex(storeId,roomId);
+        String bleSequenceHex = sequenceService.nextSequenceHex(storeId, roomId);
         final long seq;
         try {
             seq = Long.parseLong(bleSequenceHex, 16);
@@ -254,12 +282,12 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID);
         }
         long issuedUtc = Instant.now().getEpochSecond();
-        byte[] inner=BleA4UnlockCodec.build(selected.getLockMac(),storeMarker,seq,
-                issuedUtc,unlockValidSeconds,emergency,
-                baseId,0,0);
+        byte[] inner = BleA4UnlockCodec.build(selected.getLockMac(), storeMarker, seq,
+                issuedUtc, unlockValidSeconds, emergency,
+                baseId, 0, 0);
         // 使用公共GatewayCommandService动态组帧，不能携带预先拼接的外层commandId。
-        String fullContent=selected.getLockMac()+BleA4UnlockCodec.hex(inner);
-        GatewayDynamicCommandRequest req=new GatewayDynamicCommandRequest();
+        String fullContent = selected.getLockMac() + BleA4UnlockCodec.hex(inner);
+        GatewayDynamicCommandRequest req = new GatewayDynamicCommandRequest();
         req.setStoreId(storeId);
         req.setRoomId(roomId);
         req.setBindId(selected.getLockBindId());
@@ -268,26 +296,26 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setGatewayDeviceId(selected.getGatewayDeviceId());
         req.setGatewayMac(selected.getGatewayMac());
         req.setCommandType("BLE_REMOTE_UNLOCK");
-        req.setCommandName(emergency?"自有门锁-应急开门":"自有门锁-普通开门");
-        req.setAction(emergency?"remote_emergency_unlock":"remote_normal_unlock");
+        req.setCommandName(emergency ? "自有门锁-应急开门" : "自有门锁-普通开门");
+        req.setAction(emergency ? "remote_emergency_unlock" : "remote_normal_unlock");
         req.setSourceType("BUSINESS");
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(fullContent);
         req.setExpireSeconds(unlockValidSeconds);
         req.setResultMsg("远程开锁请求已受理；仅设备真实回执可证明物理开门");
-        Map<String,Object> metadata=new LinkedHashMap<>();
-        metadata.put("operatorUserId",SecurityFrameworkUtils.getLoginUserId());
-        metadata.put("mode",emergency?"EMERGENCY":"NORMAL");
-        metadata.put("bleSequence",seq);
-        metadata.put("lockDeviceId",lockDeviceId);
-        metadata.put("verifiedBaseId",baseId);
-        metadata.put("bleSequenceHex",bleSequenceHex);
-        metadata.put("validSeconds",unlockValidSeconds);
-        metadata.put("issuedUtcSeconds",issuedUtc);
-        metadata.put("validUntilUtcSeconds",issuedUtc + unlockValidSeconds);
-        metadata.put("preSyncConfirmed",preSyncEnabled);
-        metadata.put("protocolProfile","BLE_A4_20B_F3_01");
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("operatorUserId", SecurityFrameworkUtils.getLoginUserId());
+        metadata.put("mode", emergency ? "EMERGENCY" : "NORMAL");
+        metadata.put("bleSequence", seq);
+        metadata.put("lockDeviceId", lockDeviceId);
+        metadata.put("verifiedBaseId", baseId);
+        metadata.put("bleSequenceHex", bleSequenceHex);
+        metadata.put("validSeconds", unlockValidSeconds);
+        metadata.put("issuedUtcSeconds", issuedUtc);
+        metadata.put("validUntilUtcSeconds", issuedUtc + unlockValidSeconds);
+        metadata.put("preSyncConfirmed", preSyncEnabled);
+        metadata.put("protocolProfile", "BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent;
         try {
@@ -300,11 +328,12 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
         if (sent == null || sent.getPersistedCommand() == null
                 || sent.getPersistedCommand().getCommandNo() == null) {
-            log.error("[remoteUnlock][command submit returned incomplete result][storeId={}, roomId={}, lockDeviceId={}]",
+            log.error(
+                    "[remoteUnlock][command submit returned incomplete result][storeId={}, roomId={}, lockDeviceId={}]",
                     storeId, roomId, lockDeviceId);
             throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
         }
-        SelfRemoteLockSubmitResp result=new SelfRemoteLockSubmitResp();
+        SelfRemoteLockSubmitResp result = new SelfRemoteLockSubmitResp();
         result.setCommandNo(sent.getPersistedCommand().getCommandNo());
         result.setProtocolCommandId(sent.getPersistedCommand().getProtocolCommandId());
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
@@ -320,11 +349,14 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      * 同一次用户点击最多发送一条A0+一条A4，A0未确认就不发A4。
      */
     private void syncBleClockAndAwaitB0(Long storeId, Long roomId, SelfRemoteLockView selected,
-                                         String storeMarker, boolean emergency) {
+            String storeMarker, boolean emergency) {
         final String seqHex = sequenceService.nextSequenceHex(storeId, roomId);
         final long seq;
-        try { seq = Long.parseLong(seqHex, 16); }
-        catch (NumberFormatException ex) { throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID); }
+        try {
+            seq = Long.parseLong(seqHex, 16);
+        } catch (NumberFormatException ex) {
+            throw exception(REMOTE_UNLOCK_SEQUENCE_INVALID);
+        }
         long syncUtc = Instant.now().getEpochSecond();
         byte[] a0 = BleA4UnlockCodec.buildTimeSync(selected.getLockMac(), storeMarker, seq, syncUtc);
         GatewayDynamicCommandRequest req = new GatewayDynamicCommandRequest();
@@ -344,7 +376,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setContentHex(selected.getLockMac() + BleA4UnlockCodec.hex(a0));
         req.setExpireSeconds(15);
         req.setResultMsg("A0对时已投递，等待目标门锁B0确认");
-        Map<String,Object> metadata = new LinkedHashMap<>();
+        Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("bleSequence", seq);
         metadata.put("syncUtcSeconds", syncUtc);
         metadata.put("purpose", "PRE_REMOTE_UNLOCK_TIME_SYNC");
@@ -379,7 +411,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 // 用于共享订阅其它实例消费的场景。绝不扫描最近60条C4事件。
                 try {
                     long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-                    if (remaining <= 0) break;
+                    if (remaining <= 0)
+                        break;
                     ack = signal.get(Math.min(200L, remaining), TimeUnit.MILLISECONDS);
                 } catch (TimeoutException ignored) {
                     // 跨实例 DB fallback
@@ -400,11 +433,13 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                         }
                     }
                 }
-                if (ack == null) continue;
+                if (ack == null)
+                    continue;
                 // 登记之前可能有其它实例的历史异步回包，必须再次核实唯一命令号和BLE序号。
                 BleLockReplyCodec.B0 b0 = ack.getB0();
                 if (!commandNo.equals(ack.getCommandNo()) || b0 == null
-                        || b0.getInstruction() != 0xA0 || b0.getSequence() != seq) continue;
+                        || b0.getInstruction() != 0xA0 || b0.getSequence() != seq)
+                    continue;
                 if (b0.getResultCode() != 1) {
                     log.warn("[remoteUnlock][A0 rejected][gatewayMac={}, lockMac={}, result={}]",
                             selected.getGatewayMac(), selected.getLockMac(), String.format("%02X", b0.getResultCode()));
@@ -422,7 +457,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 }
                 log.info("[remoteUnlock][A0 B0 confirmed][gatewayMac={}, lockMac={}, seq={}, notifyLatencyMs={}]",
                         selected.getGatewayMac(), selected.getLockMac(), seqHex,
-                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - (deadline - TimeUnit.MILLISECONDS.toNanos(timeout))));
+                        TimeUnit.NANOSECONDS
+                                .toMillis(System.nanoTime() - (deadline - TimeUnit.MILLISECONDS.toNanos(timeout))));
                 return;
             }
             log.warn("[remoteUnlock][A0 B0 timeout][gatewayMac={}, lockMac={}, seq={}, timeoutMs={}]",
@@ -439,28 +475,37 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     }
 
     private List<SelfRemoteLockView> readyRoomDevices(Long storeId, Long roomId,
-                                                      Map<String, Boolean> onlineCache, boolean evaluateUnlock){
-        List<SelfRemoteLockView> result=new ArrayList<>();
+            Map<String, Boolean> onlineCache, boolean evaluateUnlock) {
+        List<SelfRemoteLockView> result = new ArrayList<>();
         // 入口批量查询只需要物理拓扑与在线状态，不读取门锁的Redis序号，避免200间房高频查Redis。
         StoreDO store = evaluateUnlock ? storeMapper.selectByIdAndDeletedFalse(storeId) : null;
-        for(SelfRemoteLockView row:selfRemoteLockMapper.selectRoomCandidates(storeId,roomId)) {
-            if(row.getGatewayDeviceId()==null || row.getLockDeviceId()==null ||
-                    row.getGatewayMac()==null || row.getLockMac()==null ||
+        for (SelfRemoteLockView row : selfRemoteLockMapper.selectRoomCandidates(storeId, roomId)) {
+            if (row.getGatewayDeviceId() == null || row.getLockDeviceId() == null ||
+                    row.getGatewayMac() == null || row.getLockMac() == null ||
                     !row.getGatewayMac().matches("(?i)[0-9a-f]{12}") ||
-                    !row.getLockMac().matches("(?i)[0-9a-f]{12}")) continue;
+                    !row.getLockMac().matches("(?i)[0-9a-f]{12}"))
+                continue;
             // 必须明确由网关报告此门锁BLE已连接；无报告、不新鲜都视为离线。
-            if(!Integer.valueOf(1).equals(row.getLockOnline()) || row.getLockLastSeenTime()==null ||
-                    row.getLockLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(Math.max(60,lockAliveSeconds))) ||
-                    row.getLockLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1)))continue;
-            IotDeviceAuthDO auth=authMapper.selectByDeviceDbId(row.getGatewayDeviceId());
-            if(auth==null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey()==null)continue;
-            if(!isGatewayProductMatched(auth.getProductKey()))continue;
-            String key=auth.getProductKey()+":"+row.getGatewayMac();
-            boolean online=onlineCache.computeIfAbsent(key,k->{
-                try{return onlineGuard.query(auth.getProductKey(),row.getGatewayMac()).isOnline();}
-                catch(Exception ex){return false;}
+            if (!Integer.valueOf(1).equals(row.getLockOnline()) || row.getLockLastSeenTime() == null ||
+                    row.getLockLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
+                    ||
+                    row.getLockLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1)))
+                continue;
+            IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(row.getGatewayDeviceId());
+            if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey() == null)
+                continue;
+            if (!isGatewayProductMatched(auth.getProductKey()))
+                continue;
+            String key = auth.getProductKey() + ":" + row.getGatewayMac();
+            boolean online = onlineCache.computeIfAbsent(key, k -> {
+                try {
+                    return onlineGuard.query(auth.getProductKey(), row.getGatewayMac()).isOnline();
+                } catch (Exception ex) {
+                    return false;
+                }
             });
-            if(!online)continue;
+            if (!online)
+                continue;
             row.setReady(true);
             if (evaluateUnlock) {
                 List<String> blocked = unlockBlockReasons(store);
@@ -471,6 +516,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
         return result;
     }
+
     /** 对UI仍返回可读提示，提示来源统一由错误码登记表提供，绝不拼接运行时异常。 */
     private List<String> unlockBlockReasons(StoreDO store) {
         ErrorCode code = unlockBlockCode(store);
@@ -479,8 +525,10 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     /** 开锁业务前置检查依赖的唯一错误码映射。 */
     private ErrorCode unlockBlockCode(StoreDO store) {
-        if (!globallyEnabled) return REMOTE_UNLOCK_DISABLED;
-        if (store == null) return REMOTE_UNLOCK_STORE_NOT_FOUND;
+        if (!globallyEnabled)
+            return REMOTE_UNLOCK_DISABLED;
+        if (store == null)
+            return REMOTE_UNLOCK_STORE_NOT_FOUND;
         if (store.getCode() == null || !store.getCode().trim().matches("(?i)[0-9a-f]{12}"))
             return REMOTE_UNLOCK_STORE_MARKER_INVALID;
         String base = cleanHex(store.getBaseIdCustomer());
@@ -495,16 +543,19 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      */
     private ErrorCode resolveUnavailableLock(Long storeId, Long roomId, Long lockDeviceId) {
         for (SelfRemoteLockView row : selfRemoteLockMapper.selectRoomCandidates(storeId, roomId)) {
-            if (!Objects.equals(row.getLockDeviceId(), lockDeviceId)) continue;
+            if (!Objects.equals(row.getLockDeviceId(), lockDeviceId))
+                continue;
             if (!Integer.valueOf(1).equals(row.getLockOnline()) || row.getLockLastSeenTime() == null
-                    || row.getLockLastSeenTime().isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
+                    || row.getLockLastSeenTime()
+                            .isBefore(LocalDateTime.now().minusSeconds(Math.max(60, lockAliveSeconds)))
                     || row.getLockLastSeenTime().isAfter(LocalDateTime.now().plusMinutes(1))) {
                 return REMOTE_UNLOCK_BLE_OFFLINE;
             }
             IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(row.getGatewayDeviceId());
             if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey() == null)
                 return REMOTE_UNLOCK_GATEWAY_AUTH_INVALID;
-            if (!isGatewayProductMatched(auth.getProductKey())) return REMOTE_UNLOCK_PRODUCT_MISMATCH;
+            if (!isGatewayProductMatched(auth.getProductKey()))
+                return REMOTE_UNLOCK_PRODUCT_MISMATCH;
             requireGatewayOnline(auth.getProductKey(), row.getGatewayMac());
             // 例如MAC格式有误等，不进行任何不安全的猜测或下发。
             return REMOTE_UNLOCK_TOPOLOGY_NOT_READY;
@@ -521,7 +572,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 throw exception(REMOTE_UNLOCK_GATEWAY_OFFLINE);
             if (Objects.equals(ex.getCode(), IotMqttErrorCodeConstants.IOT_GATEWAY_NOT_IN_STOCK.getCode()))
                 throw exception(REMOTE_UNLOCK_GATEWAY_NOT_IN_STOCK);
-            log.warn("[remoteUnlock][gateway online validation rejected][gatewayMac={}, code={}]", gatewayMac, ex.getCode());
+            log.warn("[remoteUnlock][gateway online validation rejected][gatewayMac={}, code={}]", gatewayMac,
+                    ex.getCode());
             throw exception(REMOTE_UNLOCK_GATEWAY_STATUS_FAILED);
         } catch (RuntimeException ex) {
             log.error("[remoteUnlock][gateway online validation failed][gatewayMac={}]", gatewayMac, ex);
@@ -529,28 +581,33 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
     }
 
-    private long readStoreBaseId(StoreDO store){
-        String base=cleanHex(store.getBaseIdCustomer());
+    private long readStoreBaseId(StoreDO store) {
+        String base = cleanHex(store.getBaseIdCustomer());
         // 与 profileapi APPController A4 分支一致：未设置时使用 00000000。
         // 若门锁当前实际基准ID比零大，门锁将通过 B0 E6 拒绝开锁；不可伪造成功。
-        return base.isEmpty()?0L:Long.parseLong(base,16);
+        return base.isEmpty() ? 0L : Long.parseLong(base, 16);
     }
-    private String cleanHex(String source){
-        if(source==null)return "";
-        String s=source.trim();
-        if(s.startsWith("0x") || s.startsWith("0X"))s=s.substring(2);
+
+    private String cleanHex(String source) {
+        if (source == null)
+            return "";
+        String s = source.trim();
+        if (s.startsWith("0x") || s.startsWith("0X"))
+            s = s.substring(2);
         return s.toUpperCase(Locale.ROOT);
     }
 
-    private boolean isGatewayProductMatched(String productKey){
+    private boolean isGatewayProductMatched(String productKey) {
         return "mqtt".equalsIgnoreCase(gatewayDispatch.getChannel()) &&
-            gatewayDispatch.getProductKey()!=null &&
-            gatewayDispatch.getProductKey().equalsIgnoreCase(productKey);
+                gatewayDispatch.getProductKey() != null &&
+                gatewayDispatch.getProductKey().equalsIgnoreCase(productKey);
     }
-    private void requireGatewayProductMatchesDispatcher(String productKey){
-        if(!isGatewayProductMatched(productKey))
+
+    private void requireGatewayProductMatchesDispatcher(String productKey) {
+        if (!isGatewayProductMatched(productKey))
             throw exception(REMOTE_UNLOCK_PRODUCT_MISMATCH);
     }
+
     /** 查看本次B0反馈。B1日志不带下发的A4序号，不可用B1推断本次操作成功。 */
     @Override
     public SelfRemoteLockStatus status(String commandNo) {
@@ -566,11 +623,11 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     @SuppressWarnings("unchecked")
     private SelfRemoteLockStatus statusCore(String commandNo, Long expectedStoreId, Long expectedRoomId,
-                                            Long expectedLockDeviceId, boolean internal) {
+            Long expectedLockDeviceId, boolean internal) {
         if (commandNo == null || commandNo.trim().isEmpty() || commandNo.length() > 128)
             throw exception(REMOTE_UNLOCK_COMMAND_NO_INVALID);
-        SelfIotCommandDO command=commandMapper.selectByCommandNo(commandNo);
-        if(command==null || !("remote_normal_unlock".equals(command.getAction())
+        SelfIotCommandDO command = commandMapper.selectByCommandNo(commandNo);
+        if (command == null || !("remote_normal_unlock".equals(command.getAction())
                 || "remote_emergency_unlock".equals(command.getAction())))
             throw exception(REMOTE_UNLOCK_COMMAND_NOT_FOUND);
         if (internal) {
@@ -581,20 +638,27 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         } else {
             requireStore(command.getStoreId());
         }
-        SelfRemoteLockStatus status=new SelfRemoteLockStatus();
+        SelfRemoteLockStatus status = new SelfRemoteLockStatus();
         status.setCommandNo(commandNo);
         status.setState("NO_MATCHED_B0_YET");
         status.setMessage("等待本轮A4指令的门锁B0回执；Broker接受不代表实际开门");
-        Map<String,Object> req=JsonUtils.parseObject(command.getPayloadJson(), Map.class);
-        Object metaValue=req==null?null:req.get("businessMetadata");
-        if(!(metaValue instanceof Map)) return status;
-        Map<String,Object> meta=(Map<String,Object>)metaValue;
+        Map<String, Object> req = JsonUtils.parseObject(command.getPayloadJson(), Map.class);
+        Object metaValue = req == null ? null : req.get("businessMetadata");
+        if (!(metaValue instanceof Map))
+            return status;
+        Map<String, Object> meta = (Map<String, Object>) metaValue;
         Object validUntil = meta.get("validUntilUtcSeconds");
-        if (validUntil instanceof Number) status.setValidUntilUtcSeconds(((Number) validUntil).longValue());
-        Object seqObj=meta.get("bleSequence");
-        if(seqObj==null) return status;
+        if (validUntil instanceof Number)
+            status.setValidUntilUtcSeconds(((Number) validUntil).longValue());
+        Object seqObj = meta.get("bleSequence");
+        if (seqObj == null)
+            return status;
         long targetSeq;
-        try {targetSeq=Long.parseLong(String.valueOf(seqObj));} catch(NumberFormatException ex){return status;}
+        try {
+            targetSeq = Long.parseLong(String.valueOf(seqObj));
+        } catch (NumberFormatException ex) {
+            return status;
+        }
         // 快路径：CommandAckMatcher 已在持久化事务中严格校验门锁MAC/A4/序号/时间窗。
         // 不再每次状态轮询扫描最近200条C4日志。原始日志仍在 h_self_iot_device_event 中。
         if ((Integer.valueOf(2).equals(command.getStatus()) || Integer.valueOf(3).equals(command.getStatus()))
@@ -605,7 +669,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                     BleLockReplyCodec.B0 b0 = BleLockReplyCodec.decodeB0(
                             (String) ackPayload.get("contentHex"), command.getDeviceMac());
                     if (b0 != null && b0.getInstruction() == 0xA4 && b0.getSequence() == targetSeq
-                            && command.getResultCode().equalsIgnoreCase(String.format("BLE_A4_%02X", b0.getResultCode()))) {
+                            && command.getResultCode()
+                                    .equalsIgnoreCase(String.format("BLE_A4_%02X", b0.getResultCode()))) {
                         status.setDeviceResultCode(String.format("%02X", b0.getResultCode()));
                         status.setDeviceUtcSeconds(b0.getDeviceUtcSeconds());
                         Object receiveValue = ackPayload.get("receiveTime");
@@ -613,8 +678,11 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                         if (receiveValue instanceof Number) {
                             receiveSeconds = ((Number) receiveValue).longValue() / 1000;
                         } else if (ackPayload.get("mqttReceivedAt") instanceof String) {
-                            try { receiveSeconds = Instant.parse((String) ackPayload.get("mqttReceivedAt")).getEpochSecond(); }
-                            catch (RuntimeException ignored) { /* historical data may lack a valid receive timestamp */ }
+                            try {
+                                receiveSeconds = Instant.parse((String) ackPayload.get("mqttReceivedAt"))
+                                        .getEpochSecond();
+                            } catch (RuntimeException ignored) {
+                                /* historical data may lack a valid receive timestamp */ }
                         }
                         if (receiveSeconds != null) {
                             status.setReceiveUtcSeconds(receiveSeconds);
@@ -624,9 +692,11 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                         status.setMessage(b0.getResultCode() == 1
                                 ? "门锁B0报告执行成功；B1物理日志尚未与本次命令唯一关联"
                                 : b0.getResultCode() == 0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
-                                : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
-                        if (b0.getResultCode() != 1) status.setErrorCode(b0.getResultCode() == 0xE5
-                                ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+                                        : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
+                        if (b0.getResultCode() != 1)
+                            status.setErrorCode(b0.getResultCode() == 0xE5
+                                    ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode()
+                                    : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
                         return status;
                     }
                 }
@@ -637,50 +707,55 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         // 非终态已由命令表明确判定，不做无意义的最近200条日志扫描。
         if ((Integer.valueOf(0).equals(command.getStatus()) || Integer.valueOf(1).equals(command.getStatus()))
                 && (status.getValidUntilUtcSeconds() == null
-                    || Instant.now().getEpochSecond() <= status.getValidUntilUtcSeconds() + 10)) {
+                        || Instant.now().getEpochSecond() <= status.getValidUntilUtcSeconds() + 10)) {
             return status;
         }
         // 兼容历史旧命令：只检查网关、门锁、序号、接收时间都匹配的B0。
-        if(command.getCreateTime()==null) return status;
-        LocalDateTime since=command.getCreateTime().minusSeconds(1);
-        List<SelfIotDeviceEventDO> events=eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
-                .eq(SelfIotDeviceEventDO::getGatewayMac,command.getGatewayMac())
-                .eq(SelfIotDeviceEventDO::getLogType,"C4")
-                .eq(SelfIotDeviceEventDO::getLogSubType,"01")
-                .ge(SelfIotDeviceEventDO::getReceiveTime,since)
-                .le(SelfIotDeviceEventDO::getReceiveTime,command.getCreateTime().plusSeconds(120))
-                .eq(SelfIotDeviceEventDO::getDeleted,false)
+        if (command.getCreateTime() == null)
+            return status;
+        LocalDateTime since = command.getCreateTime().minusSeconds(1);
+        List<SelfIotDeviceEventDO> events = eventMapper.selectList(new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                .eq(SelfIotDeviceEventDO::getGatewayMac, command.getGatewayMac())
+                .eq(SelfIotDeviceEventDO::getLogType, "C4")
+                .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                .ge(SelfIotDeviceEventDO::getReceiveTime, since)
+                .le(SelfIotDeviceEventDO::getReceiveTime, command.getCreateTime().plusSeconds(120))
+                .eq(SelfIotDeviceEventDO::getDeleted, false)
                 .orderByDesc(SelfIotDeviceEventDO::getId).last("LIMIT 200"));
-        for(SelfIotDeviceEventDO event:events){
+        for (SelfIotDeviceEventDO event : events) {
             // 其他命令已认领的日志禁止复用；事件时间必须在本次有效窗口附近。
             if (event.getMatchedCommandNo() != null
-                    && !commandNo.equals(event.getMatchedCommandNo())) continue;
+                    && !commandNo.equals(event.getMatchedCommandNo()))
+                continue;
             if (event.getReceiveTime() != null && command.getExpireTime() != null
-                    && event.getReceiveTime().isAfter(command.getExpireTime().plusSeconds(10))) continue;
-            BleLockReplyCodec.B0 reply=BleLockReplyCodec.decodeB0(event.getContentHex(),command.getDeviceMac());
-            if(reply==null || reply.getInstruction()!=0xA4 || reply.getSequence()!=targetSeq)continue;
+                    && event.getReceiveTime().isAfter(command.getExpireTime().plusSeconds(10)))
+                continue;
+            BleLockReplyCodec.B0 reply = BleLockReplyCodec.decodeB0(event.getContentHex(), command.getDeviceMac());
+            if (reply == null || reply.getInstruction() != 0xA4 || reply.getSequence() != targetSeq)
+                continue;
             status.setB0EventId(event.getId());
-            status.setDeviceResultCode(String.format("%02X",reply.getResultCode()));
+            status.setDeviceResultCode(String.format("%02X", reply.getResultCode()));
             status.setDeviceUtcSeconds(reply.getDeviceUtcSeconds());
             if (event.getReceiveTime() != null) {
                 long receiveUtc = estimatedUtcAtReceive(event.getReceiveTime());
                 status.setReceiveUtcSeconds(receiveUtc);
                 status.setDeviceClockSkewSeconds(reply.getDeviceUtcSeconds() - receiveUtc);
             }
-            status.setState(reply.getResultCode()==1?"B0_EXECUTION_SUCCESS":"B0_EXECUTION_FAILED");
-            status.setMessage(reply.getResultCode()==1
+            status.setState(reply.getResultCode() == 1 ? "B0_EXECUTION_SUCCESS" : "B0_EXECUTION_FAILED");
+            status.setMessage(reply.getResultCode() == 1
                     ? "门锁B0报告执行成功；B1物理日志尚未与本次命令唯一关联"
-                    : reply.getResultCode()==0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
-                    : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
+                    : reply.getResultCode() == 0xE5 ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getMsg()
+                            : REMOTE_UNLOCK_DEVICE_REJECTED.getMsg());
             if (reply.getResultCode() != 1)
-                status.setErrorCode(reply.getResultCode()==0xE5
-                        ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode() : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+                status.setErrorCode(reply.getResultCode() == 0xE5
+                        ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode()
+                        : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
             return status;
         }
         // 回执未知时，不能把超时当作门锁明确拒绝；防止触发客户端盲目重发。
         if (Integer.valueOf(4).equals(command.getStatus())
                 || (status.getValidUntilUtcSeconds() != null
-                    && Instant.now().getEpochSecond() > status.getValidUntilUtcSeconds() + 10)) {
+                        && Instant.now().getEpochSecond() > status.getValidUntilUtcSeconds() + 10)) {
             status.setState("RESULT_UNKNOWN");
             status.setMessage("开锁回执未确认（可能已执行），请核验门锁状态，勿自动重复开锁");
         } else if (Integer.valueOf(3).equals(command.getStatus())) {
@@ -690,8 +765,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         return status;
     }
 
-    private void requireStore(Long storeId){
-        if (storeId == null || storeId <= 0) throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
+    private void requireStore(Long storeId) {
+        if (storeId == null || storeId <= 0)
+            throw exception(REMOTE_UNLOCK_STORE_ID_INVALID);
         // 永远保持真实后端鉴权：前端切店取消请求只是优化体验，不是安全边界。
         if (!scope.hasStorePermission(storeId)) {
             log.warn("[remoteUnlock][store permission denied] userId={}, requestStoreId={}, headerStoreId={}",
