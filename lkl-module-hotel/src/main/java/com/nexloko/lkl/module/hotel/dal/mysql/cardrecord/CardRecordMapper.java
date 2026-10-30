@@ -461,7 +461,9 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
                 .selectAs(RoomDO::getName, CardRecordDO::getRoomName)
                 .leftJoin(LiveOrderDO.class, LiveOrderDO::getId, CardRecordDO::getOrderId)
                 .leftJoin(RoomDO.class, RoomDO::getId, CardRecordDO::getRoomId)
-                .eq(CardRecordDO::getDeleted, false);
+                .eq(CardRecordDO::getDeleted, false)
+                // 发卡记录列表及导出统一隐藏中间态；不修改实际写卡状态机及数据库记录。
+                .ne(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE);
 
         Long storeId = reqVO.getStoreId();
         if (storeId != null) {
