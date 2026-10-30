@@ -2451,9 +2451,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         if (lockBoundRoom != null) {
             RoomAnalysisContextDTO lockRoomContext = roomMapper.selectRoomAnalysisContext(lockBoundRoom.getId(), storeId);
             if (lockRoomContext != null) {
-                if (StrUtil.isNotBlank(lockRoomContext.getBuildCode())) {
-                    boundBuildText = appendUnit ? appendUnitIfAbsent(lockRoomContext.getBuildCode(), "栋") : lockRoomContext.getBuildCode();
-                }
+                // 楼栋编码仅用于业务/协议，不作为楼栋展示名（如 code=180095、name=1栋）。
+                boundBuildText = formatBuildDisplayName(lockRoomContext.getBuildName(), appendUnit);
                 if (lockRoomContext.getFloorNumber() != null) {
                     boundFloorText = appendUnit ? appendUnitIfAbsent(String.valueOf(lockRoomContext.getFloorNumber()), "层") : String.valueOf(lockRoomContext.getFloorNumber());
                 }
@@ -2490,8 +2489,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         if ((StrUtil.isBlank(buildText) || StrUtil.isBlank(floorText)) && cardRoom != null) {
             RoomAnalysisContextDTO roomContext = roomMapper.selectRoomAnalysisContext(cardRoom.getId(), storeId);
             if (roomContext != null) {
-                if (StrUtil.isBlank(buildText) && StrUtil.isNotBlank(roomContext.getBuildCode())) {
-                    buildText = appendUnit ? appendUnitIfAbsent(roomContext.getBuildCode(), "栋") : roomContext.getBuildCode();
+                if (StrUtil.isBlank(buildText)) {
+                    buildText = formatBuildDisplayName(roomContext.getBuildName(), appendUnit);
                 }
                 if (StrUtil.isBlank(floorText) && roomContext.getFloorNumber() != null) {
                     floorText = appendUnit ? appendUnitIfAbsent(String.valueOf(roomContext.getFloorNumber()), "层") : String.valueOf(roomContext.getFloorNumber());
@@ -2556,8 +2555,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         if (build == null) {
             return null;
         }
-        String text = StrUtil.blankToDefault(build.getCode(), build.getName());
-        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "栋") : text);
+        return formatBuildDisplayName(build.getName(), appendUnit);
     }
 
     /**
@@ -2635,11 +2633,10 @@ public class WriteCardServiceImpl implements WriteCardService {
                 bitNumber = i + 1;
             }
             if (selectedBits.contains(bitNumber)) {
-                String text = StrUtil.blankToDefault(build.getCode(), build.getName());
-                if (StrUtil.isBlank(text)) {
-                    text = String.valueOf(bitNumber);
+                String text = formatBuildDisplayName(build.getName(), appendUnit);
+                if (StrUtil.isNotBlank(text)) {
+                    names.add(text);
                 }
-                names.add(appendUnit ? appendUnitIfAbsent(text, "栋") : text);
             }
         }
 
@@ -2735,8 +2732,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             return null;
         }
         BuildDO build = builds.get(index - 1);
-        String text = build == null ? null : StrUtil.blankToDefault(build.getCode(), build.getName());
-        return StrUtil.isBlank(text) ? null : (appendUnit ? appendUnitIfAbsent(text, "栋") : text);
+        return build == null ? null : formatBuildDisplayName(build.getName(), appendUnit);
     }
 
     /**
@@ -2842,6 +2838,19 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
     /**
+     * 楼栋展示统一使用 h_build.name，不再把 h_build.code（业务自动生成编码）拼上“栋”。
+     * 名称是纯数字时追加单位；“1栋”“A座”“星裕楼”等自带语义的名称原样保留。
+     * 名称未配置时宁可返回空，也不能误导为“180095栋”。
+     */
+    private String formatBuildDisplayName(String buildName, boolean appendUnit) {
+        String name = StrUtil.trimToNull(buildName);
+        if (name == null) {
+            return null;
+        }
+        return appendUnit && name.matches("[0-9]+") ? name + "栋" : name;
+    }
+
+    /**
      * 房间存在时，卡片权限楼栋/楼层取房间所属楼栋楼层。
      */
     private void fillRoomCardInfo(CardAnalysisRespVO respVO, RoomAnalysisContextDTO roomContext) {
@@ -2853,8 +2862,9 @@ public class WriteCardServiceImpl implements WriteCardService {
             respVO.setCardFloor(roomContext.getFloorNumber() + "层");
         }
 
-        if (StrUtil.isNotBlank(roomContext.getBuildCode())) {
-            respVO.setCardBuild(roomContext.getBuildCode() + "栋");
+        String buildName = formatBuildDisplayName(roomContext.getBuildName(), true);
+        if (StrUtil.isNotBlank(buildName)) {
+            respVO.setCardBuild(buildName);
         }
     }
 
@@ -2955,25 +2965,28 @@ public class WriteCardServiceImpl implements WriteCardService {
                 .stream()
                 .collect(Collectors.toMap(FloorDO::getId, item -> item, (a, b) -> a));
 
-        List<Integer> buildCodeList = new ArrayList<>();
+        List<String> buildNames = new ArrayList<>();
         List<Integer> floorNumberList = new ArrayList<>();
 
         for (int i = 0; i < buildIds.size(); i++) {
             BuildDO build = buildMap.get(buildIds.get(i));
             FloorDO floor = floorMap.get(floorIds.get(i));
 
-            if (build != null && StrUtil.isNotBlank(build.getCode())) {
-                buildCodeList.add(Integer.valueOf(build.getCode()));
+            if (build != null) {
+                String buildName = formatBuildDisplayName(build.getName(), true);
+                if (StrUtil.isNotBlank(buildName)) {
+                    buildNames.add(buildName);
+                }
             }
             if (floor != null && floor.getFloorNumber() != null) {
                 floorNumberList.add(floor.getFloorNumber());
             }
         }
 
-        buildCodeList = new ArrayList<>(new LinkedHashSet<>(buildCodeList));
+        buildNames = new ArrayList<>(new LinkedHashSet<>(buildNames));
         floorNumberList = new ArrayList<>(new LinkedHashSet<>(floorNumberList));
 
-        respVO.setCardBuild(joinIntegerList(buildCodeList));
+        respVO.setCardBuild(String.join("、", buildNames));
         respVO.setCardFloor(joinIntegerList(floorNumberList));
     }
 
@@ -2995,18 +3008,21 @@ public class WriteCardServiceImpl implements WriteCardService {
                 .stream()
                 .collect(Collectors.toMap(BuildDO::getId, item -> item, (a, b) -> a));
 
-        List<Integer> buildCodeList = new ArrayList<>();
+        List<String> buildNames = new ArrayList<>();
         for (Long buildId : buildIds) {
             BuildDO build = buildMap.get(buildId);
-            if (build != null && StrUtil.isNotBlank(build.getCode())) {
-                buildCodeList.add(Integer.valueOf(build.getCode()));
+            if (build != null) {
+                String buildName = formatBuildDisplayName(build.getName(), true);
+                if (StrUtil.isNotBlank(buildName)) {
+                    buildNames.add(buildName);
+                }
             }
         }
 
-        buildCodeList = new ArrayList<>(new LinkedHashSet<>(buildCodeList));
+        buildNames = new ArrayList<>(new LinkedHashSet<>(buildNames));
 
         respVO.setCardFloor("/");
-        respVO.setCardBuild(joinIntegerList(buildCodeList));
+        respVO.setCardBuild(String.join("、", buildNames));
     }
 
     private String joinIntegerList(List<Integer> list) {
