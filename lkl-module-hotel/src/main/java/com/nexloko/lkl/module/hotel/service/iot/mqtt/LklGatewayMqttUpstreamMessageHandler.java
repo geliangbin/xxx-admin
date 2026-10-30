@@ -9,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
+import java.util.UUID;
 import java.util.Arrays;
 import java.util.List;
 
@@ -23,6 +25,9 @@ public class LklGatewayMqttUpstreamMessageHandler
     @Resource
     private UplinkEventCategoryResolver categoryResolver;
 
+    @Resource
+    private GatewayLogCaptureService gatewayLogCaptureService;
+
 
     @Override
     public boolean supports(LklMqttMessage message) {
@@ -35,9 +40,17 @@ public class LklGatewayMqttUpstreamMessageHandler
     @Override
     public void handle(LklMqttMessage message) {
         byte[] receivedPayload = message.getPayload();
-        byte[] protocolPayload = LklGatewayMqttFrameCodec.normalizeUplinkPayload(receivedPayload);
+        byte[] protocolPayload;
+        List<LklGatewayMqttFrame> frames;
+        try {
+            protocolPayload = LklGatewayMqttFrameCodec.normalizeUplinkPayload(receivedPayload);
+            frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(receivedPayload);
+        } catch (RuntimeException ex) {
+            gatewayLogCaptureService.invalidUp(message, ex);
+            throw ex;
+        }
+        String mqttIngressId = UUID.randomUUID().toString();
         boolean asciiHexCompatibility = !Arrays.equals(receivedPayload, protocolPayload);
-        List<LklGatewayMqttFrame> frames = LklGatewayMqttFrameCodec.parseUplinkPayloads(receivedPayload);
 
         if (frames.size() > 1) {
             log.info("[LKL网关MQTT上行][检测到连续多帧] topic={}, frameCount={}, receivedBytes={}, protocolPayloadHex={}",
@@ -48,7 +61,16 @@ public class LklGatewayMqttUpstreamMessageHandler
         RuntimeException firstFailure = null;
         for (int i = 0; i < frames.size(); i++) {
             LklGatewayMqttFrame frame = frames.get(i);
-            UplinkEventContext context = UplinkEventContext.from(message, frame, categoryResolver);
+            UplinkEventContext context;
+            try {
+                context = UplinkEventContext.from(message, frame, categoryResolver);
+            } catch (RuntimeException ex) {
+                gatewayLogCaptureService.invalidUp(message, ex);
+                if (firstFailure == null) firstFailure = ex;
+                continue;
+            }
+            context.setAuditIngestId(gatewayLogCaptureService.up(message, frame, context,
+                    mqttIngressId, i, frames.size()));
             if ((frame.getCommandType() & 0xFF) == 0xC1 && (frame.getCommandSubType() & 0xFF) == 0x01) {
                 // 这条日志是“Java MQTT消费者真正收到心跳”的边界证据。
                 // 设备串口出现 publish 只能证明设备调用过发送；只有这里出现才证明消息已经到达当前后台实例。
@@ -72,6 +94,7 @@ public class LklGatewayMqttUpstreamMessageHandler
                 // 典型场景为 C3/02 + C5/02 连包：不能因为前一帧落库异常而吞掉终态解绑回执。
                 dispatchWithTransientRetry(context);
             } catch (RuntimeException ex) {
+                gatewayLogCaptureService.upFailure(context.getAuditIngestId(), ex);
                 if (firstFailure == null) firstFailure = ex;
                 log.error("[LKL网关MQTT上行][多帧中的单帧处理失败][frameIndex={}/{}, type={}/{}, logId={}]",
                         i + 1, frames.size(), context.getLogTypeHex(), context.getLogSubTypeHex(),

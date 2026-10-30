@@ -10,6 +10,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
@@ -35,13 +36,16 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
     private final SelfIotGatewayDispatchProperties properties;
     private final LklMqttTemplate mqttTemplate;
     private final GatewayOnlineGuardService gatewayOnlineGuardService;
+    private final GatewayLogCaptureService gatewayLogCaptureService;
 
     public MqttSelfIotCommandDispatcher(SelfIotGatewayDispatchProperties properties,
                                         LklMqttTemplate mqttTemplate,
-                                        GatewayOnlineGuardService gatewayOnlineGuardService) {
+                                        GatewayOnlineGuardService gatewayOnlineGuardService,
+                                        GatewayLogCaptureService gatewayLogCaptureService) {
         this.properties = properties;
         this.mqttTemplate = mqttTemplate;
         this.gatewayOnlineGuardService = gatewayOnlineGuardService;
+        this.gatewayLogCaptureService = gatewayLogCaptureService;
     }
 
     @Override
@@ -168,7 +172,18 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                     remainingSeconds
             );
 
-            mqttTemplate.publish(request).get(timeout, TimeUnit.MILLISECONDS);
+            // Per actual publish attempt (including retries), capture the exact final bytes.
+            String auditIngestId = gatewayLogCaptureService.down(command, topic, payload, frame, qos);
+            try {
+                mqttTemplate.publish(request).get(timeout, TimeUnit.MILLISECONDS);
+                gatewayLogCaptureService.downResult(auditIngestId, "BROKER_ACCEPTED", null);
+            } catch (TimeoutException ex) {
+                gatewayLogCaptureService.downResult(auditIngestId, "UNKNOWN", "PUBLISH_TIMEOUT");
+                throw ex;
+            } catch (Exception ex) {
+                gatewayLogCaptureService.downResult(auditIngestId, "FAILED", ex.getClass().getSimpleName());
+                throw ex;
+            }
 
             log.info(
                     "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< "

@@ -31,6 +31,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewaySimulatedUplinkPublishService;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
@@ -59,6 +61,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.annotation.PostConstruct;
 import javax.annotation.security.PermitAll;
 import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
@@ -103,8 +106,18 @@ public class LklGatewayMqttDebugController {
 
     @Resource private LklMqttTemplate lklMqttTemplate;
     @Resource private Environment environment;
+
+    /** Fail closed when a higher-priority config overrides production debug=false. */
+    @PostConstruct
+    public void rejectProductionDebugExposure() {
+        if (Arrays.asList(environment.getActiveProfiles()).contains("prod")) {
+            throw new IllegalStateException("P0 SECURITY: production MQTT debug endpoints must never be enabled");
+        }
+    }
+
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
+    @Resource private GatewaySimulatedUplinkPublishService gatewaySimulatedUplinkPublishService;
     @Resource private SelfIotCommandMapper commandMapper;
 
     /**
@@ -1968,6 +1981,7 @@ public class LklGatewayMqttDebugController {
      * @return MQTT 发布结果和已解析的上行协议字段
      * @throws Exception 签名保留原有异常声明，解析与参数错误按原实现传播
      */
+//    @PreAuthorize("@ss.hasPermission('iot:gateway-debug:simulate')")
     @PermitAll
     @PostMapping("/publish-event")
     @Operation(summary = "调试：模拟网关发布上行event并返回协议解析结果")
@@ -1998,8 +2012,8 @@ public class LklGatewayMqttDebugController {
             return error(500, message);
         }
         try {
-            lklMqttTemplate.publish(topic, mqttPayload, qos, retained)
-                    .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            gatewaySimulatedUplinkPublishService.publish(
+                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS);
         } catch (Exception ex) {
             Throwable cause = rootCause(ex);
             String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());

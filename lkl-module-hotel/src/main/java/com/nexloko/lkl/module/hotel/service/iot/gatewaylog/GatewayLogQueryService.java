@@ -1,0 +1,216 @@
+package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
+
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService;
+import com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog.GatewayLogRepository;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
+import org.bson.types.ObjectId;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+
+/** Immutable time-window / server-authorized-store filtering. All API reads pass this service. */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class GatewayLogQueryService {
+    private final MongoTemplate mongoTemplate;
+    private final UserStoreService userStoreService;
+    private final SecurityFrameworkService securityFrameworkService;
+    private final GatewayLogCaptureService gatewayLogCaptureService;
+    private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
+            "gatewayMac", "deviceMac", "direction", "eventCode", "commandNo", "batchId",
+            "publishStatus", "processingStatus", "parseStatus", "logKind", "matchedCommandNo",
+            "sourceClient", "sourceType", "logType", "logSubType", "cmdType", "cmdSubType",
+            "businessStatus", "commandAckMatched", "roomId", "operatorId"));
+    private static final List<String> SAFE = Arrays.asList(
+            "ingestId", "environment", "direction", "logKind", "sourceType", "sourceClient", "scopeType",
+            "createdAt", "receivedAt", "reportedAt", "publishedAt", "processedAt", "storeId", "roomId",
+            "gatewayMac", "deviceMac", "deviceName", "topic", "eventCode", "eventName", "commandName",
+            "commandNo", "matchedCommandNo", "commandAckMatched", "mqttQos", "frameIndex", "frameCount",
+            "mqttIngressId", "mysqlEventId", "mysqlCommandId", "logIdHex", "logType", "logSubType",
+            "cmdType", "cmdSubType", "publishStatus", "processingStatus", "businessStatus", "parseStatus",
+            "correlationStatus", "relatedIngestId", "parseStatus", "frameKind",
+            "identityVerified", "reconstructed");
+
+    private ResponseStatusException bad(String why) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, why);
+    }
+
+    private List<Long> allowedStores() {
+        if (SecurityFrameworkUtils.getLoginUserId() == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "尚未登录");
+        }
+        List<Long> ids = userStoreService.getLoginAuthorizedStoreIds();
+        return ids == null ? Collections.emptyList() : ids;
+    }
+
+    private Criteria scope(Map<String, String> params) {
+        List<Long> allowed = allowedStores();
+        if ("UNASSIGNED".equals(params.get("scopeType"))) {
+            if (!securityFrameworkService.hasPermission("iot:gateway-log:unassigned")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看未归属网关审计日志");
+            }
+            if (params.get("storeId") != null && !params.get("storeId").isBlank()) {
+                throw bad("未归属查询不能同时指定门店");
+            }
+            return Criteria.where("scopeType").is("UNASSIGNED");
+        }
+        if (params.containsKey("scopeType") && !params.get("scopeType").isBlank()) {
+            throw bad("scopeType仅支持UNASSIGNED");
+        }
+        if (allowed.isEmpty()) return Criteria.where("_id").exists(false);
+        String storeId = params.get("storeId");
+        if (storeId != null && !storeId.isBlank()) {
+            long id;
+            try { id = Long.parseLong(storeId); }
+            catch (NumberFormatException e) { throw bad("storeId格式不正确"); }
+            if (!allowed.contains(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作当前门店");
+            return Criteria.where("storeId").is(id);
+        }
+        // Unknown store is always excluded, including for platform users: there is no safe ownership proof.
+        return Criteria.where("storeId").in(allowed);
+    }
+
+    private Query query(Map<String, String> params, boolean cursor) {
+        Instant to;
+        Instant from;
+        try {
+            to = params.get("to") == null || params.get("to").isBlank()
+                    ? Instant.now() : Instant.parse(params.get("to"));
+            from = params.get("from") == null || params.get("from").isBlank()
+                    ? to.minus(Duration.ofHours(24)) : Instant.parse(params.get("from"));
+        } catch (RuntimeException error) { throw bad("时间必须为ISO-8601 UTC格式"); }
+        if (to.isBefore(from) || Duration.between(from, to).compareTo(Duration.ofDays(30)) > 0) {
+            throw bad("时间范围不得超过30天，结束时间不得早于开始时间");
+        }
+        List<Criteria> conditions = new ArrayList<>();
+        conditions.add(scope(params));
+        conditions.add(Criteria.where("environment").is(gatewayLogCaptureService.environmentName()));
+        conditions.add(Criteria.where("createdAt").gte(Date.from(from)).lte(Date.from(to)));
+        for (String key : ALLOWED) {
+            String value = params.get(key);
+            if (value != null && !value.isBlank()) {
+                if ((key.equals("gatewayMac") || key.equals("deviceMac"))
+                        && !value.matches("(?i)[0-9a-f]{2,12}")) throw bad("MAC筛选只支持2～12位HEX前缀");
+                if (key.equals("gatewayMac") || key.equals("deviceMac")) {
+                    conditions.add(Criteria.where(key).regex("^" + value.toUpperCase()));
+                } else if (key.equals("commandAckMatched")) {
+                    if (!value.equals("true") && !value.equals("false")) throw bad("ACK匹配仅支持true/false");
+                    conditions.add(Criteria.where(key).is(Boolean.parseBoolean(value)));
+                } else if (key.equals("roomId") || key.equals("operatorId")) {
+                    try { conditions.add(Criteria.where(key).is(Long.parseLong(value))); }
+                    catch (NumberFormatException invalid) { throw bad(key + "格式错误"); }
+                } else {
+                    if (value.length() > 128) throw bad("筛选字段过长");
+                    conditions.add(Criteria.where(key).is(value));
+                }
+            }
+        }
+        if (cursor && params.get("cursor") != null && !params.get("cursor").isBlank()) {
+            try {
+                String decoded = new String(Base64.getUrlDecoder().decode(params.get("cursor")), StandardCharsets.UTF_8);
+                String[] parts = decoded.split("\\|", -1);
+                if (parts.length != 2 || !ObjectId.isValid(parts[1])) throw new IllegalArgumentException();
+                Date cut = new Date(Long.parseLong(parts[0]));
+                conditions.add(new Criteria().orOperator(
+                        Criteria.where("createdAt").lt(cut),
+                        new Criteria().andOperator(Criteria.where("createdAt").is(cut),
+                                Criteria.where("_id").lt(new ObjectId(parts[1])))));
+            } catch (RuntimeException ex) { throw bad("分页游标无效"); }
+        }
+        return Query.query(new Criteria().andOperator(conditions.toArray(new Criteria[0])));
+    }
+
+    private Map<String, Object> safe(Document doc) {
+        if (doc == null) return null;
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (String field : SAFE) if (doc.containsKey(field)) data.put(field, doc.get(field));
+        return data;
+    }
+
+    public Map<String, Object> page(Map<String, String> params) {
+        int limit = 20;
+        if (params.get("pageSize") != null) {
+            try { limit = Integer.parseInt(params.get("pageSize")); }
+            catch (NumberFormatException e) { throw bad("pageSize无效"); }
+        }
+        if (limit < 1 || limit > 100) throw bad("pageSize取值1～100");
+        Query query = query(params, true);
+        query.with(Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("_id"))).limit(limit + 1);
+        List<Document> docs = mongoTemplate.find(query, Document.class, GatewayLogRepository.COLLECTION);
+        boolean hasMore = docs.size() > limit;
+        if (hasMore) docs = docs.subList(0, limit);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Document doc : docs) list.add(safe(doc));
+        String next = null;
+        if (hasMore && !docs.isEmpty()) {
+            Document last = docs.get(docs.size() - 1);
+            String token = ((Date) last.get("createdAt")).getTime() + "|" + last.getObjectId("_id").toHexString();
+            next = Base64.getUrlEncoder().withoutPadding().encodeToString(token.getBytes(StandardCharsets.UTF_8));
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("list", list);
+        response.put("hasMore", hasMore);
+        response.put("nextCursor", next);
+        return response;
+    }
+
+    public Map<String, Object> detail(String ingestId, boolean raw) {
+        if (ingestId == null || !ingestId.matches("[a-zA-Z0-9-]{10,70}")) throw bad("ingestId无效");
+        List<Long> allowed = allowedStores();
+        boolean canInspectUnassigned = securityFrameworkService.hasPermission("iot:gateway-log:unassigned");
+        if (allowed.isEmpty() && !canInspectUnassigned) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Criteria authorized = canInspectUnassigned
+                ? new Criteria().orOperator(Criteria.where("storeId").in(allowed),
+                    Criteria.where("scopeType").is("UNASSIGNED"))
+                : Criteria.where("storeId").in(allowed);
+        Query query = Query.query(new Criteria().andOperator(
+                authorized, Criteria.where("ingestId").is(ingestId)));
+        Document doc = mongoTemplate.findOne(query, Document.class, GatewayLogRepository.COLLECTION);
+        if (doc == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在或无权限");
+        if (raw) {
+            log.warn("[gateway-audit][RAW_READ][operatorId={},ingestId={}]",
+                    SecurityFrameworkUtils.getLoginUserId(), ingestId);
+            Map<String, Object> result = new LinkedHashMap<>(doc);
+            result.remove("_id");
+            return result;
+        }
+        return safe(doc);
+    }
+
+    public Map<String, Object> summary(Map<String, String> params) {
+        // For large fleets aggregation is deliberately time-scoped; do not poll it every 5 seconds.
+        Query query = query(params, false);
+        long total = mongoTemplate.count(query, GatewayLogRepository.COLLECTION);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", total);
+        for (String dir : Arrays.asList("UP", "DOWN")) {
+            Map<String, String> values = new LinkedHashMap<>(params);
+            values.put("direction", dir);
+            result.put(dir.toLowerCase(), mongoTemplate.count(query(values, false), GatewayLogRepository.COLLECTION));
+        }
+        return result;
+    }
+}

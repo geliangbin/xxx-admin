@@ -22,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewaySimulatedUplinkPublishService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
@@ -112,6 +113,7 @@ public class LklGatewayMqttController {
     @Resource private Environment environment;
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
+    @Resource private GatewaySimulatedUplinkPublishService gatewaySimulatedUplinkPublishService;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private GatewayPhysicalBindingService physicalBindingService;
     @Resource private com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockService selfRemoteLockService;
@@ -2086,11 +2088,19 @@ public class LklGatewayMqttController {
      * @return MQTT 发布结果和已解析的上行协议字段
      * @throws Exception 签名保留原有异常声明，解析与参数错误按原实现传播
      */
-    @PermitAll
+    @PreAuthorize("@ss.hasPermission('iot:gateway-debug:simulate')")
     @PostMapping("/publish-event")
     @Operation(summary = "业务：模拟网关发布上行event并返回协议解析结果")
     public CommonResult<LklGatewayMqttDebugPublishEventRespVO> publishEvent(
             @Valid @RequestBody LklGatewayMqttDebugPublishEventReqVO reqVO) throws Exception {
+        if (Arrays.asList(environment.getActiveProfiles()).contains("prod")) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN, "生产环境禁止模拟设备上报");
+        }
+        if (com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED, "请先登录再执行模拟上报");
+        }
         byte[] protocolPayload = resolveUplinkPayload(reqVO);
         LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplink(protocolPayload);
         String gatewayMac = normalizeMac(reqVO.getGatewayMac());
@@ -2116,8 +2126,8 @@ public class LklGatewayMqttController {
             return error(500, message);
         }
         try {
-            lklMqttTemplate.publish(topic, mqttPayload, qos, retained)
-                    .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            gatewaySimulatedUplinkPublishService.publish(
+                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS);
         } catch (Exception ex) {
             Throwable cause = rootCause(ex);
             String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
