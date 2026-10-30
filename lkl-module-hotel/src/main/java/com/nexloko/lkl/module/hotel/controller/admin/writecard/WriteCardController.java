@@ -165,6 +165,12 @@ public class WriteCardController {
         return success(writeCardService.generalCard(reqVO));
     }
 
+    @PostMapping("/general/write-result")
+    @Operation(summary = "楼层卡/楼栋卡/全通卡真实写卡结果回传")
+    public CommonResult<Boolean> generalCardWriteResult(@Valid @RequestBody GeneralCardWriteResultReqVO reqVO) {
+        return success(writeCardService.confirmGeneralCardWriteResult(reqVO));
+    }
+
 
     /**
      * 删卡

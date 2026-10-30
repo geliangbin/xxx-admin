@@ -105,6 +105,9 @@ public interface WriteCardService {
      */
     JSONObject generalCard(GeneralCardReqVO reqVO);
 
+    /** 物理写卡确认：只有本地发卡器确实成功后，流水才可生效。 */
+    Boolean confirmGeneralCardWriteResult(GeneralCardWriteResultReqVO reqVO);
+
 
     /**
      * 删卡

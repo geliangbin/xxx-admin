@@ -3527,6 +3527,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         );
 
         saveCardRecord(record, cmdStr, writeCardJson);
+        // 仅返回前端用于回传定位；不能将 recordId 一并下发给本地发卡器。
+        writeCardJson.put("recordId", record.getId());
 
         log.info(
                 "[制通卡][{}][制卡记录保存完成] storeId={}, cardType={}, cardNumber={}, recordId={}, baseId={}, status={}, cmdLength={}",
@@ -3543,7 +3545,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         long cost = System.currentTimeMillis() - startTime;
 
         log.info(
-                "[制通卡][{}][成功] storeId={}, cardType={}, cardNumber={}, recordId={}, baseId={}, cmdLength={}, recordStatus={}, cost={}ms",
+                "[制通卡][{}][指令生成成功，待实际写卡确认] storeId={}, cardType={}, cardNumber={}, recordId={}, baseId={}, cmdLength={}, recordStatus={}, cost={}ms",
                 traceId,
                 storeId,
                 cardType,
@@ -3551,7 +3553,7 @@ public class WriteCardServiceImpl implements WriteCardService {
                 record.getId(),
                 record.getBaseId(),
                 cmdStr.length(),
-                CARD_STATUS_VALID,
+                CARD_STATUS_PENDING_WRITE,
                 cost
         );
 
@@ -4184,121 +4186,112 @@ public class WriteCardServiceImpl implements WriteCardService {
 //        return jsonObject;
 //    }
     /**
-     * 保存制卡记录
-     *
-     * 处理逻辑：
-     * 1. 先根据 storeId + cardNumber 查询当前门店下最新制卡记录；
-     * 2. 如果存在，将旧记录 status 改为 2 = 已重制；
-     * 3. 插入新制卡记录 status = 1 = 生效中。
-     *
-     * 重要说明：
-     * 1. 不能只根据 cardNumber 查询旧记录，否则同一租户下不同门店如果出现相同卡号，会误更新其它门店数据；
-     * 2. 更新旧记录时也不能只根据 id 更新，需要带 storeId；
-     * 3. record 本身必须带 storeId，否则不允许保存制卡记录。
+     * /general 只负责生成写卡指令和新增待确认流水，绝不提前生效或改动旧卡。
+     * 写卡成功/失败交由 /general/write-result 根据真实本地结果确认。
      */
     private void saveCardRecord(CardRecordDO record, String cmdStr, JSONObject writeCardJson) {
-        String operator = SecurityFrameworkUtils.getLoginUserDisplayName();
-
         if (record == null) {
             throw exception(CARD_RECORD_SAVE_FAILED);
         }
-
         Long storeId = record.getStoreId();
         String cardNumber = StrUtil.trim(record.getCardNumber());
-
         if (storeId == null) {
-            log.info("[制通卡][保存制卡记录失败] storeId为空, cardType={}, cardNumber={}",
-                    record.getCardType(), maskCardNumber(cardNumber));
             throw exception(STORE_ID_REQUIRED);
         }
-
         if (StrUtil.isBlank(cardNumber)) {
-            log.info("[制通卡][保存制卡记录失败] cardNumber为空, storeId={}, cardType={}",
-                    storeId, record.getCardType());
             throw exception(CARD_NUMBER_REQUIRED);
         }
-
         LocalDateTime now = LocalDateTime.now();
-
-        String rawRecordCardType = record.getCardType();
-
+        String operator = getOperatorName();
+        String rawCardType = record.getCardType();
         record.setId(null);
         record.setStoreId(storeId);
         record.setCardNumber(cardNumber);
         record.setType(normalizeRecordSource(record.getType()));
-        // 写卡器发卡不写备注，备注只保留给 C 端客人自助续卡。
         record.setRemark(null);
-        record.setCardType(normalizeRecordCardType(rawRecordCardType));
-        record.setPermission(normalizeRecordPermission(record.getPermission(), rawRecordCardType));
+        record.setCardType(normalizeRecordCardType(rawCardType));
+        record.setPermission(normalizeRecordPermission(record.getPermission(), rawCardType));
         record.setCmd(cmdStr);
-        record.setCardContent(writeCardJson == null ? null : writeCardJson.toString());
-        record.setStatus(CARD_STATUS_VALID);
+        record.setStatus(CARD_STATUS_PENDING_WRITE);
+        record.setCardContent(appendWriteResultToCardContent(
+                writeCardJson == null ? null : writeCardJson.toString(),
+                false, "等待本地发卡器写卡确认", null, null));
+        record.setCreator(operator);
         record.setUpdater(operator);
         record.setCreateTime(now);
         record.setUpdateTime(now);
-
-        // 1. 查询当前门店下当前卡号的最新制卡记录
-        CardRecordDO latestRecord = cardRecordMapper.selectLatestByCardNumberAndStoreId(cardNumber, storeId);
-
-        if (latestRecord != null) {
-            // 2. 二次防御：理论上 SQL 已经带了 storeId，这里再校验一次，防止后续方法被误改
-            if (!Objects.equals(latestRecord.getStoreId(), storeId)) {
-                log.info("[制通卡][旧卡门店不匹配] reqStoreId={}, oldRecordId={}, oldStoreId={}, cardNumber={}",
-                        storeId,
-                        latestRecord.getId(),
-                        latestRecord.getStoreId(),
-                        maskCardNumber(cardNumber));
-                throw exception(CARD_RECORD_STORE_NOT_MATCH);
-            }
-
-            // 3. 当前只建议重制生效中的旧卡。
-            // 如果你希望无论旧状态是什么都改为已重制，可以去掉这个判断。
-            if (Objects.equals(latestRecord.getStatus(), CARD_STATUS_VALID)) {
-                int updateRows = cardRecordMapper.updateStatusByIdAndStoreId(
-                        latestRecord.getId(),
-                        storeId,
-                        CARD_STATUS_REMAKE
-                );
-
-                if (updateRows <= 0) {
-                    log.info("[制通卡][旧卡状态更新失败] storeId={}, oldRecordId={}, cardNumber={}",
-                            storeId,
-                            latestRecord.getId(),
-                            maskCardNumber(cardNumber));
-                    throw exception(CARD_RECORD_STATUS_UPDATE_FAILED);
-                }
-
-                log.info("[制通卡][旧卡状态已更新] storeId={}, oldRecordId={}, oldStatus={}, newStatus={}, cardNumber={}",
-                        storeId,
-                        latestRecord.getId(),
-                        latestRecord.getStatus(),
-                        CARD_STATUS_REMAKE,
-                        maskCardNumber(cardNumber));
-            } else {
-                log.info("[制通卡][旧卡不是生效状态，不更新旧状态] storeId={}, oldRecordId={}, oldStatus={}, cardNumber={}",
-                        storeId,
-                        latestRecord.getId(),
-                        latestRecord.getStatus(),
-                        maskCardNumber(cardNumber));
-            }
-        }
-
-        // 4. 插入新的生效记录
-        int insertRows = cardRecordMapper.insert(record);
-        if (insertRows <= 0) {
-            log.info("[制通卡][新记录保存失败] storeId={}, cardType={}, cardNumber={}",
-                    storeId,
-                    record.getCardType(),
-                    maskCardNumber(cardNumber));
+        if (cardRecordMapper.insert(record) != 1) {
             throw exception(CARD_RECORD_SAVE_FAILED);
         }
+        log.info("[制通卡][待确认入库] storeId={}, recordId={}, cardNumber={}, status={}",
+                storeId, record.getId(), maskCardNumber(cardNumber), record.getStatus());
+    }
 
-        log.info("[制通卡][新记录保存成功] recordId={}, storeId={}, cardType={}, cardNumber={}, status={}",
-                record.getId(),
-                storeId,
-                record.getCardType(),
-                maskCardNumber(cardNumber),
-                record.getStatus());
+    /**
+     * 基于 recordId+storeId+cardNumber+status(PENDING) 的条件更新：
+     * - 同一条结果重复回传可幂等；不同结果不能覆盖成功/失败终态；
+     * - 失败仅更新本次记录；成功才改同门店、同卡号历史生效记录为已重制；
+     * - 操作和旧卡重制在一个事务中完成，不能先重制旧卡再确认新卡。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean confirmGeneralCardWriteResult(GeneralCardWriteResultReqVO reqVO) {
+        if (reqVO == null || reqVO.getRecordId() == null || reqVO.getStoreId() == null
+                || StrUtil.isBlank(reqVO.getCardNumber()) || reqVO.getSuccess() == null) {
+            return false;
+        }
+        CardRecordDO record = cardRecordMapper.selectById(reqVO.getRecordId());
+        String cardNumber = StrUtil.trim(reqVO.getCardNumber());
+        if (record == null || !Objects.equals(record.getStoreId(), reqVO.getStoreId())
+                || !cardNumber.equals(record.getCardNumber())
+                || !CARD_SOURCE_WRITE_CARD.equals(record.getType())
+                || !isGeneralCardRecordType(record.getCardType())) {
+            log.warn("[制通卡结果回传拒绝] recordId={}, storeId={}, cardNumber={}",
+                    reqVO.getRecordId(), reqVO.getStoreId(), maskCardNumber(cardNumber));
+            return false;
+        }
+        boolean success = Boolean.TRUE.equals(reqVO.getSuccess());
+        int targetStatus = success ? CARD_STATUS_EFFECTIVE : CARD_STATUS_FAILED;
+        if (!Objects.equals(record.getStatus(), CARD_STATUS_PENDING_WRITE)) {
+            // 幂等重试仅能确认同一结果，禁止把 FAIL/REWRITTEN 等状态改回 EFFECTIVE。
+            return Objects.equals(record.getStatus(), targetStatus);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        CardRecordDO update = new CardRecordDO();
+        update.setStatus(targetStatus);
+        update.setUpdater(getOperatorName());
+        update.setUpdateTime(now);
+        update.setCardContent(appendWriteResultToCardContent(record.getCardContent(), success,
+                success ? "写卡成功" : StrUtil.blankToDefault(reqVO.getFailReason(), "本地写卡失败"),
+                reqVO.getLocalCode(), reqVO.getLocalRaw()));
+        int changed = cardRecordMapper.update(update, new LambdaUpdateWrapper<CardRecordDO>()
+                .eq(CardRecordDO::getId, record.getId())
+                .eq(CardRecordDO::getStoreId, reqVO.getStoreId())
+                .eq(CardRecordDO::getCardNumber, cardNumber)
+                .eq(CardRecordDO::getStatus, CARD_STATUS_PENDING_WRITE)
+                .eq(CardRecordDO::getDeleted, false));
+        if (changed != 1) {
+            // 并发回传竞争时，不得触发重制历史卡。
+            CardRecordDO current = cardRecordMapper.selectById(record.getId());
+            return current != null && Objects.equals(current.getStatus(), targetStatus);
+        }
+        if (success) {
+            cardRecordMapper.rewriteEffectiveByStoreIdAndCardNumber(
+                    reqVO.getStoreId(), cardNumber, CARD_STATUS_REWRITE, record.getId());
+        }
+        log.info("[制通卡结果已确认] storeId={}, recordId={}, status={}, success={}",
+                reqVO.getStoreId(), record.getId(), targetStatus, success);
+        return true;
+    }
+
+    private boolean isGeneralCardRecordType(String cardType) {
+        if (StrUtil.isBlank(cardType)) {
+            return false;
+        }
+        String value = StrUtil.trim(cardType);
+        return value.contains("楼层卡") || value.contains("楼栋卡")
+                || value.contains("全通卡") || value.equals("通卡") || value.equals("MASTER_CARD")
+                || value.equals("FLOOR_CARD") || value.equals("BUILDING_CARD");
     }
 
     /**
