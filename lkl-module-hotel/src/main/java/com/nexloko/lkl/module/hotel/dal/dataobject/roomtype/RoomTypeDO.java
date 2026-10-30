@@ -36,9 +36,14 @@ public class RoomTypeDO extends BaseDO {
      */
     private String name;
     /**
-     * 房型编码
+     * 后端生成的房型唯一编码
      */
     private String code;
+    /**
+     * 房间类型字典值（与唯一编码和可编辑别名分离）
+     */
+    @TableField("room_type")
+    private String roomType;
     /**
      * 床位数
      */

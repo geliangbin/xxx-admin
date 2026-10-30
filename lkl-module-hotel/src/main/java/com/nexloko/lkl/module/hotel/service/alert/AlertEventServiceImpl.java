@@ -1619,7 +1619,10 @@ public class AlertEventServiceImpl implements AlertEventService {
             return false;
         }
         String name = StrUtil.trimToEmpty(roomType.getName()).toLowerCase(Locale.ROOT);
-        String code = StrUtil.trimToEmpty(roomType.getCode()).toLowerCase(Locale.ROOT);
+        // code 已变为后台生成的唯一标识；公共区域识别应使用字典类型值。
+        String code = StrUtil.trimToEmpty(
+                StrUtil.isNotBlank(roomType.getRoomType()) ? roomType.getRoomType() : roomType.getCode())
+                .toLowerCase(Locale.ROOT);
         return containsAny(name, "公共", "公区", "公共区域", "公共房", "健身", "键身",
                 "洗衣", "门禁", "电梯", "大厅", "前台", "走廊")
                 || containsAny(code, "sport", "wash", "public", "common", "gym", "fitness",

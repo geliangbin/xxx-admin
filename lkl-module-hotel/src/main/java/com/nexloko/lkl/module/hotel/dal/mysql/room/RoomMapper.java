@@ -438,7 +438,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 // 房型
                 // ---------------------------
                 .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
-                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+                .selectAs(RoomTypeDO::getRoomType, RoomStatusJoinRespVO::getTypeCode)
 
                 // ---------------------------
                 // 入住单
@@ -575,7 +575,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
                 .selectAs(FloorDO::getCode, RoomStatusJoinRespVO::getFloorCode)
                 .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
-                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+                .selectAs(RoomTypeDO::getRoomType, RoomStatusJoinRespVO::getTypeCode)
 
                 // ---------------------------
                 // 当前有效入住单
@@ -702,7 +702,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 .selectAs(FloorDO::getName, RoomStatusJoinRespVO::getFloorName)
                 .selectAs(FloorDO::getCode,RoomStatusJoinRespVO::getFloorCode)
                 .selectAs(RoomTypeDO::getName, RoomStatusJoinRespVO::getTypeName)
-                .selectAs(RoomTypeDO::getCode, RoomStatusJoinRespVO::getTypeCode)
+                .selectAs(RoomTypeDO::getRoomType, RoomStatusJoinRespVO::getTypeCode)
 
                 // ---------------------------
                 // 入住单

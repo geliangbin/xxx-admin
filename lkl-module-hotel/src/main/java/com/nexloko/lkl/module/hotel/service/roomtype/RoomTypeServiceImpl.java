@@ -26,6 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -66,11 +68,13 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         // 3. 校验房型名称是否重复
         validateRoomTypeNameUnique(null, createReqVO.getStoreId(), createReqVO.getName());
 
-        // 4. 校验房型编码是否重复
-        validateRoomTypeCodeUnique(null, createReqVO.getStoreId(), createReqVO.getCode());
+        // 4. 忽略调用方传入的 code，生成独立于房间类型字典值的唯一编码。
+        // 16 个 ASCII 字符，避免 VARCHAR(20/32/50) 的长度兼容问题。
+        String generatedCode = generateUniqueRoomTypeCode(createReqVO.getStoreId());
 
         // 5. 转换并插入
         RoomTypeDO roomType = BeanUtils.toBean(createReqVO, RoomTypeDO.class);
+        roomType.setCode(generatedCode);
 
         try {
             int insert = roomTypeMapper.insert(roomType);
@@ -90,7 +94,7 @@ public class RoomTypeServiceImpl implements RoomTypeService {
     @Transactional(rollbackFor = Exception.class)
     public void updateRoomType(RoomTypeSaveReqVO updateReqVO) {
         // 1. 校验 id + storeId
-        validateRoomTypeExists(updateReqVO.getId(), updateReqVO.getStoreId());
+        RoomTypeDO existingRoomType = validateRoomTypeExists(updateReqVO.getId(), updateReqVO.getStoreId());
 
         // 2. 规范化字段
         normalizeSaveReqVO(updateReqVO);
@@ -98,8 +102,8 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         // 3. 校验房型名称是否重复
         validateRoomTypeNameUnique(updateReqVO.getId(), updateReqVO.getStoreId(), updateReqVO.getName());
 
-        // 4. 校验房型编码是否重复
-        validateRoomTypeCodeUnique(updateReqVO.getId(), updateReqVO.getStoreId(), updateReqVO.getCode());
+        // 4. 修改时永远保留已生成的编号，即使旧客户端提交 code 也不能覆盖。
+        updateReqVO.setCode(existingRoomType.getCode());
 
         // 5. 修改时强制使用 id + storeId 条件
         RoomTypeDO updateObj = BeanUtils.toBean(updateReqVO, RoomTypeDO.class);
@@ -326,48 +330,27 @@ public class RoomTypeServiceImpl implements RoomTypeService {
     }
 
     /**
-     * 校验房型编码是否重复
-     *
-     * 规则：
-     * 1. storeId 必须不能为空；
-     * 2. code 必须不能为空；
-     * 3. 新增时 id 为空：校验当前门店下 code 是否存在；
-     * 4. 修改时 id 不为空：校验当前门店下 code 是否存在，但排除当前 id；
-     * 5. code 只在当前门店内唯一，不做全局唯一。
-     *
-     * @param id 当前房型 ID；新增时为空，修改时不为空
-     * @param storeId 当前门店 ID
-     * @param code 房型编码
+     * 使用随机码而非 count/max(id)+1，避免并发插入时重复。
+     * 正式环境建议再通过数据库 UNIQUE(store_id, code) 兜底。
      */
-    private void validateRoomTypeCodeUnique(Long id, Long storeId, String code) {
-        if (storeId == null) {
-            throw exception(STORE_ID_REQUIRED);
+    private String generateUniqueRoomTypeCode(Long storeId) {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            String code = "RT" + UUID.randomUUID().toString().replace("-", "")
+                    .substring(0, 14).toUpperCase(Locale.ROOT);
+            if (roomTypeMapper.selectByStoreIdAndCode(storeId, code) == null) {
+                return code;
+            }
         }
-
-        if (StrUtil.isBlank(code)) {
-            throw exception(ROOM_TYPE_CODE_REQUIRED);
-        }
-
-        LambdaQueryWrapperX<RoomTypeDO> queryWrapper = new LambdaQueryWrapperX<RoomTypeDO>()
-                .eq(RoomTypeDO::getStoreId, storeId)
-                .eq(RoomTypeDO::getCode, code);
-
-        // 关键：修改时排除当前 id
-        if (id != null) {
-            queryWrapper.ne(RoomTypeDO::getId, id);
-        }
-
-        RoomTypeDO roomType = roomTypeMapper.selectOne(queryWrapper.last("LIMIT 1"));
-
-        if (roomType != null) {
-            throw exception(ROOM_TYPE_CODE_DUPLICATE);
-        }
+        throw exception(ROOM_TYPE_CODE_DUPLICATE);
     }
 
     /**
      * 规范化保存参数
      */
     private void normalizeSaveReqVO(RoomTypeSaveReqVO reqVO) {
+        if (reqVO.getRoomType() != null) {
+            reqVO.setRoomType(reqVO.getRoomType().trim());
+        }
         if (reqVO.getName() != null) {
             reqVO.setName(reqVO.getName().trim());
         }

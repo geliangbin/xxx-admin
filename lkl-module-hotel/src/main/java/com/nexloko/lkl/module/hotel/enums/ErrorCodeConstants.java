@@ -767,6 +767,9 @@ public interface ErrorCodeConstants {
     ErrorCode ROOM_DELETE_FAILED_NOT_BELONG_STORE = new ErrorCode(1_020_004_017, "删除失败，房间不存在或不属于当前门店");
 
     ErrorCode ROOM_NUM_REQUIRED = new ErrorCode(1_020_004_018, "房间号不能为空");
+    ErrorCode ROOM_NUM_DIGITS_ONLY = new ErrorCode(1_020_004_073, "房间号只能输入数字0-9");
+    ErrorCode ROOM_IMPORT_NUM_DIGITS_ONLY = new ErrorCode(1_020_004_074, "第{}行导入失败：房间号只能输入数字0-9");
+    ErrorCode ROOM_BATCH_PREFIX_SUFFIX_DIGITS_ONLY = new ErrorCode(1_020_004_075, "房间号前缀和后缀只能输入数字0-9");
     ErrorCode ROOM_NICK_NUM_REQUIRED = new ErrorCode(1_020_004_019, "房间别名不能为空");
     ErrorCode ROOM_NUM_TOO_LONG = new ErrorCode(1_020_004_020, "房间号长度不能超过50个字符");
     ErrorCode ROOM_NICK_NUM_TOO_LONG = new ErrorCode(1_020_004_021, "房间别名长度不能超过50个字符");

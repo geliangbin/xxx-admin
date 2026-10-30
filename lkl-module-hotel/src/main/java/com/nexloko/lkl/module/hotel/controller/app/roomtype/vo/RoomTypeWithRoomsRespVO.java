@@ -19,6 +19,9 @@ public class RoomTypeWithRoomsRespVO {
     @Schema(description = "名称", example = "豪华大床房")
     private String name;
 
+    @Schema(description = "房间类型字典值")
+    private String roomType;
+
     @Schema(description = "房型编码")
     private String code;
 

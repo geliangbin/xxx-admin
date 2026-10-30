@@ -179,6 +179,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 createReqVO.getNum(),
                 createReqVO.getNickNum());
 
+        // 禁止将包含空格/字母的房间号悄悄 trim 成合法号。
+        if (StrUtil.isNotBlank(createReqVO.getNum()) && !RoomNumberRules.isDigitsOnly(createReqVO.getNum())) {
+            throw exception(ROOM_NUM_DIGITS_ONLY);
+        }
+
         // 1. 参数规整
         normalizeSaveReq(createReqVO);
 
@@ -298,6 +303,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         for (Integer index : candidateNums) {
             String roomNum = buildBatchRoomNum(batchReqVO.getPrefix(), index, batchReqVO.getSuffix());
+            if (!RoomNumberRules.isDigitsOnly(roomNum) || roomNum.length() > 50) {
+                throw exception(ROOM_BATCH_NUM_INVALID);
+            }
             String nickNum = roomNum;
 
             validateTextRequired(roomNum, "房间号不能为空");
@@ -784,6 +792,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         // 2. 必须使用 roomId + storeId 校验房间是否存在
         validateRoomExists(roomId, storeId);
 
+        if (StrUtil.isNotBlank(updateReqVO.getNum()) && !RoomNumberRules.isDigitsOnly(updateReqVO.getNum())) {
+            throw exception(ROOM_NUM_DIGITS_ONLY);
+        }
+
         // 3. 参数标准化
         normalizeSaveReq(updateReqVO);
 
@@ -1098,6 +1110,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     continue;
                 }
 
+                // Excel 导入也拒绝含空格的房间号，避免规整后改变原始输入。
+                if (item.getNum() != null && !item.getNum().isEmpty()
+                        && !RoomNumberRules.isDigitsOnly(item.getNum())) {
+                    throw exception(ROOM_IMPORT_NUM_DIGITS_ONLY, rowNum);
+                }
                 normalizeImportItem(item);
                 validateImportItem(item, rowNum);
 
@@ -1277,6 +1294,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         // 5. 房间号、别名必填
         validateTextRequired(reqVO.getNum(), "房间号不能为空");
+        if (!RoomNumberRules.isDigitsOnly(reqVO.getNum())) {
+            throw exception(ROOM_NUM_DIGITS_ONLY);
+        }
         validateTextRequired(reqVO.getNickNum(), "房间别名不能为空");
 
         // 6. 房间号、别名长度校验
@@ -1388,6 +1408,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         validateTextRequired(item.getFloorName(), "第" + rowNum + "行导入失败：所属楼层不能为空");
         validateTextRequired(item.getTypeName(), "第" + rowNum + "行导入失败：房间类型不能为空");
         validateTextRequired(item.getNum(), "第" + rowNum + "行导入失败：房间号不能为空");
+        if (!RoomNumberRules.isDigitsOnly(item.getNum())) {
+            throw exception(ROOM_IMPORT_NUM_DIGITS_ONLY, rowNum);
+        }
         validateTextRequired(item.getNickNum(), "第" + rowNum + "行导入失败：房间别名不能为空");
 
         validateTextLength(item.getStoreName(), 100, "第" + rowNum + "行导入失败：门店名称长度不能超过100个字符");
@@ -2537,6 +2560,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         if (typeId == null) {
             throw exception(ROOM_TYPE_ID_REQUIRED);
+        }
+        // 前后缀最终也是房间号的一部分，不能包含“房”、字母或符号。
+        if (!RoomNumberRules.isOptionalDigitsOnly(batchReqVO.getPrefix())
+                || !RoomNumberRules.isOptionalDigitsOnly(batchReqVO.getSuffix())) {
+            throw exception(ROOM_BATCH_PREFIX_SUFFIX_DIGITS_ONLY);
         }
 
         Integer startNum = batchReqVO.getStartNum();

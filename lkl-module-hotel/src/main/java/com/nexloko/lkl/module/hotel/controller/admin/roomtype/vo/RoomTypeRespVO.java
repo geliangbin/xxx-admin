@@ -24,6 +24,10 @@ public class RoomTypeRespVO {
     @ExcelProperty("名称")
     private String name;
 
+    @Schema(description = "房间类型字典值")
+    @ExcelProperty("房间类型")
+    private String roomType;
+
     @Schema(description = "房型编码")
     @ExcelProperty("房型编码")
     private String code;

@@ -29,7 +29,9 @@ public class RoomSaveReqVO extends BaseDO {
     @Schema(description = "房间类型", example = "17294")
     private Long typeId;
 
-    @Schema(description = "房间序号")
+    @Schema(description = "房间号：仅允许 ASCII 数字 0-9，保留前导零")
+    @NotBlank(message = "房间号不能为空")
+    @Pattern(regexp = "[0-9]+", message = "房间号只能输入数字0-9")
     private String num;
 
     @Schema(description = "房间号")

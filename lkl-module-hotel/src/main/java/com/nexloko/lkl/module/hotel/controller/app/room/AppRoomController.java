@@ -167,7 +167,7 @@ public class AppRoomController {
             RoomTypeDO roomType = roomTypeService.getRoomType(room.getTypeId(), storeId);
             if (roomType != null) {
                 respVO.setTypeName(roomType.getName());
-                respVO.setTypeCode(roomType.getCode());
+                respVO.setTypeCode(roomType.getRoomType() != null ? roomType.getRoomType() : roomType.getCode());
             }
         }
         

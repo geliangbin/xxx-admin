@@ -21,8 +21,11 @@ public class RoomTypeSaveReqVO {
     @NotBlank(message = "房型名称不能为空")
     private String name;
 
-    @Schema(description = "房型编码", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "房型编码不能为空")
+    @Schema(description = "房间类型字典值", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank(message = "房间类型不能为空")
+    private String roomType;
+
+    @Schema(description = "房型编号由后端生成；旧客户端即使传入也不会被采用")
     private String code;
 
     @Schema(description = "床位数", example = "2")

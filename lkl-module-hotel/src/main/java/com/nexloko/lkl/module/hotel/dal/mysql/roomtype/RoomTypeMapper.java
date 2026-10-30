@@ -109,7 +109,8 @@ public interface RoomTypeMapper extends BaseMapperX<RoomTypeDO> {
         return update(null, new LambdaUpdateWrapper<RoomTypeDO>()
                 // 更新字段：不要更新 store_id
                 .set(RoomTypeDO::getName, updateObj.getName())
-                .set(RoomTypeDO::getCode, updateObj.getCode())
+                .set(RoomTypeDO::getRoomType, updateObj.getRoomType())
+                // 编码仅创建时生成，修改不允许覆盖。
                 .set(RoomTypeDO::getBedCount, updateObj.getBedCount())
                 .set(RoomTypeDO::getArea, updateObj.getArea())
                 .set(RoomTypeDO::getMaxPeople, updateObj.getMaxPeople())
