@@ -8,6 +8,9 @@ import com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog.GatewayLogRepository;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.LklGatewayDownlinkContentParser;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import javax.annotation.PostConstruct;
+import java.util.concurrent.atomic.AtomicLong;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
@@ -22,13 +25,19 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Non-transactional audit capture. All received/published bytes come from the transport boundary. */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class GatewayLogCaptureService {
     private final GatewayLogRepository repository;
     private final Environment environment;
-    @Value("${lkl.iot.gateway.audit.enabled:false}")
+    private final AtomicLong appendSucceeded = new AtomicLong();
+    private final AtomicLong appendFailed = new AtomicLong();
+    private volatile Instant lastAppendAt;
+    private volatile Instant lastFailureAt;
+    @Value("${lkl.iot.gateway.audit.enabled:true}")
     private boolean enabled;
+    private boolean disabledConfigOverridden;
     @Value("${lkl.iot.gateway.audit.environment:}")
     private String configuredEnvironment;
 
@@ -45,6 +54,40 @@ public class GatewayLogCaptureService {
         return name;
     }
 
+    /**
+     * The IoT gateway audit is mandatory in dev/test/prod. An external property source
+     * may override YAML and accidentally set audit.enabled=false; never silently lose
+     * telemetry. This changes only audit capture; MQTT business remains fail-open if
+     * MongoDB insert fails (see save / GatewayLogRepository).
+     */
+    @PostConstruct
+    public void logAuditConfiguration() {
+        String activeEnvironment = environmentName();
+        if (!enabled) {
+            disabledConfigOverridden = true;
+            enabled = true;
+            log.warn("[gateway-audit][FORCED_ENABLED][environment={}] "
+                    + "lkl.iot.gateway.audit.enabled=false was overridden; "
+                    + "gateway audit is mandatory in dev/test/prod", activeEnvironment);
+        }
+        log.info("[gateway-audit][ENABLED][environment={},collection={}]",
+                activeEnvironment, GatewayLogRepository.COLLECTION);
+    }
+
+    public Map<String, Object> diagnostic() {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("enabled", enabled);
+        status.put("configuredEnabled", !disabledConfigOverridden);
+        status.put("configurationOverridden", disabledConfigOverridden);
+        status.put("environment", environmentName());
+        status.put("databaseCollection", GatewayLogRepository.COLLECTION);
+        status.put("appendSucceededSinceStartup", appendSucceeded.get());
+        status.put("appendFailedSinceStartup", appendFailed.get());
+        status.put("lastAppendAt", lastAppendAt == null ? null : Date.from(lastAppendAt));
+        status.put("lastFailureAt", lastFailureAt == null ? null : Date.from(lastFailureAt));
+        return status;
+    }
+
     private Document base(String direction, String kind) {
         Document doc = new Document();
         doc.put("schemaVersion", 1);
@@ -58,8 +101,46 @@ public class GatewayLogCaptureService {
 
     private String save(Document doc) {
         if (!enabled) return null;
-        repository.append(doc);
+        if (!repository.append(doc)) {
+            appendFailed.incrementAndGet();
+            lastFailureAt = Instant.now();
+            // Fail-open for MQTT business flow, but never claim an audit row was saved.
+            return null;
+        }
+        appendSucceeded.incrementAndGet();
+        lastAppendAt = Instant.now();
         return doc.getString("ingestId");
+    }
+
+    /** Capture the DEBUG simulator's publish boundary even when shared subscriptions
+     *  deliver the payload to a different subscriber instance or environment. This
+     *  attempt is distinct from a real consumer's UPLINK_FRAME, never an ACK. */
+    public String simulatedUp(String topic, byte[] publishedBytes, LklGatewayMqttFrame frame,
+                              int qos, boolean retained) {
+        if (!enabled) return null;
+        Document doc = base("UP", "SIMULATED_UPLINK");
+        doc.put("sourceClient", "DEBUG_SIMULATOR");
+        doc.put("sourceType", "DEBUG");
+        doc.put("scopeType", "UNASSIGNED");
+        doc.put("gatewayMac", frame.getGatewayMac());
+        doc.put("topic", topic);
+        doc.put("mqttQos", qos);
+        doc.put("retain", retained);
+        doc.put("frameKind", "PROTOCOL_51");
+        doc.put("logType", frame.getCommandTypeHex());
+        doc.put("logSubType", frame.getCommandSubTypeHex());
+        doc.put("eventCode", frame.getCommandTypeHex() + "/" + frame.getCommandSubTypeHex());
+        doc.put("logId", frame.getLogId());
+        doc.put("logIdHex", frame.getLogIdHex());
+        doc.put("rawPayloadHex", frame.getRawPayloadHex());
+        doc.put("rawMqttPayloadHex", LklHexUtils.toHex(publishedBytes));
+        doc.put("contentHex", frame.getContentHex());
+        doc.put("rawByteLength", publishedBytes.length);
+        doc.put("publishStatus", "PUBLISHING");
+        doc.put("businessStatus", "NOT_APPLICABLE");
+        doc.put("correlationStatus", "NOT_EXPECTED");
+        doc.put("parseStatus", "OK");
+        return save(doc);
     }
 
     public String down(SelfIotCommandDO command, String topic, byte[] payload,

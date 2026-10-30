@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogQueryService;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,15 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @RequiredArgsConstructor
 public class GatewayLogAdminController {
     private final GatewayLogQueryService service;
+    private final GatewayLogCaptureService captureService;
+
+    @GetMapping("/status")
+    @Operation(summary = "审计开关与本实例写入诊断（用于排查空日志）")
+    @PreAuthorize("@ss.hasPermission('iot:gateway-log:query')")
+    public CommonResult<Map<String, Object>> status() {
+        return success(captureService.diagnostic());
+    }
+
 
     @GetMapping("/page")
     @Operation(summary = "按授权门店分页查询网关日志（不返回敏感原文）")

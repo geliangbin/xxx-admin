@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService;
 import com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog.GatewayLogRepository;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ import java.util.HashSet;
 public class GatewayLogQueryService {
     private final MongoTemplate mongoTemplate;
     private final UserStoreService userStoreService;
+    private final SecurityFrameworkService securityFrameworkService;
     private final GatewayLogCaptureService gatewayLogCaptureService;
     private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
             "gatewayMac", "deviceMac", "direction", "eventCode", "commandNo", "batchId",
@@ -66,6 +68,18 @@ public class GatewayLogQueryService {
 
     private Criteria scope(Map<String, String> params) {
         List<Long> allowed = allowedStores();
+        if ("UNASSIGNED".equals(params.get("scopeType"))) {
+            if (!securityFrameworkService.hasPermission("iot:gateway-log:unassigned")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看未归属网关审计日志");
+            }
+            if (params.get("storeId") != null && !params.get("storeId").isBlank()) {
+                throw bad("未归属查询不能同时指定门店");
+            }
+            return Criteria.where("scopeType").is("UNASSIGNED");
+        }
+        if (params.containsKey("scopeType") && !params.get("scopeType").isBlank()) {
+            throw bad("scopeType仅支持UNASSIGNED");
+        }
         if (allowed.isEmpty()) return Criteria.where("_id").exists(false);
         String storeId = params.get("storeId");
         if (storeId != null && !storeId.isBlank()) {
@@ -166,9 +180,14 @@ public class GatewayLogQueryService {
     public Map<String, Object> detail(String ingestId, boolean raw) {
         if (ingestId == null || !ingestId.matches("[a-zA-Z0-9-]{10,70}")) throw bad("ingestId无效");
         List<Long> allowed = allowedStores();
-        if (allowed.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        boolean canInspectUnassigned = securityFrameworkService.hasPermission("iot:gateway-log:unassigned");
+        if (allowed.isEmpty() && !canInspectUnassigned) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Criteria authorized = canInspectUnassigned
+                ? new Criteria().orOperator(Criteria.where("storeId").in(allowed),
+                    Criteria.where("scopeType").is("UNASSIGNED"))
+                : Criteria.where("storeId").in(allowed);
         Query query = Query.query(new Criteria().andOperator(
-                Criteria.where("storeId").in(allowed), Criteria.where("ingestId").is(ingestId)));
+                authorized, Criteria.where("ingestId").is(ingestId)));
         Document doc = mongoTemplate.findOne(query, Document.class, GatewayLogRepository.COLLECTION);
         if (doc == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在或无权限");
         if (raw) {

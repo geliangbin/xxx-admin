@@ -22,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewaySimulatedUplinkPublishService;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
@@ -112,6 +113,7 @@ public class LklGatewayMqttController {
     @Resource private Environment environment;
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
+    @Resource private GatewaySimulatedUplinkPublishService gatewaySimulatedUplinkPublishService;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private GatewayPhysicalBindingService physicalBindingService;
     @Resource private com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockService selfRemoteLockService;
@@ -2124,8 +2126,8 @@ public class LklGatewayMqttController {
             return error(500, message);
         }
         try {
-            lklMqttTemplate.publish(topic, mqttPayload, qos, retained)
-                    .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            gatewaySimulatedUplinkPublishService.publish(
+                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS);
         } catch (Exception ex) {
             Throwable cause = rootCause(ex);
             String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());

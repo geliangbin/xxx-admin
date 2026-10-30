@@ -290,6 +290,10 @@ lkl:
       enabled: false
 
     gateway:
+      audit:
+        # MQTT UP/DOWN unified MongoDB audit is mandatory in test; independent of debug console.
+        enabled: true
+        environment: test
       debug:
         # 仅测试环境打开：提供 /admin-api/iot/mqtt-gateway/debug/** 联调接口。
         enabled: true

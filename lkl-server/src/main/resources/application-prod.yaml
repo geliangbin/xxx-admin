@@ -324,6 +324,10 @@ lkl:
 
     # 生产环境关闭 MQTT 调试接口
     gateway:
+      audit:
+        # MQTT UP/DOWN unified MongoDB audit is mandatory in prod; independent of debug console.
+        enabled: true
+        environment: prod
       debug:
         enabled: true
 

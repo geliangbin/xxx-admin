@@ -269,6 +269,10 @@ lkl:
         key: pLXUGAwK5305
         customer: E77DF18BE109F454A5CD319E44BF5177
   iot:
+    gateway:
+      audit:
+        # Audit capture is mandatory; dev/test/prod additionally set their environment name.
+        enabled: true
     message-bus:
       type: redis # 消息总线的类型
     mqtt:
