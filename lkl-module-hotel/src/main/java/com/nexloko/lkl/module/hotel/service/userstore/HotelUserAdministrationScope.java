@@ -162,31 +162,43 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
             throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
         }
         List<RoleDO> assignedRoles = validateRoles(reqVO.getRoleIds(), !platform);
-        // 门店管理员新建账号必须只授权一个角色和一家门店，且归属门店必须完全一致。
-        // 服务端强校验：不能仅依靠前端单选（恶意请求可绕过前端）。
-        if (!platform && reqVO.getId() == null) {
-            if (reqVO.getRoleIds().size() != 1 || reqVO.getStoreIds() == null
-                    || reqVO.getStoreIds().size() != 1
-                    || !Objects.equals(reqVO.getBelongStoreId(), reqVO.getStoreIds().get(0))) {
-                throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
-            }
-        }
+        // 门店管理员可以给新用户分配其管理范围内的多家门店。
+        // 角色仍由 validateRoles(storeOnly=true) 限定为门店管理员/门店员工，
+        // 门店集合必须非空且完全包含于操作者自己的授权范围；禁止前端绕过后越权授权。
         // Platform accounts keep their implicit all-store access and need no explicit store/dept binding.
         if (platform && hasEnabledPlatformRole(assignedRoles)) {
             return;
         }
-        List<Long> storeIds = validateStoreIds(reqVO.getStoreIds(), true);
+        // 归属门店是独立的主门店字段，但必须同时落入多门店授权集合。
+        // 即使调用方遗漏 storeIds，也在服务端补入归属门店，避免前端绕过 UI 约束。
+        List<Long> requestedStoreIds = reqVO.getStoreIds() == null
+                ? new ArrayList<>() : new ArrayList<>(reqVO.getStoreIds());
+        Long requestedBelongStoreId = reqVO.getBelongStoreId();
+        if (requestedBelongStoreId != null && !requestedStoreIds.contains(requestedBelongStoreId)) {
+            requestedStoreIds.add(requestedBelongStoreId);
+        }
+        List<Long> storeIds = validateStoreIds(requestedStoreIds, true);
         if (!platform && !AuthorizationBoundaryPolicy.hasFullStoreScope(storeIds, operatorStoreIds())) {
             throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
         }
-        if (reqVO.getBelongStoreId() == null || !storeIds.contains(reqVO.getBelongStoreId())) {
+        // dept_id 是旧用户模型的单部门兼容字段，不再承担门店授权职责。
+        // 多门店用户以 system_user_store(user_id, store_id) 为唯一授权事实源；
+        // dept_id 仅取有效授权门店中的主门店部门。
+        Long primaryStoreId = requestedBelongStoreId;
+        if (primaryStoreId == null) {
+            primaryStoreId = storeIds.get(0);
+            reqVO.setBelongStoreId(primaryStoreId);
+        }
+        if (!storeIds.contains(primaryStoreId)) {
             throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
         }
-        StoreDO belongStore = storeMapper.selectById(reqVO.getBelongStoreId());
-        if (belongStore == null || Boolean.TRUE.equals(belongStore.getDeleted()) || belongStore.getDeptId() == null) {
+        // 保存授权关系时使用服务端归一化后的集合，确保归属门店不会只写入 dept_id 而遗漏授权表。
+        reqVO.setStoreIds(storeIds);
+        StoreDO primaryStore = storeMapper.selectById(primaryStoreId);
+        if (primaryStore == null || Boolean.TRUE.equals(primaryStore.getDeleted()) || primaryStore.getDeptId() == null) {
             throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
         }
-        reqVO.setDeptId(belongStore.getDeptId());
+        reqVO.setDeptId(primaryStore.getDeptId());
     }
 
     @Override
