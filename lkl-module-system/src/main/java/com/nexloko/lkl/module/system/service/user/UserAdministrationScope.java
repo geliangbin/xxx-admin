@@ -11,6 +11,8 @@ import java.util.Set;
 public interface UserAdministrationScope {
     boolean isPlatformOperator();
     boolean isStoreAdministrator();
+    /** Platform administrator with explicit store grants, excluding super administrators. */
+    default boolean isStoreScopedPlatformAdministrator() { return false; }
     List<Long> getVisibleUserIds(Long requestStoreId);
     List<Long> getVisibleDeptIds();
     void assertReadable(Long userId);

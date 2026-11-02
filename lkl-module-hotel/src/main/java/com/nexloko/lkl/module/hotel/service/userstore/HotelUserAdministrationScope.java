@@ -51,6 +51,15 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     }
 
     @Override
+    public boolean isStoreScopedPlatformAdministrator() {
+        List<RoleDO> roles = rolesFor(SecurityFrameworkUtils.getLoginUserId());
+        boolean superAdmin = roles.stream().anyMatch(role -> enabled(role)
+                && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)));
+        return !superAdmin && roles.stream().anyMatch(role -> enabled(role)
+                && RoleCodeEnum.PLATFORM_ADMIN.getCode().equals(code(role)));
+    }
+
+    @Override
     public boolean isStoreAdministrator() {
         return rolesFor(SecurityFrameworkUtils.getLoginUserId()).stream()
                 .anyMatch(role -> enabled(role) && RoleCodeEnum.STORE_ADMIN.getCode().equals(code(role)));
@@ -58,7 +67,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
 
     @Override
     public List<Long> getVisibleUserIds(Long requestStoreId) {
-        if (isPlatformOperator()) {
+        if (isPlatformOperator() && !isStoreScopedPlatformAdministrator()) {
             return requestStoreId == null ? null : userStoreMapper.selectUserIdsByStoreId(requestStoreId);
         }
         Long actor = SecurityFrameworkUtils.getLoginUserId();
@@ -101,7 +110,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
 
     @Override
     public List<Long> getVisibleDeptIds() {
-        if (isPlatformOperator()) {
+        if (isPlatformOperator() && !isStoreScopedPlatformAdministrator()) {
             return null;
         }
         return operatorStores().stream().map(StoreDO::getDeptId).filter(Objects::nonNull).distinct()

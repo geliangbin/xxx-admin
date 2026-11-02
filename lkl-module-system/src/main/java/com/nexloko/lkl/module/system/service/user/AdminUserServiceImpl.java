@@ -362,7 +362,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         Set<Long> finalUserIds = userIds;
         // 门店范围已由显式授权限定，避免旧部门数据权限误伤多门店员工。
-        if (!administrationScope.isPlatformOperator()) {
+        if (!administrationScope.isPlatformOperator() || administrationScope.isStoreScopedPlatformAdministrator()) {
             return DataPermissionUtils.executeIgnore(() ->
                     userMapper.selectPage(reqVO, getDeptCondition(reqVO.getDeptId()), finalUserIds));
         }

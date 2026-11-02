@@ -382,7 +382,8 @@ public class StoreServiceImpl implements StoreService {
          * 否则通过“角色管理”新分配的 platform_admin 账号不会被识别，
          * 最终会错误地去查询 system_user_store，导致门店列表为空。
          */
-        if (userStoreService.isPlatformRoleUser(userId)) {
+        if (userStoreService.isPlatformRoleUser(userId)
+                && !isScopedPlatformAdministrator(userId)) {
             log.info("[getCurrentUserVisibleStoreIds][当前用户是平台层角色，可访问全部门店][userId={}]", userId);
             return null;
         }
@@ -405,6 +406,12 @@ public class StoreServiceImpl implements StoreService {
                 userId, storeIds);
 
         return storeIds;
+    }
+
+    /** Keep platform-admin explicit grants in sync across store list/page and user tree. */
+    private boolean isScopedPlatformAdministrator(Long userId) {
+        return permissionService.hasAnyRoles(userId, "platform_admin")
+                && !permissionService.hasAnyRoles(userId, "super_admin");
     }
 
     @Override
