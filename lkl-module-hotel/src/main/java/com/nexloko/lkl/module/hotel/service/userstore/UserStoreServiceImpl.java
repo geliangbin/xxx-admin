@@ -644,6 +644,9 @@ public class UserStoreServiceImpl implements UserStoreService {
                     respVO.setId(store.getId());
                     respVO.setName(store.getName());
                     respVO.setCode(store.getCode());
+                    respVO.setAddress(store.getAddress());
+                    respVO.setProvince(store.getProvince());
+                    respVO.setCity(store.getCity());
                     respVO.setDeptId(store.getDeptId());
                     return respVO;
                 })
