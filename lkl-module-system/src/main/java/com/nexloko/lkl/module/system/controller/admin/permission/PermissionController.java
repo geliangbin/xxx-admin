@@ -6,6 +6,9 @@ import com.nexloko.lkl.module.system.controller.admin.permission.vo.permission.P
 import com.nexloko.lkl.module.system.controller.admin.permission.vo.permission.PermissionAssignRoleMenuReqVO;
 import com.nexloko.lkl.module.system.controller.admin.permission.vo.permission.PermissionAssignUserRoleReqVO;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.permission.RoleService;
+import org.springframework.security.access.AccessDeniedException;
+import java.util.Collections;
 import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import com.nexloko.lkl.module.system.service.tenant.TenantService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -34,6 +37,8 @@ public class PermissionController {
     @Resource
     private PermissionService permissionService;
     @Resource
+    private RoleService roleService;
+    @Resource
     private UserAdministrationScope administrationScope;
     @Resource
     private TenantService tenantService;
@@ -44,6 +49,7 @@ public class PermissionController {
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-menu')")
     public CommonResult<Set<Long>> getRoleMenuList(Long roleId) {
         administrationScope.assertPlatformOperation();
+        assertNonSuperRoleTarget(roleId);
         return success(permissionService.getRoleMenuListByRoleId(roleId));
     }
 
@@ -52,6 +58,7 @@ public class PermissionController {
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-menu')")
     public CommonResult<Boolean> assignRoleMenu(@Validated @RequestBody PermissionAssignRoleMenuReqVO reqVO) {
         administrationScope.assertPlatformOperation();
+        assertNonSuperRoleTarget(reqVO.getRoleId());
         // 开启多物业的情况下，需要过滤掉未开通的菜单
         tenantService.handleTenantMenu(menuIds -> reqVO.getMenuIds().removeIf(menuId -> !CollUtil.contains(menuIds, menuId)));
 
@@ -65,6 +72,7 @@ public class PermissionController {
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-data-scope')")
     public CommonResult<Boolean> assignRoleDataScope(@Valid @RequestBody PermissionAssignRoleDataScopeReqVO reqVO) {
         administrationScope.assertPlatformOperation();
+        assertNonSuperRoleTarget(reqVO.getRoleId());
         permissionService.assignRoleDataScope(reqVO.getRoleId(), reqVO.getDataScope(), reqVO.getDataScopeDeptIds());
         return success(true);
     }
@@ -72,7 +80,7 @@ public class PermissionController {
     @Operation(summary = "获得管理员拥有的角色编号列表")
     @Parameter(name = "userId", description = "用户编号", required = true)
     @GetMapping("/list-user-roles")
-    @PreAuthorize("@ss.hasPermission('system:permission:assign-user-role')")
+    @PreAuthorize("@ss.hasPermission('system:permission:assign-user-role') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Set<Long>> listAdminRoles(@RequestParam("userId") Long userId) {
         administrationScope.assertReadable(userId);
         return success(permissionService.getUserRoleIdListByUserId(userId));
@@ -80,10 +88,16 @@ public class PermissionController {
 
     @Operation(summary = "赋予用户角色")
     @PostMapping("/assign-user-role")
-    @PreAuthorize("@ss.hasPermission('system:permission:assign-user-role')")
+    @PreAuthorize("@ss.hasPermission('system:permission:assign-user-role') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Boolean> assignUserRole(@Validated @RequestBody PermissionAssignUserRoleReqVO reqVO) {
         permissionService.assignUserRole(reqVO.getUserId(), reqVO.getRoleIds());
         return success(true);
     }
 
+    private void assertNonSuperRoleTarget(Long roleId) {
+        if (administrationScope.isStoreScopedPlatformOperator()
+                && roleService.hasAnySuperAdmin(Collections.singleton(roleId))) {
+            throw new AccessDeniedException("平台管理员不能操作超级管理员角色");
+        }
+    }
 }

@@ -12,6 +12,8 @@ import com.nexloko.lkl.module.system.controller.admin.permission.vo.role.RoleRes
 import com.nexloko.lkl.module.system.controller.admin.permission.vo.role.RoleSaveReqVO;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,6 +42,8 @@ public class RoleController {
 
     @Resource
     private RoleService roleService;
+    @Resource
+    private PermissionService permissionService;
     @Resource
     private UserAdministrationScope administrationScope;
 
@@ -104,7 +108,12 @@ public class RoleController {
         List<RoleDO> list = roleService.getRoleListByStatus(singleton(CommonStatusEnum.ENABLE.getStatus()));
         boolean platform = administrationScope.isPlatformOperator();
         boolean storeAdmin = administrationScope.isStoreAdministrator();
+        boolean superAdministrator = administrationScope.isPlatformOperator()
+                && !administrationScope.isStoreScopedPlatformOperator()
+                && SecurityFrameworkUtils.getLoginUserId() != null
+                && permissionService.hasAnyRoles(SecurityFrameworkUtils.getLoginUserId(), RoleCodeEnum.SUPER_ADMIN.getCode());
         list.removeIf(role -> RoleCodeEnum.store_manager.getCode().equals(role.getCode())
+                || (RoleCodeEnum.SUPER_ADMIN.getCode().equals(role.getCode()) && !superAdministrator)
                 || (!platform && (!storeAdmin || !(RoleCodeEnum.STORE_ADMIN.getCode().equals(role.getCode())
                 || RoleCodeEnum.STORE_STAFF.getCode().equals(role.getCode())))));
         list.sort(Comparator.comparing(RoleDO::getSort, Comparator.nullsLast(Integer::compareTo))

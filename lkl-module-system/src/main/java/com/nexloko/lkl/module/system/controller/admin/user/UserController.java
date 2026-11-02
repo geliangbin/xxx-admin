@@ -68,7 +68,7 @@ public class UserController {
 
     @PostMapping("/create")
     @Operation(summary = "新增用户")
-    @PreAuthorize("@ss.hasPermission('system:user:create') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
+    @PreAuthorize("@ss.hasPermission('system:user:create') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator() || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<Long> createUser(@Valid @RequestBody UserSaveReqVO reqVO) {
         assertAssignmentPermissions(reqVO);
         Long id = userService.createUser(reqVO);
@@ -77,7 +77,7 @@ public class UserController {
 
     @PutMapping("update")
     @Operation(summary = "修改用户")
-    @PreAuthorize("@ss.hasPermission('system:user:update') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
+    @PreAuthorize("@ss.hasPermission('system:user:update') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator() || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<Boolean> updateUser(@Valid @RequestBody UserSaveReqVO reqVO) {
         assertAssignmentPermissions(reqVO);
         userService.updateUser(reqVO);
@@ -87,7 +87,7 @@ public class UserController {
     @DeleteMapping("/delete")
     @Operation(summary = "删除用户")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('system:user:delete')")
+    @PreAuthorize("@ss.hasPermission('system:user:delete') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Boolean> deleteUser(@RequestParam("id") Long id) {
         userService.deleteUser(id);
         return success(true);
@@ -96,7 +96,7 @@ public class UserController {
     @DeleteMapping("/delete-list")
     @Parameter(name = "ids", description = "编号列表", required = true)
     @Operation(summary = "批量删除用户")
-    @PreAuthorize("@ss.hasPermission('system:user:delete')")
+    @PreAuthorize("@ss.hasPermission('system:user:delete') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Boolean> deleteUserList(@RequestParam("ids") List<Long> ids) {
         userService.deleteUserList(ids);
         return success(true);
@@ -104,7 +104,7 @@ public class UserController {
 
     @PutMapping("/update-password")
     @Operation(summary = "重置用户密码")
-    @PreAuthorize("@ss.hasPermission('system:user:update-password')")
+    @PreAuthorize("@ss.hasPermission('system:user:update-password') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Boolean> updateUserPassword(@Valid @RequestBody UserUpdatePasswordReqVO reqVO) {
         userService.updateUserPassword(reqVO.getId(), reqVO.getPassword());
         return success(true);
@@ -112,7 +112,7 @@ public class UserController {
 
     @PutMapping("/update-status")
     @Operation(summary = "修改用户状态")
-    @PreAuthorize("@ss.hasPermission('system:user:update')")
+    @PreAuthorize("@ss.hasPermission('system:user:update') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     public CommonResult<Boolean> updateUserStatus(@Valid @RequestBody UserUpdateStatusReqVO reqVO) {
         userService.updateUserStatus(reqVO.getId(), reqVO.getStatus());
         return success(true);
@@ -120,7 +120,7 @@ public class UserController {
 
     @GetMapping("/page")
     @Operation(summary = "获得用户分页列表")
-    @PreAuthorize("@ss.hasPermission('system:user:query') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
+    @PreAuthorize("@ss.hasPermission('system:user:query') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator() || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<PageResult<UserRespVO>> getUserPage(@Valid UserPageReqVO pageReqVO) {
         // 获得用户分页列表
         PageResult<AdminUserDO> pageResult = userService.getUserPage(pageReqVO);
@@ -168,7 +168,7 @@ public class UserController {
     @GetMapping("/get")
     @Operation(summary = "获得用户详情")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('system:user:query') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
+    @PreAuthorize("@ss.hasPermission('system:user:query') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator() || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<UserRespVO> getUser(@RequestParam("id") Long id) {
         administrationScope.assertReadable(id);
         AdminUserDO user = administrationScope.isPlatformOperator() ? userService.getUser(id)
@@ -185,7 +185,7 @@ public class UserController {
 
     @GetMapping("/export-excel")
     @Operation(summary = "导出用户")
-    @PreAuthorize("@ss.hasPermission('system:user:export')")
+    @PreAuthorize("@ss.hasPermission('system:user:export') || @hotelUserAdministrationScope.isStoreScopedPlatformAdministrator()")
     @ApiAccessLog(operateType = EXPORT)
     public void exportUserList(@Validated UserPageReqVO exportReqVO,
                                HttpServletResponse response) throws IOException {
@@ -230,7 +230,8 @@ public class UserController {
         // 门店管理员可以在原子化用户创建/编辑流程中分配门店级角色与受控门店；
         // HotelUserAdministrationScope.validateSave() 会再次校验角色、门店和目标账号。
         // 不给门店管理员开放独立的跨用户角色/门店授权接口。
-        if (administrationScope.isStoreAdministrator() && !administrationScope.isPlatformOperator()) {
+        if (administrationScope.isStoreScopedPlatformAdministrator()
+                || (administrationScope.isStoreAdministrator() && !administrationScope.isPlatformOperator())) {
             return;
         }
         Long operatorId = SecurityFrameworkUtils.getLoginUserId();

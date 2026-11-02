@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import com.nexloko.lkl.module.system.service.dept.DeptService;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,9 @@ public class StoreServiceImpl implements StoreService {
      */
     @Resource
     private UserStoreService userStoreService;
+
+    @Resource @org.springframework.context.annotation.Lazy
+    private UserAdministrationScope administrationScope;
 
     @Resource
     private DeptService deptService;
@@ -383,7 +387,7 @@ public class StoreServiceImpl implements StoreService {
          * 最终会错误地去查询 system_user_store，导致门店列表为空。
          */
         if (userStoreService.isPlatformRoleUser(userId)
-                && !isScopedPlatformAdministrator(userId)) {
+                && !administrationScope.isStoreScopedPlatformOperator()) {
             log.info("[getCurrentUserVisibleStoreIds][当前用户是平台层角色，可访问全部门店][userId={}]", userId);
             return null;
         }
@@ -406,12 +410,6 @@ public class StoreServiceImpl implements StoreService {
                 userId, storeIds);
 
         return storeIds;
-    }
-
-    /** Keep platform-admin explicit grants in sync across store list/page and user tree. */
-    private boolean isScopedPlatformAdministrator(Long userId) {
-        return permissionService.hasAnyRoles(userId, "platform_admin")
-                && !permissionService.hasAnyRoles(userId, "super_admin");
     }
 
     @Override

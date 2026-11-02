@@ -109,7 +109,8 @@ public class UserStoreServiceImpl implements UserStoreService {
     @Override
     @DataPermission(enable = false)
     public List<UserStoreSimpleRespVO> getAllStoreSimpleList() {
-        if (!userAdministrationScope.isPlatformOperator()) {
+        if (!userAdministrationScope.isPlatformOperator()
+                || userAdministrationScope.isStoreScopedPlatformOperator()) {
             return getLoginAuthorizedStoreList();
         }
         List<StoreDO> storeList = storeMapper.selectSimpleList();
@@ -140,9 +141,9 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 否则门店越多，授权表数据会越来越大。
          */
         boolean platform = userAdministrationScope.isPlatformOperator();
+        // A scoped platform target carries explicit grants; never expand it to every store.
         if (platform && isPlatformRoleUser(userId)
-                && !(Objects.equals(userId, SecurityFrameworkUtils.getLoginUserId())
-                     && userAdministrationScope.isStoreScopedPlatformAdministrator())) {
+                && !isExplicitlyScopedPlatformUser(userId)) {
             return getAllExistingStoreIds();
         }
 
@@ -185,14 +186,16 @@ public class UserStoreServiceImpl implements UserStoreService {
 
         // Use the batch scope instead of re-querying each target's grants and roles.
         boolean platform = userAdministrationScope.isPlatformOperator();
-        if (!platform) {
-            Set<Long> visibleUserIds = new HashSet<>(userAdministrationScope.getVisibleUserIds(null));
+        if (!platform || userAdministrationScope.isStoreScopedPlatformOperator()) {
+            List<Long> allowedUsers = userAdministrationScope.getVisibleUserIds(null);
+            Set<Long> visibleUserIds = allowedUsers == null ? Collections.emptySet() : new HashSet<>(allowedUsers);
             Long actor = SecurityFrameworkUtils.getLoginUserId();
             if (normalizedIds.stream().anyMatch(id -> !Objects.equals(actor, id) && !visibleUserIds.contains(id))) {
                 throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
             }
         }
-        Set<Long> visibleStoreIds = platform ? null : new HashSet<>(getLoginAuthorizedStoreIds());
+        Set<Long> visibleStoreIds = platform && !userAdministrationScope.isStoreScopedPlatformOperator()
+                ? null : new HashSet<>(getLoginAuthorizedStoreIds());
 
         Map<Long, List<UserStoreSimpleRespVO>> result = new LinkedHashMap<>();
         normalizedIds.forEach(userId -> result.put(userId, new ArrayList<>()));
@@ -271,8 +274,7 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 所以这里直接清空 system_user_store 中的旧绑定即可。
          * 防止以后门店新增、删除时，授权表出现大量无意义历史数据。
          */
-        if (isPlatformRoleUser(targetUserId)
-                && !hasEnabledRole(targetUserId, RoleCodeEnum.PLATFORM_ADMIN.getCode())) {
+        if (hasEnabledRole(targetUserId, RoleCodeEnum.SUPER_ADMIN.getCode())) {
             List<Long> oldStoreIds = userStoreMapper.selectStoreIdsByUserId(targetUserId);
             userStoreMapper.deletePhysicalByUserId(targetUserId);
             OperateLogRequestContext.describe(oldStoreIds.isEmpty() ? "NO_CHANGE" : "SUCCESS",
@@ -379,7 +381,7 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 平台端角色默认拥有所有门店权限。
          */
         if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformAdministrator()) {
+                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
             return getAllStoreSimpleList();
         }
 
@@ -436,7 +438,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         }
 
         if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformAdministrator()) {
+                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
             return true;
         }
 
@@ -460,7 +462,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         }
 
         if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformAdministrator()) {
+                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
             return getAllExistingStoreIds();
         }
 
@@ -485,6 +487,12 @@ public class UserStoreServiceImpl implements UserStoreService {
      *
      * 只要用户拥有任意一个平台端角色，就认为拥有所有门店权限。
      */
+    private boolean isExplicitlyScopedPlatformUser(Long userId) {
+        return !hasEnabledRole(userId, RoleCodeEnum.SUPER_ADMIN.getCode())
+                && (hasEnabledRole(userId, RoleCodeEnum.PLATFORM_ADMIN.getCode())
+                    || !userStoreMapper.selectStoreIdsByUserId(userId).isEmpty());
+    }
+
     private boolean hasEnabledRole(Long userId, String code) {
         Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(userId);
         if (CollUtil.isEmpty(roleIds)) return false;

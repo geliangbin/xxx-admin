@@ -60,6 +60,20 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     }
 
     @Override
+    public boolean isStoreScopedPlatformOperator() {
+        List<RoleDO> roles = rolesFor(SecurityFrameworkUtils.getLoginUserId());
+        if (roles.stream().anyMatch(role -> enabled(role)
+                && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)))) {
+            return false;
+        }
+        // platform_admin is always deny-by-default without explicit grants.
+        // Other non-super platform roles become explicitly scoped when they have store grants.
+        return isStoreScopedPlatformAdministrator()
+                || (hasEnabledPlatformRole(roles)
+                    && !explicitStoreIds(SecurityFrameworkUtils.getLoginUserId()).isEmpty());
+    }
+
+    @Override
     public boolean isStoreAdministrator() {
         return rolesFor(SecurityFrameworkUtils.getLoginUserId()).stream()
                 .anyMatch(role -> enabled(role) && RoleCodeEnum.STORE_ADMIN.getCode().equals(code(role)));
@@ -67,7 +81,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
 
     @Override
     public List<Long> getVisibleUserIds(Long requestStoreId) {
-        if (isPlatformOperator() && !isStoreScopedPlatformAdministrator()) {
+        if (isPlatformOperator() && !isStoreScopedPlatformOperator()) {
             return requestStoreId == null ? null : userStoreMapper.selectUserIdsByStoreId(requestStoreId);
         }
         Long actor = SecurityFrameworkUtils.getLoginUserId();
@@ -102,15 +116,25 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
                         .map(RoleDO::getId).collect(Collectors.toSet());
         Set<Long> platformUsers = bindings.stream().filter(row -> platformRoleIds.contains(row.getRoleId()))
                 .map(UserRoleDO::getUserId).collect(Collectors.toSet());
+        boolean scopedPlatform = isStoreScopedPlatformOperator();
+        Set<Long> superRoleIds = roleIds.isEmpty() ? Collections.emptySet()
+                : roleMapper.selectByIds(roleIds).stream()
+                        .filter(role -> role != null && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)))
+                        .map(RoleDO::getId).collect(Collectors.toSet());
+        Set<Long> superUsers = bindings.stream().filter(row -> superRoleIds.contains(row.getRoleId()))
+                .map(UserRoleDO::getUserId).collect(Collectors.toSet());
         return ids.stream().filter(existingUsers::contains)
-                .filter(id -> AuthorizationBoundaryPolicy.canReadUser(Objects.equals(actor, id),
-                        platformUsers.contains(id), storesByUser.getOrDefault(id, Collections.emptyList()), authorized))
+                .filter(id -> scopedPlatform
+                        ? !superUsers.contains(id) && AuthorizationBoundaryPolicy.hasFullStoreScope(
+                            storesByUser.getOrDefault(id, Collections.emptyList()), authorized)
+                        : AuthorizationBoundaryPolicy.canReadUser(Objects.equals(actor, id),
+                            platformUsers.contains(id), storesByUser.getOrDefault(id, Collections.emptyList()), authorized))
                 .collect(Collectors.toList());
     }
 
     @Override
     public List<Long> getVisibleDeptIds() {
-        if (isPlatformOperator() && !isStoreScopedPlatformAdministrator()) {
+        if (isPlatformOperator() && !isStoreScopedPlatformOperator()) {
             return null;
         }
         return operatorStores().stream().map(StoreDO::getDeptId).filter(Objects::nonNull).distinct()
@@ -120,6 +144,14 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     @Override
     public void assertReadable(Long userId) {
         requireUser(userId);
+        if (isStoreScopedPlatformOperator()) {
+            if (Objects.equals(SecurityFrameworkUtils.getLoginUserId(), userId)) return;
+            if (hasSuperRole(rolesFor(userId))
+                    || !AuthorizationBoundaryPolicy.hasFullStoreScope(explicitStoreIds(userId), operatorStoreIds())) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+            }
+            return;
+        }
         if (isPlatformOperator()) {
             return;
         }
@@ -132,6 +164,19 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     @Override
     public void assertManageable(Long userId) {
         AdminUserDO target = requireUser(userId);
+        if (isStoreScopedPlatformOperator()) {
+            if (!isStoreScopedPlatformAdministrator()) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+            }
+            List<RoleDO> targetRoles = rolesFor(userId);
+            if (Objects.equals(SecurityFrameworkUtils.getLoginUserId(), userId) || hasSuperRole(targetRoles)) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+            }
+            List<Long> targetStores = explicitStoreIds(userId);
+            if (AuthorizationBoundaryPolicy.hasFullStoreScope(targetStores, operatorStoreIds())) return;
+            if (targetStores.isEmpty() && targetRoles.isEmpty() && createdByCurrentOperator(target)) return;
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
         if (isPlatformOperator()) {
             return;
         }
@@ -158,7 +203,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
             throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
         }
         boolean platform = isPlatformOperator();
-        if (platform && legacySave(reqVO)) {
+        if (platform && !isStoreScopedPlatformOperator() && legacySave(reqVO)) {
             return;
         }
         if (!platform && !isStoreAdministrator()) {
@@ -175,7 +220,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
         // 角色仍由 validateRoles(storeOnly=true) 限定为门店管理员/门店员工，
         // 门店集合必须非空且完全包含于操作者自己的授权范围；禁止前端绕过后越权授权。
         // Platform accounts keep their implicit all-store access and need no explicit store/dept binding.
-        if (platform && hasEnabledPlatformRole(assignedRoles)) {
+        if (platform && !isStoreScopedPlatformOperator() && hasEnabledPlatformRole(assignedRoles)) {
             return;
         }
         // 归属门店是独立的主门店字段，但必须同时落入多门店授权集合。
@@ -187,7 +232,8 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
             requestedStoreIds.add(requestedBelongStoreId);
         }
         List<Long> storeIds = validateStoreIds(requestedStoreIds, true);
-        if (!platform && !AuthorizationBoundaryPolicy.hasFullStoreScope(storeIds, operatorStoreIds())) {
+        if ((!platform || isStoreScopedPlatformOperator())
+                && !AuthorizationBoundaryPolicy.hasFullStoreScope(storeIds, operatorStoreIds())) {
             throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
         }
         // dept_id 是旧用户模型的单部门兼容字段，不再承担门店授权职责。
@@ -213,21 +259,28 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveAssignments(Long userId, UserSaveReqVO reqVO) {
-        if (legacySave(reqVO)) {
+        if (legacySave(reqVO) && !isStoreScopedPlatformOperator()) {
             return;
         }
-        permissionService.assignUserRole(userId, reqVO.getRoleIds());
         UserStoreAssignReqVO stores = new UserStoreAssignReqVO();
         stores.setUserId(userId);
         stores.setStoreIds(reqVO.getStoreIds());
-        userStoreService.assignUserStores(stores);
+        if (isStoreScopedPlatformAdministrator()) {
+            // During create, the new account has neither roles nor stores. Assign stores first,
+            // then roles; each step is validated, and both run in the caller's transaction.
+            userStoreService.assignUserStores(stores);
+            permissionService.assignUserRole(userId, reqVO.getRoleIds());
+        } else {
+            permissionService.assignUserRole(userId, reqVO.getRoleIds());
+            userStoreService.assignUserStores(stores);
+        }
     }
 
     @Override
     public void assertRoleAssignment(Long userId, Set<Long> roleIds) {
         requireUser(userId);
         boolean platform = isPlatformOperator();
-        if (!platform) {
+        if (!platform || isStoreScopedPlatformOperator()) {
             assertManageable(userId);
             if (roleIds == null || roleIds.isEmpty()) {
                 throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
@@ -239,11 +292,16 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     @Override
     public void assertStoreAssignment(Long userId, List<Long> storeIds) {
         requireUser(userId);
-        if (isPlatformOperator()) {
-            // Same platform-target behavior as the existing assignment service: clear explicit bindings.
-            if (!hasEnabledPlatformRole(rolesFor(userId))) {
-                validateStoreIds(storeIds, false);
+        if (isStoreScopedPlatformOperator()) {
+            assertManageable(userId);
+            List<Long> validated = validateStoreIds(storeIds, true);
+            if (!AuthorizationBoundaryPolicy.hasFullStoreScope(validated, operatorStoreIds())) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
             }
+            return;
+        }
+        if (isPlatformOperator()) {
+            if (!hasEnabledPlatformRole(rolesFor(userId))) validateStoreIds(storeIds, false);
             return;
         }
         assertManageable(userId);
@@ -263,6 +321,24 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     @Override
     public void removeUserStores(Long userId) {
         userStoreMapper.deletePhysicalByUserId(userId);
+    }
+
+    private static boolean hasSuperRole(List<RoleDO> roles) {
+        return roles.stream().anyMatch(role -> role != null
+                && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)));
+    }
+
+    private static boolean hasEnabledSuperRole(List<RoleDO> roles) {
+        return roles.stream().anyMatch(role -> enabled(role)
+                && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)));
+    }
+
+    private static boolean createdByCurrentOperator(AdminUserDO target) {
+        String creator = target.getCreator() == null ? "" : target.getCreator().trim();
+        Long actor = SecurityFrameworkUtils.getLoginUserId();
+        String username = SecurityFrameworkUtils.getLoginUsername();
+        return actor != null && (creator.equals(String.valueOf(actor))
+                || (username != null && creator.equals(username.trim())));
     }
 
     private AdminUserDO requireUser(Long userId) {
@@ -289,6 +365,8 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
                 throw exception(ROLE_IS_DISABLE, role.getName());
             }
             if ("store_manager".equals(code(role))
+                    || (RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role))
+                        && !hasEnabledSuperRole(rolesFor(SecurityFrameworkUtils.getLoginUserId())))
                     || (storeOnly && !AuthorizationBoundaryPolicy.isAssignableStoreRole(code(role)))) {
                 throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
             }

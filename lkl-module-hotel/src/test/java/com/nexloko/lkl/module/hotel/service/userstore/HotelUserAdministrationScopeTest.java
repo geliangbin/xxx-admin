@@ -58,6 +58,8 @@ class HotelUserAdministrationScopeTest {
         role(3L, "platform_admin", 0);
         role(4L, "store_manager", 0);
         role(5L, "store_admin", 1);
+        role(6L, "super_admin", 0);
+        role(7L, "platform_staff", 0);
         user(100L, "1", Arrays.asList(1L), Arrays.asList(47L, 51L));
         user(200L, "1", Arrays.asList(2L), Arrays.asList(47L));
         store(47L, 470L);
@@ -189,16 +191,16 @@ class HotelUserAdministrationScopeTest {
     }
 
     @Test
-    void storeAdministratorCreateRequiresExactlyOneStoreAndOneAssignableRole() {
+    void storeAdministratorCreateAcceptsMultipleOwnedStoresAndValidRoles() {
         UserSaveReqVO req = saveRequest();
         assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(47L, 51L));
-        assertThrows(ServiceException.class, () -> scope.validateSave(req));
+        assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(47L, 47L));
-        assertThrows(ServiceException.class, () -> scope.validateSave(req));
+        assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(47L));
         req.setRoleIds(new HashSet<>(Arrays.asList(1L, 2L)));
-        assertThrows(ServiceException.class, () -> scope.validateSave(req));
+        assertDoesNotThrow(() -> scope.validateSave(req));
         req.setRoleIds(set(1L));
         assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(99L));
@@ -244,17 +246,57 @@ class HotelUserAdministrationScopeTest {
     }
 
     @Test
-    void platformKeepsLegacySavesAndImplicitStoresButCannotAssignRetiredRole() {
+    void platformAdministratorCanDelegateFourBusinessRolesOnlyWithinGrantedStores() {
+        userRoles.put(100L, Arrays.asList(3L)); // platform_admin owns 47, 51
+        assertTrue(scope.isStoreScopedPlatformAdministrator());
+        assertEquals(Arrays.asList(470L, 510L), scope.getVisibleDeptIds());
+        assertThrows(ServiceException.class, () -> scope.validateSave(new UserSaveReqVO()));
+        for (long assignable : new long[]{1L, 2L, 3L, 7L}) {
+            UserSaveReqVO req = saveRequest();
+            req.setRoleIds(set(assignable));
+            assertDoesNotThrow(() -> scope.validateSave(req));
+            assertEquals(470L, req.getDeptId());
+            assertDoesNotThrow(() -> scope.assertRoleAssignment(200L, set(assignable)));
+        }
+        assertThrows(ServiceException.class, () -> scope.assertRoleAssignment(200L, set(6L)));
+        assertThrows(ServiceException.class, () -> scope.assertStoreAssignment(200L, Arrays.asList(47L, 99L)));
+        UserSaveReqVO foreign = saveRequest();
+        foreign.setStoreIds(Arrays.asList(47L, 99L));
+        assertThrows(ServiceException.class, () -> scope.validateSave(foreign));
+    }
+
+    @Test
+    void platformAdministratorCannotReadOrManageSuperOrMixedStoreUsers() {
         userRoles.put(100L, Arrays.asList(3L));
+        user(201L, "any", Arrays.asList(3L), Arrays.asList(47L));
+        user(202L, "any", Arrays.asList(6L), Arrays.asList(47L));
+        user(203L, "any", Arrays.asList(7L), Arrays.asList(47L, 99L));
+        when(userStoreMapper.selectUserIdsByStoreIds(anyCollection()))
+                .thenReturn(Arrays.asList(100L, 200L, 201L, 202L, 203L));
+        assertEquals(Arrays.asList(100L, 200L, 201L), scope.getVisibleUserIds(null));
+        assertDoesNotThrow(() -> scope.assertManageable(201L));
+        assertThrows(ServiceException.class, () -> scope.assertManageable(100L));
+        assertThrows(ServiceException.class, () -> scope.assertManageable(202L));
+        assertThrows(ServiceException.class, () -> scope.assertReadable(202L));
+        assertThrows(ServiceException.class, () -> scope.assertReadable(203L));
+    }
+
+    @Test
+    void platformAdministratorCanAssignStoresThenRolesForFreshAccount() {
+        userRoles.put(100L, Arrays.asList(3L));
+        user(210L, "store-admin-login", Collections.emptyList(), Collections.emptyList());
+        assertDoesNotThrow(() -> scope.assertStoreAssignment(210L, Arrays.asList(47L, 51L)));
+        userStores.put(210L, Arrays.asList(47L, 51L));
+        assertDoesNotThrow(() -> scope.assertRoleAssignment(210L, set(3L)));
+    }
+
+    @Test
+    void superAdministratorRetainsLegacyUnrestrictedAccountManagement() {
+        userRoles.put(100L, Arrays.asList(6L));
         assertNull(scope.getVisibleUserIds(null));
         assertNull(scope.getVisibleDeptIds());
         assertDoesNotThrow(() -> scope.validateSave(new UserSaveReqVO()));
-        assertDoesNotThrow(() -> scope.assertStoreAssignment(200L, Collections.emptyList()));
-        assertThrows(ServiceException.class, () -> scope.assertRoleAssignment(200L, set(4L)));
-        UserSaveReqVO req = new UserSaveReqVO();
-        req.setRoleIds(set(3L));
-        req.setStoreIds(Collections.emptyList());
-        assertDoesNotThrow(() -> scope.validateSave(req));
+        assertDoesNotThrow(() -> scope.assertRoleAssignment(200L, set(6L)));
     }
 
     private UserSaveReqVO saveRequest() {
