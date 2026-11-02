@@ -65,7 +65,8 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     private static final String MASTER_LOCK = "MASTER_LOCK";
-    private static final DateTimeFormatter STORE_GATEWAY_BIND_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter STORE_GATEWAY_BIND_TIME_FORMAT = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
@@ -108,7 +109,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void updateRoomDeviceBind(RoomDeviceBindSaveReqVO updateReqVO) {
         RoomDeviceBindDO existing = roomDeviceBindMapper.selectById(updateReqVO.getId());
-        if (existing == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (existing == null)
+            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
         if (!hasStorePermission(existing.getStoreId()) || !hasStorePermission(updateReqVO.getStoreId())) {
             throw exception(ROOM_STORE_PERMISSION_DENIED);
         }
@@ -131,8 +133,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoomDeviceBind(Long id) {
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectById(id);
-        if (bind == null) throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
-        if (!hasStorePermission(bind.getStoreId())) throw exception(ROOM_STORE_PERMISSION_DENIED);
+        if (bind == null)
+            throw exception(ROOM_DEVICE_BIND_NOT_EXISTS);
+        if (!hasStorePermission(bind.getStoreId()))
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
         // 兼容旧版通用删除接口：网关房间解绑同样不能绕过物理拓扑保护。
         ensureGatewayHasNoChildren(bind);
         // 统一进入带审计日志的正式业务解绑链路，不直接修改 deleted 字段。
@@ -435,14 +439,15 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
      */
     private void ensureGatewayHasNoChildren(RoomDeviceBindDO bind) {
         if (bind == null || (!Integer.valueOf(7).equals(bind.getDeviceType())
-                && !"GATEWAY".equals(bind.getBindRole()))) return;
+                && !"GATEWAY".equals(bind.getBindRole())))
+            return;
         if (bind.getDeviceId() == null) {
-            throw new IllegalStateException("当前网关缺少设备ID，禁止直接解绑房间，请先修复网关绑定数据");
+            throw exception(GATEWAY_DEVICE_ID_REQUIRED);
         }
         // 正式物理命令与本操作均以 h_device 网关行为事务锁，降低并发绑定/解绑窗口。
         Long lockedGatewayId = deviceMapper.lockGatewayForPhysicalBinding(bind.getDeviceId());
         if (lockedGatewayId == null) {
-            throw new IllegalStateException("网关设备不存在，禁止直接解绑房间");
+            throw exception(GATEWAY_DEVICE_NOT_EXISTS);
         }
         List<SelfIotGatewayTopologyDO> active = topologyMapper.selectGatewayChildrenForUpdate(bind.getDeviceId());
         Long linkedCount = roomDeviceBindMapper.selectCount(new LambdaQueryWrapper<RoomDeviceBindDO>()
@@ -453,9 +458,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                         .or().eq(RoomDeviceBindDO::getGatewayDeviceId, bind.getDeviceId())));
         long linkedRoomChildren = linkedCount == null ? 0L : linkedCount;
         if (!active.isEmpty() || linkedRoomChildren > 0) {
-            throw new IllegalStateException("无法解除房间网关：当前仍有" + active.size()
-                    + "条有效子设备拓扑和" + linkedRoomChildren
-                    + "条从属房间设备绑定。请进入『绑定/解绑门锁』，逐一等待设备物理解绑成功回执，然后刷新重试");
+            throw exception(GATEWAY_UNBIND_HAS_CHILDREN, active.size(), linkedRoomChildren);
         }
     }
 
@@ -707,7 +710,8 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     @Transactional(rollbackFor = Exception.class)
     public void bindGatewayToStore(Long storeId, Long deviceId, String deviceMac, String subType, String position) {
         // 1. 校验参数
-        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType) || StrUtil.isBlank(position) || position.trim().length() > 100) {
+        if (storeId == null || deviceId == null || StrUtil.isBlank(deviceMac) || StrUtil.isBlank(subType)
+                || StrUtil.isBlank(position) || position.trim().length() > 100) {
             throw exception(GATEWAY_BIND_PARAM_ERROR);
         }
 
@@ -847,7 +851,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         String deviceMac = bind.getDeviceMac();
         // 检查并锁定有效拓扑/子设备房间关联，避免删除父绑定后留下无主关系。
         if (deviceId != null) {
-            if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) { throw exception(DEVICE_NOT_EXISTS); }
+            if (deviceMapper.lockGatewayForPhysicalBinding(deviceId) == null) {
+                throw exception(DEVICE_NOT_EXISTS);
+            }
             // 加锁后重新确认未被并发请求删除/换绑，否则会产生重复解绑流水。
             RoomDeviceBindDO lockedBind = roomDeviceBindMapper.selectById(bindId);
             if (lockedBind == null || Boolean.TRUE.equals(lockedBind.getDeleted())
@@ -902,9 +908,13 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
     /**
      * 小程序：查询门店在固定位置已绑定的指定类型网关。
      *
-     * <p>绑定口径与 PC 端一致：room_id = 0 / NULL、bind_role = GATEWAY、未删除。
-     * 子类型映射使用 DeviceTypeEnum 的既有规则，避免在本方法硬编码硬件版本。</p>
-     * <p>数据库访问固定为两次：一次查位置绑定，一次批量查设备（杜绝 N+1 查询）。</p>
+     * <p>
+     * 绑定口径与 PC 端一致：room_id = 0 / NULL、bind_role = GATEWAY、未删除。
+     * 子类型映射使用 DeviceTypeEnum 的既有规则，避免在本方法硬编码硬件版本。
+     * </p>
+     * <p>
+     * 数据库访问固定为两次：一次查位置绑定，一次批量查设备（杜绝 N+1 查询）。
+     * </p>
      */
     @Override
     public List<GatewayStoreRespVO> getStoreGatewayList(Long storeId, String subType) {

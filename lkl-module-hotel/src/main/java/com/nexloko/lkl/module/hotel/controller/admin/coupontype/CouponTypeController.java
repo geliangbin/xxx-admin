@@ -110,7 +110,7 @@ public class CouponTypeController {
      */
     @GetMapping("/list")
     @Operation(summary = "获得")
-    @PreAuthorize("@ss.hasPermission('hotel:coupon-type:query')")
+//    @PreAuthorize("@ss.hasPermission('hotel:coupon-type:query')")
     public CommonResult<List<CouponTypeRespVO>> getFloorList(@Valid CouponTypePageReqVO reqVO) {
         List<CouponTypeDO> list = couponTypeService.getCouponTypeList(reqVO);
         return success(BeanUtils.toBean(list, CouponTypeRespVO.class));

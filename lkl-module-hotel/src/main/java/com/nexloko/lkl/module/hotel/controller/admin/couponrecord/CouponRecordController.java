@@ -38,7 +38,7 @@ public class CouponRecordController {
 
     @GetMapping("/page")
     @Operation(summary = "获得权益券核销记录分页")
-    @PreAuthorize("@ss.hasPermission('hotel:coupon-record:query')")
+//    @PreAuthorize("@ss.hasPermission('hotel:coupon-record:query')")
     public CommonResult<PageResult<CouponRecordRespVO>> getCouponRecordPage(@Valid CouponRecordPageReqVO pageReqVO) {
         PageResult<CouponRecordDO> pageResult = couponRecordService.getCouponRecordPage(pageReqVO);
         return success(BeanUtils.toBean(pageResult, CouponRecordRespVO.class));
@@ -46,7 +46,7 @@ public class CouponRecordController {
 
     @GetMapping("/export-excel")
     @Operation(summary = "导出权益券核销记录 Excel")
-    @PreAuthorize("@ss.hasPermission('hotel:coupon-record:export')")
+//    @PreAuthorize("@ss.hasPermission('hotel:coupon-record:export')")
     @ApiAccessLog(operateType = EXPORT)
     public void exportCouponRecordExcel(@Valid CouponRecordPageReqVO pageReqVO, HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
