@@ -93,11 +93,19 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Resource
     private ConfigApi configApi;
 
+    @Resource
+    @Lazy
+    private UserAdministrationScope administrationScope;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @LogRecord(type = SYSTEM_USER_TYPE, subType = SYSTEM_USER_CREATE_SUB_TYPE, bizNo = "{{#user.id}}",
             success = SYSTEM_USER_CREATE_SUCCESS)
     public Long createUser(UserSaveReqVO createReqVO) {
+        if (createReqVO.getId() != null) {
+            throw new ServiceException(400, "新增用户不能指定用户编号");
+        }
+        administrationScope.validateSave(createReqVO);
         // 1.1 校验账户配合
         tenantService.handleTenantInfo(tenant -> {
             long count = userMapper.selectCount();
@@ -119,6 +127,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                     postId -> new UserPostDO().setUserId(user.getId()).setPostId(postId)));
         }
 
+        // 用户、角色和门店共用同一个 Spring 事务，任何授权失败均回滚新用户。
+        administrationScope.saveAssignments(user.getId(), createReqVO);
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("user", user);
         return user.getId();
@@ -153,6 +163,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     @LogRecord(type = SYSTEM_USER_TYPE, subType = SYSTEM_USER_UPDATE_SUB_TYPE, bizNo = "{{#updateReqVO.id}}",
             success = SYSTEM_USER_UPDATE_SUCCESS)
     public void updateUser(UserSaveReqVO updateReqVO) {
+        administrationScope.assertManageable(updateReqVO.getId());
+        administrationScope.validateSave(updateReqVO);
         updateReqVO.setPassword(null); // 特殊：此处不更新密码
         // 1. 校验正确性
         AdminUserDO oldUser = validateUserForCreateOrUpdate(updateReqVO.getId(), updateReqVO.getUsername(),
@@ -163,6 +175,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         userMapper.updateById(updateObj);
         // 2.2 更新岗位
         updateUserPost(updateReqVO, updateObj);
+        administrationScope.saveAssignments(updateObj.getId(), updateReqVO);
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable(DiffParseFunction.OLD_OBJECT, BeanUtils.toBean(oldUser, UserSaveReqVO.class));
@@ -215,6 +228,19 @@ public class AdminUserServiceImpl implements AdminUserService {
     @LogRecord(type = SYSTEM_USER_TYPE, subType = SYSTEM_USER_UPDATE_PASSWORD_SUB_TYPE, bizNo = "{{#id}}",
             success = SYSTEM_USER_UPDATE_PASSWORD_SUCCESS)
     public void updateUserPassword(Long id, String password) {
+        administrationScope.assertManageable(id);
+        writeUserPassword(id, password);
+    }
+
+    @Override
+    @LogRecord(type = SYSTEM_USER_TYPE, subType = SYSTEM_USER_UPDATE_PASSWORD_SUB_TYPE, bizNo = "{{#id}}",
+            success = SYSTEM_USER_UPDATE_PASSWORD_SUCCESS)
+    public void resetUserPasswordAfterSms(Long id, String password) {
+        // 独立于员工管理：调用方已消耗有效短信验证码，不接受前端绕过校验调用。
+        writeUserPassword(id, password);
+    }
+
+    private void writeUserPassword(Long id, String password) {
         // 1. 校验用户存在
         AdminUserDO user = validateUserExists(id);
 
@@ -231,6 +257,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     public void updateUserStatus(Long id, Integer status) {
+        administrationScope.assertManageable(id);
         // 校验用户存在
         validateUserExists(id);
         // 更新状态
@@ -261,6 +288,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     @LogRecord(type = SYSTEM_USER_TYPE, subType = SYSTEM_USER_DELETE_SUB_TYPE, bizNo = "{{#id}}",
             success = SYSTEM_USER_DELETE_SUCCESS)
     public void deleteUser(Long id) {
+        administrationScope.assertManageable(id);
         // 1. 校验用户存在
         AdminUserDO user = validateUserExists(id);
 
@@ -268,6 +296,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         userMapper.deleteById(id);
         // 2.2 删除用户关联数据
         permissionService.processUserDeleted(id);
+        administrationScope.removeUserStores(id);
         // 2.3 删除用户岗位
         userPostMapper.deleteByUserId(id);
 
@@ -283,12 +312,14 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteUserList(List<Long> ids) {
+        ids.forEach(administrationScope::assertManageable);
         // 1. 批量删除用户
         userMapper.deleteByIds(ids);
 
         // 2. 批量删除用户关联数据
         ids.forEach(id -> {
             permissionService.processUserDeleted(id);
+        administrationScope.removeUserStores(id);
             userPostMapper.deleteByUserId(id);
             // 2.4 删除用户token，使其失效
             oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
@@ -309,17 +340,33 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     public PageResult<AdminUserDO> getUserPage(UserPageReqVO reqVO) {
-        // 如果有角色编号，查询角色对应的用户编号
-        Set<Long> userIds = null;
+        List<Long> visibleIds = administrationScope.getVisibleUserIds(reqVO.getStoreId());
+        if ((visibleIds != null && visibleIds.isEmpty())
+                || (reqVO.getUserIds() != null && reqVO.getUserIds().isEmpty())) {
+            return PageResult.empty(); // 空范围不能交给 inIfPresent，否则会省略条件并查全量。
+        }
+        Set<Long> userIds = visibleIds == null ? null : new LinkedHashSet<>(visibleIds);
         if (reqVO.getRoleId() != null) {
-            userIds = permissionService.getUserRoleIdListByRoleId(singleton(reqVO.getRoleId()));
-            if (CollUtil.isEmpty(userIds)) {
+            Set<Long> roleUserIds = permissionService.getUserRoleIdListByRoleId(singleton(reqVO.getRoleId()));
+            if (CollUtil.isEmpty(roleUserIds)) {
                 return PageResult.empty();
             }
+            if (userIds == null) {
+                userIds = new LinkedHashSet<>(roleUserIds);
+            } else {
+                userIds.retainAll(roleUserIds);
+            }
         }
-
-        // 分页查询
-        return userMapper.selectPage(reqVO, getDeptCondition(reqVO.getDeptId()), userIds);
+        if (userIds != null && userIds.isEmpty()) {
+            return PageResult.empty();
+        }
+        Set<Long> finalUserIds = userIds;
+        // 门店范围已由显式授权限定，避免旧部门数据权限误伤多门店员工。
+        if (!administrationScope.isPlatformOperator() || administrationScope.isStoreScopedPlatformOperator()) {
+            return DataPermissionUtils.executeIgnore(() ->
+                    userMapper.selectPage(reqVO, getDeptCondition(reqVO.getDeptId()), finalUserIds));
+        }
+        return userMapper.selectPage(reqVO, getDeptCondition(reqVO.getDeptId()), finalUserIds);
     }
 
     @Override
@@ -413,6 +460,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     public Map<String, Object> getAppUserDetail(Long id, Long storeId) {
+        administrationScope.assertReadable(id);
         AdminUserDO user = userMapper.selectById(id);
         if (user == null) {
             throw new RuntimeException("用户不存在");
@@ -440,7 +488,9 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateUserRole(Long id, String role, Long storeId) {
+        administrationScope.assertManageable(id);
         // 获取用户
         AdminUserDO user = userMapper.selectById(id);
         if (user == null) {
@@ -456,11 +506,8 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new RuntimeException("角色不存在");
         }
 
-        // 删除旧角色
-        permissionService.assignUserRole(id, null);
-
-        // 分配新角色
-        permissionService.assignUserRole(id, java.util.Collections.singleton(roleId));
+        // 一次替换角色；不先清空，避免新角色校验失败时丢失原授权。
+        permissionService.assignUserRole(id, Collections.singleton(roleId));
     }
 
     @Override
@@ -475,7 +522,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         // 分配角色
-        permissionService.assignUserRole(userId, java.util.Collections.singleton(roleId));
+        permissionService.assignUserRole(userId, Collections.singleton(roleId));
     }
 
     @Override
@@ -694,6 +741,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(rollbackFor = Exception.class) // 添加事务，异常则回滚所有导入
     public UserImportRespVO importUserList(List<UserImportExcelVO> importUsers, boolean isUpdateSupport) {
+        administrationScope.assertPlatformOperation();
         // 1.1 参数校验
         if (CollUtil.isEmpty(importUsers)) {
             throw exception(USER_IMPORT_LIST_IS_EMPTY);

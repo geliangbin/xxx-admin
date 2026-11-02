@@ -164,6 +164,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (createReqVO == null) {
             throw exception(ROOM_CREATE_REQ_REQUIRED);
         }
+        requireStorePermission(createReqVO.getStoreId());
 
         // 重点：从 VO 里面直接拿 storeId
         Long storeId = createReqVO.getStoreId();
@@ -233,6 +234,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (batchReqVO == null) {
             throw exception(ROOM_BATCH_CREATE_REQ_REQUIRED);
         }
+        requireStorePermission(batchReqVO.getStoreId());
 
         // 2. 参数标准化
         normalizeBatchReq(batchReqVO);
@@ -833,6 +835,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoom(Long id, Long storeId) {
         log.info("[deleteRoom] 开始删除房间，roomId={}, storeId={}", id, storeId);
+        requireStorePermission(storeId);
 
         if (id == null) {
             log.warn("[deleteRoom] 删除失败，房间 ID 为空，storeId={}", storeId);
@@ -876,6 +879,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoomListByIds(List<Long> ids, Long storeId) {
         log.info("[deleteRoomListByIds] 开始批量删除房间，ids={}, storeId={}", ids, storeId);
+        requireStorePermission(storeId);
 
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
@@ -978,6 +982,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     @Override
     public RoomDO getRoom(Long id, Long storeId) {
         log.info("[getRoom] 查询房间详情开始，roomId={}, storeId={}", id, storeId);
+        requireStorePermission(storeId);
 
         // 1. 校验房间 ID
         if (id == null) {
@@ -1020,6 +1025,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             log.warn("[getRoomPage] 查询房间分页失败，storeId 为空，pageReqVO={}", pageReqVO);
             throw exception(STORE_ID_REQUIRED);
         }
+        requireStorePermission(storeId);
 
         log.info("[getRoomPage] 分页查询房间，查询条件：storeId={}, buildId={}, floorId={}, typeId={}, num={}, nickNum={}, deviceId={}, liveStatus={}, cleanState={}",
                 pageReqVO.getStoreId(),
@@ -1060,6 +1066,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         }
 
         RoomDO room = roomMapper.selectByDeviceId(deviceId.trim());
+        if (room != null) {
+            requireStorePermission(room.getStoreId());
+        }
         log.info("[getRoomByDeviceId] 查询结束，deviceId={}, exists={}", deviceId, room != null);
         return room;
     }
@@ -1079,6 +1088,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     public String importRoomList(List<RoomImportExcelVO> list, Long storeId, Boolean updateSupport) {
         log.info("[importRoomList] 开始导入房间，storeId={}, updateSupport={}, dataSize={}",
                 storeId, updateSupport, CollUtil.isEmpty(list) ? 0 : list.size());
+        requireStorePermission(storeId);
 
         if (CollUtil.isEmpty(list)) {
             log.warn("[importRoomList] 导入失败，导入数据为空");
@@ -1486,6 +1496,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
      * 4. 不能只根据 roomId 查询，避免跨门店操作
      */
     private RoomDO validateRoomExists(Long roomId, Long storeId) {
+        requireStorePermission(storeId);
         if (roomId == null) {
             throw exception(ROOM_ID_REQUIRED);
         }
@@ -1884,6 +1895,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Override
     public List<RoomStatusRespVO> getChangeRoomTargetList(Long storeId, Long oldRoomId, Long oldOrderId) {
+        requireStorePermission(storeId);
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
         }
@@ -1934,6 +1946,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Override
     public List<RoomStatusRespVO> getRoomStatusListByStoreId(Long storeId) {
+        requireStorePermission(storeId);
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
         }
@@ -1947,6 +1960,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (pageReqVO == null || pageReqVO.getStoreId() == null) {
             throw exception(STORE_ID_REQUIRED);
         }
+        requireStorePermission(pageReqVO.getStoreId());
 
         long sqlStartedAt = System.nanoTime();
         PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
@@ -2352,6 +2366,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (storeId == null) {
             throw exception(ErrorCodeConstants.STORE_ID_REQUIRED);
         }
+        requireStorePermission(storeId);
 
         Long roomId = reqVO.getRoomId();
         if (roomId == null) {
@@ -2362,9 +2377,6 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (store == null) {
             throw exception(ErrorCodeConstants.STORE_NOT_EXISTS);
         }
-
-        // 重点：后端也必须校验当前用户是否有当前门店权限
-        // validateCurrentUserCanAccessStore(storeId);
 
         if (reqVO.getLiveInAt() == null) {
             throw exception(ErrorCodeConstants.ROOM_CHECK_IN_TIME_REQUIRED);
@@ -2413,6 +2425,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Override
     public List<RoomDO> getRoomListByStoreId(Long storeId) {
+        requireStorePermission(storeId);
         // 1. 校验门店是否存在
         StoreDO store = storeMapper.selectById(storeId);
         if (store == null) {
@@ -2853,6 +2866,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Override
     public List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId) {
+        requireStorePermission(storeId);
         // 1. 校验门店
         StoreDO store = storeMapper.selectById(storeId);
         if (store == null) {
@@ -3185,6 +3199,16 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         return storeId != null && userStoreService != null && userStoreService.hasStorePermission(storeId);
     }
 
+    /** A storeId supplied by the client is a filter, never an authorization grant. */
+    private void requireStorePermission(Long storeId) {
+        if (storeId == null) {
+            throw exception(STORE_ID_REQUIRED);
+        }
+        if (!hasStorePermission(storeId)) {
+            throw exception(ErrorCodeConstants.SELF_IOT_STORE_FORBIDDEN);
+        }
+    }
+
     private RoomDeviceBindInfoRespVO buildHiddenBoundRespVO(String deviceMac) {
         RoomDeviceBindInfoRespVO respVO = new RoomDeviceBindInfoRespVO();
         respVO.setDeviceId(normalizeDeviceMac(deviceMac));
@@ -3238,6 +3262,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (reqVO == null) {
             throw exception(ErrorCodeConstants.ROOM_REQ_REQUIRED);
         }
+        requireStorePermission(reqVO.getStoreId());
         if (reqVO.getRoomId() == null) {
             throw exception(ErrorCodeConstants.ROOM_ID_REQUIRED);
         }
@@ -3285,6 +3310,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         //先查询
         RoomDO room = getOne(new LambdaQueryWrapper<RoomDO>().eq(RoomDO::getId, id));
         if (room != null) {
+            requireStorePermission(room.getStoreId());
 
             if (room.getDeviceNumber() == null) {
                 number = "000001";
@@ -3320,6 +3346,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (storeId == null) {
             return result;
         }
+        requireStorePermission(storeId);
 
         List<RoomStatusJoinRespVO> roomList = roomMapper.selectRoomStatusListByStoreId(storeId);
 

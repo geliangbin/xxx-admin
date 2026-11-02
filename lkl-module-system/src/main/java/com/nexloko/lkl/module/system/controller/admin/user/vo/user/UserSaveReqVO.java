@@ -13,6 +13,7 @@ import org.hibernate.validator.constraints.Length;
 
 import javax.validation.constraints.*;
 import java.util.Set;
+import java.util.List;
 
 @Schema(description = "管理后台 - 用户创建/修改 Request VO")
 @Data
@@ -20,6 +21,18 @@ public class UserSaveReqVO {
 
     @Schema(description = "用户编号", example = "1024")
     private Long id;
+
+    @Schema(description = "分配角色，与账号在同一事务保存；新表单必填")
+    @Size(max = 50, message = "分配角色不能超过50个")
+    private Set<@NotNull @Positive Long> roleIds;
+
+    @Schema(description = "分配门店，与账号在同一事务保存")
+    @Size(max = 1000, message = "分配门店不能超过1000家")
+    private List<@NotNull @Positive Long> storeIds;
+
+    @Schema(description = "归属门店，部门由后端依据真实门店派生")
+    @Positive(message = "归属门店编号必须大于0")
+    private Long belongStoreId;
 
 
     @Schema(description = "用户昵称", requiredMode = Schema.RequiredMode.REQUIRED, example = "耐客斯")

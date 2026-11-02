@@ -18,12 +18,18 @@ import com.nexloko.lkl.module.system.dal.redis.RedisKeyConstants;
 import com.nexloko.lkl.module.system.enums.permission.DataScopeEnum;
 import com.nexloko.lkl.module.system.service.dept.DeptService;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import org.springframework.context.annotation.Lazy;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.Sets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
@@ -58,6 +64,10 @@ public class PermissionServiceImpl implements PermissionService {
     private DeptService deptService;
     @Resource
     private AdminUserService userService;
+    @Resource @Lazy
+    private UserAdministrationScope administrationScope;
+    @Resource
+    private CacheManager cacheManager;
 
     @Override
     public boolean hasAnyPermissions(Long userId, String... permissions) {
@@ -203,9 +213,9 @@ public class PermissionServiceImpl implements PermissionService {
     // ========== 用户-角色的相关方法  ==========
 
     @Override
-    @DSTransactional // 多数据源，使用 @DSTransactional 保证本地事务，以及数据源的切换
-    @CacheEvict(value = RedisKeyConstants.USER_ROLE_ID_LIST, key = "#userId")
+    @Transactional(rollbackFor = Exception.class) // system_user_role 与用户/门店授权共用 Spring 事务。
     public void assignUserRole(Long userId, Set<Long> roleIds) {
+        administrationScope.assertRoleAssignment(userId, roleIds);
         // 获得角色拥有角色编号
         Set<Long> dbRoleIds = convertSet(userRoleMapper.selectListByUserId(userId),
                 UserRoleDO::getRoleId);
@@ -224,6 +234,28 @@ public class PermissionServiceImpl implements PermissionService {
         }
         if (!CollectionUtil.isEmpty(deleteMenuIds)) {
             userRoleMapper.deleteListByUserIdAndRoleIdIds(userId, deleteMenuIds);
+        }
+        evictUserRolesAfterCommit(userId);
+    }
+
+    private void evictUserRolesAfterCommit(Long userId) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evictUserRoleCache(userId);
+                }
+            });
+        } else {
+            evictUserRoleCache(userId);
+        }
+    }
+
+    private void evictUserRoleCache(Long userId) {
+        Cache cache = cacheManager.getCache(RedisKeyConstants.USER_ROLE_ID_LIST);
+        if (cache != null) {
+            cache.evict(userId);
         }
     }
 

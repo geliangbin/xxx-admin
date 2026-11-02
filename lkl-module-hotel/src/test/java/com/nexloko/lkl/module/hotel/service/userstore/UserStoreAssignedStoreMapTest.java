@@ -6,6 +6,8 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.userstore.UserStoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -26,7 +28,13 @@ import static org.mockito.Mockito.*;
 class UserStoreAssignedStoreMapTest {
     @Mock private UserStoreMapper userStoreMapper;
     @Mock private StoreMapper storeMapper;
+    @Mock private UserAdministrationScope userAdministrationScope;
     @InjectMocks private UserStoreServiceImpl service;
+
+    @BeforeEach
+    void platformOperator() {
+        lenient().when(userAdministrationScope.isPlatformOperator()).thenReturn(true);
+    }
 
     private static UserStoreDO relation(long id, long userId, long storeId) {
         UserStoreDO row = new UserStoreDO();

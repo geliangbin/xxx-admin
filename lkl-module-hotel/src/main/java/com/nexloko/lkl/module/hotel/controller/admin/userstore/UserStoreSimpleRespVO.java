@@ -39,4 +39,17 @@ public class UserStoreSimpleRespVO {
     @Schema(description = "关联系统部门ID（门店归属部门）", example = "1")
     private Long deptId;
 
+
+    /** 门店地址（用于授权选择器展示完整门店信息）。 */
+    @Schema(description = "门店地址", example = "广东省深圳市南山区科技园")
+    private String address;
+
+    /** 所在省份。 */
+    @Schema(description = "所在省份", example = "广东省")
+    private String province;
+
+    /** 所在城市。 */
+    @Schema(description = "所在城市", example = "深圳市")
+    private String city;
+
 }

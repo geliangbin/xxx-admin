@@ -21,7 +21,12 @@ public interface RoleMapper extends BaseMapperX<RoleDO> {
                 .likeIfPresent(RoleDO::getCode, reqVO.getCode())
                 .eqIfPresent(RoleDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(BaseDO::getCreateTime, reqVO.getCreateTime())
+                .ne(RoleDO::getCode, "store_manager")
                 .orderByAsc(RoleDO::getSort));
+    }
+
+    default List<RoleDO> selectListByStatus(@Nullable Collection<Integer> statuses) {
+        return selectList(RoleDO::getStatus, statuses);
     }
 
     default RoleDO selectByName(String name) {
@@ -32,8 +37,5 @@ public interface RoleMapper extends BaseMapperX<RoleDO> {
         return selectOne(RoleDO::getCode, code);
     }
 
-    default List<RoleDO> selectListByStatus(@Nullable Collection<Integer> statuses) {
-        return selectList(RoleDO::getStatus, statuses);
-    }
 
 }

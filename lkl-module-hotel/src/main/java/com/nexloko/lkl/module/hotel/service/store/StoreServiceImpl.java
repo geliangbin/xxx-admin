@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import com.nexloko.lkl.module.system.service.dept.DeptService;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,9 @@ public class StoreServiceImpl implements StoreService {
      */
     @Resource
     private UserStoreService userStoreService;
+
+    @Resource @org.springframework.context.annotation.Lazy
+    private UserAdministrationScope administrationScope;
 
     @Resource
     private DeptService deptService;
@@ -184,6 +188,7 @@ public class StoreServiceImpl implements StoreService {
     @Transactional(rollbackFor = Exception.class)
     public void updateStore(StoreSaveReqVO updateReqVO) {
         StoreDO oldStore = validateStoreExists(updateReqVO.getId());
+        validateCurrentUserCanAccessStore(updateReqVO.getId());
         // 已关联的停用品牌允许继续保留；不允许改为其它停用品牌。
         boolean unchangedBrand = Objects.equals(oldStore.getBrandId(), updateReqVO.getBrandId());
         validateStoreBrand(updateReqVO.getBrandId(), unchangedBrand);
@@ -212,6 +217,7 @@ public class StoreServiceImpl implements StoreService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteStore(Long id) {
         StoreDO store = validateStoreExists(id);
+        validateCurrentUserCanAccessStore(id);
 
         validateStoreNotRelatedBuild(id, store.getName());
         validateStoreDeptNotRelatedUser(store.getDeptId(), store.getName());
@@ -233,6 +239,11 @@ public class StoreServiceImpl implements StoreService {
     public void deleteStoreListByIds(List<Long> ids) {
         if (CollUtil.isEmpty(ids)) {
             return;
+        }
+
+        // Validate the entire request before deleting any store or its related records.
+        for (Long id : ids) {
+            validateCurrentUserCanAccessStore(id);
         }
 
         List<StoreDO> storeList = storeMapper.selectBatchIds(ids);
@@ -375,7 +386,8 @@ public class StoreServiceImpl implements StoreService {
          * 否则通过“角色管理”新分配的 platform_admin 账号不会被识别，
          * 最终会错误地去查询 system_user_store，导致门店列表为空。
          */
-        if (userStoreService.isPlatformRoleUser(userId)) {
+        if (userStoreService.isPlatformRoleUser(userId)
+                && !administrationScope.isStoreScopedPlatformOperator()) {
             log.info("[getCurrentUserVisibleStoreIds][当前用户是平台层角色，可访问全部门店][userId={}]", userId);
             return null;
         }

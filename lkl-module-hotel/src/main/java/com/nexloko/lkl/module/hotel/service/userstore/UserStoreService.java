@@ -20,7 +20,7 @@ import java.util.Map;
 public interface UserStoreService {
 
     /**
-     * 查询系统内所有门店。
+     * 查询当前操作人可授权的门店；平台账号返回全部有效门店。
      *
      * 用于用户门店授权页面右侧 Transfer 的数据源。
      */
