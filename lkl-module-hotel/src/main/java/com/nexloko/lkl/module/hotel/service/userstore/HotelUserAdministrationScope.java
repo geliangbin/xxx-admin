@@ -128,7 +128,14 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
         }
         Long actor = SecurityFrameworkUtils.getLoginUserId();
         List<RoleDO> targetRoles = rolesFor(userId);
-        boolean createdByOperator = actor != null && String.valueOf(actor).equals(target.getCreator());
+        // BaseDO.creator 由 DefaultDBFieldHandler 自动填充当前登录 username，
+        // 不能只拿 userId 比较；否则创建流程中“分配角色/门店”二次校验会误判为跨用户越权。
+        String creator = target.getCreator() == null ? null : target.getCreator().trim();
+        String actorUsername = SecurityFrameworkUtils.getLoginUsername();
+        boolean createdByOperator = actor != null && (
+                (actorUsername != null && actorUsername.trim().equals(creator))
+                        // 兼容历史上 creator 曾保存为 userId 字符串的账号。
+                        || String.valueOf(actor).equals(creator));
         if (!AuthorizationBoundaryPolicy.canManageUser(isStoreAdministrator(), Objects.equals(actor, userId),
                 hasEnabledPlatformRole(targetRoles), targetRoles.stream().map(HotelUserAdministrationScope::code)
                         .collect(Collectors.toList()), explicitStoreIds(userId), operatorStoreIds(), createdByOperator)) {

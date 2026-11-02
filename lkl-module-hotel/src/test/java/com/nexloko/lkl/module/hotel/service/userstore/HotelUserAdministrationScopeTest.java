@@ -50,6 +50,7 @@ class HotelUserAdministrationScopeTest {
     void setUp() {
         LoginUser actor = new LoginUser();
         actor.setId(100L);
+        actor.setUsername("store-admin-login");
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(actor, null, Collections.emptyList()));
         role(1L, "store_admin", 0);
@@ -224,12 +225,22 @@ class HotelUserAdministrationScopeTest {
 
     @Test
     void newlyCreatedOwnAccountCanReceiveRolesThenStores() {
-        user(210L, "100", Collections.emptyList(), Collections.emptyList());
+        // BaseDO.creator 在真实工程中保存登录 username，而不是 userId。
+        user(210L, "store-admin-login", Collections.emptyList(), Collections.emptyList());
         assertDoesNotThrow(() -> scope.assertRoleAssignment(210L, set(2L)));
         userRoles.put(210L, Arrays.asList(2L));
         assertDoesNotThrow(() -> scope.assertStoreAssignment(210L, Arrays.asList(47L)));
-        users.get(210L).setCreator("999");
+
+        // 不是当前操作者创建的“无角色、无门店”账号，不能利用创建中间态绕过校验。
+        users.get(210L).setCreator("another-operator");
         assertThrows(ServiceException.class, () -> scope.assertStoreAssignment(210L, Arrays.asList(47L)));
+    }
+
+    @Test
+    void legacyNumericCreatorRemainsCompatibleDuringAssignment() {
+        // 兼容历史 creator 存 userId 字符串的老数据。
+        user(211L, "100", Collections.emptyList(), Collections.emptyList());
+        assertDoesNotThrow(() -> scope.assertRoleAssignment(211L, set(2L)));
     }
 
     @Test
