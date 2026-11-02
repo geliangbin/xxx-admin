@@ -20,7 +20,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import cn.hutool.core.util.StrUtil;
-import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.service.version.VersionService;
 import java.util.Collections;
 import java.util.Map;
@@ -51,9 +50,6 @@ public class AppRoomDeviceController {
 
     @Resource
     private VersionService versionService;
-
-    @Resource
-    private DeviceMapper deviceMapper;
 
     @GetMapping("/lock/detail")
     @Operation(summary = "获取门锁详情")
@@ -149,8 +145,8 @@ public class AppRoomDeviceController {
     @Parameter(name = "deviceMac", description = "设备MAC", required = true, example = "C51EFC2C8902")
     public CommonResult<Map<String, String>> getLatestFirmwareVersion(
             @RequestParam("deviceMac") @NotBlank(message = "设备MAC不能为空") String deviceMac) {
-        // 1. 根据 mac 查 device，拿 hardwareVersion（硬件版本）
-        DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
+        // Unknown and invisible devices produce the same response.
+        DeviceDO device = deviceService.getDeviceByMac(deviceMac);
         if (device == null) {
             return success(Collections.singletonMap("version", null));
         }

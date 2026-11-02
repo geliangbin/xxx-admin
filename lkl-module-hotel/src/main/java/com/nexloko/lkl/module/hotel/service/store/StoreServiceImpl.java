@@ -184,6 +184,7 @@ public class StoreServiceImpl implements StoreService {
     @Transactional(rollbackFor = Exception.class)
     public void updateStore(StoreSaveReqVO updateReqVO) {
         StoreDO oldStore = validateStoreExists(updateReqVO.getId());
+        validateCurrentUserCanAccessStore(updateReqVO.getId());
         // 已关联的停用品牌允许继续保留；不允许改为其它停用品牌。
         boolean unchangedBrand = Objects.equals(oldStore.getBrandId(), updateReqVO.getBrandId());
         validateStoreBrand(updateReqVO.getBrandId(), unchangedBrand);
@@ -212,6 +213,7 @@ public class StoreServiceImpl implements StoreService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteStore(Long id) {
         StoreDO store = validateStoreExists(id);
+        validateCurrentUserCanAccessStore(id);
 
         validateStoreNotRelatedBuild(id, store.getName());
         validateStoreDeptNotRelatedUser(store.getDeptId(), store.getName());
@@ -233,6 +235,11 @@ public class StoreServiceImpl implements StoreService {
     public void deleteStoreListByIds(List<Long> ids) {
         if (CollUtil.isEmpty(ids)) {
             return;
+        }
+
+        // Validate the entire request before deleting any store or its related records.
+        for (Long id : ids) {
+            validateCurrentUserCanAccessStore(id);
         }
 
         List<StoreDO> storeList = storeMapper.selectBatchIds(ids);

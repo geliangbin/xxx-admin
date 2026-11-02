@@ -52,6 +52,9 @@ public interface DeviceService {
    */
   DeviceDO getDevice(Long id);
 
+  /** Current actor's visible device by MAC; invisible and unknown devices both return null. */
+  DeviceDO getDeviceByMac(String deviceMac);
+
   /**
    * 获得设备管理分页
    *

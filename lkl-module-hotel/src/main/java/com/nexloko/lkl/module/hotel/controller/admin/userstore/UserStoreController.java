@@ -35,15 +35,15 @@ public class UserStoreController {
     private AdminUserService adminUserService;
 
     @GetMapping("/store-simple-list")
-    @Operation(summary = "获得所有门店简单列表", description = "用于用户门店授权页面 Transfer 数据源")
-    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update')")
+    @Operation(summary = "获得可授权门店简单列表", description = "仅返回当前操作人权限内的门店，作为用户门店授权页面 Transfer 数据源")
+    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<List<UserStoreSimpleRespVO>> getAllStoreSimpleList() {
         return success(userStoreService.getAllStoreSimpleList());
     }
 
     @GetMapping("/authorized-store-ids")
     @Operation(summary = "获得指定用户已授权的门店ID集合")
-    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update')")
+    @PreAuthorize("@ss.hasPermission('hotel:user-store:query') || @ss.hasPermission('hotel:user-store:update') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<List<Long>> getAuthorizedStoreIds(
             @RequestParam("userId") @NotNull(message = "用户ID不能为空") Long userId) {
         return success(userStoreService.getAuthorizedStoreIds(userId));
@@ -57,7 +57,7 @@ public class UserStoreController {
      */
     @GetMapping("/assigned-store-map")
     @Operation(summary = "批量获取用户显式分配的门店", description = "供用户列表的所属酒店悬停提示使用")
-    @PreAuthorize("@ss.hasPermission('system:user:query')")
+    @PreAuthorize("@ss.hasPermission('system:user:query') || (@hotelUserAdministrationScope.isStoreAdministrator() && !@hotelUserAdministrationScope.isPlatformOperator())")
     public CommonResult<Map<Long, List<UserStoreSimpleRespVO>>> getAssignedStoreMap(
             @RequestParam("userIds") @Size(min = 1, max = 200, message = "单次最多查询200个用户") List<Long> userIds) {
         List<Long> distinctUserIds = userIds.stream()

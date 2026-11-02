@@ -1,0 +1,24 @@
+package com.nexloko.lkl.module.system.service.user;
+
+import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 员工管理的门店边界。由 hotel 模块实现，避免 system 反向依赖 hotel。
+ * null 范围仅表示平台账号不附加门店限制；空集合必须返回空数据。
+ */
+public interface UserAdministrationScope {
+    boolean isPlatformOperator();
+    boolean isStoreAdministrator();
+    List<Long> getVisibleUserIds(Long requestStoreId);
+    List<Long> getVisibleDeptIds();
+    void assertReadable(Long userId);
+    void assertManageable(Long userId);
+    void validateSave(UserSaveReqVO reqVO);
+    void saveAssignments(Long userId, UserSaveReqVO reqVO);
+    void assertRoleAssignment(Long userId, Set<Long> roleIds);
+    void assertStoreAssignment(Long userId, List<Long> storeIds);
+    void assertPlatformOperation();
+    void removeUserStores(Long userId);
+}

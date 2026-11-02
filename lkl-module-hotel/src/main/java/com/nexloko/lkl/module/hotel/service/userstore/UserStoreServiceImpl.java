@@ -17,6 +17,8 @@ import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import org.springframework.context.annotation.Lazy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +31,7 @@ import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.STORE_NOT_EXISTS;
-import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_ASSIGN_FORBIDDEN;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_ADMINISTRATION_SCOPE_FORBIDDEN;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_ASSIGN_TARGET_USER_ID_EMPTY;
 
 /**
@@ -49,8 +51,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_A
  *
  * 门锁 / 门店系统角色：
  * 1. store_admin
- * 2. store_manager
- * 3. store_staff
+ * 2. store_staff
  */
 @Slf4j
 @Service
@@ -76,7 +77,12 @@ public class UserStoreServiceImpl implements UserStoreService {
     private StoreMapper storeMapper;
 
     @Resource
+    @Lazy
     private PermissionService permissionService;
+
+    @Resource
+    @Lazy
+    private UserAdministrationScope userAdministrationScope;
 
     @Resource
     private RoleService roleService;
@@ -103,6 +109,9 @@ public class UserStoreServiceImpl implements UserStoreService {
     @Override
     @DataPermission(enable = false)
     public List<UserStoreSimpleRespVO> getAllStoreSimpleList() {
+        if (!userAdministrationScope.isPlatformOperator()) {
+            return getLoginAuthorizedStoreList();
+        }
         List<StoreDO> storeList = storeMapper.selectSimpleList();
         return convertStoreList(storeList);
     }
@@ -121,6 +130,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         if (userId == null) {
             return Collections.emptyList();
         }
+        userAdministrationScope.assertReadable(userId);
 
         /*
          * 平台端角色默认拥有所有门店权限。
@@ -129,7 +139,8 @@ public class UserStoreServiceImpl implements UserStoreService {
          * 平台端角色不需要在 system_user_store 中保存所有门店授权关系，
          * 否则门店越多，授权表数据会越来越大。
          */
-        if (isPlatformRoleUser(userId)) {
+        boolean platform = userAdministrationScope.isPlatformOperator();
+        if (platform && isPlatformRoleUser(userId)) {
             return getAllExistingStoreIds();
         }
 
@@ -142,11 +153,16 @@ public class UserStoreServiceImpl implements UserStoreService {
         /*
          * 过滤掉已经不存在、已删除、被清理的门店 ID。
          */
-        return filterExistingStoreIds(storeIds);
+        List<Long> validStoreIds = filterExistingStoreIds(storeIds);
+        if (platform) {
+            return validStoreIds;
+        }
+        Set<Long> visibleStoreIds = new HashSet<>(getLoginAuthorizedStoreIds());
+        return validStoreIds.stream().filter(visibleStoreIds::contains).collect(Collectors.toList());
     }
 
     /**
-     * 批量读取显式门店授权。两次 DB 查询：关联表 + 有效门店表。
+     * 批量读取显式门店授权，先检查可见用户范围，再批量查询关联及有效门店。
      * 与 {@link #getAuthorizedStoreIds(Long)} 的语义不同：平台角色的隐式全店权限
      * 不算分配记录，避免后台列表把全部门店误认为手动分配的门店。
      */
@@ -165,6 +181,17 @@ public class UserStoreServiceImpl implements UserStoreService {
             return Collections.emptyMap();
         }
 
+        // Use the batch scope instead of re-querying each target's grants and roles.
+        boolean platform = userAdministrationScope.isPlatformOperator();
+        if (!platform) {
+            Set<Long> visibleUserIds = new HashSet<>(userAdministrationScope.getVisibleUserIds(null));
+            Long actor = SecurityFrameworkUtils.getLoginUserId();
+            if (normalizedIds.stream().anyMatch(id -> !Objects.equals(actor, id) && !visibleUserIds.contains(id))) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+            }
+        }
+        Set<Long> visibleStoreIds = platform ? null : new HashSet<>(getLoginAuthorizedStoreIds());
+
         Map<Long, List<UserStoreSimpleRespVO>> result = new LinkedHashMap<>();
         normalizedIds.forEach(userId -> result.put(userId, new ArrayList<>()));
 
@@ -180,6 +207,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         List<Long> storeIds = relations.stream()
                 .map(UserStoreDO::getStoreId)
                 .filter(Objects::nonNull)
+                .filter(id -> visibleStoreIds == null || visibleStoreIds.contains(id))
                 .distinct()
                 .collect(Collectors.toList());
         if (storeIds.isEmpty()) {
@@ -191,6 +219,7 @@ public class UserStoreServiceImpl implements UserStoreService {
                         .in(StoreDO::getId, storeIds)
                         .eq(StoreDO::getDeleted, false));
         Map<Long, UserStoreSimpleRespVO> storeMap = convertStoreList(stores).stream()
+                .filter(store -> visibleStoreIds == null || visibleStoreIds.contains(store.getId()))
                 .collect(Collectors.toMap(UserStoreSimpleRespVO::getId, store -> store, (first, ignored) -> first));
 
         // 去重且保持授权记录的顺序；没有授权或门店已删除的用户返回空数组。
@@ -210,30 +239,9 @@ public class UserStoreServiceImpl implements UserStoreService {
     }
 
     /**
-     * 保存用户门店授权。
-     *
-     * 关闭多租户后：
-     * 1. 不再获取 tenantId；
-     * 2. 不再按 tenantId + userId 删除旧授权；
-     * 3. 直接按 userId 删除旧授权；
-     * 4. 再批量插入新的 userId + storeId 授权关系；
-     * 5. 如果 storeIds 为空，表示清空授权。
-     *
-     * 重要规则：
-     * 1. 当前登录操作人必须是 RoleCodeEnum 定义的平台层角色；
-     *
-     * 2. store_admin、store_manager、store_staff 等门锁 / 门店系统角色不能给别人授权门店；
-     *
-     * 3. 被授权的目标用户如果本身是平台端角色：
-     *    - 不保存门店授权；
-     *    - 清空旧的 system_user_store 绑定关系；
-     *    - 因为平台端角色默认拥有所有门店权限。
-     *
-     * 4. 非平台端目标用户才保存门店授权；
-     *
-     * 5. 授权保存前会校验门店是否真实存在；
-     *
-     * 6. 如果传入了不存在的门店 ID，会明确打印日志，方便排查。
+     * Replace explicit user-store assignments after checking the complete old and new scope.
+     * Platform operators retain all-store access; store administrators can delegate only their stores.
+     * Platform target accounts keep implicit access and have obsolete explicit bindings removed.
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -243,17 +251,8 @@ public class UserStoreServiceImpl implements UserStoreService {
             throw exception(USER_STORE_ASSIGN_TARGET_USER_ID_EMPTY);
         }
 
-        /*
-         * 第一步：校验当前登录操作人是否有门店授权能力。
-         *
-         * 注意：
-         * 这里校验的是“当前登录用户”，不是 reqVO.getUserId()。
-         *
-         * reqVO.getUserId() 是页面上被选择的目标用户。
-         *
-         * 只有 RoleCodeEnum 定义的平台层角色，才允许给指定用户分配门店。
-         */
-        assertLoginUserCanAssignStore();
+        // Validate the operator, target, and requested stores before any cleanup or deletion.
+        userAdministrationScope.assertStoreAssignment(reqVO.getUserId(), reqVO.getStoreIds());
 
         /*
          * 第二步：获取被授权的目标用户 ID。
@@ -376,7 +375,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         /*
          * 平台端角色默认拥有所有门店权限。
          */
-        if (isPlatformRoleUser(loginUserId)) {
+        if (userAdministrationScope.isPlatformOperator()) {
             return getAllStoreSimpleList();
         }
 
@@ -432,7 +431,7 @@ public class UserStoreServiceImpl implements UserStoreService {
             return false;
         }
 
-        if (isPlatformRoleUser(loginUserId)) {
+        if (userAdministrationScope.isPlatformOperator()) {
             return true;
         }
 
@@ -455,7 +454,7 @@ public class UserStoreServiceImpl implements UserStoreService {
             return Collections.emptyList();
         }
 
-        if (isPlatformRoleUser(loginUserId)) {
+        if (userAdministrationScope.isPlatformOperator()) {
             return getAllExistingStoreIds();
         }
 
@@ -466,37 +465,6 @@ public class UserStoreServiceImpl implements UserStoreService {
         }
 
         return filterExistingStoreIds(storeIds);
-    }
-
-    /**
-     * 校验当前登录用户是否有门店授权操作权限。
-     *
-     * 业务规则：
-     *
-     * 只有平台端角色才允许给指定用户分配门店：
-     * 平台层角色统一以 {@link RoleCodeEnum#isPlatformLayerRole(String)} 为准。
-     *
-     * 其它角色没有门店授权能力，例如：
-     * 1. store_admin：门店管理员；
-     * 2. store_manager：酒店管理员；
-     * 3. store_staff：门店员工。
-     *
-     * 注意：
-     * 这里校验的是当前登录操作人，不是被授权的目标用户。
-     */
-    private void assertLoginUserCanAssignStore() {
-        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-
-        if (loginUserId == null) {
-            log.warn("[assertLoginUserCanAssignStore][当前登录用户为空，禁止进行门店授权]");
-            throw exception(USER_STORE_ASSIGN_FORBIDDEN);
-        }
-
-        if (!isPlatformRoleUser(loginUserId)) {
-            log.warn("[assertLoginUserCanAssignStore][当前登录用户不是平台端角色，禁止进行门店授权，loginUserId={}]",
-                    loginUserId);
-            throw exception(USER_STORE_ASSIGN_FORBIDDEN);
-        }
     }
 
     /**

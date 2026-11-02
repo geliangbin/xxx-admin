@@ -80,6 +80,9 @@ public interface AdminUserService {
      */
     void updateUserPassword(Long id, String password);
 
+    /** 内部短信找回密码专用入口；仅允许在 SmsCodeApi.useSmsCode 验证成功后调用。 */
+    void resetUserPasswordAfterSms(Long id, String password);
+
     /**
      * 修改状态
      *

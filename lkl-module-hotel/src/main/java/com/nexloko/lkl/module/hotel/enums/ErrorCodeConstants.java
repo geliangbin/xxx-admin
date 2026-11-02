@@ -1095,6 +1095,10 @@ public interface ErrorCodeConstants {
 
     ErrorCode USER_STORE_ASSIGN_FORBIDDEN = new ErrorCode(1_022_001_002, "当前账号没有门店授权权限");
 
+    ErrorCode USER_ADMINISTRATION_SCOPE_FORBIDDEN = new ErrorCode(1_022_001_003, "无权查看或管理该用户及其门店授权");
+
+    ErrorCode USER_ADMINISTRATION_ASSIGNMENT_INVALID = new ErrorCode(1_022_001_004, "请选择有效角色、授权门店及授权范围内的所属酒店");
+
     ErrorCode BILL_NOT_EXISTS = new ErrorCode(1_030_040_001, "发票记录不存在");
     ErrorCode BILL_STATUS_INVALID = new ErrorCode(1_030_040_002, "发票处理状态不正确");
     ErrorCode BILL_FILE_REQUIRED = new ErrorCode(1_030_040_003, "请先上传发票文件，再完成开票");

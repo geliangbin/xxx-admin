@@ -1,0 +1,338 @@
+package com.nexloko.lkl.module.hotel.service.userstore;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
+import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.userstore.UserStoreAssignReqVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.userstore.UserStoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
+import com.nexloko.lkl.module.system.controller.admin.user.vo.user.UserSaveReqVO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.UserRoleDO;
+import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
+import com.nexloko.lkl.module.system.dal.mysql.permission.RoleMapper;
+import com.nexloko.lkl.module.system.dal.mysql.permission.UserRoleMapper;
+import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
+import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.annotation.Resource;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
+import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.ROLE_IS_DISABLE;
+import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.ROLE_NOT_EXISTS;
+import static com.nexloko.lkl.module.system.enums.ErrorCodeConstants.USER_NOT_EXISTS;
+
+/** Account visibility and delegation use explicit store grants, never department ancestry. */
+@Service
+@DataPermission(enable = false)
+public class HotelUserAdministrationScope implements UserAdministrationScope {
+    @Resource private AdminUserMapper adminUserMapper;
+    @Resource private UserRoleMapper userRoleMapper;
+    @Resource private RoleMapper roleMapper;
+    @Resource private StoreMapper storeMapper;
+    @Resource private UserStoreMapper userStoreMapper;
+    @Resource @Lazy private UserStoreService userStoreService;
+    @Resource @Lazy private PermissionService permissionService;
+
+    @Override
+    public boolean isPlatformOperator() {
+        return hasEnabledPlatformRole(rolesFor(SecurityFrameworkUtils.getLoginUserId()));
+    }
+
+    @Override
+    public boolean isStoreAdministrator() {
+        return rolesFor(SecurityFrameworkUtils.getLoginUserId()).stream()
+                .anyMatch(role -> enabled(role) && RoleCodeEnum.STORE_ADMIN.getCode().equals(code(role)));
+    }
+
+    @Override
+    public List<Long> getVisibleUserIds(Long requestStoreId) {
+        if (isPlatformOperator()) {
+            return requestStoreId == null ? null : userStoreMapper.selectUserIdsByStoreId(requestStoreId);
+        }
+        Long actor = SecurityFrameworkUtils.getLoginUserId();
+        List<Long> authorized = operatorStoreIds();
+        if (authorized.isEmpty() || (requestStoreId != null && !authorized.contains(requestStoreId))) {
+            return Collections.emptyList();
+        }
+        List<Long> candidates = userStoreMapper.selectUserIdsByStoreIds(requestStoreId == null
+                ? authorized : Collections.singletonList(requestStoreId));
+        if (candidates == null || candidates.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> ids = candidates.stream().filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (ids.isEmpty()) {
+            return Collections.emptyList();
+        }
+        // Batch the complete target grants and roles: overlap alone must never expose a mixed-scope account.
+        Set<Long> existingUsers = adminUserMapper.selectByIds(ids).stream().map(AdminUserDO::getId)
+                .collect(Collectors.toSet());
+        Map<Long, List<Long>> storesByUser = userStoreMapper.selectList(new LambdaQueryWrapper<UserStoreDO>()
+                        .in(UserStoreDO::getUserId, ids).eq(UserStoreDO::getDeleted, false)).stream()
+                .filter(row -> row.getUserId() != null && row.getStoreId() != null)
+                .collect(Collectors.groupingBy(UserStoreDO::getUserId,
+                        Collectors.mapping(UserStoreDO::getStoreId, Collectors.toList())));
+        List<UserRoleDO> bindings = userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleDO>()
+                .in(UserRoleDO::getUserId, ids));
+        Set<Long> roleIds = bindings.stream().map(UserRoleDO::getRoleId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<Long> platformRoleIds = roleIds.isEmpty() ? Collections.emptySet()
+                : roleMapper.selectByIds(roleIds).stream()
+                        .filter(role -> enabled(role) && RoleCodeEnum.isPlatformLayerRole(code(role)))
+                        .map(RoleDO::getId).collect(Collectors.toSet());
+        Set<Long> platformUsers = bindings.stream().filter(row -> platformRoleIds.contains(row.getRoleId()))
+                .map(UserRoleDO::getUserId).collect(Collectors.toSet());
+        return ids.stream().filter(existingUsers::contains)
+                .filter(id -> AuthorizationBoundaryPolicy.canReadUser(Objects.equals(actor, id),
+                        platformUsers.contains(id), storesByUser.getOrDefault(id, Collections.emptyList()), authorized))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<Long> getVisibleDeptIds() {
+        if (isPlatformOperator()) {
+            return null;
+        }
+        return operatorStores().stream().map(StoreDO::getDeptId).filter(Objects::nonNull).distinct()
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public void assertReadable(Long userId) {
+        requireUser(userId);
+        if (isPlatformOperator()) {
+            return;
+        }
+        if (!AuthorizationBoundaryPolicy.canReadUser(Objects.equals(SecurityFrameworkUtils.getLoginUserId(), userId),
+                hasEnabledPlatformRole(rolesFor(userId)), explicitStoreIds(userId), operatorStoreIds())) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+    }
+
+    @Override
+    public void assertManageable(Long userId) {
+        AdminUserDO target = requireUser(userId);
+        if (isPlatformOperator()) {
+            return;
+        }
+        Long actor = SecurityFrameworkUtils.getLoginUserId();
+        List<RoleDO> targetRoles = rolesFor(userId);
+        boolean createdByOperator = actor != null && String.valueOf(actor).equals(target.getCreator());
+        if (!AuthorizationBoundaryPolicy.canManageUser(isStoreAdministrator(), Objects.equals(actor, userId),
+                hasEnabledPlatformRole(targetRoles), targetRoles.stream().map(HotelUserAdministrationScope::code)
+                        .collect(Collectors.toList()), explicitStoreIds(userId), operatorStoreIds(), createdByOperator)) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+    }
+
+    @Override
+    public void validateSave(UserSaveReqVO reqVO) {
+        if (reqVO == null) {
+            throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+        }
+        boolean platform = isPlatformOperator();
+        if (platform && legacySave(reqVO)) {
+            return;
+        }
+        if (!platform && !isStoreAdministrator()) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+        if (reqVO.getId() != null) {
+            assertManageable(reqVO.getId());
+        }
+        if (reqVO.getRoleIds() == null || reqVO.getRoleIds().isEmpty()) {
+            throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+        }
+        List<RoleDO> assignedRoles = validateRoles(reqVO.getRoleIds(), !platform);
+        // 门店管理员新建账号必须只授权一个角色和一家门店，且归属门店必须完全一致。
+        // 服务端强校验：不能仅依靠前端单选（恶意请求可绕过前端）。
+        if (!platform && reqVO.getId() == null) {
+            if (reqVO.getRoleIds().size() != 1 || reqVO.getStoreIds() == null
+                    || reqVO.getStoreIds().size() != 1
+                    || !Objects.equals(reqVO.getBelongStoreId(), reqVO.getStoreIds().get(0))) {
+                throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+            }
+        }
+        // Platform accounts keep their implicit all-store access and need no explicit store/dept binding.
+        if (platform && hasEnabledPlatformRole(assignedRoles)) {
+            return;
+        }
+        List<Long> storeIds = validateStoreIds(reqVO.getStoreIds(), true);
+        if (!platform && !AuthorizationBoundaryPolicy.hasFullStoreScope(storeIds, operatorStoreIds())) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+        if (reqVO.getBelongStoreId() == null || !storeIds.contains(reqVO.getBelongStoreId())) {
+            throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+        }
+        StoreDO belongStore = storeMapper.selectById(reqVO.getBelongStoreId());
+        if (belongStore == null || Boolean.TRUE.equals(belongStore.getDeleted()) || belongStore.getDeptId() == null) {
+            throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+        }
+        reqVO.setDeptId(belongStore.getDeptId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveAssignments(Long userId, UserSaveReqVO reqVO) {
+        if (legacySave(reqVO)) {
+            return;
+        }
+        permissionService.assignUserRole(userId, reqVO.getRoleIds());
+        UserStoreAssignReqVO stores = new UserStoreAssignReqVO();
+        stores.setUserId(userId);
+        stores.setStoreIds(reqVO.getStoreIds());
+        userStoreService.assignUserStores(stores);
+    }
+
+    @Override
+    public void assertRoleAssignment(Long userId, Set<Long> roleIds) {
+        requireUser(userId);
+        boolean platform = isPlatformOperator();
+        if (!platform) {
+            assertManageable(userId);
+            if (roleIds == null || roleIds.isEmpty()) {
+                throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+            }
+        }
+        validateRoles(roleIds, !platform);
+    }
+
+    @Override
+    public void assertStoreAssignment(Long userId, List<Long> storeIds) {
+        requireUser(userId);
+        if (isPlatformOperator()) {
+            // Same platform-target behavior as the existing assignment service: clear explicit bindings.
+            if (!hasEnabledPlatformRole(rolesFor(userId))) {
+                validateStoreIds(storeIds, false);
+            }
+            return;
+        }
+        assertManageable(userId);
+        List<Long> normalized = validateStoreIds(storeIds, true);
+        if (!AuthorizationBoundaryPolicy.hasFullStoreScope(normalized, operatorStoreIds())) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+    }
+
+    @Override
+    public void assertPlatformOperation() {
+        if (!isPlatformOperator()) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+    }
+
+    @Override
+    public void removeUserStores(Long userId) {
+        userStoreMapper.deletePhysicalByUserId(userId);
+    }
+
+    private AdminUserDO requireUser(Long userId) {
+        AdminUserDO user = userId == null ? null : adminUserMapper.selectById(userId);
+        if (user == null) {
+            throw exception(USER_NOT_EXISTS);
+        }
+        return user;
+    }
+
+    private List<RoleDO> validateRoles(Set<Long> roleIds, boolean storeOnly) {
+        if (roleIds == null || roleIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (roleIds.contains(null)) {
+            throw exception(ROLE_NOT_EXISTS);
+        }
+        List<RoleDO> roles = roleMapper.selectByIds(roleIds);
+        if (roles == null || roles.size() != roleIds.size()) {
+            throw exception(ROLE_NOT_EXISTS);
+        }
+        for (RoleDO role : roles) {
+            if (!enabled(role)) {
+                throw exception(ROLE_IS_DISABLE, role.getName());
+            }
+            if ("store_manager".equals(code(role))
+                    || (storeOnly && !AuthorizationBoundaryPolicy.isAssignableStoreRole(code(role)))) {
+                throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+            }
+        }
+        return roles;
+    }
+
+    private List<Long> validateStoreIds(List<Long> storeIds, boolean required) {
+        if (storeIds == null || storeIds.isEmpty()) {
+            if (required) {
+                throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+            }
+            return Collections.emptyList();
+        }
+        if (storeIds.contains(null)) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+        List<Long> normalized = new ArrayList<>(new LinkedHashSet<>(storeIds));
+        Set<Long> existing = storeMapper.selectListByIds(normalized).stream()
+                .filter(store -> !Boolean.TRUE.equals(store.getDeleted()))
+                .map(StoreDO::getId).collect(Collectors.toSet());
+        if (!existing.containsAll(normalized)) {
+            throw exception(STORE_NOT_EXISTS);
+        }
+        return normalized;
+    }
+
+    private List<StoreDO> operatorStores() {
+        List<Long> ids = explicitStoreIds(SecurityFrameworkUtils.getLoginUserId());
+        return ids.isEmpty() ? Collections.emptyList() : storeMapper.selectListByIds(ids).stream()
+                .filter(store -> !Boolean.TRUE.equals(store.getDeleted())).collect(Collectors.toList());
+    }
+
+    private List<Long> operatorStoreIds() {
+        return operatorStores().stream().map(StoreDO::getId).filter(Objects::nonNull).distinct()
+                .collect(Collectors.toList());
+    }
+
+    private List<Long> explicitStoreIds(Long userId) {
+        if (userId == null) {
+            return Collections.emptyList();
+        }
+        List<Long> ids = userStoreMapper.selectStoreIdsByUserId(userId);
+        return ids == null ? Collections.emptyList() : ids;
+    }
+
+    private List<RoleDO> rolesFor(Long userId) {
+        if (userId == null) {
+            return Collections.emptyList();
+        }
+        List<UserRoleDO> bindings = userRoleMapper.selectListByUserId(userId);
+        if (bindings == null || bindings.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> ids = bindings.stream().map(UserRoleDO::getRoleId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return ids.isEmpty() ? Collections.emptyList() : roleMapper.selectByIds(ids);
+    }
+
+    private static boolean hasEnabledPlatformRole(List<RoleDO> roles) {
+        return roles.stream().anyMatch(role -> enabled(role) && RoleCodeEnum.isPlatformLayerRole(code(role)));
+    }
+
+    private static boolean enabled(RoleDO role) {
+        return role != null && Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus());
+    }
+
+    private static String code(RoleDO role) {
+        return role == null || role.getCode() == null ? null : role.getCode().trim();
+    }
+
+    private static boolean legacySave(UserSaveReqVO reqVO) {
+        return reqVO.getRoleIds() == null && reqVO.getStoreIds() == null && reqVO.getBelongStoreId() == null;
+    }
+}

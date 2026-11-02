@@ -326,6 +326,6 @@ public class AdminAuthServiceImpl implements AdminAuthService {
                 .setUsedIp(getClientIP())
         );
 
-        userService.updateUserPassword(userByMobile.getId(), reqVO.getPassword());
+        userService.resetUserPasswordAfterSms(userByMobile.getId(), reqVO.getPassword());
     }
 }

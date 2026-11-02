@@ -33,6 +33,19 @@ import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
 import com.nexloko.lkl.module.system.service.user.AdminUserService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
+import com.nexloko.lkl.framework.datapermission.core.util.DataPermissionUtils;
+import com.nexloko.lkl.framework.security.core.LoginUser;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import java.security.SecureRandom;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Arrays;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -107,6 +120,9 @@ public class AppUserServiceImpl implements AppUserService {
     @Resource
     private RoleService roleService;
 
+    @Resource
+    private UserAdministrationScope administrationScope;
+
     @Override
     public PageResult<Map<String, Object>> getUserPage(UserPageReqVO pageReqVO) {
         // 按登录用户角色过滤：平台层角色查所有用户，门店层角色查其授权的所有门店下的用户
@@ -130,66 +146,17 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public LiveOrderQrcodeRespVO generateAddUserQrcode(UserQrcodeReqVO reqVO) {
-        return generateQrcode(reqVO);
+        UserQrcodeMultiReqVO multi = new UserQrcodeMultiReqVO();
+        multi.setStoreIds(Collections.singletonList(reqVO.getStoreId()));
+        multi.setRole(reqVO.getRole());
+        multi.setEnvVersion(reqVO.getEnvVersion());
+        return generateMultiAddUserQrcode(multi);
     }
 
     @Override
     public AppAuthLoginRespVO scanAddUser(UserScanAddReqVO reqVO) {
-        String phoneCode = reqVO.getPhoneCode();
-        if (cn.hutool.core.util.StrUtil.isBlank(phoneCode)) {
-            throw new IllegalArgumentException("授权code不能为空");
-        }
-
-        SocialWxPhoneNumberInfoRespDTO phoneInfo = socialClientApi.getWxMaPhoneNumberInfo(2, phoneCode);
-        if (phoneInfo == null || cn.hutool.core.util.StrUtil.isBlank(phoneInfo.getPhoneNumber())) {
-            throw new IllegalArgumentException("获取手机号失败");
-        }
-
-        String phone = phoneInfo.getPhoneNumber();
-        String last4Digits = phone.substring(phone.length() - 4);
-
-        log.info("[scanAddUser][扫码添加用户，storeId={}, role={}, phone={}]",
-                reqVO.getStoreId(),
-                reqVO.getRole(),
-                maskPhone(phone));
-
-        StoreDO store = storeMapper.selectByIdAndDeletedFalse(reqVO.getStoreId());
-        if (store == null) {
-            throw new IllegalArgumentException("门店不存在");
-        }
-
-        UserSaveReqVO userReqVO = new UserSaveReqVO();
-        userReqVO.setUsername(phone);
-        userReqVO.setMobile(phone);
-        userReqVO.setPassword(last4Digits);
-        userReqVO.setNickname(last4Digits);
-        userReqVO.setDeptId(store.getDeptId());
-
-        Long userId = userService.createUser(userReqVO);
-
-        userService.assignUserRole(userId, reqVO.getRole());
-
-        //门店管理员授权全部门店，门店员工只授权当前门店
-        if (RoleCodeEnum.STORE_ADMIN.getCode().equals(reqVO.getRole())) {
-            // 门店管理员：授权全部门店
-            List<StoreDO> allStores = storeMapper.selectSimpleList();
-            if (CollUtil.isNotEmpty(allStores)) {
-                for (StoreDO s : allStores) {
-                    userStoreMapper.insertUserStore(userId, s.getId(), store.getTenantId().longValue());
-                }
-            }
-        } else {
-            // 门店员工：只授权当前门店
-            userStoreMapper.insertUserStore(userId, reqVO.getStoreId(), store.getTenantId().longValue());
-        }
-
-        // 创建token，实现自动登录
-        OAuth2AccessTokenDO accessTokenDO = oauth2TokenService.createAccessToken(
-                userId, UserTypeEnum.MEMBER.getValue(),
-                OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
-
-        // 构建登录响应
-        return buildLoginRespVO(accessTokenDO, userId);
+        // 旧入口只携带可由客户端修改的 storeId/role，不构成管理员的授权凭证。
+        throw exception(403, "旧版员工二维码已停用，请让管理员重新生成二维码后扫码");
     }
 
     private AppAuthLoginRespVO buildLoginRespVO(OAuth2AccessTokenDO accessTokenDO, Long userId) {
@@ -224,36 +191,7 @@ public class AppUserServiceImpl implements AppUserService {
         return respVO;
     }
 
-    private LiveOrderQrcodeRespVO generateQrcode(UserQrcodeReqVO reqVO) {
-        LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
-        String pagePath = "subpackages/more/pages/accountManagement/scanAdd/scanAdd";
 
-        String scene = reqVO.getStoreId() + "," + reqVO.getRole();
-        log.info("[generateQrcode] scene内容: {}, 长度: {}", scene, scene.length());
-
-        respVO.setContent(pagePath + "?s=" + reqVO.getStoreId() + "&r=" + reqVO.getRole());
-
-        String envVersion = reqVO.getEnvVersion();
-        if (envVersion == null || envVersion.isEmpty()) {
-            envVersion = "release";
-        }
-
-        String base64 = fetchWxQrcodeBase64(scene, pagePath, envVersion);
-        if (StrUtil.isNotBlank(base64)) {
-            respVO.setQrcodeBase64("data:image/png;base64," + base64);
-        }
-
-        return respVO;
-    }
-
-    /**
-     * 调用微信 getwxacodeunlimit 接口生成小程序码，返回 base64 字符串。
-     *
-     * @param scene       scene 参数（最大 32 字符）
-     * @param pagePath    小程序页面路径
-     * @param envVersion  小程序版本环境
-     * @return base64 字符串（不含 data:image 前缀），失败返回 null
-     */
     private String fetchWxQrcodeBase64(String scene, String pagePath, String envVersion) {
         try {
             String accessToken = getWxAccessToken();
@@ -290,9 +228,9 @@ public class AppUserServiceImpl implements AppUserService {
                     .build();
 
             okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .writeTimeout(10, TimeUnit.SECONDS)
                     .build();
 
             try (okhttp3.Response response = client.newCall(request).execute()) {
@@ -326,9 +264,9 @@ public class AppUserServiceImpl implements AppUserService {
 
         try {
             okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .writeTimeout(10, TimeUnit.SECONDS)
                     .build();
 
             okhttp3.Request request = new okhttp3.Request.Builder()
@@ -363,7 +301,7 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public void deleteUser(Long id) {
-        userMapper.deleteById(id);
+        userService.deleteUser(id);
     }
 
     @Override
@@ -373,131 +311,125 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public LiveOrderQrcodeRespVO generateMultiAddUserQrcode(UserQrcodeMultiReqVO reqVO) {
-        LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
-        String pagePath = "subpackages/more/pages/accountManagement/scanAdd/scanAdd";
-
-        List<Long> storeIds = reqVO.getStoreIds();
-        if (CollUtil.isEmpty(storeIds)) {
-            throw new IllegalArgumentException("门店ID列表不能为空");
+        if (!administrationScope.isPlatformOperator() && !administrationScope.isStoreAdministrator()) {
+            throw exception(403, "只有平台人员或门店管理员可以添加员工");
         }
-
-        storeIds = storeIds.stream().filter(java.util.Objects::nonNull).distinct()
-                .collect(Collectors.toList());
-        if (CollUtil.isEmpty(storeIds)) {
-            throw new IllegalArgumentException("门店ID列表不能为空");
+        Long issuerId = SecurityFrameworkUtils.getLoginUserId();
+        AdminUserDO issuer = userMapper.selectById(issuerId);
+        if (issuer == null || !CommonStatusEnum.ENABLE.getStatus().equals(issuer.getStatus())) {
+            throw exception(403, "邀请人账号不可用");
         }
+        UserSaveReqVO grants = invitationGrants(reqVO.getStoreIds(), reqVO.getRole());
+        administrationScope.validateSave(grants);
 
-        String role = reqVO.getRole();
-
-        String token = IdUtil.fastSimpleUUID().substring(0, 8);
-
+        byte[] random = new byte[16];
+        new SecureRandom().nextBytes(random);
+        StringBuilder tokenBuilder = new StringBuilder(32);
+        for (byte value : random) {
+            tokenBuilder.append(String.format("%02x", value & 0xff));
+        }
+        String token = tokenBuilder.toString();
         JSONObject sceneData = new JSONObject();
-        sceneData.put("storeIds", storeIds);
-        sceneData.put("role", role);
-
-        String redisKey = QRCODE_TOKEN_REDIS_PREFIX + token;
-        stringRedisTemplate.opsForValue().set(redisKey, sceneData.toJSONString(),
+        sceneData.put("version", 2);
+        sceneData.put("issuerId", issuerId);
+        sceneData.put("storeIds", grants.getStoreIds());
+        sceneData.put("role", reqVO.getRole());
+        stringRedisTemplate.opsForValue().set(QRCODE_TOKEN_REDIS_PREFIX + token, sceneData.toJSONString(),
                 QRCODE_TOKEN_EXPIRE_MINUTES, TimeUnit.MINUTES);
 
-        log.info("[generateMultiAddUserQrcode] token已存入Redis, token={}, storeIds={}, role={}",
-                token, storeIds, role);
-
-        String envVersion = reqVO.getEnvVersion();
-        if (envVersion == null || envVersion.isEmpty()) {
-            envVersion = "release";
-        }
-
+        String pagePath = "subpackages/more/pages/accountManagement/scanAdd/scanAdd";
+        String envVersion = StrUtil.blankToDefault(reqVO.getEnvVersion(), "release");
+        LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
         respVO.setContent(pagePath + "?t=" + token);
-
-        String scene = token + "-" + role;
-        String base64 = fetchWxQrcodeBase64(scene, pagePath, envVersion);
-       if (StrUtil.isNotBlank(base64)) {
+        // 32个十六进制字符正好落在微信 scene 长度上限内，角色只信任 Redis 中的值。
+        String base64 = fetchWxQrcodeBase64(token, pagePath, envVersion);
+        if (StrUtil.isNotBlank(base64)) {
             respVO.setQrcodeBase64("data:image/png;base64," + base64);
         }
-
         return respVO;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AppAuthLoginRespVO scanAddUserByToken(UserScanAddTokenReqVO reqVO) {
-        String token = reqVO.getToken();
-        String phoneCode = reqVO.getPhoneCode();
-        if (StrUtil.isBlank(phoneCode)) {
-            throw exception(1_002_000_101, "授权code不能为空");
+        if (reqVO.getToken() == null || !reqVO.getToken().matches("[a-f0-9]{32}")) {
+            throw exception(400, "员工二维码已失效，请让管理员重新生成");
         }
-
-        String redisKey = QRCODE_TOKEN_REDIS_PREFIX + token;
-        String sceneJson = stringRedisTemplate.opsForValue().get(redisKey);
+        if (StrUtil.isBlank(reqVO.getPhoneCode())) {
+            throw exception(400, "授权code不能为空");
+        }
+        // 一次性兑换：原子读取并删除，两个请求不能复用同一邀请。
+        String sceneJson = stringRedisTemplate.execute(new DefaultRedisScript<>(
+                "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); end; return v",
+                String.class), Collections.singletonList(QRCODE_TOKEN_REDIS_PREFIX + reqVO.getToken()));
         if (StrUtil.isBlank(sceneJson)) {
-            throw exception(1_002_000_102, "二维码已过期或不存在，请重新生成");
+            throw exception(400, "二维码已过期或已使用，请重新生成");
         }
-
-        JSONObject sceneData = JSONObject.parseObject(sceneJson);
-        List<Long> storeIds = sceneData.getJSONArray("storeIds").toJavaList(Long.class);
-        String role = sceneData.getString("role");
-
-        if (CollUtil.isEmpty(storeIds)) {
-            throw exception(1_002_000_103, "门店ID列表不能为空");
+        JSONObject scene = JSONObject.parseObject(sceneJson);
+        Long issuerId = scene.getLong("issuerId");
+        if (!Integer.valueOf(2).equals(scene.getInteger("version")) || issuerId == null
+                || scene.getJSONArray("storeIds") == null) {
+            throw exception(403, "旧版员工二维码已停用，请重新生成");
         }
-        if (StrUtil.isBlank(role)) {
-            throw exception(1_002_000_104, "角色标识不能为空");
+        AdminUserDO issuer = DataPermissionUtils.executeIgnore(() -> userMapper.selectById(issuerId));
+        if (issuer == null || Boolean.TRUE.equals(issuer.getDeleted())
+                || !CommonStatusEnum.ENABLE.getStatus().equals(issuer.getStatus())) {
+            throw exception(403, "邀请人账号已失效，请联系门店管理员");
         }
-
-        SocialWxPhoneNumberInfoRespDTO phoneInfo = socialClientApi.getWxMaPhoneNumberInfo(2, phoneCode);
-        if (phoneInfo == null || StrUtil.isBlank(phoneInfo.getPhoneNumber())) {
-            throw exception(1_002_000_105, "获取手机号失败");
+        SecurityContext previous = SecurityContextHolder.getContext();
+        SecurityContext invitationContext = SecurityContextHolder.createEmptyContext();
+        LoginUser inviter = new LoginUser();
+        inviter.setId(issuerId);
+        inviter.setUsername(issuer.getUsername());
+        inviter.setUserType(UserTypeEnum.ADMIN.getValue());
+        inviter.setInfo(new HashMap<>());
+        inviter.getInfo().put(LoginUser.INFO_KEY_NICKNAME, issuer.getNickname());
+        if (issuer.getDeptId() != null) {
+            inviter.getInfo().put(LoginUser.INFO_KEY_DEPT_ID, String.valueOf(issuer.getDeptId()));
         }
-
-        String phone = phoneInfo.getPhoneNumber();
-        String last4Digits = phone.substring(phone.length() - 4);
-
-        log.info("[scanAddUserByToken][扫码添加用户，storeIds={}, role={}, phone={}]",
-                storeIds, role, maskPhone(phone));
-
-        List<StoreDO> stores = storeMapper.selectListByIds(storeIds);
-        if (CollUtil.isEmpty(stores)) {
-            throw exception(1_002_000_106, "门店不存在");
-        }
-
-        java.util.Map<Long, StoreDO> storeMap = new java.util.HashMap<>();
-        for (StoreDO s : stores) {
-            storeMap.put(s.getId(), s);
-        }
-
-        StoreDO firstStore = storeMap.get(storeIds.get(0));
-        if (firstStore == null) {
-            throw new IllegalArgumentException("门店不存在");
-        }
-
-        UserSaveReqVO userReqVO = new UserSaveReqVO();
-        userReqVO.setUsername(phone);
-        userReqVO.setMobile(phone);
-        userReqVO.setPassword(last4Digits);
-        userReqVO.setNickname(last4Digits);
-        userReqVO.setDeptId(firstStore.getDeptId());
-
-        Long userId = userService.createUser(userReqVO);
-
-        userService.assignUserRole(userId, role);
-
-        for (Long storeId : storeIds) {
-            StoreDO store = storeMap.get(storeId);
-            if (store == null) {
-                continue;
+        invitationContext.setAuthentication(new UsernamePasswordAuthenticationToken(inviter, null,
+                Collections.emptyList()));
+        try {
+            // 只对服务端保存的一次性邀请使用签发人的实时权限；客户端不能指定签发人或授权内容。
+            SecurityContextHolder.setContext(invitationContext);
+            UserSaveReqVO user = invitationGrants(scene.getJSONArray("storeIds").toJavaList(Long.class),
+                    scene.getString("role"));
+            administrationScope.validateSave(user); // 签发后角色/门店被回收时，也拒绝兑换。
+            SocialWxPhoneNumberInfoRespDTO phoneInfo = socialClientApi.getWxMaPhoneNumberInfo(2, reqVO.getPhoneCode());
+            if (phoneInfo == null || StrUtil.isBlank(phoneInfo.getPhoneNumber())) {
+                throw exception(400, "获取手机号失败");
             }
-            userStoreMapper.insertUserStore(userId, storeId,
-                    store.getTenantId() != null ? store.getTenantId().longValue() : 1L);
+            String phone = phoneInfo.getPhoneNumber();
+            user.setUsername(phone);
+            user.setMobile(phone);
+            // 账号通过扫码获得登录态，初始密码使用随机值，避免手机尾号可猜测。
+            user.setPassword(java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16));
+            user.setNickname(phone.substring(Math.max(0, phone.length() - 4)));
+            Long userId = userService.createUser(user);
+            OAuth2AccessTokenDO accessToken = oauth2TokenService.createAccessToken(userId,
+                    UserTypeEnum.MEMBER.getValue(), OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
+            return buildLoginRespVO(accessToken, userId);
+        } finally {
+            SecurityContextHolder.setContext(previous);
         }
+    }
 
-        log.info("[scanAddUserByToken][用户授权门店完成，userId={}, storeIds={}]", userId, storeIds);
-
-        stringRedisTemplate.delete(redisKey);
-
-        OAuth2AccessTokenDO accessTokenDO = oauth2TokenService.createAccessToken(
-                userId, UserTypeEnum.MEMBER.getValue(),
-                OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
-
-        return buildLoginRespVO(accessTokenDO, userId);
+    private UserSaveReqVO invitationGrants(List<Long> requestedStores, String roleCode) {
+        if (!RoleCodeEnum.STORE_ADMIN.getCode().equals(roleCode)
+                && !RoleCodeEnum.STORE_STAFF.getCode().equals(roleCode)) {
+            throw exception(403, "员工二维码只能分配门店管理员或门店员工角色");
+        }
+        if (requestedStores == null || requestedStores.isEmpty() || requestedStores.contains(null)) {
+            throw exception(400, "请选择有效的授权门店");
+        }
+        RoleDO role = roleService.getRoleList().stream().filter(item -> roleCode.equals(item.getCode())
+                && CommonStatusEnum.ENABLE.getStatus().equals(item.getStatus())).findFirst()
+                .orElseThrow(() -> exception(400, "所选员工角色不存在或已停用"));
+        UserSaveReqVO grants = new UserSaveReqVO();
+        grants.setRoleIds(Collections.singleton(role.getId()));
+        grants.setStoreIds(requestedStores.stream().distinct().collect(Collectors.toList()));
+        grants.setBelongStoreId(grants.getStoreIds().get(0));
+        return grants;
     }
 
         @Override
@@ -505,7 +437,7 @@ public class AppUserServiceImpl implements AppUserService {
         // 1. 获取基础用户信息（复用 system 模块的方法）
         Map<String, Object> result = userService.getAppUserDetail(id, null);
         if (result == null) {
-            result = new java.util.HashMap<>();
+            result = new HashMap<>();
         }
 
         // 2. 查询该用户授权的门店 ID

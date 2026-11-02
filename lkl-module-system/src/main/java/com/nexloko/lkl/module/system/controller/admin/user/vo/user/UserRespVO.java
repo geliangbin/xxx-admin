@@ -10,6 +10,8 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.util.Set;
+import java.util.List;
+import java.util.ArrayList;
 
 @Schema(description = "管理后台 - 用户信息 Response VO")
 @Data
@@ -23,6 +25,13 @@ public class UserRespVO{
     @Schema(description = "用户账号", requiredMode = Schema.RequiredMode.REQUIRED, example = "lkl")
     @ExcelProperty("用户名称")
     private String username;
+
+    @Schema(description = "实际所属角色编号，顺序与角色名、编码一致")
+    private List<Long> roleIds = new ArrayList<>();
+    @Schema(description = "实际所属角色名称")
+    private List<String> roleNames = new ArrayList<>();
+    @Schema(description = "实际所属角色编码")
+    private List<String> roleCodes = new ArrayList<>();
 
     @Schema(description = "用户昵称", requiredMode = Schema.RequiredMode.REQUIRED, example = "耐客斯")
     @ExcelProperty("用户昵称")
