@@ -1217,4 +1217,16 @@ public interface ErrorCodeConstants {
     ErrorCode LOCK_MAC_FORMAT_ERROR = new ErrorCode(1_002_091_049, "门锁MAC格式错误");
     ErrorCode CARD_REPEAT_REQUEST = new ErrorCode(1_002_091_050, "请勿重复提交制卡请求");
 
+
+    ErrorCode GATEWAY_DEVICE_ID_REQUIRED = new ErrorCode(1_020_030_008,
+            "当前网关缺少设备ID，禁止直接解绑房间，请先修复网关绑定数据");
+
+    ErrorCode GATEWAY_DEVICE_NOT_EXISTS = new ErrorCode(1_020_030_009,
+            "网关设备不存在，禁止直接解绑房间");
+
+    ErrorCode GATEWAY_UNBIND_HAS_CHILDREN = new ErrorCode(1_020_030_010,
+            "无法解除房间网关：当前仍有{}条有效子设备拓扑和{}条从属房间设备绑定。请进入『绑定/解绑门锁』，逐一等待设备物理解绑成功回执，然后刷新重试");
+
+
+
 }
