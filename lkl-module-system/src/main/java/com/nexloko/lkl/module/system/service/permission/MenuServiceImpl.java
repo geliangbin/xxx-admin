@@ -12,6 +12,7 @@ import com.nexloko.lkl.module.system.dal.mysql.permission.MenuMapper;
 import com.nexloko.lkl.module.system.dal.redis.RedisKeyConstants;
 import com.nexloko.lkl.module.system.enums.permission.MenuTypeEnum;
 import com.nexloko.lkl.module.system.service.tenant.TenantService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +44,8 @@ public class MenuServiceImpl implements MenuService {
     private MenuMapper menuMapper;
     @Resource
     private PermissionService permissionService;
+    @Resource @Lazy
+    private UserAdministrationScope administrationScope;
     @Resource
     @Lazy // 延迟，避免循环依赖报错
     private TenantService tenantService;
@@ -51,6 +54,7 @@ public class MenuServiceImpl implements MenuService {
     @CacheEvict(value = RedisKeyConstants.PERMISSION_MENU_ID_LIST, key = "#createReqVO.permission",
             condition = "#createReqVO.permission != null")
     public Long createMenu(MenuSaveVO createReqVO) {
+        administrationScope.assertSuperAdministrator();
         // 校验父菜单存在
         validateParentMenu(createReqVO.getParentId(), null);
         // 校验菜单（自己）
@@ -69,6 +73,7 @@ public class MenuServiceImpl implements MenuService {
     @CacheEvict(value = RedisKeyConstants.PERMISSION_MENU_ID_LIST,
             allEntries = true) // allEntries 清空所有缓存，因为 permission 如果变更，涉及到新老两个 permission。直接清理，简单有效
     public void updateMenu(MenuSaveVO updateReqVO) {
+        administrationScope.assertSuperAdministrator();
         // 校验更新的菜单是否存在
         if (menuMapper.selectById(updateReqVO.getId()) == null) {
             throw exception(MENU_NOT_EXISTS);
@@ -90,6 +95,7 @@ public class MenuServiceImpl implements MenuService {
     @CacheEvict(value = RedisKeyConstants.PERMISSION_MENU_ID_LIST,
             allEntries = true) // allEntries 清空所有缓存，因为此时不知道 id 对应的 permission 是多少。直接清理，简单有效
     public void deleteMenu(Long id) {
+        administrationScope.assertSuperAdministrator();
         // 校验是否还有子菜单
         if (menuMapper.selectCountByParentId(id) > 0) {
             throw exception(MENU_EXISTS_CHILDREN);
@@ -109,6 +115,7 @@ public class MenuServiceImpl implements MenuService {
     @CacheEvict(value = RedisKeyConstants.PERMISSION_MENU_ID_LIST,
             allEntries = true) // allEntries 清空所有缓存，因为 Spring Cache 不支持按照 ids 批量删除
     public void deleteMenuList(List<Long> ids) {
+        administrationScope.assertSuperAdministrator();
         // 校验是否还有子菜单
         ids.forEach(id -> {
             if (menuMapper.selectCountByParentId(id) > 0) {

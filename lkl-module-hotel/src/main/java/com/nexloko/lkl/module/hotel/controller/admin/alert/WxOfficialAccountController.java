@@ -13,6 +13,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxBindQrCodeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxUserBindDO;
 import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import me.chanjar.weixin.common.error.WxErrorException;
@@ -34,6 +35,9 @@ public class WxOfficialAccountController {
 
     @Resource
     private WxOfficialAccountService wxOfficialAccountService;
+
+    @Resource
+    private UserAdministrationScope administrationScope;
 
     @PostMapping("/bind-qrcode/create")
     @Operation(summary = "生成微信服务号关注/绑定二维码")
@@ -80,6 +84,7 @@ public class WxOfficialAccountController {
     @Operation(summary = "按后台用户最新授权同步微信服务号多店绑定")
     @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
     public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
+        administrationScope.assertReadable(userId);
         return success(wxOfficialAccountService.syncUserStoreBindings(userId));
     }
 

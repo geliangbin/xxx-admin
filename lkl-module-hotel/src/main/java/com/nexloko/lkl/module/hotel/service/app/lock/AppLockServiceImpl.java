@@ -27,6 +27,7 @@ import com.nexloko.lkl.module.hotel.enums.LockB0SourceEnum;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
 import lombok.extern.slf4j.Slf4j;
@@ -38,12 +39,19 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.SELF_IOT_STORE_FORBIDDEN;
 
 @Service
 @Slf4j
 public class AppLockServiceImpl implements AppLockService {
+
+    @Resource
+    private UserStoreService userStoreService;
 
     @Resource
     private RoomMapper roomMapper;
@@ -93,6 +101,10 @@ public class AppLockServiceImpl implements AppLockService {
                 finalStoreId = room.getStoreId();
                 log.info("【AppLockService】根据roomId获取storeId: roomId={}, storeId={}", roomId, finalStoreId);
             }
+        }
+
+        if (!LockLogPlatformConstants.PLATFORM_OPEN_API.equalsIgnoreCase(platformSource)) {
+            deviceMac = validateBusinessReplyTarget(room, storeId, deviceMac);
         }
 
         if (StrUtil.isBlank(content)) {
@@ -160,21 +172,20 @@ public class AppLockServiceImpl implements AppLockService {
             return LockReplyRespVO.builder().success(false).resMsg("设备MAC不合法").build();
         }
 
-        Long storeId = reqVO.getStoreId();
-        RoomDO room = null;
-        if (reqVO.getRoomId() != null) {
-            room = roomMapper.selectById(reqVO.getRoomId());
-            if (room != null) {
-                storeId = room.getStoreId();
-            }
+        // Resolve the MAC's actual binding before trusting either client-supplied ID.
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        if (bind == null || bind.getStoreId() == null || bind.getRoomId() == null
+                || !userStoreService.hasStorePermission(bind.getStoreId())
+                || (reqVO.getStoreId() != null && !Objects.equals(reqVO.getStoreId(), bind.getStoreId()))
+                || (reqVO.getRoomId() != null && !Objects.equals(reqVO.getRoomId(), bind.getRoomId()))) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
-        if (room == null) {
-            RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
-            if (bind != null) {
-                room = roomMapper.selectById(bind.getRoomId());
-                storeId = bind.getStoreId();
-            }
+        RoomDO room = roomMapper.selectById(bind.getRoomId());
+        if (room == null || Boolean.TRUE.equals(room.getDeleted())
+                || !Objects.equals(room.getStoreId(), bind.getStoreId())) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
+        Long storeId = room.getStoreId();
 
         Integer power = reqVO.getPower();
         if (power == null) {
@@ -191,6 +202,27 @@ public class AppLockServiceImpl implements AppLockService {
                 "【AppLockService】【reportLockBroadcast】广播电量已更新: roomId={}, storeId={}, mac={}, power={}, phone={}, raw={}",
                 room == null ? null : room.getId(), storeId, deviceMac, power, phone, reqVO.getRawData());
         return LockReplyRespVO.builder().success(true).resMsg("广播电量已更新").build();
+    }
+
+    private String validateBusinessReplyTarget(RoomDO room, Long requestedStoreId, String requestedMac) {
+        if (room == null || Boolean.TRUE.equals(room.getDeleted()) || room.getStoreId() == null
+                || !userStoreService.hasStorePermission(room.getStoreId())
+                || (requestedStoreId != null && !Objects.equals(requestedStoreId, room.getStoreId()))) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        String mac = normalizeMac(requestedMac);
+        RoomDeviceBindDO bind = isValidMac(mac) ? roomDeviceBindMapper.selectActiveByDeviceMac(mac) : null;
+        if (bind == null) {
+            // Older clients can send an empty/pseudo MAC for B1/B2/B3; use only an actual
+            // owned room binding as the fallback, never an arbitrary unbound device.
+            mac = resolveRoomMasterLockMac(room, room.getStoreId());
+            bind = isValidMac(mac) ? roomDeviceBindMapper.selectActiveByDeviceMac(mac) : null;
+        }
+        if (bind == null || !Objects.equals(bind.getStoreId(), room.getStoreId())
+                || !Objects.equals(bind.getRoomId(), room.getId())) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        return mac;
     }
 
     /**
@@ -1232,6 +1264,11 @@ public class AppLockServiceImpl implements AppLockService {
         String cmd2 = null;
 
         boolean isOpenApi = LockLogPlatformConstants.PLATFORM_OPEN_API.equalsIgnoreCase(platformSource);
+        // OpenAPI has its own authenticated store boundary. Every B-client call is checked here,
+        // before generating credentials or writing command logs.
+        if (!isOpenApi) {
+            validateBusinessCommandTarget(codeUpper, macValue, storeId, storeCode, functionMode);
+        }
 
         if (CODE_A4.equals(codeUpper)) {
             String messageIdForA4 = generateMessageId();
@@ -1684,6 +1721,40 @@ public class AppLockServiceImpl implements AppLockService {
         }
     }
 
+    private void validateBusinessCommandTarget(String code, String mac, Long storeId, String storeCode,
+                                               String functionMode) {
+        if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        StoreDO store = storeMapper.selectById(storeId);
+        if (store == null || Boolean.TRUE.equals(store.getDeleted()) || StrUtil.isBlank(store.getCode())
+                || StrUtil.isBlank(storeCode)
+                || !normalizeStoreIdToHex(store.getCode()).equals(normalizeStoreIdToHex(storeCode))) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceMac(normalizeMac(mac));
+        if (bind == null) {
+            // Installation can precede binding: only time sync and activation mode may target
+            // an unbound lock. Sector/password/configuration modes require an owned binding.
+            boolean activation = CODE_A2.equals(code)
+                    && (StrUtil.isBlank(functionMode) || A2_FUNCTION_MODE.equalsIgnoreCase(functionMode));
+            if (!CODE_A0.equals(code) && !activation) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+            return;
+        }
+        if (!Objects.equals(storeId, bind.getStoreId())) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        if (bind.getRoomId() != null) {
+            RoomDO room = roomMapper.selectById(bind.getRoomId());
+            if (room == null || Boolean.TRUE.equals(room.getDeleted())
+                    || !Objects.equals(storeId, room.getStoreId())) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
+    }
+
     @Override
     public LockBleRespVO getBleData(LockBleReqVO reqVO) {
         log.info("【AppLockService】获取门锁蓝牙数据: roomId={}, storeId={}", reqVO.getRoomId(), reqVO.getStoreId());
@@ -1694,13 +1765,17 @@ public class AppLockServiceImpl implements AppLockService {
 
         // 查询房间信息
         RoomDO room = roomMapper.selectById(reqVO.getRoomId());
-        if (room == null) {
+        if (room == null || Boolean.TRUE.equals(room.getDeleted())) {
             throw new IllegalArgumentException("房间不存在");
+        }
+        if (!Objects.equals(room.getStoreId(), reqVO.getStoreId()) || room.getStoreId() == null
+                || !userStoreService.hasStorePermission(room.getStoreId())) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
 
         // 查询门店信息
         StoreDO store = storeMapper.selectById(reqVO.getStoreId());
-        if (store == null) {
+        if (store == null || Boolean.TRUE.equals(store.getDeleted())) {
             throw new IllegalArgumentException("门店不存在");
         }
 
@@ -1723,7 +1798,7 @@ public class AppLockServiceImpl implements AppLockService {
         // 查询楼栋信息
         if (room.getBuildId() != null) {
             BuildDO build = buildMapper.selectById(room.getBuildId());
-            if (build != null) {
+            if (build != null && Objects.equals(build.getStoreId(), store.getId())) {
                 respVO.setBuildName(build.getName());
                 // 使用 bit 掩码计算楼栋标识（与制卡逻辑一致）
                 String buildingHex = calculateBuildingHex(store.getId(), room.getBuildId());
@@ -1735,7 +1810,8 @@ public class AppLockServiceImpl implements AppLockService {
         // 查询楼层信息
         if (room.getFloorId() != null) {
             FloorDO floor = floorMapper.selectById(room.getFloorId());
-            if (floor != null) {
+            if (floor != null && Objects.equals(floor.getStoreId(), store.getId())
+                    && Objects.equals(floor.getBuildId(), room.getBuildId())) {
                 respVO.setFloorNumber(floor.getFloorNumber() != null ? String.valueOf(floor.getFloorNumber()) : null);
                 // 使用 bit 掩码计算楼层标识（与制卡逻辑一致）
                 String floorHex = calculateFloorHex(store.getId(), room.getBuildId(), room.getFloorId());

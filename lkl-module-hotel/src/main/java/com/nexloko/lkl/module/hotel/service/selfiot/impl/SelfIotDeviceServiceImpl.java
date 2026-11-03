@@ -1720,7 +1720,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             return;
         }
         Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (loginUserId == null || userStoreService == null || !userStoreService.isPlatformRoleUser(loginUserId)) {
+        if (loginUserId == null || userStoreService == null || !userStoreService.hasGlobalStoreAccess()) {
             throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
     }

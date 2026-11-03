@@ -149,6 +149,7 @@ public class PermissionServiceImpl implements PermissionService {
             allEntries = true) // allEntries 清空所有缓存，主要一次更新涉及到的 menuIds 较多，反倒批量会更快
     })
     public void assignRoleMenu(Long roleId, Set<Long> menuIds) {
+        administrationScope.assertSuperAdministrator();
         // 获得角色拥有菜单编号
         Set<Long> dbMenuIds = convertSet(roleMenuMapper.selectListByRoleId(roleId), RoleMenuDO::getMenuId);
         // 计算新增和删除的菜单编号
@@ -301,6 +302,7 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public void assignRoleDataScope(Long roleId, Integer dataScope, Set<Long> dataScopeDeptIds) {
+        administrationScope.assertSuperAdministrator();
         roleService.updateRoleDataScope(roleId, dataScope, dataScopeDeptIds);
     }
 

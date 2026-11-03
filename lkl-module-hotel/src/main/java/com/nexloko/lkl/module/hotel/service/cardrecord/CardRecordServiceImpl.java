@@ -18,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -42,6 +43,9 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 public class CardRecordServiceImpl implements CardRecordService {
 
     @Resource
+    private UserStoreService userStoreService;
+
+    @Resource
     private CardRecordMapper cardRecordMapper;
 
     @Resource
@@ -64,6 +68,23 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     @Override
     public Long createCardRecord(CardRecordSaveReqVO createReqVO) {
+        requireStorePermission(createReqVO.getStoreId());
+        if (createReqVO.getRoomId() != null) {
+            RoomDO room = roomMapper.selectById(createReqVO.getRoomId());
+            if (room == null || Boolean.TRUE.equals(room.getDeleted())
+                    || !Objects.equals(room.getStoreId(), createReqVO.getStoreId())) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
+        if (createReqVO.getOrderId() != null) {
+            LiveOrderDO order = liveOrderMapper.selectById(createReqVO.getOrderId());
+            if (order == null || Boolean.TRUE.equals(order.getDeleted())
+                    || !Objects.equals(order.getStoreId(), createReqVO.getStoreId())
+                    || (createReqVO.getRoomId() != null
+                    && !Objects.equals(order.getRoomId(), createReqVO.getRoomId()))) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
         CardRecordDO cardRecord = BeanUtils.toBean(createReqVO, CardRecordDO.class);
         cardRecordMapper.insert(cardRecord);
         return cardRecord.getId();
@@ -87,8 +108,10 @@ public class CardRecordServiceImpl implements CardRecordService {
      */
     @Override
     public void deleteCardRecordNew(Long id) {
+        CardRecordDO record = getAuthorizedRecord(id);
         cardRecordMapper.update(null, new LambdaUpdateWrapper<CardRecordDO>()
                 .eq(CardRecordDO::getId, id)
+                .eq(CardRecordDO::getStoreId, record.getStoreId())
                 .set(CardRecordDO::getDeleted, true));
     }
 
@@ -98,23 +121,44 @@ public class CardRecordServiceImpl implements CardRecordService {
         throw exception(CARD_RECORD_NOT_ALLOW_DELETE);
     }
 
-    private void validateCardRecordExists(Long id) {
-        if (cardRecordMapper.selectById(id) == null) {
+    private void requireStorePermission(Long storeId) {
+        if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+    }
+
+    private CardRecordDO getAuthorizedRecord(Long id) {
+        CardRecordDO record = cardRecordMapper.selectById(id);
+        if (record == null) {
             throw exception(CARD_RECORD_NOT_EXISTS);
         }
+        requireStorePermission(record.getStoreId());
+        return record;
     }
 
     @Override
     public CardRecordDO getCardRecord(Long id) {
-        validateCardRecordExists(id);
-        CardRecordDO cardRecord = cardRecordMapper.selectById(id);
+        CardRecordDO cardRecord = getAuthorizedRecord(id);
         fillDisplayFields(Collections.singletonList(cardRecord));
         return cardRecord;
     }
 
     @Override
     public CardRecordDO getCardRecordByCardNumber(String storeId,String cardNumber) {
+        Long targetStoreId;
+        try {
+            targetStoreId = Long.valueOf(storeId);
+        } catch (RuntimeException e) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+        requireStorePermission(targetStoreId);
         CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumber(storeId,cardNumber);
+        if (cardRecord == null) {
+            return new CardRecordDO();
+        }
+        if (!Objects.equals(targetStoreId, cardRecord.getStoreId())) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
         List<CardRecordDO> list = new ArrayList<>();
         list.add(cardRecord);
         fillDisplayFields(list);
@@ -126,7 +170,19 @@ public class CardRecordServiceImpl implements CardRecordService {
         // 查询条件由 Mapper 在同一条 SQL 中统一组合。
         // 不再先使用 like 查询订单/房间并转换成 ID 集合，避免模糊匹配扩大结果范围，
         // 也避免“预查询结果”和最终分页 SQL 的条件口径不一致。
-        PageResult<CardRecordDO> pageResult = cardRecordMapper.selectPage(pageReqVO);
+        PageResult<CardRecordDO> pageResult;
+        if (pageReqVO.getStoreId() != null) {
+            requireStorePermission(pageReqVO.getStoreId());
+            pageResult = cardRecordMapper.selectPage(pageReqVO);
+        } else if (userStoreService.hasGlobalStoreAccess()) {
+            pageResult = cardRecordMapper.selectPage(pageReqVO);
+        } else {
+            List<Long> storeIds = userStoreService.getLoginAuthorizedStoreIds();
+            if (CollUtil.isEmpty(storeIds)) {
+                return PageResult.empty();
+            }
+            pageResult = cardRecordMapper.selectPageInStores(pageReqVO, storeIds);
+        }
         fillDisplayFields(pageResult.getList());
         return pageResult;
     }
@@ -165,7 +221,7 @@ public class CardRecordServiceImpl implements CardRecordService {
 
             record.setOperator(resolveOperator(record));
             RoomDO room = roomMap.get(record.getRoomId());
-            if (room != null) {
+            if (room != null && Objects.equals(room.getStoreId(), record.getStoreId())) {
                 record.setRoomNickNum(room.getNickNum());
                 record.setRoomNum(room.getNum());
                 record.setRoomNo(resolveRoomNo(room));
@@ -185,7 +241,7 @@ public class CardRecordServiceImpl implements CardRecordService {
             normalizeRoomDisplay(record);
 
             LiveOrderDO order = orderMap.get(record.getOrderId());
-            if (order != null) {
+            if (order != null && Objects.equals(order.getStoreId(), record.getStoreId())) {
                 record.setOrderCode(StrUtil.blankToDefault(order.getCode(), String.valueOf(order.getId())));
             }
         }
@@ -219,12 +275,14 @@ public class CardRecordServiceImpl implements CardRecordService {
             }
         }
 
-        if (buildIds.isEmpty()) {
+        Set<Long> storeIds = recordStoreIds(list);
+        if (buildIds.isEmpty() || storeIds.isEmpty()) {
             return new HashMap<>();
         }
 
         List<BuildDO> builds = buildMapper.selectList(
-                new LambdaQueryWrapper<BuildDO>().in(BuildDO::getId, buildIds));
+                new LambdaQueryWrapper<BuildDO>().in(BuildDO::getId, buildIds)
+                        .in(BuildDO::getStoreId, storeIds));
         return builds.stream().collect(Collectors.toMap(BuildDO::getId, Function.identity()));
     }
 
@@ -244,12 +302,14 @@ public class CardRecordServiceImpl implements CardRecordService {
             }
         }
 
-        if (floorIds.isEmpty()) {
+        Set<Long> storeIds = recordStoreIds(list);
+        if (floorIds.isEmpty() || storeIds.isEmpty()) {
             return new HashMap<>();
         }
 
         List<FloorDO> floors = floorMapper.selectList(
-                new LambdaQueryWrapper<FloorDO>().in(FloorDO::getId, floorIds));
+                new LambdaQueryWrapper<FloorDO>().in(FloorDO::getId, floorIds)
+                        .in(FloorDO::getStoreId, storeIds));
         return floors.stream().collect(Collectors.toMap(FloorDO::getId, Function.identity()));
     }
 
@@ -308,6 +368,11 @@ public class CardRecordServiceImpl implements CardRecordService {
         return String.join(",", names);
     }
 
+    private Set<Long> recordStoreIds(List<CardRecordDO> list) {
+        return list.stream().filter(Objects::nonNull).map(CardRecordDO::getStoreId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
     private Map<Long, RoomDO> buildRoomMap(List<CardRecordDO> list) {
         List<Long> roomIds = list.stream()
                 .map(CardRecordDO::getRoomId)
@@ -315,12 +380,14 @@ public class CardRecordServiceImpl implements CardRecordService {
                 .distinct()
                 .collect(Collectors.toList());
 
-        if (CollUtil.isEmpty(roomIds)) {
+        Set<Long> storeIds = recordStoreIds(list);
+        if (CollUtil.isEmpty(roomIds) || storeIds.isEmpty()) {
             return new HashMap<>();
         }
 
         List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
                 .in(RoomDO::getId, roomIds)
+                .in(RoomDO::getStoreId, storeIds)
                 .eq(RoomDO::getDeleted, false));
 
         if (CollUtil.isEmpty(rooms)) {
@@ -339,12 +406,14 @@ public class CardRecordServiceImpl implements CardRecordService {
                 .distinct()
                 .collect(Collectors.toList());
 
-        if (CollUtil.isEmpty(orderIds)) {
+        Set<Long> storeIds = recordStoreIds(list);
+        if (CollUtil.isEmpty(orderIds) || storeIds.isEmpty()) {
             return new HashMap<>();
         }
 
         List<LiveOrderDO> orders = liveOrderMapper.selectList(new LambdaQueryWrapper<LiveOrderDO>()
                 .in(LiveOrderDO::getId, orderIds)
+                .in(LiveOrderDO::getStoreId, storeIds)
                 .eq(LiveOrderDO::getDeleted, false));
 
         if (CollUtil.isEmpty(orders)) {

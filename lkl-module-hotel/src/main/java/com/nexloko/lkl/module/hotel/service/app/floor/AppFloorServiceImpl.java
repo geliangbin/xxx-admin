@@ -16,6 +16,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.service.floor.FloorService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,9 @@ public class AppFloorServiceImpl implements AppFloorService {
      * 批量添加最大数量
      */
     private static final int MAX_BATCH_ADD_COUNT = 200;
+
+    @Resource
+    private UserStoreService userStoreService;
 
     @Resource
     private FloorMapper floorMapper;
@@ -183,6 +187,9 @@ public class AppFloorServiceImpl implements AppFloorService {
     private void validateStoreId(Long storeId) {
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
+        }
+        if (storeId <= 0 || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
     }
 

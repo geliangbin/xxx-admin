@@ -192,10 +192,7 @@ public class LiveOrderController {
     public CommonResult<String> checkOut(@PathVariable("orderId") Long orderId,
                                          @RequestParam("storeId") Long storeId,
                                          @RequestParam(value = "autoCheckout", required = false, defaultValue = "false") Boolean autoCheckout) {
-        if (Boolean.TRUE.equals(autoCheckout)) {
-            liveOrderService.autoCheckOut(orderId, storeId);
-            return success("自动退房成功");
-        }
+        // HTTP callers cannot select the trusted scheduler entry point.
         liveOrderService.checkOut(orderId, storeId);
         return success("退房成功");
     }

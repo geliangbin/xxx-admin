@@ -150,6 +150,12 @@ public class StoreServiceImpl implements StoreService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createStore(StoreSaveReqVO createReqVO) {
+        // 双重校验：除了接口 hotel:store:create 权限，必须为启用的超管或平台管理员。
+        // 防止其他角色误配创建权限，产生无法访问/无授权的新门店。
+        if (!administrationScope.isSuperAdministrator()
+                && !administrationScope.isStoreScopedPlatformAdministrator()) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
         validateStoreBrand(createReqVO.getBrandId(), false);
         normalizeAndValidateStoreName(createReqVO);
         normalizeAndValidateHotelImageLimit(createReqVO);
@@ -177,9 +183,15 @@ public class StoreServiceImpl implements StoreService {
          * 3. 后续可以按部门树实现分店铺用户管理。
          */
         Long deptId = createDeptForStore(store);
-        storeMapper.updateDeptId(store.getId(), deptId);
+        if (storeMapper.updateDeptId(store.getId(), deptId) <= 0) {
+            throw exception(STORE_DEPT_SYNC_FAILED);
+        }
 
-        log.info("[createStore][门店创建成功并同步部门，storeId={}, storeName={}, deptId={}]",
+        // 必须在创建事务中写入：平台管理员第一次建店也能立即看到自己的门店。
+        // 不能调用 assignUserStores：该接口是全量替换授权，且禁止操作人给自己改权限。
+        userStoreService.grantCreatedStoreToCreator(store.getId());
+
+        log.info("[createStore][门店、部门与创建人授权已原子保存，storeId={}, storeName={}, deptId={}]",
                 store.getId(), store.getName(), deptId);
         return store.getId();
     }

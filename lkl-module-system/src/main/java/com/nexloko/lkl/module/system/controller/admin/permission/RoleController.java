@@ -51,7 +51,7 @@ public class RoleController {
     @Operation(summary = "创建角色")
     @PreAuthorize("@ss.hasPermission('system:role:create')")
     public CommonResult<Long> createRole(@Valid @RequestBody RoleSaveReqVO createReqVO) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         return success(roleService.createRole(createReqVO, null));
     }
 
@@ -59,7 +59,7 @@ public class RoleController {
     @Operation(summary = "修改角色")
     @PreAuthorize("@ss.hasPermission('system:role:update')")
     public CommonResult<Boolean> updateRole(@Valid @RequestBody RoleSaveReqVO updateReqVO) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         roleService.updateRole(updateReqVO);
         return success(true);
     }
@@ -69,7 +69,7 @@ public class RoleController {
     @Parameter(name = "id", description = "角色编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('system:role:delete')")
     public CommonResult<Boolean> deleteRole(@RequestParam("id") Long id) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         roleService.deleteRole(id);
         return success(true);
     }
@@ -79,7 +79,7 @@ public class RoleController {
     @Parameter(name = "ids", description = "编号列表", required = true)
     @PreAuthorize("@ss.hasPermission('system:role:delete')")
     public CommonResult<Boolean> deleteRoleList(@RequestParam("ids") List<Long> ids) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         roleService.deleteRoleList(ids);
         return success(true);
     }

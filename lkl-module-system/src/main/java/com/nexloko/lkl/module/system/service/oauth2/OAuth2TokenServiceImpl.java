@@ -5,12 +5,12 @@ import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.common.enums.UserTypeEnum;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.exception.enums.GlobalErrorCodeConstants;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.date.DateUtils;
-import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.framework.security.core.LoginUser;
 import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
 import com.nexloko.lkl.framework.tenant.core.util.TenantUtils;
@@ -61,6 +61,7 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OAuth2AccessTokenDO createAccessToken(Long userId, Integer userType, String clientId, List<String> scopes) {
+        validateTokenUser(userId, userType);
         OAuth2ClientDO clientDO = oauth2ClientService.validOAuthClientFromCache(clientId);
         // 创建刷新令牌
         OAuth2RefreshTokenDO refreshTokenDO = createOAuth2RefreshToken(userId, userType, clientDO, scopes);
@@ -83,18 +84,17 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             throw exception0(GlobalErrorCodeConstants.BAD_REQUEST.getCode(), "刷新令牌的客户端编号不正确");
         }
 
-        // 移除相关的访问令牌
-        List<OAuth2AccessTokenDO> accessTokenDOs = oauth2AccessTokenMapper.selectListByRefreshToken(refreshToken);
-        if (CollUtil.isNotEmpty(accessTokenDOs)) {
-            oauth2AccessTokenMapper.deleteByIds(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getId));
-            oauth2AccessTokenRedisDAO.deleteList(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getAccessToken));
-        }
+        // Token 查询忽略请求中的物业头，用户状态和令牌写入必须使用令牌自身的物业。
+        TenantUtils.execute(refreshTokenDO.getTenantId(), () -> {
+            validateTokenUser(refreshTokenDO.getUserId(), refreshTokenDO.getUserType());
+            removeAccessTokensByRefreshToken(refreshToken);
 
-        // 已过期的情况下，删除刷新令牌
-        if (DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
-            oauth2RefreshTokenMapper.deleteById(refreshTokenDO.getId());
-            throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "刷新令牌已过期");
-        }
+            // 已过期的情况下，删除刷新令牌
+            if (DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
+                oauth2RefreshTokenMapper.deleteById(refreshTokenDO.getId());
+                throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "刷新令牌已过期");
+            }
+        });
 
         // 创建访问令牌
         return createOAuth2AccessToken(refreshTokenDO, clientDO);
@@ -105,20 +105,16 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         // 优先从 Redis 中获取
         OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenRedisDAO.get(accessToken);
         if (accessTokenDO != null) {
+            // 旧版本曾把 refresh_token 转为 access_token 缓存；升级后也必须拒绝这些缓存。
+            if (ObjectUtil.equal(accessToken, accessTokenDO.getRefreshToken())) {
+                oauth2AccessTokenRedisDAO.delete(accessToken);
+                return null;
+            }
             return accessTokenDO;
         }
 
         // 获取不到，从 MySQL 中获取访问令牌
         accessTokenDO = oauth2AccessTokenMapper.selectByAccessToken(accessToken);
-        if (accessTokenDO == null) {
-            // 特殊：从 MySQL 中获取刷新令牌。原因：解决部分场景不方便刷新访问令牌场景
-            // 例如说，积木报表只允许传递 token，不允许传递 refresh_token，导致无法刷新访问令牌
-            // 再例如说，前端 WebSocket 的 token 直接跟在 url 上，无法传递 refresh_token
-            OAuth2RefreshTokenDO refreshTokenDO = oauth2RefreshTokenMapper.selectByRefreshToken(accessToken);
-            if (refreshTokenDO != null && !DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
-                accessTokenDO = convertToAccessToken(refreshTokenDO);
-            }
-        }
 
         // 如果在 MySQL 存在，则往 Redis 中写入
         if (accessTokenDO != null && !DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
@@ -139,8 +135,24 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
 
         // 兼容历史 token：旧 token 的 userInfo 里只有 nickname / deptId，没有 username。
         // 这里在校验 token 时自动补齐，避免用户不重新登录时自动填充仍然拿不到 username。
-        fillAccessTokenUserInfoIfNecessary(accessTokenDO);
+        TenantUtils.execute(accessTokenDO.getTenantId(), () -> {
+            validateTokenUser(accessTokenDO.getUserId(), accessTokenDO.getUserType());
+            fillAccessTokenUserInfoIfNecessary(accessTokenDO);
+        });
         return accessTokenDO;
+    }
+
+    /** ADMIN 和 MEMBER 当前共用 system_users；客户端凭据的 userId=0 不对应真人账号。 */
+    private void validateTokenUser(Long userId, Integer userType) {
+        if (userId == null || userId <= 0
+                || (!UserTypeEnum.ADMIN.getValue().equals(userType)
+                && !UserTypeEnum.MEMBER.getValue().equals(userType))) {
+            return;
+        }
+        AdminUserDO user = adminUserService.getUser(userId);
+        if (user == null || Boolean.TRUE.equals(user.getDeleted()) || !CommonStatusEnum.isEnable(user.getStatus())) {
+            throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "用户不存在或已停用");
+        }
     }
 
     /**
@@ -178,28 +190,47 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         // 删除访问令牌
         OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenMapper.selectByAccessToken(accessToken);
         if (accessTokenDO == null) {
+            oauth2AccessTokenRedisDAO.delete(accessToken);
             return null;
         }
-        oauth2AccessTokenMapper.deleteById(accessTokenDO.getId());
-        oauth2AccessTokenRedisDAO.delete(accessToken);
-        // 删除刷新令牌
-        oauth2RefreshTokenMapper.deleteByRefreshToken(accessTokenDO.getRefreshToken());
+        TenantUtils.execute(accessTokenDO.getTenantId(), () -> {
+            oauth2AccessTokenMapper.deleteById(accessTokenDO.getId());
+            oauth2AccessTokenRedisDAO.delete(accessToken);
+            // 同一刷新令牌可能因并发续期产生多个访问令牌，退出时一并撤销。
+            removeAccessTokensByRefreshToken(accessTokenDO.getRefreshToken());
+            oauth2RefreshTokenMapper.deleteByRefreshToken(accessTokenDO.getRefreshToken());
+        });
         return accessTokenDO;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void removeAccessToken(Long userId, Integer userType) {
         List<OAuth2AccessTokenDO> accessTokens = oauth2AccessTokenMapper.selectListByUserIdAndUserType(userId, userType);
-        if (CollUtil.isEmpty(accessTokens)) {
-            return;
-        }
         accessTokens.forEach(accessToken -> {
             // 删除访问令牌
             oauth2AccessTokenMapper.deleteById(accessToken.getId());
             oauth2AccessTokenRedisDAO.delete(accessToken.getAccessToken());
             // 删除刷新令牌
             oauth2RefreshTokenMapper.deleteByRefreshToken(accessToken.getRefreshToken());
+            oauth2AccessTokenRedisDAO.delete(accessToken.getRefreshToken());
         });
+        // 访问令牌已被清理或过期时，仍须撤销剩余的刷新令牌。
+        List<OAuth2RefreshTokenDO> refreshTokens = oauth2RefreshTokenMapper.selectList(
+                OAuth2RefreshTokenDO::getUserId, userId, OAuth2RefreshTokenDO::getUserType, userType);
+        refreshTokens.forEach(refreshToken -> {
+            oauth2RefreshTokenMapper.deleteByRefreshToken(refreshToken.getRefreshToken());
+            oauth2AccessTokenRedisDAO.delete(refreshToken.getRefreshToken());
+        });
+    }
+
+    private void removeAccessTokensByRefreshToken(String refreshToken) {
+        List<OAuth2AccessTokenDO> accessTokens = oauth2AccessTokenMapper.selectListByRefreshToken(refreshToken);
+        if (CollUtil.isNotEmpty(accessTokens)) {
+            oauth2AccessTokenMapper.deleteByIds(convertSet(accessTokens, OAuth2AccessTokenDO::getId));
+            oauth2AccessTokenRedisDAO.deleteList(convertSet(accessTokens, OAuth2AccessTokenDO::getAccessToken));
+        }
+        oauth2AccessTokenRedisDAO.delete(refreshToken);
     }
 
     @Override
@@ -210,7 +241,6 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     private OAuth2AccessTokenDO createOAuth2AccessToken(OAuth2RefreshTokenDO refreshTokenDO, OAuth2ClientDO clientDO) {
         OAuth2AccessTokenDO accessTokenDO = new OAuth2AccessTokenDO().setAccessToken(generateAccessToken())
                 .setUserId(refreshTokenDO.getUserId()).setUserType(refreshTokenDO.getUserType())
-                .setUserInfo(buildUserInfo(refreshTokenDO.getUserId(), refreshTokenDO.getUserType()))
                 .setClientId(clientDO.getClientId()).setScopes(refreshTokenDO.getScopes())
                 .setRefreshToken(refreshTokenDO.getRefreshToken())
                 .setExpiresTime(LocalDateTime.now().plusSeconds(
@@ -222,9 +252,12 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             tenantId = TenantContextHolder.getTenantId();
         }
         accessTokenDO.setTenantId(tenantId);
-        oauth2AccessTokenMapper.insert(accessTokenDO);
-        // 记录到 Redis 中
-        oauth2AccessTokenRedisDAO.set(accessTokenDO);
+        TenantUtils.execute(tenantId, () -> {
+            accessTokenDO.setUserInfo(buildUserInfo(refreshTokenDO.getUserId(), refreshTokenDO.getUserType()));
+            oauth2AccessTokenMapper.insert(accessTokenDO);
+            // 记录到 Redis 中
+            oauth2AccessTokenRedisDAO.set(accessTokenDO);
+        });
         return accessTokenDO;
     }
 
@@ -236,14 +269,6 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
                         UserTypeEnum.MEMBER.getValue().equals(userType) ? 31536000L : clientDO.getRefreshTokenValiditySeconds()));
         oauth2RefreshTokenMapper.insert(refreshToken);
         return refreshToken;
-    }
-
-    private OAuth2AccessTokenDO convertToAccessToken(OAuth2RefreshTokenDO refreshTokenDO) {
-        OAuth2AccessTokenDO accessTokenDO = BeanUtils.toBean(refreshTokenDO, OAuth2AccessTokenDO.class)
-                .setAccessToken(refreshTokenDO.getRefreshToken());
-        TenantUtils.execute(refreshTokenDO.getTenantId(),
-                        () -> accessTokenDO.setUserInfo(buildUserInfo(refreshTokenDO.getUserId(), refreshTokenDO.getUserType())));
-        return accessTokenDO;
     }
 
     /**

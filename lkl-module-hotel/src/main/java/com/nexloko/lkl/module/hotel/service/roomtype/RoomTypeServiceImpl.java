@@ -17,6 +17,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -46,6 +47,9 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 @Service
 @Validated
 public class RoomTypeServiceImpl implements RoomTypeService {
+
+    @Resource
+    private UserStoreService userStoreService;
 
     @Resource
     private RoomTypeMapper roomTypeMapper;
@@ -282,6 +286,9 @@ public class RoomTypeServiceImpl implements RoomTypeService {
         if (Objects.isNull(storeId)) {
             throw exception(ROOM_TYPE_NOT_EXISTS);
         }
+        if (storeId <= 0 || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
     }
 
     /**
@@ -292,7 +299,8 @@ public class RoomTypeServiceImpl implements RoomTypeService {
      * 必须根据 id + storeId 查询，避免跨门店操作。
      */
     private RoomTypeDO validateRoomTypeExists(Long id, Long storeId) {
-        if (Objects.isNull(id) || Objects.isNull(storeId)) {
+        validateStoreId(storeId);
+        if (Objects.isNull(id)) {
             throw exception(ROOM_TYPE_NOT_EXISTS);
         }
 

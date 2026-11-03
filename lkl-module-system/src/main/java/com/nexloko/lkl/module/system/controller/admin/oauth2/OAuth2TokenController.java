@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
 import com.nexloko.lkl.module.system.enums.logger.LoginLogTypeEnum;
 import com.nexloko.lkl.module.system.service.auth.AdminAuthService;
 import com.nexloko.lkl.module.system.service.oauth2.OAuth2TokenService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,11 +31,14 @@ public class OAuth2TokenController {
     private OAuth2TokenService oauth2TokenService;
     @Resource
     private AdminAuthService authService;
+    @Resource
+    private UserAdministrationScope administrationScope;
 
     @GetMapping("/page")
     @Operation(summary = "获得访问令牌分页", description = "只返回有效期内的")
     @PreAuthorize("@ss.hasPermission('system:oauth2-token:page')")
     public CommonResult<PageResult<OAuth2AccessTokenRespVO>> getAccessTokenPage(@Valid OAuth2AccessTokenPageReqVO reqVO) {
+        administrationScope.assertSuperAdministrator();
         PageResult<OAuth2AccessTokenDO> pageResult = oauth2TokenService.getAccessTokenPage(reqVO);
         return success(BeanUtils.toBean(pageResult, OAuth2AccessTokenRespVO.class));
     }
@@ -44,6 +48,7 @@ public class OAuth2TokenController {
     @Parameter(name = "accessToken", description = "访问令牌", required = true, example = "tudou")
     @PreAuthorize("@ss.hasPermission('system:oauth2-token:delete')")
     public CommonResult<Boolean> deleteAccessToken(@RequestParam("accessToken") String accessToken) {
+        administrationScope.assertSuperAdministrator();
         authService.logout(accessToken, LoginLogTypeEnum.LOGOUT_DELETE.getType());
         return success(true);
     }
@@ -53,6 +58,7 @@ public class OAuth2TokenController {
     @Parameter(name = "accessTokens", description = "访问令牌数组", required = true)
     @PreAuthorize("@ss.hasPermission('system:oauth2-token:delete')")
     public CommonResult<Boolean> deleteAccessTokenList(@RequestParam("accessTokens") List<String> accessTokens) {
+        administrationScope.assertSuperAdministrator();
         accessTokens.forEach(accessToken ->
                 authService.logout(accessToken, LoginLogTypeEnum.LOGOUT_DELETE.getType()));
         return success(true);

@@ -16,6 +16,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
 import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -51,6 +52,9 @@ public class FloorServiceImpl implements FloorService {
     private static final String FLOOR_CODE_UNIQUE_INDEX = "uk_h_floor_code";
 
     @Resource
+    private UserStoreService userStoreService;
+
+    @Resource
     private FloorMapper floorMapper;
 
     @Resource
@@ -60,23 +64,9 @@ public class FloorServiceImpl implements FloorService {
     private RoomMapper roomMapper;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long createFloor(FloorSaveReqVO createReqVO) {
-        // 1. 校验楼栋是否存在
-        validateBuildExists(createReqVO.getBuildId());
-
-        // 2. 校验同楼栋下楼层号是否重复
-        validateFloorNumberUnique(createReqVO.getBuildId(), createReqVO.getFloorNumber(), null);
-
-        // 3. 新增。code 由后端统一生成，前端不能指定。
-        FloorDO floor = BeanUtils.toBean(createReqVO, FloorDO.class);
-        floor.setCode(null);
-        floor.setBitNumber(resolveFloorBitNumberForCreate(
-                createReqVO.getStoreId(),
-                createReqVO.getBuildId(),
-                createReqVO.getBitNumber()
-        ));
-        insertFloorWithGeneratedCode(floor);
-        return floor.getId();
+        return createFloor(BeanUtils.toBean(createReqVO, FloorCreateReqVO.class));
     }
 
     /**
@@ -86,7 +76,8 @@ public class FloorServiceImpl implements FloorService {
     @Transactional(rollbackFor = Exception.class)
     public Integer batchAddFloors(FloorBatchSaveReqVO batchReqVO) {
         // 1. 校验楼栋是否存在
-        validateBuildExists(batchReqVO.getBuildId());
+        validateStoreId(batchReqVO.getStoreId());
+        validateBuildBelongsToStore(batchReqVO.getBuildId(), batchReqVO.getStoreId());
 
         // 2. 校验起始楼层和结束楼层
         if (batchReqVO.getStartFloor() > batchReqVO.getEndFloor()) {
@@ -166,44 +157,10 @@ public class FloorServiceImpl implements FloorService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateFloor(FloorSaveReqVO updateReqVO) {
-        // 1. 校验楼层是否存在
-        validateFloorExists(updateReqVO.getId());
-
-        // 2. 校验楼栋是否存在
-        validateBuildExists(updateReqVO.getBuildId());
-
-        // 3. 校验同楼栋下楼层号是否重复（排除自己）
-        validateFloorNumberUnique(updateReqVO.getBuildId(), updateReqVO.getFloorNumber(), updateReqVO.getId());
-
-        // 4. 更新。映射编号为空时保留旧值；旧值也为空时自动分配 1~16 未占用编号。
-        FloorDO oldFloor = floorMapper.selectById(updateReqVO.getId());
-        FloorDO updateObj = BeanUtils.toBean(updateReqVO, FloorDO.class);
-        updateObj.setBitNumber(resolveFloorBitNumberForUpdate(
-                updateReqVO.getStoreId(),
-                updateReqVO.getBuildId(),
-                updateReqVO.getBitNumber(),
-                oldFloor == null ? null : oldFloor.getBitNumber(),
-                updateReqVO.getId()
-        ));
-        int updateCount = floorMapper.updateById(updateObj);
-        if (updateCount <= 0) {
-            throw exception(FLOOR_UPDATE_FAILED);
-        }
-    }
-
-
-    private void validateFloorExists(Long id) {
-        if (floorMapper.selectById(id) == null) {
-            throw exception(FLOOR_NOT_EXISTS);
-        }
-    }
-
-    private void validateBuildExists(Long buildId) {
-        BuildDO buildDO = buildMapper.selectById(buildId);
-        if (buildDO == null) {
-            throw exception(BUILD_NOT_EXISTS);
-        }
+        // The canonical path uses id + authorized store and cannot relocate a foreign row.
+        updateFloor(BeanUtils.toBean(updateReqVO, FloorUpdateReqVO.class));
     }
 
     /**
@@ -237,6 +194,7 @@ public class FloorServiceImpl implements FloorService {
             return Collections.emptyList();
         }
 
+        validateStoreId(storeId);
         // 1. 先根据门店ID查询楼栋列表
         List<BuildDO> buildList = buildMapper.selectListByStoreId(storeId);
         if (CollUtil.isEmpty(buildList)) {
@@ -782,6 +740,9 @@ public class FloorServiceImpl implements FloorService {
     private void validateStoreId(Long storeId) {
         if (storeId == null) {
             throw exception(STORE_ID_REQUIRED);
+        }
+        if (storeId <= 0 || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
     }
 

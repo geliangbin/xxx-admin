@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.system.controller.admin.permission.vo.menu.MenuSav
 import com.nexloko.lkl.module.system.controller.admin.permission.vo.menu.MenuSimpleRespVO;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.MenuDO;
 import com.nexloko.lkl.module.system.service.permission.MenuService;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,11 +32,14 @@ public class MenuController {
 
     @Resource
     private MenuService menuService;
+    @Resource
+    private UserAdministrationScope administrationScope;
 
     @PostMapping("/create")
     @Operation(summary = "创建菜单")
     @PreAuthorize("@ss.hasPermission('system:menu:create')")
     public CommonResult<Long> createMenu(@Valid @RequestBody MenuSaveVO createReqVO) {
+        administrationScope.assertSuperAdministrator();
         Long menuId = menuService.createMenu(createReqVO);
         return success(menuId);
     }
@@ -44,6 +48,7 @@ public class MenuController {
     @Operation(summary = "修改菜单")
     @PreAuthorize("@ss.hasPermission('system:menu:update')")
     public CommonResult<Boolean> updateMenu(@Valid @RequestBody MenuSaveVO updateReqVO) {
+        administrationScope.assertSuperAdministrator();
         menuService.updateMenu(updateReqVO);
         return success(true);
     }
@@ -53,6 +58,7 @@ public class MenuController {
     @Parameter(name = "id", description = "菜单编号", required= true, example = "1024")
     @PreAuthorize("@ss.hasPermission('system:menu:delete')")
     public CommonResult<Boolean> deleteMenu(@RequestParam("id") Long id) {
+        administrationScope.assertSuperAdministrator();
         menuService.deleteMenu(id);
         return success(true);
     }
@@ -62,6 +68,7 @@ public class MenuController {
     @Parameter(name = "ids", description = "编号列表", required = true)
     @PreAuthorize("@ss.hasPermission('system:menu:delete')")
     public CommonResult<Boolean> deleteMenuList(@RequestParam("ids") List<Long> ids) {
+        administrationScope.assertSuperAdministrator();
         menuService.deleteMenuList(ids);
         return success(true);
     }

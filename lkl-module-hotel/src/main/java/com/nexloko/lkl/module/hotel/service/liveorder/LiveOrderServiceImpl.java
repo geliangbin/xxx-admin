@@ -46,6 +46,7 @@ import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -123,6 +124,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             "入住中", "在住", "住客", "已入住", "占用");
 
     @Resource
+    private UserStoreService userStoreService;
+
+    @Resource
     private LiveOrderMapper liveOrderMapper;
 
     @Resource
@@ -175,6 +179,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (createReqVO == null) {
             throw exception(LIVE_ORDER_REQ_REQUIRED);
         }
+        requireStorePermission(createReqVO.getStoreId());
         validateLiveTimeForCreate(createReqVO.getLiveInAt(), createReqVO.getLiveOutAt());
         validateRoomBelongsToStore(createReqVO.getRoomId(), createReqVO.getStoreId());
 
@@ -598,6 +603,12 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         return status == null ? "--" : String.valueOf(status);
     }
 
+    private void requireStorePermission(Long storeId) {
+        if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+    }
+
     private LiveOrderDO validateLiveOrderExists(Long id, Long storeId) {
         if (id == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);
@@ -616,6 +627,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
             throw exception(LIVE_ORDER_NOT_EXISTS);
         }
 
+        requireStorePermission(liveOrder.getStoreId());
         return liveOrder;
     }
 
@@ -649,7 +661,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                 OperationType.DELETE_ORDER,
                 "删除订单，删除时间：" + formatDateTime(now)
                         + "，订单编号：" + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId())));
-        liveOrderMapper.deleteById(id);
+        liveOrderMapper.delete(new LambdaQueryWrapper<LiveOrderDO>()
+                .eq(LiveOrderDO::getId, id)
+                .eq(LiveOrderDO::getStoreId, liveOrder.getStoreId()));
     }
 
     @Override
@@ -658,8 +672,9 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (CollUtil.isEmpty(ids)) {
             return;
         }
-        for (Long id : ids) {
-            LiveOrderDO liveOrder = validateLiveOrderExists(id);
+        // Authorize the entire batch before any audit or mutation is written.
+        List<LiveOrderDO> orders = ids.stream().map(this::validateLiveOrderExists).collect(Collectors.toList());
+        for (LiveOrderDO liveOrder : orders) {
             LocalDateTime now = LocalDateTime.now();
             operationLogService.createOperationLog(
                     liveOrder.getStoreId(),
@@ -669,7 +684,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
                             + "，订单编号："
                             + StrUtil.blankToDefault(liveOrder.getCode(), String.valueOf(liveOrder.getId())));
         }
-        liveOrderMapper.deleteByIds(ids);
+        liveOrderMapper.delete(new LambdaQueryWrapper<LiveOrderDO>()
+                .in(LiveOrderDO::getId, ids)
+                .in(LiveOrderDO::getStoreId, orders.stream().map(LiveOrderDO::getStoreId)
+                        .collect(Collectors.toSet())));
     }
 
     /**
@@ -680,17 +698,29 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         if (liveOrder == null) {
             throw exception(LIVE_ORDER_NOT_EXISTS);
         }
+        requireStorePermission(liveOrder.getStoreId());
         return liveOrder;
     }
 
     @Override
     public LiveOrderDO getLiveOrder(Long id) {
-        return liveOrderMapper.selectById(id);
+        return validateLiveOrderExists(id);
     }
 
     @Override
     public PageResult<LiveOrderDO> getLiveOrderPage(LiveOrderPageReqVO pageReqVO) {
-        return liveOrderMapper.selectPage(pageReqVO);
+        if (pageReqVO.getStoreId() != null) {
+            requireStorePermission(pageReqVO.getStoreId());
+            return liveOrderMapper.selectPage(pageReqVO);
+        }
+        if (userStoreService.hasGlobalStoreAccess()) {
+            return liveOrderMapper.selectPage(pageReqVO);
+        }
+        List<Long> storeIds = userStoreService.getLoginAuthorizedStoreIds();
+        if (CollUtil.isEmpty(storeIds)) {
+            return PageResult.empty();
+        }
+        return liveOrderMapper.selectPageInStores(pageReqVO, storeIds);
     }
 
     /**
@@ -709,6 +739,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(readOnly = true)
     public LiveOrderDetailVO getDetailInfo(Long id, Long storeId) {
+        requireStorePermission(storeId);
         // ================================
         // 一、基础参数校验
         // ================================
@@ -798,6 +829,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional()
     public RoomDetailRespVO getRoomDetailByLiveOrderId(Long liveOrderId, Long storeId) {
+        requireStorePermission(storeId);
         if (liveOrderId == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);
         }
@@ -1032,6 +1064,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(readOnly = true)
     public PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(RoomLockLogPageReqVO reqVO) {
+        requireStorePermission(reqVO == null ? null : reqVO.getStoreId());
         if (reqVO == null || reqVO.getStoreId() == null) {
             throw exception(LIVE_ORDER_STORE_ID_REQUIRED);
         }
@@ -1120,6 +1153,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(readOnly = true)
     public PageResult<RoomLockLogPageRespVO> getRoomLockLogPage(Long liveOrderId, RoomLockLogPageReqVO reqVO) {
+        requireStorePermission(reqVO == null ? null : reqVO.getStoreId());
         if (liveOrderId == null) {
             throw exception(LIVE_ORDER_ID_REQUIRED);
         }
@@ -1531,6 +1565,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long changeRoom(LiveOrderChangeRoomReqVO reqVO) {
+        requireStorePermission(reqVO == null ? null : reqVO.getStoreId());
 
         // ============================================================
         // 1. 基础参数校验：校验请求对象、门店ID、原入住单ID、新房间ID
@@ -2204,6 +2239,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void checkOut(Long orderId, Long storeId) {
+        requireStorePermission(storeId);
         doCheckOut(orderId, storeId, OperationType.MANUAL_CHECK_OUT);
     }
 
@@ -2304,6 +2340,19 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long addGuest(LiveOrderGuestAddReqVO reqVO) {
+        requireStorePermission(reqVO == null ? null : reqVO.getStoreId());
+        return doAddGuest(reqVO);
+    }
+
+    /** Legacy public QR flow; phone verification is performed by its dedicated controller.
+     *  A signed order invitation is still required to close that separately documented boundary. */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long addGuestFromQrcode(LiveOrderGuestAddReqVO reqVO) {
+        return doAddGuest(reqVO);
+    }
+
+    private Long doAddGuest(LiveOrderGuestAddReqVO reqVO) {
         if (reqVO == null) {
             throw exception(LIVE_ORDER_REQ_REQUIRED);
         }
@@ -2425,6 +2474,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void checkOutGuest(Long guestId, Long storeId) {
+        requireStorePermission(storeId);
         LocalDateTime now = LocalDateTime.now();
 
         if (guestId == null) {
@@ -2562,6 +2612,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void continueStay(LiveOrderContinueStayReqVO reqVO) {
+        requireStorePermission(reqVO == null ? null : reqVO.getStoreId());
         log.info("[continueStay] 开始续住，storeId={}, orderId={}, roomId={}, extendStayTime={}, workOrderId={}, chatId={}",
                 reqVO != null ? reqVO.getStoreId() : null,
                 reqVO != null ? reqVO.getOrderId() : null,
@@ -3169,6 +3220,7 @@ public class LiveOrderServiceImpl implements LiveOrderService {
 
     @Override
     public LiveOrderQrcodeRespVO addGuestQrcode(LiveOrderQrcodeReqVO reqVO) {
+        validateLiveOrderExists(reqVO.getOrderId(), reqVO.getStoreId());
         LiveOrderQrcodeRespVO respVO = new LiveOrderQrcodeRespVO();
         // 小程序码的 page 参数需要使用分包路径
         String pagePath = "subpackages/store/pages/live/scanAddGuest/scanAddGuest";

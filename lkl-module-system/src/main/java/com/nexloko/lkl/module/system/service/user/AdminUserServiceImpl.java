@@ -222,6 +222,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         AdminUserDO updateObj = new AdminUserDO().setId(id);
         updateObj.setPassword(encodePassword(reqVO.getNewPassword())); // 加密密码
         userMapper.updateById(updateObj);
+        revokeUserSessions(id);
     }
 
     @Override
@@ -252,7 +253,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("user", user);
-        LogRecordContext.putVariable("newPassword", updateObj.getPassword());
+        revokeUserSessions(id);
     }
 
     @Override
@@ -268,8 +269,13 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         // 如果是禁用用户，则删除其 Token 信息
         if (CommonStatusEnum.isDisable(status)) {
-            oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
+            revokeUserSessions(id);
         }
+    }
+
+    private void revokeUserSessions(Long id) {
+        oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
+        oauth2TokenService.removeAccessToken(id, UserTypeEnum.MEMBER.getValue());
     }
 
     @Override
@@ -741,7 +747,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(rollbackFor = Exception.class) // 添加事务，异常则回滚所有导入
     public UserImportRespVO importUserList(List<UserImportExcelVO> importUsers, boolean isUpdateSupport) {
-        administrationScope.assertPlatformOperation();
+        // The legacy spreadsheet has no complete role/store grants; only the global operator may use it.
+        administrationScope.assertSuperAdministrator();
         // 1.1 参数校验
         if (CollUtil.isEmpty(importUsers)) {
             throw exception(USER_IMPORT_LIST_IS_EMPTY);

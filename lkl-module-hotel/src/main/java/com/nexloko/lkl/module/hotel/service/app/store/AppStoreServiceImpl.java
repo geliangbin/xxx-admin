@@ -36,7 +36,7 @@ public class AppStoreServiceImpl implements AppStoreService {
     public List<StoreDO> getStoreList(String name) {
         List<Long> visibleStoreIds = getCurrentUserVisibleStoreIds();
 
-        if (visibleStoreIds != null && CollUtil.isEmpty(visibleStoreIds)) {
+        if (CollUtil.isEmpty(visibleStoreIds)) {
             log.info("[getStoreList][当前用户没有任何授权门店，返回空列表][userId={}]",
                     SecurityFrameworkUtils.getLoginUserId());
             return Collections.emptyList();
@@ -50,9 +50,7 @@ public class AppStoreServiceImpl implements AppStoreService {
         }
 
         // 根据可见门店过滤
-        if (visibleStoreIds != null) {
-            queryWrapper.in(StoreDO::getId, visibleStoreIds);
-        }
+        queryWrapper.in(StoreDO::getId, visibleStoreIds);
 
         queryWrapper.orderByDesc(StoreDO::getId);
 
@@ -69,32 +67,9 @@ public class AppStoreServiceImpl implements AppStoreService {
             return Collections.emptyList();
         }
 
-        /*
-         * 平台层角色：返回 null 表示不追加 store_id IN 条件。
-         * 统一按角色判断，不能再通过配置中的固定用户 ID 判断。
-         */
-        if (userStoreService.isPlatformRoleUser(userId)) {
-            log.info("[getCurrentUserVisibleStoreIds][当前用户是平台层角色，可访问全部门店][userId={}]", userId);
-            return null;
-        }
-
-        /*
-         * 普通员工：
-         * 只查询 system_user_store 授权表。
-         *
-         * 注意：
-         * 这里不再拼 tenant_id。
-         */
-        List<Long> storeIds = userStoreService.getAuthorizedStoreIds(userId);
-
-        if (CollUtil.isEmpty(storeIds)) {
-            log.warn("[getCurrentUserVisibleStoreIds][普通员工没有授权门店][userId={}]", userId);
-            return Collections.emptyList();
-        }
-
-        log.info("[getCurrentUserVisibleStoreIds][普通员工授权门店ID][userId={}, storeIds={}]",
-                userId, storeIds);
-
-        return storeIds;
+        // Effective IDs include all existing stores only for an enabled super administrator.
+        // A null/empty scope never represents global visibility.
+        List<Long> storeIds = userStoreService.getLoginAuthorizedStoreIds();
+        return CollUtil.isEmpty(storeIds) ? Collections.emptyList() : storeIds;
     }
 }

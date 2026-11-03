@@ -133,6 +133,8 @@ public class AppLiveOrderController {
 
         reqVO.setPhone(phone);
         reqVO.setName(name);
+        // A public scan adds a co-guest; the caller cannot promote their own primary flag.
+        reqVO.setIsMain(0);
 
         log.info("[addGuestQrcode][扫码添加同住人，storeId={}, orderId={}, phone={}, name={}]",
                 reqVO.getStoreId(),
@@ -140,7 +142,7 @@ public class AppLiveOrderController {
                 maskPhone(phone),
                 name);
 
-        return success(liveOrderService.addGuest(reqVO));
+        return success(liveOrderService.addGuestFromQrcode(reqVO));
     }
 
     @PutMapping("/update")

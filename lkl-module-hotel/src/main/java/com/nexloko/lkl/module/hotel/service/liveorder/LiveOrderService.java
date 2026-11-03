@@ -134,6 +134,10 @@ public interface LiveOrderService {
      */
     Long addGuest(LiveOrderGuestAddReqVO reqVO);
 
+    /** Legacy public QR-only entry: caller must first verify the WeChat phone code.
+     *  This boundary still needs a signed invitation capability; do not use for B/admin APIs. */
+    Long addGuestFromQrcode(LiveOrderGuestAddReqVO reqVO);
+
     /**
      * 查询入住单下的入住人列表
      */

@@ -23,6 +23,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.cardrecord.CardRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
@@ -31,6 +32,7 @@ import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.roomextension.RoomExtensionService;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
@@ -63,6 +65,12 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 @Validated
 @Slf4j
 public class CardServiceImpl implements CardService {
+
+    @Resource
+    private UserStoreService userStoreService;
+
+    @Resource
+    private RoomMapper roomMapper;
 
     @Resource
     private OAuth2AccessTokenRedisDAO oAuth2AccessTokenRedisDAO;
@@ -124,6 +132,7 @@ public class CardServiceImpl implements CardService {
 
     @Override
     public DeleteProductionCardRespVO buildCard(RoomExtension roomExtension) {
+        requireStorePermission(roomExtension == null ? null : roomExtension.getStoreId());
         long startTime = System.currentTimeMillis();
         String traceId = buildTraceId("NEW-CARD");
         log.info("====================【开卡接口开始 traceId={}】====================", traceId);
@@ -724,8 +733,44 @@ public class CardServiceImpl implements CardService {
         return new ArrayList<String>(set);
     }
 
+    private void requireStorePermission(Long storeId) {
+        if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
+        }
+    }
+
+    private void validateCallbackTarget(CardRecordDO record) {
+        requireStorePermission(record == null ? null : record.getStoreId());
+        if (record.getOrderId() != null) {
+            LiveOrderDO order = liveOrderMapper.selectById(record.getOrderId());
+            if (order == null || Boolean.TRUE.equals(order.getDeleted())
+                    || !Objects.equals(order.getStoreId(), record.getStoreId())
+                    || (record.getRoomId() != null && !Objects.equals(order.getRoomId(), record.getRoomId()))) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
+        if (record.getRoomId() != null) {
+            RoomDO room = roomMapper.selectById(record.getRoomId());
+            if (room == null || Boolean.TRUE.equals(room.getDeleted())
+                    || !Objects.equals(room.getStoreId(), record.getStoreId())) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
+        if (record.getExtensionId() != null) {
+            RoomExtensionDO extension = roomExtensionMapper.selectById(record.getExtensionId());
+            if (extension == null || Boolean.TRUE.equals(extension.getDeleted())
+                    || !Objects.equals(extension.getStoreId(), record.getStoreId())
+                    || !Objects.equals(extension.getOrderId(), record.getOrderId())
+                    || !Objects.equals(extension.getRoomId(), record.getRoomId())) {
+                throw exception(SELF_IOT_STORE_FORBIDDEN);
+            }
+        }
+    }
+
     @Transactional
     public Boolean cardCallBack(CardRecordDO cardRecord) {
+        // These checks precede insert, rewrite/invalidation, and extension state updates.
+        validateCallbackTarget(cardRecord);
         long startTime = System.currentTimeMillis();
         String traceId = buildTraceId("NEW-CARD-BACK");
         log.info("====================【开卡成功回调开始 traceId={}】====================", traceId);
@@ -876,6 +921,9 @@ public class CardServiceImpl implements CardService {
         if (cardRecord.getExtensionId() != null) {
             updated = roomExtensionMapper.update(extension, new LambdaUpdateWrapper<RoomExtensionDO>()
                     .eq(RoomExtensionDO::getId, cardRecord.getExtensionId())
+                    .eq(RoomExtensionDO::getStoreId, cardRecord.getStoreId())
+                    .eq(RoomExtensionDO::getOrderId, cardRecord.getOrderId())
+                    .eq(RoomExtensionDO::getRoomId, cardRecord.getRoomId())
                     .eq(RoomExtensionDO::getStatus, 0));
             log.info("[开卡成功回调][{}] 按extensionId更新续住申请状态完成 updated={}, extensionId={}, orderId={}, roomId={}, storeId={}, validTime={}",
                     traceId, updated, cardRecord.getExtensionId(), cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(), cardRecord.getValidTime());
@@ -1303,6 +1351,7 @@ public class CardServiceImpl implements CardService {
 
     @Override
     public String updateBaseId(Long storeId, String cardType) {
+        requireStorePermission(storeId);
         if (storeId == null) {
             throw new IllegalArgumentException("门店ID不能为空");
         }

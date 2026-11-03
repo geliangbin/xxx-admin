@@ -9,6 +9,13 @@ import java.util.Set;
  * null 范围仅表示平台账号不附加门店限制；空集合必须返回空数据。
  */
 public interface UserAdministrationScope {
+    /** Only an enabled super administrator has global authorization authority. */
+    default boolean isSuperAdministrator() { return false; }
+    default void assertSuperAdministrator() {
+        if (!isSuperAdministrator()) {
+            throw new org.springframework.security.access.AccessDeniedException("仅超级管理员可以管理公共权限定义和全局会话");
+        }
+    }
     boolean isPlatformOperator();
     boolean isStoreAdministrator();
     /** Platform administrator with explicit store grants, excluding super administrators. */

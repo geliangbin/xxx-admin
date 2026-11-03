@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.util.HotelUniqueCodeUtils;
 import com.nexloko.lkl.module.hotel.util.ProtocolBitNumberUtils;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -49,6 +50,9 @@ public class BuildServiceImpl implements BuildService {
     private static final int CODE_GENERATE_MAX_RETRY = 32;
 
     private static final String BUILD_CODE_UNIQUE_INDEX = "uk_h_build_code";
+
+    @Resource
+    private UserStoreService userStoreService;
 
     @Resource
     private BuildMapper buildMapper;
@@ -286,6 +290,9 @@ public class BuildServiceImpl implements BuildService {
     private void validateStoreIdRequired(Long storeId) {
         if (storeId == null) {
             throw exception(BUILD_STORE_ID_REQUIRED);
+        }
+        if (storeId <= 0 || !userStoreService.hasStorePermission(storeId)) {
+            throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
     }
 

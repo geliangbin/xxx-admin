@@ -43,7 +43,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.USER_STORE_A
  * 2. 不再根据 tenantId 查询授权；
  * 3. 不再根据 tenantId 删除授权；
  * 4. 授权关系只按 userId + storeId 维护；
- * 5. 平台端角色默认拥有所有门店权限；
+ * 5. 只有启用的超级管理员拥有全部门店权限；
  * 6. 门店端角色只能访问 system_user_store 表里授权的门店；
  * 7. tenantId 字段如果数据库还存在，只作为旧表结构兼容字段固定写入 DEFAULT_TENANT_ID。
  *
@@ -91,6 +91,34 @@ public class UserStoreServiceImpl implements UserStoreService {
     private WxOfficialAccountService wxOfficialAccountService;
 
     /**
+     * 系统内建授权：只在 StoreServiceImpl.createStore 的同一事务中调用。
+     *
+     * 这里刻意不调用 assignUserStores：那是全量替换接口，可能清除已有门店关系，
+     * 并且有禁止对自己授权的管理范围校验。新店自动授权属于服务端可信业务动作。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataPermission(enable = false)
+    public void grantCreatedStoreToCreator(Long storeId) {
+        Long creatorId = SecurityFrameworkUtils.getLoginUserId();
+        if (creatorId == null || storeId == null || storeId <= 0) {
+            throw exception(USER_ADMINISTRATION_SCOPE_FORBIDDEN);
+        }
+        // 超级管理员不用显式授权。只有启用的平台管理员才自动领取新建门店；
+        // 平台员工和门店管理员不因这个内部方法而被赋予新的权限。
+        if (userAdministrationScope.isSuperAdministrator()
+                || !userAdministrationScope.isStoreScopedPlatformAdministrator()) {
+            return;
+        }
+        if (userStoreMapper.existsByUserIdAndStoreId(creatorId, storeId)) {
+            return;
+        }
+        userStoreMapper.insertUserStore(creatorId, storeId, DEFAULT_TENANT_ID);
+        log.info("[grantCreatedStoreToCreator][平台管理员新建门店自动授权 userId={}, storeId={}]",
+                creatorId, storeId);
+    }
+
+    /**
      * 查询所有门店简单列表
      *
      * 用于：
@@ -134,7 +162,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         userAdministrationScope.assertReadable(userId);
 
         /*
-         * 平台端角色默认拥有所有门店权限。
+         * 只有超级管理员拥有全部门店权限。
          *
          * 注意：
          * 平台端角色不需要在 system_user_store 中保存所有门店授权关系，
@@ -142,8 +170,7 @@ public class UserStoreServiceImpl implements UserStoreService {
          */
         boolean platform = userAdministrationScope.isPlatformOperator();
         // A scoped platform target carries explicit grants; never expand it to every store.
-        if (platform && isPlatformRoleUser(userId)
-                && !isExplicitlyScopedPlatformUser(userId)) {
+        if (platform && hasEnabledRole(userId, RoleCodeEnum.SUPER_ADMIN.getCode())) {
             return getAllExistingStoreIds();
         }
 
@@ -365,7 +392,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 查询当前登录用户已授权门店列表。
      *
      * 规则：
-     * 1. 平台端角色：返回所有门店；
+     * 1. 超级管理员：返回所有门店；
      * 2. 门店端角色：返回 system_user_store 授权的门店。
      */
     @Override
@@ -378,7 +405,7 @@ public class UserStoreServiceImpl implements UserStoreService {
         }
 
         /*
-         * 平台端角色默认拥有所有门店权限。
+         * 只有超级管理员拥有全部门店权限。
          */
         if (userAdministrationScope.isPlatformOperator()
                 && !userAdministrationScope.isStoreScopedPlatformOperator()) {
@@ -425,6 +452,11 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 2. 门店端角色检查 userId + storeId 授权关系。
      */
     @Override
+    public boolean hasGlobalStoreAccess() {
+        return userAdministrationScope.isSuperAdministrator();
+    }
+
+    @Override
     @DataPermission(enable = false)
     public boolean hasStorePermission(Long storeId) {
         if (storeId == null) {
@@ -449,7 +481,7 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 查询当前登录用户有权限的门店 ID。
      *
      * 规则：
-     * 1. 平台端角色返回所有门店 ID；
+     * 1. 超级管理员返回所有门店 ID；
      * 2. 门店端角色返回授权门店 ID。
      */
     @Override
@@ -487,12 +519,6 @@ public class UserStoreServiceImpl implements UserStoreService {
      *
      * 只要用户拥有任意一个平台端角色，就认为拥有所有门店权限。
      */
-    private boolean isExplicitlyScopedPlatformUser(Long userId) {
-        return !hasEnabledRole(userId, RoleCodeEnum.SUPER_ADMIN.getCode())
-                && (hasEnabledRole(userId, RoleCodeEnum.PLATFORM_ADMIN.getCode())
-                    || !userStoreMapper.selectStoreIdsByUserId(userId).isEmpty());
-    }
-
     private boolean hasEnabledRole(Long userId, String code) {
         Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(userId);
         if (CollUtil.isEmpty(roleIds)) return false;

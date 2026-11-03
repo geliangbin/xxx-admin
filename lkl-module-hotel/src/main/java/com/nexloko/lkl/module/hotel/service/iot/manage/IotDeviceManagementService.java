@@ -168,7 +168,7 @@ public class IotDeviceManagementService {
 
     /**
      * “设备管理”独立分页：未选门店时返回授权范围内的全部设备。
-     * 平台角色可查看 h_device 库存（含尚未归属任何门店的设备）；
+     * 超级管理员可查看 h_device 库存（含尚未归属任何门店的设备）；
      * 普通门店角色只允许查看其授权门店中已归属的设备。
      * 指定 storeId 时，所有角色均须通过服务端门店权限验证。
      */
@@ -232,11 +232,11 @@ public class IotDeviceManagementService {
     public long count(Long productId) {
         IotProductDO p = checkProduct(productId);
 
-        Long c = deviceMapper.selectCount(
-                new LambdaQueryWrapper<DeviceDO>()
-                        .eq(DeviceDO::getModelId, p.getModelId())
-                        .eq(DeviceDO::getDeleted, false)
-        );
+        LambdaQueryWrapperX<DeviceDO> wrapper = new LambdaQueryWrapperX<DeviceDO>()
+                .eq(DeviceDO::getModelId, p.getModelId())
+                .eq(DeviceDO::getDeleted, false);
+        appendManagementStoreScope(wrapper, null);
+        Long c = deviceMapper.selectCount(wrapper);
 
         return c == null ? 0 : c;
     }
@@ -248,17 +248,19 @@ public class IotDeviceManagementService {
         r.setProductId(productId);
         r.setPageSize(200);
 
-        return deviceMapper.selectList(deviceWrapper(r))
+        LambdaQueryWrapperX<DeviceDO> wrapper = deviceWrapper(r);
+        appendManagementStoreScope(wrapper, null);
+        return deviceMapper.selectList(wrapper)
                 .stream()
                 .map(this::resp)
                 .collect(Collectors.toList());
     }
 
     public List<IotDeviceRespVO> locations() {
-        return deviceMapper.selectList(
-                        new LambdaQueryWrapper<DeviceDO>()
-                                .eq(DeviceDO::getDeleted, false)
-                )
+        LambdaQueryWrapperX<DeviceDO> wrapper = new LambdaQueryWrapperX<DeviceDO>()
+                .eq(DeviceDO::getDeleted, false);
+        appendManagementStoreScope(wrapper, null);
+        return deviceMapper.selectList(wrapper)
                 .stream()
                 .map(this::resp)
                 .filter(x -> x.getLatitude() != null && x.getLongitude() != null)
@@ -267,6 +269,7 @@ public class IotDeviceManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(IotDeviceSaveReqVO req) {
+        requireGlobalInventoryAccess();
         IotProductDO product = checkProduct(req.getProductId());
         DeviceModelDO model = checkModel(product.getModelId());
         String mac = IotMacUtils.normalize(req.getDeviceMac());
@@ -331,6 +334,9 @@ public class IotDeviceManagementService {
         String mac = IotMacUtils.normalize(req.getDeviceMac());
 
         if (!Objects.equals(mac, d.getDeviceMac())) {
+            if (!hasGlobalStoreAccess()) {
+                throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+            }
             if (authMapper.selectByDeviceDbId(d.getId()) != null) {
                 throw exception(IOT_DEVICE_MAC_CHANGED_NEED_RESET);
             }
@@ -371,6 +377,7 @@ public class IotDeviceManagementService {
      * 这样与当前“未绑定房间的设备不在门店设备页展示”的规则保持一致。</p>
      */
     public IotDeviceImportRespVO importDevices(List<IotDeviceImportExcelVO> rows, boolean updateSupport) {
+        requireGlobalInventoryAccess();
         List<String> created = new ArrayList<>();
         List<String> updated = new ArrayList<>();
         Map<String, String> failed = new LinkedHashMap<>();
@@ -1293,8 +1300,8 @@ public class IotDeviceManagementService {
                             + "AND topo.link_mode = 'BLE_DIRECT' AND topo.configured_flag = 1 "
                             + "AND topo.deleted = 0)", gateway.getId());
         }
-        // 平台角色可跨授权域检查物理占用；门店角色只能看到自己授权门店的设备。
-        if (!isPlatformRoleUser()) {
+        // 超级管理员可跨授权域检查物理占用；门店角色只能看到自己授权门店的设备。
+        if (!hasGlobalStoreAccess()) {
             List<Long> authorized = userStoreService.getLoginAuthorizedStoreIds();
             if (authorized == null || authorized.isEmpty()) {
                 return new PageResult<>(Collections.emptyList(), 0L);
@@ -1328,7 +1335,7 @@ public class IotDeviceManagementService {
                 row.setBindingGatewayName(parent == null ? null : parent.getDeviceName());
                 RoomDeviceBindDO parentBind = bindMapper.selectActiveByDeviceId(boundGatewayId);
                 if (parentBind != null && parentBind.getStoreId() != null
-                        && (isPlatformRoleUser() || storePermissionHelper.hasStorePermission(parentBind.getStoreId()))) {
+                        && (hasGlobalStoreAccess() || storePermissionHelper.hasStorePermission(parentBind.getStoreId()))) {
                     StoreDO store = storeMapper.selectByIdAndDeletedFalse(parentBind.getStoreId());
                     row.setBindingGatewayStoreName(resolveDeviceStoreName(parentBind.getStoreId(), store));
                     List<String> location = new ArrayList<>();
@@ -1354,7 +1361,7 @@ public class IotDeviceManagementService {
                 } else {
                     row.setBindingGatewayStoreName("无权限查看位置或未归属门店");
                     // 普通门店用户不得由一条历史跨店拓扑反查外部门店的网关身份。
-                    if (!isPlatformRoleUser()) {
+                    if (!hasGlobalStoreAccess()) {
                         row.setBindingGatewayId(null);
                         row.setBindingGatewayMac(null);
                         row.setBindingGatewayName("已被其他网关占用（身份受限）");
@@ -1419,7 +1426,7 @@ public class IotDeviceManagementService {
                     reason = "门锁有未完成的正式F0/04操作（" + pending.getAction() + "），commandNo="
                             + pending.getCommandNo() + "；请等待本轮设备回执";
                     // 跨门店时不向普通账号暴露其它网关MAC，实际权限校验仍由后端完成。
-                    if (currentGateway || isPlatformRoleUser()) {
+                    if (currentGateway || hasGlobalStoreAccess()) {
                         row.setBindingGatewayId(pending.getGatewayDeviceId());
                         row.setBindingGatewayMac(pending.getGatewayMac());
                     }
@@ -1493,7 +1500,7 @@ public class IotDeviceManagementService {
                         .notExists("SELECT 1 FROM h_room_device_bind rb2 " +
                                 "WHERE rb2.deleted=0 " +
                                 "AND rb2.device_id=h_device.id"));
-            } else if (!isPlatformRoleUser()) {
+            } else if (!hasGlobalStoreAccess()) {
                 List<Long> authorizedStoreIds = userStoreService.getLoginAuthorizedStoreIds();
                 appendStoreExists(wrapper, authorizedStoreIds == null ? Collections.emptyList() : authorizedStoreIds);
             }
@@ -1568,7 +1575,7 @@ public class IotDeviceManagementService {
             validateCurrentStorePermission(gatewayBind.getStoreId());
             return;
         }
-        if (!isPlatformRoleUser()) {
+        if (!hasGlobalStoreAccess()) {
             throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
         }
     }
@@ -1590,7 +1597,7 @@ public class IotDeviceManagementService {
             return;
         }
 
-        if (!isPlatformRoleUser()) {
+        if (!hasGlobalStoreAccess()) {
             throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
         }
         if (childStoreId != null && !storePermissionHelper.hasStorePermission(childStoreId)) {
@@ -1598,9 +1605,9 @@ public class IotDeviceManagementService {
         }
     }
 
-    private boolean isPlatformRoleUser() {
+    private boolean hasGlobalStoreAccess() {
         Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
-        return loginUserId != null && userStoreService.isPlatformRoleUser(loginUserId);
+        return loginUserId != null && userStoreService.hasGlobalStoreAccess();
     }
 
     /**
@@ -1692,6 +1699,11 @@ public class IotDeviceManagementService {
 
     public PageResult<IotDeviceMessageRespVO> messages(
             IotDeviceMessagePageReqVO req) {
+        if (req.getDeviceId() == null) {
+            requireGlobalInventoryAccess();
+        } else {
+            check(req.getDeviceId());
+        }
 
         PageResult<IotDeviceMessageLogDO> p =
                 iotDeviceMessageLogMapper.selectPage(
@@ -2041,7 +2053,7 @@ public class IotDeviceManagementService {
      * “设备管理”专用数据隔离，不使用 X-Store-Id：
      * 1. 未登录：一律空结果；
      * 2. 指定门店：必须是正整数、确有对应门店权限，只查该门店的有效绑定设备；
-     * 3. 未指定门店：平台角色查全部 h_device（包括未归属库存）；
+     * 3. 未指定门店：超级管理员查全部 h_device（包括未归属库存）；
      *    非平台角色只查其授权门店的有效绑定设备，没有授权时查空。
      *
      * 权限来源必须是服务端鉴权服务，不得信任浏览器传入的门店清单。
@@ -2064,8 +2076,8 @@ public class IotDeviceManagementService {
             return;
         }
 
-        if (isPlatformRoleUser()) {
-            // 平台账号可查看入库但尚未建立门店/房间绑定的设备。
+        if (hasGlobalStoreAccess()) {
+            // 超级管理员可查看入库但尚未建立门店/房间绑定的设备。
             return;
         }
 
@@ -2111,7 +2123,7 @@ public class IotDeviceManagementService {
      * 上下文的设备都使用同一套规则；网关可以与同门店不同房间的多个子设备建立拓扑，不要求同房间。</p>
      *
      * <p>兼容策略：请求参数 storeId 优先，其次读取 Axios 自动携带的 X-Store-Id。
-     * 若两者都没有，则保持历史全局查询行为，避免影响后台任务或已有非门店场景调用。
+     * 若两者都没有，则仍按服务端有效授权过滤；只有超级管理员拥有全局库存范围。
      * 一旦指定门店，必须先校验当前登录用户是否有该门店权限；无权限时强制返回空结果，
      * 防止伪造 storeId/X-Store-Id 越权查看其它门店设备。</p>
      */
@@ -2134,6 +2146,7 @@ public class IotDeviceManagementService {
                 : headerStoreId;
 
         if (storeId == null) {
+            appendManagementStoreScope(wrapper, null);
             return;
         }
 
@@ -2901,7 +2914,46 @@ public class IotDeviceManagementService {
             throw exception(IOT_DEVICE_NOT_IN_STOCK);
         }
 
+        requireDeviceStoreScope(d);
         return d;
+    }
+
+    private void requireGlobalInventoryAccess() {
+        if (!hasGlobalStoreAccess()) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+    }
+
+    /** Resolve device ownership from active persisted bindings, never request store IDs. */
+    private void requireDeviceStoreScope(DeviceDO device) {
+        if (hasGlobalStoreAccess()) {
+            return;
+        }
+        List<Long> authorized = userStoreService.getLoginAuthorizedStoreIds();
+        if (authorized == null || authorized.isEmpty()) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+        List<RoomDeviceBindDO> owners = bindMapper.selectList(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(owner -> {
+                    owner.eq(RoomDeviceBindDO::getDeviceId, device.getId());
+                    if (StrUtil.isNotBlank(device.getDeviceMac())) {
+                        owner.or().eq(RoomDeviceBindDO::getDeviceMac, normalizeMacLoose(device.getDeviceMac()));
+                    }
+                }));
+        if (owners == null || owners.isEmpty() || owners.stream().anyMatch(owner ->
+                owner.getStoreId() == null || !authorized.contains(owner.getStoreId()))) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
+        List<SelfIotGatewayTopologyDO> topology = topologyMapper.selectList(
+                new LambdaQueryWrapper<SelfIotGatewayTopologyDO>()
+                        .eq(SelfIotGatewayTopologyDO::getDeleted, false)
+                        .and(link -> link.eq(SelfIotGatewayTopologyDO::getGatewayDeviceId, device.getId())
+                                .or().eq(SelfIotGatewayTopologyDO::getChildDeviceId, device.getId())));
+        if (topology != null && topology.stream().anyMatch(link ->
+                link.getStoreId() == null || !authorized.contains(link.getStoreId()))) {
+            throw exception(IOT_MANAGE_STORE_PERMISSION_DENIED);
+        }
     }
 
     private IotProductDO checkProduct(Long id) {

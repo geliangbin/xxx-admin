@@ -2,6 +2,7 @@ package com.nexloko.lkl.module.hotel.controller.app.lock;
 
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
@@ -92,6 +93,8 @@ public class AppLockController {
                     reqVO.getValidSeconds()
             );
             return success(respVO);
+        } catch (ServiceException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             log.warn("【获取门锁指令】参数错误: {}", e.getMessage());
             throw exception(LOCK_PARAM_ERROR, e.getMessage());

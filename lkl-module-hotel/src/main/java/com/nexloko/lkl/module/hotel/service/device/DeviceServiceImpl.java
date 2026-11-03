@@ -68,7 +68,7 @@ public class DeviceServiceImpl implements DeviceService {
 
   @Override
   public Long createDevice(DeviceSaveReqVO createReqVO) {
-    if (!isPlatformOperator()) {
+    if (!hasGlobalInventoryAccess()) {
       throw exception(SELF_IOT_STORE_FORBIDDEN);
     }
     // 插入
@@ -83,7 +83,13 @@ public class DeviceServiceImpl implements DeviceService {
   @Transactional(rollbackFor = Exception.class)
   public void updateDevice(DeviceSaveReqVO updateReqVO) {
     // 校验存在
-    validateDeviceExists(updateReqVO.getId());
+    DeviceDO existing = validateDeviceExists(updateReqVO.getId());
+    // A scoped operator cannot change the global identity used to resolve store bindings.
+    if (!hasGlobalInventoryAccess() && updateReqVO.getDeviceMac() != null
+        && !Objects.equals(DeviceMapper.normalizeMac(existing.getDeviceMac()),
+            DeviceMapper.normalizeMac(updateReqVO.getDeviceMac()))) {
+      throw exception(SELF_IOT_STORE_FORBIDDEN);
+    }
     // 更新
     DeviceDO updateObj = BeanUtils.toBean(updateReqVO, DeviceDO.class);
     deviceMapper.updateById(updateObj);
@@ -112,13 +118,13 @@ public class DeviceServiceImpl implements DeviceService {
     deviceMapper.deleteByIds(ids);
   }
 
-  private void validateDeviceExists(Long id) {
+  private DeviceDO validateDeviceExists(Long id) {
     DeviceDO device = id == null ? null : deviceMapper.selectById(id);
     if (device == null) {
       throw exception(DEVICE_NOT_EXISTS);
     }
-    if (isPlatformOperator()) {
-      return;
+    if (hasGlobalInventoryAccess()) {
+      return device;
     }
     List<Long> storeIds = getVisibleStoreScope();
     if (storeIds.isEmpty()) {
@@ -137,11 +143,12 @@ public class DeviceServiceImpl implements DeviceService {
         .anyMatch(binding -> binding.getStoreId() == null || !storeIds.contains(binding.getStoreId()))) {
       throw exception(SELF_IOT_STORE_FORBIDDEN);
     }
+    return device;
   }
 
   @Override
   public DeviceDO getDevice(Long id) {
-    if (!isPlatformOperator()) {
+    if (!hasGlobalInventoryAccess()) {
       RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceId(id);
       if (bind == null || !userStoreService.hasStorePermission(bind.getStoreId())) {
         throw exception(DEVICE_NOT_EXISTS);
@@ -184,7 +191,7 @@ public class DeviceServiceImpl implements DeviceService {
   @Override
   public List<DeviceDO> getAvailableDeviceList(DevicePageReqVO pageReqVO) {
     // h_device has no authoritative store owner for unbound inventory.
-    return isPlatformOperator() ? deviceMapper.selectAvailableList(pageReqVO) : Collections.emptyList();
+    return hasGlobalInventoryAccess() ? deviceMapper.selectAvailableList(pageReqVO) : Collections.emptyList();
   }
 
   @Override
@@ -223,17 +230,17 @@ public class DeviceServiceImpl implements DeviceService {
     return respVO;
   }
 
-  private boolean isPlatformOperator() {
+  private boolean hasGlobalInventoryAccess() {
     Long userId = SecurityFrameworkUtils.getLoginUserId();
-    return userId != null && userStoreService.isPlatformRoleUser(userId);
+    return userId != null && userStoreService.hasGlobalStoreAccess();
   }
 
-  /** null means platform-wide inventory; an empty list grants no inventory visibility. */
+  /** null means super-administrator inventory; an empty list grants no inventory visibility. */
   private List<Long> getVisibleStoreScope() {
     if (SecurityFrameworkUtils.getLoginUserId() == null) {
       return Collections.emptyList();
     }
-    if (isPlatformOperator()) {
+    if (hasGlobalInventoryAccess()) {
       return null;
     }
     List<Long> storeIds = userStoreService.getLoginAuthorizedStoreIds();
@@ -327,7 +334,7 @@ public class DeviceServiceImpl implements DeviceService {
 
     RoomDeviceBindDO bind =
         roomDeviceBindMapper.selectActiveByStoreIdAndDeviceMac(storeId, deviceMac);
-    if (bind == null && !isPlatformOperator()) {
+    if (bind == null && !hasGlobalInventoryAccess()) {
       throw exception(DEVICE_NOT_EXISTS);
     }
     if (bind != null) {

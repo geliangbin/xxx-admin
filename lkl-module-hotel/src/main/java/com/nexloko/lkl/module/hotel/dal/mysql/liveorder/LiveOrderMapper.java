@@ -21,6 +21,7 @@ import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Collection;
 
 /**
  * 入住单 Mapper
@@ -448,7 +449,15 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
 
 
     default PageResult<LiveOrderDO> selectPage(LiveOrderPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<LiveOrderDO>()
+        return selectPageInStores(reqVO, null);
+    }
+
+    /** null is reserved for an explicitly authorized global caller; empty must fail closed. */
+    default PageResult<LiveOrderDO> selectPageInStores(LiveOrderPageReqVO reqVO, Collection<Long> storeIds) {
+        if (storeIds != null && storeIds.isEmpty()) {
+            return PageResult.empty();
+        }
+        LambdaQueryWrapperX<LiveOrderDO> wrapper = new LambdaQueryWrapperX<LiveOrderDO>()
                 .eqIfPresent(LiveOrderDO::getCode, reqVO.getCode())
                 .eqIfPresent(LiveOrderDO::getStoreId, reqVO.getStoreId())
                 .eqIfPresent(LiveOrderDO::getRoomId, reqVO.getRoomId())
@@ -459,7 +468,11 @@ public interface LiveOrderMapper extends BaseMapperX<LiveOrderDO> {
                 .eqIfPresent(LiveOrderDO::getIsReplaced, reqVO.getIsReplaced())
                 .betweenIfPresent(LiveOrderDO::getCreateTime, reqVO.getCreateTime())
                 .eqIfPresent(LiveOrderDO::getRemark, reqVO.getRemark())
-                .orderByDesc(LiveOrderDO::getId));
+                .orderByDesc(LiveOrderDO::getId);
+        if (storeIds != null) {
+            wrapper.in(LiveOrderDO::getStoreId, storeIds);
+        }
+        return selectPage(reqVO, wrapper);
     }
 
 

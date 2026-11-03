@@ -453,18 +453,31 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
      * 5. 始终按 id 倒序，保证分页顺序稳定。
      */
     default PageResult<CardRecordDO> selectPage(CardRecordPageReqVO reqVO) {
+        return selectPageInStores(reqVO, null);
+    }
+
+    /** Scope is supplied by the service, never by HTTP-bound request fields. */
+    default PageResult<CardRecordDO> selectPageInStores(CardRecordPageReqVO reqVO, Collection<Long> storeIds) {
+        if (storeIds != null && storeIds.isEmpty()) {
+            return PageResult.empty();
+        }
         MPJLambdaWrapper<CardRecordDO> wrapper = new MPJLambdaWrapper<CardRecordDO>()
                 .selectAll(CardRecordDO.class)
                 .selectAs(LiveOrderDO::getCode, CardRecordDO::getOrderCode)
                 .selectAs(RoomDO::getNickNum, CardRecordDO::getRoomNickNum)
                 .selectAs(RoomDO::getNum, CardRecordDO::getRoomNum)
                 .selectAs(RoomDO::getName, CardRecordDO::getRoomName)
-                .leftJoin(LiveOrderDO.class, LiveOrderDO::getId, CardRecordDO::getOrderId)
-                .leftJoin(RoomDO.class, RoomDO::getId, CardRecordDO::getRoomId)
+                .leftJoin(LiveOrderDO.class, on -> on.eq(LiveOrderDO::getId, CardRecordDO::getOrderId)
+                        .eq(LiveOrderDO::getStoreId, CardRecordDO::getStoreId))
+                .leftJoin(RoomDO.class, on -> on.eq(RoomDO::getId, CardRecordDO::getRoomId)
+                        .eq(RoomDO::getStoreId, CardRecordDO::getStoreId))
                 .eq(CardRecordDO::getDeleted, false)
                 // 发卡记录列表及导出统一隐藏中间态；不修改实际写卡状态机及数据库记录。
                 .ne(CardRecordDO::getStatus, CardRecordStatusConstants.PENDING_WRITE);
 
+        if (storeIds != null) {
+            wrapper.in(CardRecordDO::getStoreId, storeIds);
+        }
         Long storeId = reqVO.getStoreId();
         if (storeId != null) {
             wrapper.eq(CardRecordDO::getStoreId, storeId);

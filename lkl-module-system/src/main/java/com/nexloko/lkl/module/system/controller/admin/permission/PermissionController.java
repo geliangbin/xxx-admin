@@ -48,7 +48,7 @@ public class PermissionController {
     @GetMapping("/list-role-menus")
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-menu')")
     public CommonResult<Set<Long>> getRoleMenuList(Long roleId) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         assertNonSuperRoleTarget(roleId);
         return success(permissionService.getRoleMenuListByRoleId(roleId));
     }
@@ -57,7 +57,7 @@ public class PermissionController {
     @Operation(summary = "赋予角色菜单")
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-menu')")
     public CommonResult<Boolean> assignRoleMenu(@Validated @RequestBody PermissionAssignRoleMenuReqVO reqVO) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         assertNonSuperRoleTarget(reqVO.getRoleId());
         // 开启多物业的情况下，需要过滤掉未开通的菜单
         tenantService.handleTenantMenu(menuIds -> reqVO.getMenuIds().removeIf(menuId -> !CollUtil.contains(menuIds, menuId)));
@@ -71,7 +71,7 @@ public class PermissionController {
     @Operation(summary = "赋予角色数据权限")
     @PreAuthorize("@ss.hasPermission('system:permission:assign-role-data-scope')")
     public CommonResult<Boolean> assignRoleDataScope(@Valid @RequestBody PermissionAssignRoleDataScopeReqVO reqVO) {
-        administrationScope.assertPlatformOperation();
+        administrationScope.assertSuperAdministrator();
         assertNonSuperRoleTarget(reqVO.getRoleId());
         permissionService.assignRoleDataScope(reqVO.getRoleId(), reqVO.getDataScope(), reqVO.getDataScopeDeptIds());
         return success(true);

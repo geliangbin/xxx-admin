@@ -20,6 +20,16 @@ import java.util.Map;
 public interface UserStoreService {
 
     /**
+     * 门店创建事务内部授予创建者新门店权限：仅启用的平台管理员需要落 system_user_store。
+     * 超级管理员保留隐式全店权限，其他角色不因此获得越权授权。
+     * 严禁用于普通用户授权接口。
+     */
+    void grantCreatedStoreToCreator(Long storeId);
+
+    /** Global inventory and store access is never inferred from platform-layer identity. */
+    default boolean hasGlobalStoreAccess() { return false; }
+
+    /**
      * 查询当前操作人可授权的门店；平台账号返回全部有效门店。
      *
      * 用于用户门店授权页面右侧 Transfer 的数据源。

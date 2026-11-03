@@ -17,15 +17,21 @@ import com.nexloko.lkl.module.system.dal.redis.RedisKeyConstants;
 import com.nexloko.lkl.module.system.enums.permission.DataScopeEnum;
 import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.enums.permission.RoleTypeEnum;
+import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import org.springframework.context.annotation.Lazy;
 import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.service.impl.DiffParseFunction;
 import com.mzt.logapi.starter.annotation.LogRecord;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import javax.annotation.Resource;
@@ -50,12 +56,17 @@ public class RoleServiceImpl implements RoleService {
 
     @Resource
     private RoleMapper roleMapper;
+    @Resource @Lazy
+    private UserAdministrationScope administrationScope;
+    @Resource
+    private CacheManager cacheManager;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @LogRecord(type = SYSTEM_ROLE_TYPE, subType = SYSTEM_ROLE_CREATE_SUB_TYPE, bizNo = "{{#role.id}}",
             success = SYSTEM_ROLE_CREATE_SUCCESS)
     public Long createRole(RoleSaveReqVO createReqVO, Integer type) {
+        administrationScope.assertSuperAdministrator();
         // 1. 校验角色
         validateRoleDuplicate(createReqVO.getName(), createReqVO.getCode(), null);
 
@@ -76,6 +87,7 @@ public class RoleServiceImpl implements RoleService {
     @LogRecord(type = SYSTEM_ROLE_TYPE, subType = SYSTEM_ROLE_UPDATE_SUB_TYPE, bizNo = "{{#updateReqVO.id}}",
             success = SYSTEM_ROLE_UPDATE_SUCCESS)
     public void updateRole(RoleSaveReqVO updateReqVO) {
+        administrationScope.assertSuperAdministrator();
         // 1.1 校验是否可以更新
         RoleDO role = validateRoleForUpdate(updateReqVO.getId());
         // 1.2 校验角色的唯一字段是否重复
@@ -93,6 +105,7 @@ public class RoleServiceImpl implements RoleService {
     @Override
     @CacheEvict(value = RedisKeyConstants.ROLE, key = "#id")
     public void updateRoleDataScope(Long id, Integer dataScope, Set<Long> dataScopeDeptIds) {
+        administrationScope.assertSuperAdministrator();
         // 校验是否可以更新
         validateRoleForUpdate(id);
 
@@ -110,6 +123,7 @@ public class RoleServiceImpl implements RoleService {
     @LogRecord(type = SYSTEM_ROLE_TYPE, subType = SYSTEM_ROLE_DELETE_SUB_TYPE, bizNo = "{{#id}}",
             success = SYSTEM_ROLE_DELETE_SUCCESS)
     public void deleteRole(Long id) {
+        administrationScope.assertSuperAdministrator();
         // 1. 校验是否可以更新
         RoleDO role = validateRoleForUpdate(id);
 
@@ -125,6 +139,7 @@ public class RoleServiceImpl implements RoleService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteRoleList(List<Long> ids) {
+        administrationScope.assertSuperAdministrator();
         // 1. 校验是否可以删除
         ids.forEach(this::validateRoleForUpdate);
 
@@ -132,6 +147,28 @@ public class RoleServiceImpl implements RoleService {
         roleMapper.deleteByIds(ids);
         // 2.2 删除相关数据
         ids.forEach(id -> permissionService.processRoleDeleted(id));
+        evictRoleCacheAfterCommit(ids);
+    }
+
+    private void evictRoleCacheAfterCommit(Collection<Long> ids) {
+        Set<Long> roleIds = new HashSet<>(ids);
+        Runnable eviction = () -> {
+            Cache cache = cacheManager.getCache(RedisKeyConstants.ROLE);
+            if (cache != null) {
+                roleIds.forEach(cache::evict);
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    eviction.run();
+                }
+            });
+        } else {
+            eviction.run();
+        }
     }
 
     /**
