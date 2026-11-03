@@ -196,37 +196,77 @@ public class DeviceServiceImpl implements DeviceService {
 
   @Override
   public DeviceBindOptionRespVO getDeviceBindOptionList(DevicePageReqVO pageReqVO) {
+    DevicePageReqVO query = pageReqVO == null ? new DevicePageReqVO() : pageReqVO;
     DeviceBindOptionRespVO respVO = new DeviceBindOptionRespVO();
     List<Long> storeIds = getVisibleStoreScope();
-    boolean platform = storeIds == null;
+    boolean globalInventoryAccess = storeIds == null;
+    Long requestedStoreId = query.getStoreId();
 
-    // 1. 查询未绑定设备列表（未绑定）
-    List<DeviceDO> availableDeviceList = platform
-        ? deviceMapper.selectAvailableList(pageReqVO) : Collections.emptyList();
+    // 门店端必须先验证本次绑定目标门店，不能仅信任前端传入的 storeId。
+    if (!globalInventoryAccess) {
+      if (storeIds.isEmpty()) {
+        respVO.setAvailableDevices(Collections.emptyList());
+        respVO.setBoundDevices(Collections.emptyList());
+        return respVO;
+      }
+      if (requestedStoreId != null && !storeIds.contains(requestedStoreId)) {
+        throw exception(SELF_IOT_STORE_FORBIDDEN);
+      }
+      // 兼容单门店旧调用方；多门店用户必须明确传入当前门店，避免跨门店误搜。
+      if (requestedStoreId == null && storeIds.size() == 1) {
+        requestedStoreId = storeIds.get(0);
+      }
+    }
+
+    // 1. 查询未绑定设备。
+    // 平台全局库存权限可沿用原有查询；门店端只允许“已授权目标门店 + 设备类型 + 至少4位关键字”
+    // 的定向搜索，不开放全量库存列表。
+    String keyword = query.getKeyword() == null ? "" : query.getKeyword().trim();
+    boolean scopedSearch = !globalInventoryAccess;
+    boolean canSearchUnboundInventory = globalInventoryAccess
+        || (requestedStoreId != null
+            && query.getDeviceType() != null
+            && keyword.length() >= 4);
+    List<DeviceDO> availableDeviceList = canSearchUnboundInventory
+        ? deviceMapper.selectAvailableListForBindSearch(query, scopedSearch)
+        : Collections.emptyList();
     List<DeviceRespVO> availableDevices = BeanUtils.toBean(availableDeviceList, DeviceRespVO.class);
     for (DeviceRespVO device : availableDevices) {
       device.setBindStatus(0);
     }
 
-    // 2. 查询已绑定设备列表
-    List<DeviceDO> fullBindedDeviceList = platform ? deviceMapper.selectBindedList(pageReqVO)
-        : storeIds.isEmpty() ? Collections.emptyList()
-        : deviceMapper.selectList(scopedDeviceQuery(pageReqVO, storeIds, false));
+    // 2. 查询已绑定设备：按全局有效绑定关系查找，不能再限定 bind.store_id IN 当前授权门店。
+    //    否则“未绑定查询”会因 NOT EXISTS 排除它，“已绑定查询”又会因门店范围排除它，
+    //    造成跨门店设备在搜索结果中完全消失。门店端仍要求明确目标门店、类型和至少 4 位关键字。
+    boolean canSearchBoundInventory = globalInventoryAccess
+        || (requestedStoreId != null
+            && query.getDeviceType() != null
+            && keyword.length() >= 4);
+    List<DeviceDO> fullBindedDeviceList = canSearchBoundInventory
+        ? deviceMapper.selectBindedListForBindSearch(query, scopedSearch)
+        : Collections.emptyList();
 
     List<DeviceRespVO> boundDevices = new ArrayList<>();
     for (DeviceDO device : fullBindedDeviceList) {
-      RoomDeviceBindDO bind = roomDeviceBindMapper.selectActiveByDeviceId(device.getId());
-      if (bind != null && (platform || userStoreService.hasStorePermission(bind.getStoreId()))) {
-        DeviceRespVO resp = BeanUtils.toBean(device, DeviceRespVO.class);
-        resp.setBindStatus(1);
-        resp.setBindLocation(buildLocationStr(bind));
-        boundDevices.add(resp);
+      // 设备主键优先，同时兼容仅有 MAC 的历史绑定，以及 MAC 带分隔符的存量数据。
+      RoomDeviceBindDO bind = roomDeviceBindMapper.selectLatestActiveByDeviceIdentity(
+          device.getId(), device.getDeviceMac());
+      if (bind == null) {
+        // EXISTS 查询与绑定详情查询使用同一套身份规则；此处仅防御并发解绑导致的瞬时不一致。
+        continue;
       }
+
+      DeviceRespVO resp = BeanUtils.toBean(device, DeviceRespVO.class);
+      resp.setBindStatus(1);
+      // 按需求展示真实绑定位置，包括当前用户未授权的其它门店；权限只影响能否执行换绑。
+      resp.setBindLocation(buildLocationStr(bind));
+      resp.setPermissionDenied(!globalInventoryAccess
+          && (bind.getStoreId() == null || !storeIds.contains(bind.getStoreId())));
+      boundDevices.add(resp);
     }
 
     respVO.setAvailableDevices(availableDevices);
     respVO.setBoundDevices(boundDevices);
-
     return respVO;
   }
 
@@ -256,7 +296,10 @@ public class DeviceServiceImpl implements DeviceService {
     wrapper.exists(
         "SELECT 1 FROM h_room_device_bind scope_bind WHERE scope_bind.deleted = 0 "
             + "AND scope_bind.store_id IN (" + ids + ") "
-            + "AND (scope_bind.device_id = h_device.id OR scope_bind.device_mac = h_device.device_mac)");
+            + "AND (scope_bind.device_id = h_device.id OR (scope_bind.device_mac IS NOT NULL "
+            + "AND h_device.device_mac IS NOT NULL "
+            + "AND REPLACE(REPLACE(REPLACE(UPPER(scope_bind.device_mac), ':', ''), '-', ''), ' ', '') = "
+            + "REPLACE(REPLACE(REPLACE(UPPER(h_device.device_mac), ':', ''), '-', ''), ' ', '')))");
     return wrapper;
   }
 

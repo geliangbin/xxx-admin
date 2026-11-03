@@ -94,6 +94,39 @@ public interface RoomDeviceBindMapper extends BaseMapperX<RoomDeviceBindDO> {
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 按设备主键或规范化 MAC 查询最新有效绑定。
+     *
+     * <p>兼容历史绑定记录 device_id 为空、MAC 中带冒号/横杠/空格，以及同一设备存在历史脏重复
+     * 有效记录的情况。绑定弹窗展示位置时必须与“全局已绑定设备”查询使用相同的身份匹配规则。</p>
+     */
+    default RoomDeviceBindDO selectLatestActiveByDeviceIdentity(Long deviceId, String deviceMac) {
+        String normalizedMac = normalizeMac(deviceMac);
+        if (deviceId == null && (normalizedMac == null || normalizedMac.isEmpty())) {
+            return null;
+        }
+
+        LambdaQueryWrapper<RoomDeviceBindDO> wrapper = new LambdaQueryWrapper<RoomDeviceBindDO>()
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .and(identity -> {
+                    if (deviceId != null) {
+                        identity.eq(RoomDeviceBindDO::getDeviceId, deviceId);
+                        if (normalizedMac != null && !normalizedMac.isEmpty()) {
+                            identity.or().apply(
+                                    "REPLACE(REPLACE(REPLACE(UPPER(device_mac), ':', ''), '-', ''), ' ', '') = {0}",
+                                    normalizedMac);
+                        }
+                    } else {
+                        identity.apply(
+                                "REPLACE(REPLACE(REPLACE(UPPER(device_mac), ':', ''), '-', ''), ' ', '') = {0}",
+                                normalizedMac);
+                    }
+                })
+                .orderByDesc(RoomDeviceBindDO::getId)
+                .last("LIMIT 1");
+        return selectOne(wrapper);
+    }
+
     /** 告警识别专用：按门店 + 设备 MAC 查询当前有效绑定，避免跨门店串数据。 */
     default RoomDeviceBindDO selectActiveByStoreIdAndDeviceMac(Long storeId, String deviceMac) {
         if (storeId == null || deviceMac == null || deviceMac.trim().isEmpty()) {

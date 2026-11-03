@@ -132,4 +132,7 @@ public class DeviceRespVO {
     @ExcelProperty("绑定位置")
     private String bindLocation;
 
+    @Schema(description = "当前登录账号是否无权操作原绑定门店；true 时仅展示绑定位置，不允许直接换绑", example = "false")
+    private Boolean permissionDenied;
+
 }

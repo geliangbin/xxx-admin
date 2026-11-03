@@ -47,13 +47,30 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
      * 3. 这样可以避免 h_device.bind_status 为 NULL、1 或历史脏数据时，明明未绑定却不出现在绑定弹窗。
      */
     default List<DeviceDO> selectAvailableList(DevicePageReqVO reqVO) {
+        return selectAvailableListForBindSearch(reqVO, false);
+    }
+
+    /**
+     * 绑定弹窗专用的未绑定设备查询。
+     *
+     * <p>门店端没有全局库存浏览权限，因此只能在已通过服务层门店权限校验、且带有明确
+     * keyword/deviceType 的搜索请求中调用本方法。scopedSearch=true 时限制最多返回 50 条，
+     * 防止通过绑定弹窗枚举全平台未绑定库存。</p>
+     */
+    default List<DeviceDO> selectAvailableListForBindSearch(DevicePageReqVO reqVO, boolean scopedSearch) {
         LambdaQueryWrapperX<DeviceDO> wrapper = buildDeviceQueryWrapper(reqVO, false);
 
         wrapper.notExists("SELECT 1 "
                 + "FROM h_room_device_bind b "
                 + "WHERE b.deleted = 0 "
-                + "AND (b.device_id = h_device.id OR b.device_mac = h_device.device_mac)");
+                + "AND (b.device_id = h_device.id OR (b.device_mac IS NOT NULL AND h_device.device_mac IS NOT NULL "
+                + "AND REPLACE(REPLACE(REPLACE(UPPER(b.device_mac), ':', ''), '-', ''), ' ', '') = "
+                + "REPLACE(REPLACE(REPLACE(UPPER(h_device.device_mac), ':', ''), '-', ''), ' ', '')))");
 
+        if (scopedSearch) {
+            // 固定常量，不接收前端控制，避免动态 SQL 片段风险。
+            wrapper.last("LIMIT 50");
+        }
         return selectList(wrapper);
     }
 
@@ -63,13 +80,32 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
      * @return
      */
     default List<DeviceDO> selectBindedList(DevicePageReqVO reqVO) {
+        return selectBindedListForBindSearch(reqVO, false);
+    }
+
+    /**
+     * 绑定弹窗专用的已绑定设备查询。
+     *
+     * <p>已绑定设备必须按全局有效绑定关系查询，不能再叠加当前用户授权门店 EXISTS 条件。
+     * 否则设备如果绑定在用户当前未授权的门店，会同时被“未绑定查询”的 NOT EXISTS
+     * 和“已绑定查询”的门店范围过滤，最终在两个列表中都消失。</p>
+     *
+     * <p>门店端只允许在明确门店、设备类型及至少 4 位关键字的请求中调用；限制最多返回 50 条，
+     * 避免绑定弹窗成为全局设备枚举接口。是否允许换绑仍由绑定业务服务按原门店权限二次校验。</p>
+     */
+    default List<DeviceDO> selectBindedListForBindSearch(DevicePageReqVO reqVO, boolean scopedSearch) {
         LambdaQueryWrapperX<DeviceDO> wrapper = buildDeviceQueryWrapper(reqVO, false);
 
         wrapper.exists("SELECT 1 "
                 + "FROM h_room_device_bind b "
                 + "WHERE b.deleted = 0 "
-                + "AND (b.device_id = h_device.id OR b.device_mac = h_device.device_mac)");
+                + "AND (b.device_id = h_device.id OR (b.device_mac IS NOT NULL AND h_device.device_mac IS NOT NULL "
+                + "AND REPLACE(REPLACE(REPLACE(UPPER(b.device_mac), ':', ''), '-', ''), ' ', '') = "
+                + "REPLACE(REPLACE(REPLACE(UPPER(h_device.device_mac), ':', ''), '-', ''), ' ', '')))");
 
+        if (scopedSearch) {
+            wrapper.last("LIMIT 50");
+        }
         return selectList(wrapper);
     }
 
@@ -129,10 +165,21 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
         if (StrUtil.isNotBlank(query.getKeyword())) {
             String keyword = query.getKeyword().trim();
             String macKeyword = normalizeMac(keyword);
-            wrapper.and(w -> w.like(StrUtil.isNotBlank(macKeyword), DeviceDO::getDeviceMac, macKeyword)
-                    .or().like(DeviceDO::getDeviceSn, keyword)
-                    .or().like(DeviceDO::getDeviceName, keyword)
-                    .or().like(DeviceDO::getProductName, keyword));
+            if (StrUtil.isNotBlank(macKeyword)) {
+                wrapper.and(w -> w
+                        .like(DeviceDO::getDeviceMac, macKeyword)
+                        // 兼容历史设备 MAC 带冒号/横杠/空格的存量数据；动态值使用参数绑定。
+                        .or().apply(
+                                "REPLACE(REPLACE(REPLACE(UPPER(device_mac), ':', ''), '-', ''), ' ', '') LIKE {0}",
+                                "%" + macKeyword + "%")
+                        .or().like(DeviceDO::getDeviceSn, keyword)
+                        .or().like(DeviceDO::getDeviceName, keyword)
+                        .or().like(DeviceDO::getProductName, keyword));
+            } else {
+                wrapper.and(w -> w.like(DeviceDO::getDeviceSn, keyword)
+                        .or().like(DeviceDO::getDeviceName, keyword)
+                        .or().like(DeviceDO::getProductName, keyword));
+            }
         }
 
         if (includeBindStatus) {

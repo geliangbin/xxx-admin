@@ -12,6 +12,9 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 @Data
 public class DevicePageReqVO extends PageParam {
 
+    @Schema(description = "当前绑定目标门店ID；绑定候选搜索时用于服务端门店权限校验", example = "66")
+    private Long storeId;
+
     @Schema(description = "设备MAC地址，统一大写且去掉冒号/横杠/空格，全局唯一")
     private String deviceMac;
 
