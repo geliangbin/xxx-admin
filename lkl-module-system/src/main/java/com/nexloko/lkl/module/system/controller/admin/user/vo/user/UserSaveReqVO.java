@@ -23,7 +23,7 @@ public class UserSaveReqVO {
     private Long id;
 
     @Schema(description = "分配角色，与账号在同一事务保存；新表单必填")
-    @Size(max = 50, message = "分配角色不能超过50个")
+    @Size(min = 1, max = 1, message = "每个用户只能分配一个角色")
     private Set<@NotNull @Positive Long> roleIds;
 
     @Schema(description = "分配门店，与账号在同一事务保存")

@@ -48,36 +48,51 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     // 仅在新用户保存授权的同步调用期间有效，不能凭历史 creator 字段接管无门店账号。
     private final ThreadLocal<Long> creationAssignmentUserId = new ThreadLocal<>();
 
+    /**
+     * 当前操作者必须且只能有一个启用角色，才可获得对应管理身份。
+     *
+     * 历史版本允许多角色绑定，若仍采用“任意角色命中即授予身份”，
+     * 一个同时绑定 store_admin + super_admin 的门店管理员会被提升为全局管理员，
+     * 进而看到全部门店。这里对历史多角色账号 fail-closed：不授予任何管理身份，
+     * 由超级管理员在用户管理中清理为唯一角色后恢复操作。
+     */
+    private RoleDO singleEnabledOperatorRole() {
+        List<RoleDO> enabledRoles = rolesFor(SecurityFrameworkUtils.getLoginUserId()).stream()
+                .filter(HotelUserAdministrationScope::enabled)
+                .collect(Collectors.toList());
+        return enabledRoles.size() == 1 ? enabledRoles.get(0) : null;
+    }
+
     @Override
     public boolean isSuperAdministrator() {
-        return hasEnabledSuperRole(rolesFor(SecurityFrameworkUtils.getLoginUserId()));
+        RoleDO role = singleEnabledOperatorRole();
+        return role != null && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role));
     }
 
     @Override
     public boolean isPlatformOperator() {
-        return hasEnabledPlatformRole(rolesFor(SecurityFrameworkUtils.getLoginUserId()));
+        RoleDO role = singleEnabledOperatorRole();
+        return role != null && RoleCodeEnum.isPlatformLayerRole(code(role));
     }
 
     @Override
     public boolean isStoreScopedPlatformAdministrator() {
-        List<RoleDO> roles = rolesFor(SecurityFrameworkUtils.getLoginUserId());
-        boolean superAdmin = roles.stream().anyMatch(role -> enabled(role)
-                && RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role)));
-        return !superAdmin && roles.stream().anyMatch(role -> enabled(role)
-                && RoleCodeEnum.PLATFORM_ADMIN.getCode().equals(code(role)));
+        RoleDO role = singleEnabledOperatorRole();
+        return role != null && RoleCodeEnum.PLATFORM_ADMIN.getCode().equals(code(role));
     }
 
     @Override
     public boolean isStoreScopedPlatformOperator() {
-        List<RoleDO> roles = rolesFor(SecurityFrameworkUtils.getLoginUserId());
+        RoleDO role = singleEnabledOperatorRole();
         // Revoking the last explicit grant must never create implicit global access.
-        return !hasEnabledSuperRole(roles) && hasEnabledPlatformRole(roles);
+        return role != null && RoleCodeEnum.isPlatformLayerRole(code(role))
+                && !RoleCodeEnum.SUPER_ADMIN.getCode().equals(code(role));
     }
 
     @Override
     public boolean isStoreAdministrator() {
-        return rolesFor(SecurityFrameworkUtils.getLoginUserId()).stream()
-                .anyMatch(role -> enabled(role) && RoleCodeEnum.STORE_ADMIN.getCode().equals(code(role)));
+        RoleDO role = singleEnabledOperatorRole();
+        return role != null && RoleCodeEnum.STORE_ADMIN.getCode().equals(code(role));
     }
 
     @Override
@@ -206,7 +221,7 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
         if (reqVO.getId() != null) {
             assertManageable(reqVO.getId());
         }
-        if (reqVO.getRoleIds() == null || reqVO.getRoleIds().isEmpty()) {
+        if (reqVO.getRoleIds() == null || reqVO.getRoleIds().size() != 1) {
             throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
         }
         List<RoleDO> assignedRoles = validateRoles(reqVO.getRoleIds(), !platform);
@@ -299,11 +314,11 @@ public class HotelUserAdministrationScope implements UserAdministrationScope {
     public void assertRoleAssignment(Long userId, Set<Long> roleIds) {
         requireUser(userId);
         boolean platform = isPlatformOperator();
+        if (roleIds == null || roleIds.size() != 1) {
+            throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
+        }
         if (!platform || isStoreScopedPlatformOperator()) {
             assertManageable(userId);
-            if (roleIds == null || roleIds.isEmpty()) {
-                throw exception(USER_ADMINISTRATION_ASSIGNMENT_INVALID);
-            }
         }
         validateRoles(roleIds, !platform);
     }

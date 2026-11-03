@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Size;
 import java.util.Collections;
 import java.util.Set;
 
@@ -15,7 +16,8 @@ public class PermissionAssignUserRoleReqVO {
     @NotNull(message = "用户编号不能为空")
     private Long userId;
 
-    @Schema(description = "角色编号列表", example = "1,3,5")
+    @Schema(description = "单个角色编号；一个用户只能绑定一个角色", example = "1")
+    @Size(min = 1, max = 1, message = "每个用户只能分配一个角色")
     private Set<Long> roleIds = Collections.emptySet(); // 兜底
 
 }

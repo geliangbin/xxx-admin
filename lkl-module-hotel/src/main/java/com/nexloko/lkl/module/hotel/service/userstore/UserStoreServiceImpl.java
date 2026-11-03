@@ -119,38 +119,34 @@ public class UserStoreServiceImpl implements UserStoreService {
     }
 
     /**
-     * 查询所有门店简单列表
+     * 查询当前操作人可选择的门店简单列表。
      *
-     * 用于：
-     * 1. 用户门店授权页面；
-     * 2. Transfer 左侧门店列表；
-     * 3. 平台端账号给门店端员工授权门店。
-     *
-     * 注意：
-     * 这里关闭数据权限。
-     *
-     * 原因：
-     * 平台端角色，例如 platform_admin、platform_staff，
-     * 可能没有绑定具体门店，如果这里被 DataPermissionInterceptor 加上门店过滤，
-     * 就可能查不到门店，导致前端授权时提示“门店不存在”。
+     * 用于用户创建/编辑时的门店候选项。
+     * 超级管理员拥有隐式全店权限；其他所有角色只能选择 system_user_store 中明确授予本人的门店。
+     * 关闭数据权限拦截器后，按显式授权 ID 主动查询，避免依赖部门树或当前访问门店。
      */
     @Override
     @DataPermission(enable = false)
     public List<UserStoreSimpleRespVO> getAllStoreSimpleList() {
-        if (!userAdministrationScope.isPlatformOperator()
-                || userAdministrationScope.isStoreScopedPlatformOperator()) {
-            return getLoginAuthorizedStoreList();
+        // 用户创建/编辑表单的门店候选项必须遵循当前操作人的真实授权集合。
+        // 只有超级管理员拥有隐式全店权限；平台管理员、平台员工、门店管理员
+        // 均只能看到 system_user_store 中明确授予自己的门店。
+        if (userAdministrationScope.isSuperAdministrator()) {
+            return loadAllStoreSimpleList();
         }
-        List<StoreDO> storeList = storeMapper.selectSimpleList();
-        return convertStoreList(storeList);
+        return getLoginAuthorizedStoreList();
+    }
+
+    private List<UserStoreSimpleRespVO> loadAllStoreSimpleList() {
+        return convertStoreList(storeMapper.selectSimpleList());
     }
 
     /**
      * 查询指定用户已授权的门店 ID。
      *
      * 规则：
-     * 1. 如果目标用户是平台端角色，直接返回所有门店 ID；
-     * 2. 如果目标用户是门店端角色，返回 system_user_store 表中有效的授权门店 ID；
+     * 1. 如果目标用户是超级管理员，返回所有门店 ID；
+     * 2. 其他目标用户返回 system_user_store 表中有效的显式授权门店 ID；
      * 3. 如果授权表里存在历史脏数据，例如门店已删除，这里会自动过滤掉不存在的门店 ID。
      */
     @Override
@@ -162,11 +158,8 @@ public class UserStoreServiceImpl implements UserStoreService {
         userAdministrationScope.assertReadable(userId);
 
         /*
-         * 只有超级管理员拥有全部门店权限。
-         *
-         * 注意：
-         * 平台端角色不需要在 system_user_store 中保存所有门店授权关系，
-         * 否则门店越多，授权表数据会越来越大。
+         * 只有超级管理员拥有隐式全店权限。
+         * 平台管理员、平台员工也必须依据 system_user_store 的显式授权范围。
          */
         boolean platform = userAdministrationScope.isPlatformOperator();
         // A scoped platform target carries explicit grants; never expand it to every store.
@@ -392,8 +385,8 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 查询当前登录用户已授权门店列表。
      *
      * 规则：
-     * 1. 超级管理员：返回所有门店；
-     * 2. 门店端角色：返回 system_user_store 授权的门店。
+     * 1. 超级管理员：返回所有有效门店；
+     * 2. 其他角色（含平台管理员、平台员工、门店管理员、门店员工）：只返回本人显式授权门店。
      */
     @Override
     @DataPermission(enable = false)
@@ -404,12 +397,9 @@ public class UserStoreServiceImpl implements UserStoreService {
             return Collections.emptyList();
         }
 
-        /*
-         * 只有超级管理员拥有全部门店权限。
-         */
-        if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
-            return getAllStoreSimpleList();
+        /* 只有超级管理员拥有隐式全店权限。 */
+        if (userAdministrationScope.isSuperAdministrator()) {
+            return loadAllStoreSimpleList();
         }
 
         List<Long> storeIds = userStoreMapper.selectStoreIdsByUserId(loginUserId);
@@ -448,8 +438,8 @@ public class UserStoreServiceImpl implements UserStoreService {
      * 判断当前登录用户是否有某个门店权限。
      *
      * 规则：
-     * 1. 平台端角色默认有所有门店权限；
-     * 2. 门店端角色检查 userId + storeId 授权关系。
+     * 1. 只有超级管理员默认拥有全部门店权限；
+     * 2. 其他角色均检查 userId + storeId 显式授权关系。
      */
     @Override
     public boolean hasGlobalStoreAccess() {
@@ -469,8 +459,7 @@ public class UserStoreServiceImpl implements UserStoreService {
             return false;
         }
 
-        if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
+        if (userAdministrationScope.isSuperAdministrator()) {
             return true;
         }
 
@@ -493,8 +482,7 @@ public class UserStoreServiceImpl implements UserStoreService {
             return Collections.emptyList();
         }
 
-        if (userAdministrationScope.isPlatformOperator()
-                && !userAdministrationScope.isStoreScopedPlatformOperator()) {
+        if (userAdministrationScope.isSuperAdministrator()) {
             return getAllExistingStoreIds();
         }
 
@@ -658,9 +646,7 @@ public class UserStoreServiceImpl implements UserStoreService {
     }
 
     /**
-     * 查询所有有效门店 ID。
-     *
-     * 平台端角色会用到。
+     * 查询所有有效门店 ID，仅供超级管理员隐式全店权限使用。
      */
     private List<Long> getAllExistingStoreIds() {
         List<StoreDO> storeList = storeMapper.selectSimpleList();

@@ -14,8 +14,8 @@ import java.util.Map;
  * 1. 不再根据 tenantId 查询门店；
  * 2. 用户授权关系直接按 userId + storeId 维护；
  * 3. 顶部门店下拉框根据当前登录用户查询授权门店；
- * 4. 超级管理员默认拥有全部门店权限；
- * 5. 普通用户只拥有 system_user_store 表中授权的门店权限。
+ * 4. 只有超级管理员默认拥有全部门店权限；
+ * 5. 平台管理员、平台员工、门店管理员和门店员工均按 system_user_store 显式授权范围访问门店。
  */
 public interface UserStoreService {
 
@@ -30,9 +30,10 @@ public interface UserStoreService {
     default boolean hasGlobalStoreAccess() { return false; }
 
     /**
-     * 查询当前操作人可授权的门店；平台账号返回全部有效门店。
+     * 查询当前操作人可授权的门店。
+     * 超级管理员返回全部有效门店；其他角色只返回 system_user_store 中明确授权给本人的门店。
      *
-     * 用于用户门店授权页面右侧 Transfer 的数据源。
+     * 用于用户创建/编辑页面的门店候选项及用户门店授权页面数据源。
      */
     List<UserStoreSimpleRespVO> getAllStoreSimpleList();
 
@@ -43,7 +44,7 @@ public interface UserStoreService {
 
     /**
      * 批量查询用户显式分配的有效门店，用于用户列表悬停展示。
-     * 不在此接口展开平台角色默认拥有的全部门店（平台角色是隐式权限，不是分配记录）。
+     * 不在此接口展开超级管理员隐式拥有的全部门店；其他平台/门店角色均按显式授权记录展示。
      * 查询走批量 SQL，避免页面每行分别调用 authorized-store-ids。
      */
     Map<Long, List<UserStoreSimpleRespVO>> getAssignedStoreMap(Collection<Long> userIds);

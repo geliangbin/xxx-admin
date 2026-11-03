@@ -178,6 +178,21 @@ class HotelUserAdministrationScopeTest {
     }
 
     @Test
+    void historicalMixedRoleOperatorFailsClosedInsteadOfInheritingSuperAdminScope() {
+        // 历史账号同时绑定门店管理员和超级管理员：不得因为任意命中 super_admin 而获得全店权限。
+        userRoles.put(100L, Arrays.asList(1L, 6L));
+
+        assertFalse(scope.isSuperAdministrator());
+        assertFalse(scope.isPlatformOperator());
+        assertFalse(scope.isStoreScopedPlatformOperator());
+        assertFalse(scope.isStoreScopedPlatformAdministrator());
+        assertFalse(scope.isStoreAdministrator());
+        assertThrows(ServiceException.class, () -> scope.validateSave(saveRequest()));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> scope.assertSuperAdministrator());
+    }
+
+    @Test
     void disabledAdministratorAndStaffCannotManageUsers() {
         userRoles.put(100L, Arrays.asList(5L));
         assertFalse(scope.isStoreAdministrator());
@@ -216,7 +231,7 @@ class HotelUserAdministrationScopeTest {
     }
 
     @Test
-    void storeAdministratorCreateAcceptsMultipleOwnedStoresAndValidRoles() {
+    void storeAdministratorCreateAcceptsMultipleOwnedStoresButOnlyOneRole() {
         UserSaveReqVO req = saveRequest();
         assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(47L, 51L));
@@ -225,7 +240,8 @@ class HotelUserAdministrationScopeTest {
         assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(47L));
         req.setRoleIds(new HashSet<>(Arrays.asList(1L, 2L)));
-        assertDoesNotThrow(() -> scope.validateSave(req));
+        assertThrows(ServiceException.class, () -> scope.validateSave(req));
+        assertThrows(ServiceException.class, () -> scope.assertRoleAssignment(200L, set(1L, 2L)));
         req.setRoleIds(set(1L));
         assertDoesNotThrow(() -> scope.validateSave(req));
         req.setStoreIds(Arrays.asList(99L));
@@ -353,6 +369,7 @@ class HotelUserAdministrationScopeTest {
         assertTrue(scope.isStoreScopedPlatformAdministrator());
         assertEquals(Arrays.asList(470L, 510L), scope.getVisibleDeptIds());
         assertThrows(ServiceException.class, () -> scope.validateSave(new UserSaveReqVO()));
+        assertThrows(ServiceException.class, () -> scope.assertRoleAssignment(200L, set(1L, 2L)));
         for (long assignable : new long[]{1L, 2L, 3L, 7L}) {
             UserSaveReqVO req = saveRequest();
             req.setRoleIds(set(assignable));
@@ -480,6 +497,10 @@ class HotelUserAdministrationScopeTest {
 
     private static Set<Long> set(Long id) {
         return Collections.singleton(id);
+    }
+
+    private static Set<Long> set(Long first, Long second) {
+        return new HashSet<>(Arrays.asList(first, second));
     }
 
     private void role(Long id, String code, int status) {
