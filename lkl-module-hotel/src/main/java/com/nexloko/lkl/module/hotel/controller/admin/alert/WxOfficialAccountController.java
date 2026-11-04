@@ -6,7 +6,6 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindUserRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxManualBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxMockScanReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindRespVO;
@@ -73,13 +72,6 @@ public class WxOfficialAccountController {
     public CommonResult<WxUserBindRespVO> mockScan(@Valid @RequestBody WxMockScanReqVO reqVO) {
         WxUserBindDO bind = wxOfficialAccountService.simulateScan(reqVO);
         return success(BeanUtils.toBean(bind, WxUserBindRespVO.class));
-    }
-
-    @PostMapping("/manual-bind")
-    @Operation(summary = "手工绑定 openid 与门店/手机号")
-    @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
-    public CommonResult<Long> manualBind(@Valid @RequestBody WxManualBindReqVO reqVO) {
-        return success(wxOfficialAccountService.manualBind(reqVO));
     }
 
     @PostMapping("/sync-user-stores")

@@ -15,7 +15,6 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindUserRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxManualBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxMockScanReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertReceiverDO;
@@ -30,6 +29,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
+import com.nexloko.lkl.module.system.dal.dataobject.permission.UserRoleDO;
+import com.nexloko.lkl.module.system.dal.mysql.permission.UserRoleMapper;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.enums.permission.RoleCodeEnum;
 import com.nexloko.lkl.module.system.dal.mysql.dept.DeptMapper;
@@ -86,14 +87,14 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Resource
     private RoleService roleService;
     @Resource
+    private UserRoleMapper userRoleMapper;
+    @Resource
     private UserStoreService userStoreService;
     @Resource
     private UserAdministrationScope administrationScope;
 
     @Resource
     private FlyRoomAccessGuard flyRoomAccessGuard;
-    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.legacy-manual-bind-enabled:false}")
-    private boolean legacyManualBindEnabled;
     @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.mock-scan-enabled:false}")
     private boolean mockScanEnabled;
 
@@ -173,26 +174,6 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         return selectBindableUsersByMyBatisPlus(storeId, blankToNull(keyword)).stream()
                 .filter(user -> canActorRead(user.getUserId()))
                 .collect(Collectors.toList());
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Long manualBind(WxManualBindReqVO reqVO) {
-        if (!legacyManualBindEnabled) throw FlyRoomAccessGuard.forbidden();
-        flyRoomAccessGuard.assertQrIssuer(reqVO.getStoreId(), reqVO.getUserId());
-        assertActorStorePermission(reqVO.getStoreId());
-        WxBindUserRespVO user = validateAndGetBindableUser(reqVO.getStoreId(), reqVO.getUserId(), reqVO.getPhone());
-        assertBindingTarget(user.getUserId());
-        List<WxUserBindDO> binds = syncAllAuthorizedStores(
-                StrUtil.trim(reqVO.getOpenid()), user, "MANUAL", true, reqVO.getNickname(), reqVO.getStoreId());
-        WxUserBindDO anchor = findBindByStoreId(binds, reqVO.getStoreId());
-        if (anchor == null && !binds.isEmpty()) {
-            anchor = binds.get(0);
-        }
-        if (anchor == null) {
-            throw exception0(1_002_096_008, "当前用户没有可绑定门店，请先配置用户门店授权");
-        }
-        return anchor.getId();
     }
 
     @Override
@@ -437,6 +418,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return Collections.emptyList();
         }
 
+        Map<Long, String> roleNameByUserId = loadRoleNamesForUsers(userList);
         List<WxBindUserRespVO> result = new ArrayList<>();
         for (AdminUserDO user : userList) {
             if (user == null || !eligibleUserIds.contains(user.getId())) {
@@ -455,9 +437,46 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             vo.setDeptName(deptNameMap.get(user.getDeptId()));
             vo.setStoreId(store.getId());
             vo.setStoreName(store.getName());
+            vo.setRoleName(roleNameByUserId.getOrDefault(user.getId(), "未分配角色"));
             vo.setMatchedBy(resolveMatchedBy(store, deptByStoreNameList, userStoreUserIds, globalUserIds, user));
             result.add(vo);
         }
+        return result;
+    }
+
+    /**
+     * 角色名称来自 system_role + system_user_role，按当前租户有效角色汇总。
+     * 使用批量查询，避免每个下拉候选用户再发起一次角色查询。
+     */
+    private Map<Long, String> loadRoleNamesForUsers(List<AdminUserDO> users) {
+        Set<Long> userIds = users.stream()
+                .filter(Objects::nonNull)
+                .map(AdminUserDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (userIds.isEmpty()) return Collections.emptyMap();
+
+        List<RoleDO> roles = roleService.getRoleList();
+        if (roles == null || roles.isEmpty()) return Collections.emptyMap();
+        Map<Long, String> enabledRoleNames = roles.stream()
+                .filter(Objects::nonNull)
+                .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
+                .filter(role -> role.getId() != null && StrUtil.isNotBlank(role.getName()))
+                .collect(Collectors.toMap(RoleDO::getId, RoleDO::getName, (oldValue, newValue) -> oldValue));
+        if (enabledRoleNames.isEmpty()) return Collections.emptyMap();
+
+        List<UserRoleDO> userRoles = userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleDO>()
+                .in(UserRoleDO::getUserId, userIds));
+        if (userRoles == null || userRoles.isEmpty()) return Collections.emptyMap();
+        Map<Long, Set<String>> labels = new HashMap<>();
+        for (UserRoleDO userRole : userRoles) {
+            if (userRole == null || !userIds.contains(userRole.getUserId())) continue;
+            String roleName = enabledRoleNames.get(userRole.getRoleId());
+            if (roleName == null) continue;
+            labels.computeIfAbsent(userRole.getUserId(), id -> new TreeSet<>()).add(roleName);
+        }
+        Map<Long, String> result = new HashMap<>();
+        labels.forEach((userId, names) -> result.put(userId, String.join("、", names)));
         return result;
     }
 
