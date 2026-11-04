@@ -15,7 +15,6 @@ import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
 import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
 import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
 import cn.hutool.core.util.StrUtil;
-import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import me.chanjar.weixin.common.error.WxErrorException;
@@ -44,11 +43,7 @@ public class WxOfficialAccountController {
     private WxOfficialAccountService wxOfficialAccountService;
 
     @Resource
-    private UserAdministrationScope administrationScope;
-    @Resource
     private AdminUserMapper adminUserMapper;
-    @Resource
-    private com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard flyRoomAccessGuard;
 
     @PostMapping("/bind-qrcode/create")
     @Operation(summary = "生成微信服务号关注/绑定二维码")
@@ -97,17 +92,5 @@ public class WxOfficialAccountController {
         return success(BeanUtils.toBean(bind, WxUserBindRespVO.class));
     }
 
-    @PostMapping("/sync-user-stores")
-    @Operation(summary = "按后台用户最新授权同步微信服务号多店绑定")
-    @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
-    public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
-        flyRoomAccessGuard.assertBindingAdministrator();
-        if (Objects.equals(com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId(), userId)) {
-            administrationScope.assertReadable(userId);
-        } else {
-            administrationScope.assertManageable(userId);
-        }
-        return success(wxOfficialAccountService.syncUserStoreBindings(userId));
-    }
 
 }

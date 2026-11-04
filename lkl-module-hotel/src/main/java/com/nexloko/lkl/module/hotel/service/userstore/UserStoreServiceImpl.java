@@ -709,8 +709,9 @@ public class UserStoreServiceImpl implements UserStoreService {
     /**
      * 门店授权保存后，同步已经完成公众号绑定的用户。
      *
-     * <p>微信绑定同步失败不能影响门店授权主流程，因此这里只记录日志；管理员还可以在
-     * “飞房预警 -> 微信绑定”页面点击“同步门店”再次执行。</p>
+     * <p>微信绑定同步失败不能影响门店授权主流程，因此这里只记录日志。
+     * 手动同步入口已下线；同步仅负责维护此前已经扫码绑定的酒店权限，
+     * 不会凭借新增酒店授权自动创建未扫码的酒店绑定。</p>
      */
     private void syncWxBindingsQuietly(Long userId) {
         try {
