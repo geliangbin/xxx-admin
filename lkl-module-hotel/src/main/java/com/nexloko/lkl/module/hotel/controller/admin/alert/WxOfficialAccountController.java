@@ -12,6 +12,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxBindQrCodeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxUserBindDO;
 import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
+import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
+import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,6 +26,11 @@ import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
 import javax.validation.Valid;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Collections;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -37,6 +45,8 @@ public class WxOfficialAccountController {
 
     @Resource
     private UserAdministrationScope administrationScope;
+    @Resource
+    private AdminUserMapper adminUserMapper;
     @Resource
     private com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard flyRoomAccessGuard;
 
@@ -61,8 +71,21 @@ public class WxOfficialAccountController {
     @Operation(summary = "获得微信服务号绑定用户分页")
     @PreAuthorize("@ss.hasPermission('hotel:wx-bind:query')")
     public CommonResult<PageResult<WxUserBindRespVO>> getUserBindPage(@Valid WxUserBindPageReqVO reqVO) {
+        // Service applies store/user authorization BEFORE this enrichment. Never infer identity by phone.
         PageResult<WxUserBindDO> pageResult = wxOfficialAccountService.getUserBindPage(reqVO);
-        return success(BeanUtils.toBean(pageResult, WxUserBindRespVO.class));
+        PageResult<WxUserBindRespVO> response = BeanUtils.toBean(pageResult, WxUserBindRespVO.class);
+        List<Long> userIds = pageResult.getList().stream().map(WxUserBindDO::getUserId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, AdminUserDO> users = userIds.isEmpty() ? Collections.emptyMap()
+                : adminUserMapper.selectBatchIds(userIds).stream()
+                    .collect(Collectors.toMap(AdminUserDO::getId, Function.identity(), (a, b) -> a));
+        for (WxUserBindRespVO row : response.getList()) {
+            AdminUserDO user = users.get(row.getUserId());
+            if (user == null) continue;
+            row.setUsername(user.getUsername());
+            row.setEmployeeName(StrUtil.blankToDefault(user.getNickname(), user.getUsername()));
+        }
+        return success(response);
     }
 
 
@@ -79,7 +102,7 @@ public class WxOfficialAccountController {
     @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
     public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
         flyRoomAccessGuard.assertBindingAdministrator();
-        if (java.util.Objects.equals(com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId(), userId)) {
+        if (Objects.equals(com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId(), userId)) {
             administrationScope.assertReadable(userId);
         } else {
             administrationScope.assertManageable(userId);

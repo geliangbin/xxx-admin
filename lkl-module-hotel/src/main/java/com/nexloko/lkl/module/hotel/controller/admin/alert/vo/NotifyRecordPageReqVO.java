@@ -16,6 +16,12 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 public class NotifyRecordPageReqVO extends PageParam {
     private Long storeId;
     private Long alertEventId;
+    private String roomNo;
+    private String eventType;
+    private Integer eventLevel;
+    private Integer eventStatus;
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    private LocalDateTime[] eventTime;
     private String channel;
     private String receiverPhone;
     private Integer sendStatus;
