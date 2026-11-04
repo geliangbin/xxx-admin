@@ -19,5 +19,7 @@ public interface NotifyRecordService {
 
     Long mockAlertSend(NotifyMockAlertSendReqVO reqVO);
     void retry(Long notifyRecordId);
-    Integer retryWaiting(Integer limit);
+    Integer retryWaiting(Integer limit); // Quartz-only trusted entry
+    Integer retryWaitingForCurrentUser(Integer limit); // Explicit admin scope
+
 }

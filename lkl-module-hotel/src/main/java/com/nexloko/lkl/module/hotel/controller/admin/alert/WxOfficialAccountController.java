@@ -38,6 +38,8 @@ public class WxOfficialAccountController {
 
     @Resource
     private UserAdministrationScope administrationScope;
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard flyRoomAccessGuard;
 
     @PostMapping("/bind-qrcode/create")
     @Operation(summary = "生成微信服务号关注/绑定二维码")
@@ -84,7 +86,12 @@ public class WxOfficialAccountController {
     @Operation(summary = "按后台用户最新授权同步微信服务号多店绑定")
     @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
     public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
-        administrationScope.assertReadable(userId);
+        flyRoomAccessGuard.assertBindingAdministrator();
+        if (java.util.Objects.equals(com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId(), userId)) {
+            administrationScope.assertReadable(userId);
+        } else {
+            administrationScope.assertManageable(userId);
+        }
         return success(wxOfficialAccountService.syncUserStoreBindings(userId));
     }
 

@@ -57,8 +57,8 @@ import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUt
 @Slf4j
 public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
-    /** 专属绑定二维码有效期：10 分钟，降低二维码被转发、冒用的风险。 */
-    private static final int QR_EXPIRE_SECONDS = 600;
+    /** Explicit business requirement: temporary personal invitation valid for 2 hours. */
+    private static final int QR_EXPIRE_SECONDS = 2 * 60 * 60;
 
     @Resource
     private WxMpService wxMpService;
@@ -90,13 +90,20 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Resource
     private UserAdministrationScope administrationScope;
 
+    @Resource
+    private FlyRoomAccessGuard flyRoomAccessGuard;
+    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.legacy-manual-bind-enabled:false}")
+    private boolean legacyManualBindEnabled;
+    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.mock-scan-enabled:false}")
+    private boolean mockScanEnabled;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WxBindQrCodeDO createBindQrCode(WxBindQrCreateReqVO reqVO) throws WxErrorException {
-        assertActorStorePermission(reqVO.getStoreId());
+        // Store + target must be explicitly selected and within the issuer's management scope.
+        if (reqVO.getUserId() == null) throw FlyRoomAccessGuard.forbidden();
+        flyRoomAccessGuard.assertQrIssuer(reqVO.getStoreId(), reqVO.getUserId());
         WxBindUserRespVO user = validateAndGetBindableUser(reqVO.getStoreId(), reqVO.getUserId(), reqVO.getPhone());
-        assertBindingTarget(user.getUserId());
-        ensureAlertReceiver(user);
 
         String sceneStr = buildScene(reqVO.getStoreId(), user.getUserId());
         WxMpQrCodeTicket ticket;
@@ -123,6 +130,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
     @Override
     public PageResult<WxUserBindDO> getUserBindPage(WxUserBindPageReqVO reqVO) {
+        flyRoomAccessGuard.scopedStoreIds(reqVO.getStoreId());
         Long actor = SecurityFrameworkUtils.getLoginUserId();
         if (actor == null) {
             throw exception0(1_002_096_010, "当前账号无权访问服务号门店绑定");
@@ -161,7 +169,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         if (storeId == null) {
             throw exception0(1_002_096_001, "门店ID不能为空");
         }
-        assertActorStorePermission(storeId);
+        flyRoomAccessGuard.assertStore(storeId);
         return selectBindableUsersByMyBatisPlus(storeId, blankToNull(keyword)).stream()
                 .filter(user -> canActorRead(user.getUserId()))
                 .collect(Collectors.toList());
@@ -170,6 +178,8 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long manualBind(WxManualBindReqVO reqVO) {
+        if (!legacyManualBindEnabled) throw FlyRoomAccessGuard.forbidden();
+        flyRoomAccessGuard.assertQrIssuer(reqVO.getStoreId(), reqVO.getUserId());
         assertActorStorePermission(reqVO.getStoreId());
         WxBindUserRespVO user = validateAndGetBindableUser(reqVO.getStoreId(), reqVO.getUserId(), reqVO.getPhone());
         assertBindingTarget(user.getUserId());
@@ -188,6 +198,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WxUserBindDO simulateScan(WxMockScanReqVO reqVO) {
+        if (!mockScanEnabled) throw FlyRoomAccessGuard.forbidden();
         if (SecurityFrameworkUtils.getLoginUserId() == null) {
             throw exception0(1_002_096_010, "当前账号无权模拟服务号扫码");
         }
@@ -251,7 +262,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             log.info("[handleSubscribeOrScan][未找到绑定二维码 scene={} openid={}]", scene, openid);
             return null;
         }
-        if (qrCode.getExpireTime() != null && qrCode.getExpireTime().isBefore(LocalDateTime.now())) {
+        if (qrCode.getExpireTime() == null || !qrCode.getExpireTime().isAfter(LocalDateTime.now())) {
             log.warn("[handleSubscribeOrScan][二维码已过期 scene={} openid={}]", scene, openid);
             qrCode.setStatus(2);
             wxBindQrCodeMapper.updateById(qrCode);
@@ -268,7 +279,10 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                 log.warn("[handleSubscribeOrScan][二维码已被其他微信使用 scene={} openid={}]", scene, openid);
                 return null;
             }
+            // Provider callback replay: never bump bindTime a second time.
+            return usedBind;
         }
+        if (!Integer.valueOf(0).equals(qrCode.getStatus())) return null;
 
         WxBindUserRespVO user;
         try {
@@ -279,9 +293,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return null;
         }
 
+        // Atomic one-time QR claim: a forwarded QR cannot be used by two concurrent OpenIDs.
+        if (wxBindQrCodeMapper.tryClaim(qrCode.getId(), LocalDateTime.now()) != 1) return null;
         List<WxUserBindDO> binds = syncAllAuthorizedStores(openid, user, scene, true, null, qrCode.getStoreId());
-        qrCode.setStatus(1);
-        wxBindQrCodeMapper.updateById(qrCode);
 
         WxUserBindDO anchor = findBindByStoreId(binds, qrCode.getStoreId());
         return anchor != null ? anchor : (binds.isEmpty() ? null : binds.get(0));
@@ -312,9 +326,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         }
         String phone = cleanPhone(adminUser.getMobile());
         List<WxUserBindDO> oldBinds = wxUserBindMapper.selectListByUserId(userId);
-        if ((oldBinds == null || oldBinds.isEmpty()) && StrUtil.isNotBlank(phone)) {
-            oldBinds = wxUserBindMapper.selectListByPhone(phone);
-        }
+        // Do not recover a different user's old OpenID from a recycled telephone number.
         if (oldBinds == null || oldBinds.isEmpty()) {
             return 0;
         }
@@ -477,6 +489,25 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         if (storeId == null) {
             throw exception0(1_002_096_001, "门店ID不能为空");
         }
+        // QR callbacks are keyed by immutable userId. Never validate them through the
+        // UI's top-100 search page; stores with >100 employees would otherwise fail.
+        if (userId != null) {
+            flyRoomAccessGuard.assertBindableUser(userId, storeId);
+            AdminUserDO target = adminUserMapper.selectById(userId);
+            if (!isAdminUserEnabled(target) || StrUtil.isBlank(cleanPhone(target.getMobile()))) {
+                throw exception0(1_002_096_007, "绑定目标账号无效或未配置手机号");
+            }
+            String actualPhone = cleanPhone(target.getMobile());
+            if (StrUtil.isNotBlank(cleanPhone(phone)) && !Objects.equals(actualPhone, cleanPhone(phone))) {
+                throw exception0(1_002_096_005, "后台用户ID与手机号不属于同一个用户，请重新选择接收人");
+            }
+            StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+            if (store == null) throw FlyRoomAccessGuard.forbidden();
+            WxBindUserRespVO matched = buildBindUser(target);
+            matched.setStoreId(storeId);
+            matched.setStoreName(store.getName());
+            return matched;
+        }
         List<WxBindUserRespVO> users = selectBindableUsersByMyBatisPlus(storeId, null);
         if (users == null || users.isEmpty()) {
             throw exception0(1_002_096_002, "当前门店没有匹配到可绑定后台用户，请检查用户手机号和 system_user_store 显式授权关系");
@@ -631,8 +662,20 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         openid = StrUtil.trim(openid);
         assertOpenidIdentityCompatible(openid, user);
         // 一个后台人员只保留一个当前接收微信。新扫码会停用该人员历史上的其它 OpenID，避免重复通知。
-        wxUserBindMapper.disableOtherOpenids(user.getUserId(), cleanPhone(user.getPhone()), openid);
-        List<Long> storeIds = resolveAuthorizedStoreIds(user, anchorStoreId);
+        wxUserBindMapper.disableOtherOpenids(user.getUserId(), null, openid);
+        List<Long> authorized = resolveAuthorizedStoreIds(user, anchorStoreId);
+        List<Long> storeIds;
+        if (anchorStoreId != null) {
+            // A QR is for exactly one selected store, never auto-subscribe all other stores.
+            storeIds = authorized.contains(anchorStoreId) ? Collections.singletonList(anchorStoreId) : Collections.emptyList();
+        } else {
+            // Permission sync and direct re-follow may only refresh stores already bound before.
+            Set<Long> existing = wxUserBindMapper.selectListByOpenid(openid).stream()
+                    .filter(item -> Objects.equals(item.getUserId(), user.getUserId()))
+                    .filter(item -> Integer.valueOf(1).equals(item.getBindStatus()))
+                    .map(WxUserBindDO::getStoreId).filter(Objects::nonNull).collect(Collectors.toSet());
+            storeIds = authorized.stream().filter(existing::contains).collect(Collectors.toList());
+        }
         if (storeIds.isEmpty()) {
             wxUserBindMapper.disableOutsideStores(openid, Collections.emptyList());
             return Collections.emptyList();
@@ -652,7 +695,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             ensureAlertReceiver(storeUser);
             result.add(upsertStoreBind(openid, storeUser, bindScene, subscribed, nickname));
         }
-        wxUserBindMapper.disableOutsideStores(openid, storeIds);
+        // Revoked stores are disabled, but a single-store QR must not deactivate previously
+        // scanned and still-authorized stores for the same person.
+        wxUserBindMapper.disableOutsideStores(openid, authorized);
         log.info("[syncAllAuthorizedStores][公众号多店绑定完成 openid={} userId={} phone={} storeIds={} subscribed={}]",
                 openid, user.getUserId(), cleanPhone(user.getPhone()), storeIds, subscribed);
         return result;
@@ -676,6 +721,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                     .bindStatus(1)
                     .bindScene(bindScene)
                     .bindTime(now)
+                    .lastOperationTime(now)
                     .unsubscribeTime(subscribed ? null : now)
                     .build();
             try {
@@ -690,6 +736,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
                 log.info("[upsertStoreBind][并发绑定已由唯一键合并 openid={} storeId={}]", openid, user.getStoreId());
             }
         }
+        if (exists.getUserId() != null && !Objects.equals(exists.getUserId(), user.getUserId())) {
+            throw exception0(1_002_096_009, "历史 OpenID 已关联其他后台账号，拒绝通过扫码转移身份");
+        }
         boolean wasDisabled = !Integer.valueOf(1).equals(exists.getBindStatus());
         exists.setUserId(user.getUserId());
         exists.setPhone(cleanPhone(user.getPhone()));
@@ -701,9 +750,15 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         if (StrUtil.isNotBlank(bindScene) && !"AUTH_SYNC".equals(bindScene)) {
             exists.setBindScene(bindScene);
         }
-        if (exists.getBindTime() == null || wasDisabled) {
+        // Every explicit re-bind via a fresh QR refreshes both bind and operation times.
+        // AUTH_SYNC / DIRECT_SUBSCRIBE only reconcile authorizations, not a re-bind.
+        boolean explicitRebind = StrUtil.isNotBlank(bindScene)
+                && !"AUTH_SYNC".equals(bindScene) && !"DIRECT_SUBSCRIBE".equals(bindScene);
+        if (explicitRebind || exists.getBindTime() == null || wasDisabled) {
             exists.setBindTime(now);
         }
+        if (explicitRebind || wasDisabled) exists.setLastOperationTime(now);
+        exists.setUpdateTime(now);
         exists.setUnsubscribeTime(subscribed ? null : now);
         wxUserBindMapper.updateById(exists);
         return exists;
@@ -755,14 +810,12 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         if (oldBinds == null || oldBinds.isEmpty()) {
             return;
         }
-        String targetPhone = cleanPhone(targetUser.getPhone());
         for (WxUserBindDO oldBind : oldBinds) {
             if (oldBind == null || !Integer.valueOf(1).equals(oldBind.getBindStatus())) {
                 continue;
             }
             boolean sameUser = targetUser.getUserId() != null && targetUser.getUserId().equals(oldBind.getUserId());
-            boolean samePhone = StrUtil.isNotBlank(targetPhone) && targetPhone.equals(cleanPhone(oldBind.getPhone()));
-            if (!sameUser && !samePhone) {
+            if (!sameUser) {
                 throw exception0(1_002_096_009,
                         "该微信 openid 已绑定其他后台用户，不能再次绑定当前手机号；请先核对人员身份或解除旧绑定");
             }
@@ -805,7 +858,8 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return Collections.emptySet();
         }
         Set<Long> userIds = permissionService.getUserRoleIdListByRoleId(platformRoleIds);
-        return userIds == null ? Collections.emptySet() : userIds;
+        if (userIds == null) return Collections.emptySet();
+        return userIds.stream().filter(this::isSuperAdministrator).collect(Collectors.toSet());
     }
 
     private boolean isSuperAdministrator(Long userId) {
@@ -820,13 +874,11 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         if (roles == null || roles.isEmpty()) {
             return false;
         }
-        return roles.stream()
+        List<RoleDO> enabled = roles.stream()
                 .filter(Objects::nonNull)
                 .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
-                .map(RoleDO::getCode)
-                .map(StrUtil::trim)
-                .filter(StrUtil::isNotBlank)
-                .anyMatch(RoleCodeEnum.SUPER_ADMIN.getCode()::equals);
+                .collect(Collectors.toList());
+        return enabled.size() == 1 && RoleCodeEnum.SUPER_ADMIN.getCode().equals(StrUtil.trim(enabled.get(0).getCode()));
     }
 
     private WxBindUserRespVO buildBindUser(AdminUserDO adminUser) {

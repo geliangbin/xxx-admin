@@ -24,6 +24,19 @@ public interface AlertReceiverMapper extends BaseMapperX<AlertReceiverDO> {
                 .orderByDesc(AlertReceiverDO::getId));
     }
 
+    default PageResult<AlertReceiverDO> selectPageScoped(AlertReceiverPageReqVO reqVO, List<Long> stores) {
+        if (stores == null || stores.isEmpty()) return PageResult.empty();
+        return selectPage(reqVO, new LambdaQueryWrapperX<AlertReceiverDO>()
+                .in(AlertReceiverDO::getStoreId, stores)
+                .eqIfPresent(AlertReceiverDO::getStoreId, reqVO.getStoreId())
+                .eqIfPresent(AlertReceiverDO::getUserId, reqVO.getUserId())
+                .likeIfPresent(AlertReceiverDO::getReceiverName, reqVO.getReceiverName())
+                .eqIfPresent(AlertReceiverDO::getPhone, reqVO.getPhone())
+                .eqIfPresent(AlertReceiverDO::getEnableStatus, reqVO.getEnableStatus())
+                .betweenIfPresent(AlertReceiverDO::getCreateTime, reqVO.getCreateTime())
+                .orderByDesc(AlertReceiverDO::getId));
+    }
+
     default List<AlertReceiverDO> selectEnabledByStoreId(Long storeId) {
         return selectList(new LambdaQueryWrapper<AlertReceiverDO>()
                 .eq(storeId != null, AlertReceiverDO::getStoreId, storeId)

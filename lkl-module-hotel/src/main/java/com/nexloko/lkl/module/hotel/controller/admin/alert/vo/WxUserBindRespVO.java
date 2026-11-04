@@ -25,6 +25,7 @@ public class WxUserBindRespVO {
     private Integer bindStatus;
     private String bindScene;
     private LocalDateTime bindTime;
+    private LocalDateTime lastOperationTime;
     private LocalDateTime unsubscribeTime;
     private LocalDateTime createTime;
 }

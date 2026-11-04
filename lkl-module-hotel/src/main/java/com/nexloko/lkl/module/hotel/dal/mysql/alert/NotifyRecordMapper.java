@@ -28,6 +28,20 @@ public interface NotifyRecordMapper extends BaseMapperX<NotifyRecordDO> {
     }
 
 
+    default PageResult<NotifyRecordDO> selectPageScoped(NotifyRecordPageReqVO reqVO, List<Long> stores) {
+        if (stores == null || stores.isEmpty()) return PageResult.empty();
+        return selectPage(reqVO, new LambdaQueryWrapperX<NotifyRecordDO>()
+                .in(NotifyRecordDO::getStoreId, stores)
+                .eqIfPresent(NotifyRecordDO::getStoreId, reqVO.getStoreId())
+                .eqIfPresent(NotifyRecordDO::getAlertEventId, reqVO.getAlertEventId())
+                .eqIfPresent(NotifyRecordDO::getChannel, reqVO.getChannel())
+                .eqIfPresent(NotifyRecordDO::getReceiverPhone, reqVO.getReceiverPhone())
+                .eqIfPresent(NotifyRecordDO::getSendStatus, reqVO.getSendStatus())
+                .betweenIfPresent(NotifyRecordDO::getSendTime, reqVO.getSendTime())
+                .betweenIfPresent(NotifyRecordDO::getCreateTime, reqVO.getCreateTime())
+                .orderByDesc(NotifyRecordDO::getId));
+    }
+
     default NotifyRecordDO selectByAlertEventIdAndOpenid(Long alertEventId, String openid) {
         if (alertEventId == null || openid == null || openid.trim().isEmpty()) {
             return null;
@@ -42,7 +56,14 @@ public interface NotifyRecordMapper extends BaseMapperX<NotifyRecordDO> {
     }
 
     default List<NotifyRecordDO> selectNeedRetry(LocalDateTime now, Integer limit) {
+        return selectNeedRetryScoped(now, limit, null);
+    }
+
+    /** null stores = trusted Quartz job; non-null stores = explicit admin API scope. */
+    default List<NotifyRecordDO> selectNeedRetryScoped(LocalDateTime now, Integer limit, List<Long> stores) {
+        if (stores != null && stores.isEmpty()) return java.util.Collections.emptyList();
         return selectList(new LambdaQueryWrapper<NotifyRecordDO>()
+                .in(stores != null, NotifyRecordDO::getStoreId, stores)
                 .eq(NotifyRecordDO::getChannel, "WECHAT_MP")
                 .eq(NotifyRecordDO::getSendStatus, 2)
                 .lt(NotifyRecordDO::getRetryCount, 3)

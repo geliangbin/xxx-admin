@@ -58,6 +58,6 @@ public class NotifyRecordController {
     @Operation(summary = "批量重试待重试/失败的微信服务号推送")
     @PreAuthorize("@ss.hasPermission('hotel:notify-record:retry')")
     public CommonResult<Integer> retryWaiting(@RequestParam(value = "limit", required = false, defaultValue = "50") Integer limit) {
-        return success(notifyRecordService.retryWaiting(limit));
+        return success(notifyRecordService.retryWaitingForCurrentUser(limit));
     }
 }

@@ -35,5 +35,7 @@ public class WxUserBindDO extends BaseDO {
     private Integer bindStatus;
     private String bindScene;
     private LocalDateTime bindTime;
+    /** Last deliberate bind operation (not silent authorization sync). */
+    private LocalDateTime lastOperationTime;
     private LocalDateTime unsubscribeTime;
 }
