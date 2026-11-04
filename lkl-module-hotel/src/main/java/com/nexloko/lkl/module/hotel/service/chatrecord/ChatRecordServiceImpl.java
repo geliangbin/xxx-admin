@@ -26,12 +26,16 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.guests.GuestsDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomextension.RoomExtensionDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.bill.BillDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.billcompany.BillCompanyDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatrecord.ChatRecordMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.chatquickimage.ChatQuickImageMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.guests.GuestsMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.bill.BillMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.billcompany.BillCompanyMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -90,11 +94,14 @@ public class ChatRecordServiceImpl implements ChatRecordService {
     @Resource
     private HotelChatRealtimePublisher hotelChatRealtimePublisher;
 
-
     @Resource
     private GuestsMapper guestsMapper;
 
+    @Resource
+    private BillMapper billMapper;
 
+    @Resource
+    private BillCompanyMapper billCompanyMapper;
 
     // ========================= 基础 CRUD =========================
 
@@ -230,35 +237,34 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         return getPendingRequests(reqVO).size();
     }
 
-
     /**
      * 获取待处理消息列表
      *
      * 对应旧 SQL：
      *
      * SELECT
-     *     m.id,
-     *     m.request_id as requestId,
-     *     m.hotelId,
-     *     m.hotelId as storeId,
-     *     m.order_id as orderId,
-     *     m.type,
-     *     m.text,
-     *     m.createBy,
-     *     m.createTime,
-     *     m.phone,
-     *     m.updateBy,
-     *     m.updateTime,
-     *     m.contentArr1,
-     *     m.status,
-     *     m.message_type as messageType,
-     *     m.arguments,
-     *     o.room_id as roomId,
-     *     o.code as orderCode,
-     *     e.type as applyType,
-     *     e.extendStayTime,
-     *     e.id as workOrderId,
-     *     r.nickNum
+     * m.id,
+     * m.request_id as requestId,
+     * m.hotelId,
+     * m.hotelId as storeId,
+     * m.order_id as orderId,
+     * m.type,
+     * m.text,
+     * m.createBy,
+     * m.createTime,
+     * m.phone,
+     * m.updateBy,
+     * m.updateTime,
+     * m.contentArr1,
+     * m.status,
+     * m.message_type as messageType,
+     * m.arguments,
+     * o.room_id as roomId,
+     * o.code as orderCode,
+     * e.type as applyType,
+     * e.extendStayTime,
+     * e.id as workOrderId,
+     * r.nickNum
      * FROM h_chat_record m
      * LEFT JOIN h_live_order o ON m.order_id = o.id AND o.del_flag = 0
      * LEFT JOIN h_room r ON o.room_id = r.id AND r.del_flag = 0
@@ -345,7 +351,26 @@ public class ChatRecordServiceImpl implements ChatRecordService {
 
                 /*
                  * =========================
-                 * 5. LEFT JOIN h_live_order
+                 * 5. 查询 h_bill 发票表字段（仅 applyType=5 时有值）
+                 * =========================
+                 */
+                .selectAs(BillDO::getCompanyId, ChatRecordChatRespVO::getCompanyId)
+
+                /*
+                 * =========================
+                 * 6. 查询 h_bill_company 发票抬头表字段（仅 applyType=5 时有值）
+                 * =========================
+                 */
+                .selectAs(BillCompanyDO::getName, ChatRecordChatRespVO::getCompanyName)
+                .selectAs(BillCompanyDO::getTaxNumber, ChatRecordChatRespVO::getTaxNumber)
+                .selectAs(BillCompanyDO::getAddress, ChatRecordChatRespVO::getCompanyAddress)
+                .selectAs(BillCompanyDO::getCompanyPhone, ChatRecordChatRespVO::getCompanyPhone)
+                .selectAs(BillCompanyDO::getBankName, ChatRecordChatRespVO::getBankName)
+                .selectAs(BillCompanyDO::getBankCardNumber, ChatRecordChatRespVO::getBankCardNumber)
+
+                /*
+                 * =========================
+                 * 7. LEFT JOIN h_live_order
                  * =========================
                  *
                  * 旧 SQL：
@@ -357,12 +382,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         LiveOrderDO.class,
                         on -> on
                                 .eq(LiveOrderDO::getId, ChatRecordDO::getOrderId)
-                                .eq(LiveOrderDO::getDeleted, 0)
-                )
+                                .eq(LiveOrderDO::getDeleted, 0))
 
                 /*
                  * =========================
-                 * 6. LEFT JOIN h_room
+                 * 8. LEFT JOIN h_room
                  * =========================
                  *
                  * 旧 SQL：
@@ -374,12 +398,11 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         RoomDO.class,
                         on -> on
                                 .eq(RoomDO::getId, LiveOrderDO::getRoomId)
-                                .eq(RoomDO::getDeleted, 0)
-                )
+                                .eq(RoomDO::getDeleted, 0))
 
                 /*
                  * =========================
-                 * 7. LEFT JOIN h_room_extension
+                 * 9. LEFT JOIN h_room_extension
                  * =========================
                  *
                  * 旧 SQL：
@@ -389,12 +412,32 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 .leftJoin(
                         RoomExtensionDO.class,
                         RoomExtensionDO::getId,
-                        ChatRecordDO::getRequestId
-                )
+                        ChatRecordDO::getRequestId)
 
                 /*
                  * =========================
-                 * 8. WHERE 查询条件
+                 * 10. LEFT JOIN h_bill（发票表，通过 room_extension.billId 关联）
+                 * =========================
+                 */
+                .leftJoin(
+                        BillDO.class,
+                        on -> on
+                                .eq(BillDO::getId, RoomExtensionDO::getBillId)
+                                .eq(BillDO::getDeleted, false))
+
+                /*
+                 * =========================
+                 * 11. LEFT JOIN h_bill_company（发票抬头表，通过 bill.companyId 关联）
+                 * =========================
+                 */
+                .leftJoin(
+                        BillCompanyDO.class,
+                        BillCompanyDO::getId,
+                        BillDO::getCompanyId)
+
+                /*
+                 * =========================
+                 * 12. WHERE 查询条件
                  * =========================
                  */
 
@@ -508,8 +551,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                  */
                 .orderByDesc(ChatRecordDO::getCreateTime);
 
-        List<ChatRecordChatRespVO> joinedList =
-                chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
+        List<ChatRecordChatRespVO> joinedList = chatRecordMapper.selectJoinList(ChatRecordChatRespVO.class, wrapper);
         return filterActuallyPending(joinedList, reqVO.getStoreId());
     }
 
@@ -524,7 +566,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
      * 3. 工单缺失、已删除、跨门店、已处理的数据一律不返回给前端。
      */
     private List<ChatRecordChatRespVO> filterActuallyPending(List<ChatRecordChatRespVO> joinedList,
-                                                              Long storeId) {
+            Long storeId) {
         if (CollUtil.isEmpty(joinedList) || storeId == null) {
             return Collections.emptyList();
         }
@@ -541,8 +583,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .in(LiveOrderDO::getId, orderIds)
                         .eq(LiveOrderDO::getStoreId, storeId)
                         .eq(LiveOrderDO::getDeleted, false))
-                .stream()
-                .collect(Collectors.toMap(LiveOrderDO::getId, Function.identity(), (left, right) -> left));
+                        .stream()
+                        .collect(Collectors.toMap(LiveOrderDO::getId, Function.identity(), (left, right) -> left));
 
         Set<Long> requestIds = joinedList.stream()
                 .map(ChatRecordChatRespVO::getRequestId)
@@ -559,8 +601,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .in(RoomExtensionDO::getId, requestIds)
                         .eq(RoomExtensionDO::getStoreId, storeId)
                         .eq(RoomExtensionDO::getDeleted, false))
-                .stream()
-                .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (left, right) -> left));
+                        .stream()
+                        .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (left, right) -> left));
 
         return joinedList.stream()
                 .filter(item -> isActuallyPending(item, validOrderMap, workOrderMap))
@@ -574,8 +616,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
      * 且原订单不能已经被换房替代。这样能拦截“弹框还在、点击后页面无数据”的历史残留。
      */
     private boolean isActuallyPending(ChatRecordChatRespVO item,
-                                      Map<Long, LiveOrderDO> validOrderMap,
-                                      Map<Long, RoomExtensionDO> workOrderMap) {
+            Map<Long, LiveOrderDO> validOrderMap,
+            Map<Long, RoomExtensionDO> workOrderMap) {
         if (item == null || item.getOrderId() == null) {
             return false;
         }
@@ -607,7 +649,6 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 && !Objects.equals(liveOrder.getIsReplaced(), 1);
     }
 
-
     /**
      * 单条消息标记为已读
      *
@@ -615,10 +656,10 @@ public class ChatRecordServiceImpl implements ChatRecordService {
      *
      * UPDATE h_chat_record
      * SET status = 1,
-     *     updateBy = 当前登录人,
-     *     updateTime = 当前时间
+     * updateBy = 当前登录人,
+     * updateTime = 当前时间
      * WHERE id = ?
-     *   AND hotelId = ?
+     * AND hotelId = ?
      *
      * 注意：
      * 你之前 XML 里写的是：
@@ -643,8 +684,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 new LambdaQueryWrapper<ChatRecordDO>()
                         .eq(ChatRecordDO::getId, id)
                         .eq(ChatRecordDO::getStoreId, storeId)
-                        .last("LIMIT 1")
-        );
+                        .last("LIMIT 1"));
         if (record == null) {
             throw new IllegalArgumentException("消息不存在或不属于当前门店");
         }
@@ -663,8 +703,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                     record.getPhone(),
                     1,
                     0,
-                    "message-idempotent"
-            );
+                    "message-idempotent");
             log.info("【聊天记录】消息已经是已读状态，本次按幂等成功返回并补发状态事件，id={}, storeId={}", id, storeId);
             return;
         }
@@ -688,8 +727,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                     new LambdaQueryWrapper<ChatRecordDO>()
                             .eq(ChatRecordDO::getId, id)
                             .eq(ChatRecordDO::getStoreId, storeId)
-                            .last("LIMIT 1")
-            );
+                            .last("LIMIT 1"));
             if (latest != null && Objects.equals(latest.getStatus(), 1)) {
                 pushStatusChangedAfterCommit(
                         EVENT_MESSAGE_STATUS_CHANGED,
@@ -699,8 +737,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         latest.getPhone(),
                         1,
                         0,
-                        "message-concurrent-idempotent"
-                );
+                        "message-concurrent-idempotent");
                 log.info("【聊天记录】并发处理后消息已读，本次按幂等成功返回并补发状态事件，id={}, storeId={}",
                         id, storeId);
                 return;
@@ -716,11 +753,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 record.getPhone(),
                 1,
                 updateCount,
-                "message"
-        );
+                "message");
     }
-
-
 
     @Override
     public List<ChatPhoneStatRespVO> statChatByPhoneWithUnread(ChatSessionReqVO reqVO) {
@@ -747,7 +781,6 @@ public class ChatRecordServiceImpl implements ChatRecordService {
          */
         return chatRecordMapper.selectPhoneStatWithUnread(query);
     }
-
 
     @Override
     public void saveGuestMessage(ChatRecordDO record) {
@@ -782,8 +815,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 new LambdaQueryWrapper<ChatRecordDO>()
                         .eq(ChatRecordDO::getId, id)
                         .eq(ChatRecordDO::getStoreId, storeId)
-                        .eq(ChatRecordDO::getType, 1)
-        );
+                        .eq(ChatRecordDO::getType, 1));
 
         if (chatRecord == null) {
             log.warn("【聊天记录】未查询到客人消息，id={}, storeId={}", id, storeId);
@@ -817,7 +849,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         if (orderId == null && hasText(reqVO.getPhone())) {
             // 前端传 roomId 时，先通过 storeId + phone + roomId 精确定位当前入住订单，避免同手机号多房间串消息。
             if (reqVO.getRoomId() != null) {
-                orderId = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(), reqVO.getRoomId()).getId();
+                orderId = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(), reqVO.getRoomId())
+                        .getId();
             }
         }
 
@@ -849,7 +882,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         Long orderId = reqVO.getOrderId();
         if (orderId == null && hasText(reqVO.getPhone())) {
             // 标记已读也必须精确到订单。否则同一个手机号住两个房间时，会把另一个房间的未读一起清掉。
-            LiveOrderDO liveOrder = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(), reqVO.getRoomId());
+            LiveOrderDO liveOrder = resolveCurrentLiveOrderByStoreIdAndPhone(storeId, reqVO.getPhone(),
+                    reqVO.getRoomId());
             orderId = liveOrder.getId();
         }
 
@@ -872,12 +906,10 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                     reqVO.getPhone(),
                     1,
                     updateCount,
-                    "session"
-            );
+                    "session");
         }
         return updateCount;
     }
-
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -927,12 +959,10 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 storeId,
                 orderId,
                 record.getPhone(),
-                JSON.toJSONString(vo)
-        );
+                JSON.toJSONString(vo));
 
         return record.getId();
     }
-
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -940,7 +970,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         validateGuestMessageRecord(record, storeId);
 
         record.setStoreId(storeId);
-        LiveOrderDO liveOrder = resolveLiveOrderForGuestMessageOrThrow(storeId, record.getOrderId(), record.getPhone(), null);
+        LiveOrderDO liveOrder = resolveLiveOrderForGuestMessageOrThrow(storeId, record.getOrderId(), record.getPhone(),
+                null);
         record.setOrderId(liveOrder.getId());
 
         if (record.getType() == null) {
@@ -1002,13 +1033,13 @@ public class ChatRecordServiceImpl implements ChatRecordService {
     }
 
     private void pushStatusChangedAfterCommit(String eventType,
-                                              Long id,
-                                              Long storeId,
-                                              Long orderId,
-                                              String phone,
-                                              Integer status,
-                                              Integer changedCount,
-                                              String scope) {
+            Long id,
+            Long storeId,
+            Long orderId,
+            String phone,
+            Integer status,
+            Integer changedCount,
+            String scope) {
         JSONObject event = new JSONObject();
         event.put("event", eventType);
         event.put("eventType", eventType);
@@ -1058,7 +1089,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw exception(CHAT_RECORD_PHONE_REQUIRED);
         }
 
-        validateMessageContent(resolveMessageType(reqVO.getMessageType()), reqVO.getText(), reqVO.getArguments(), reqVO.getQuickImageId());
+        validateMessageContent(resolveMessageType(reqVO.getMessageType()), reqVO.getText(), reqVO.getArguments(),
+                reqVO.getQuickImageId());
     }
 
     private void validateGuestMessageRecord(ChatRecordDO record, Long storeId) {
@@ -1072,7 +1104,8 @@ public class ChatRecordServiceImpl implements ChatRecordService {
             throw exception(CHAT_RECORD_PHONE_OR_ORDER_REQUIRED);
         }
 
-        validateMessageContent(resolveMessageType(record.getMessageType()), record.getText(), record.getArguments(), null);
+        validateMessageContent(resolveMessageType(record.getMessageType()), record.getText(), record.getArguments(),
+                null);
     }
 
     private int resolveMessageType(Integer messageType) {
@@ -1258,15 +1291,14 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 storeId,
                 Collections.emptyMap(),
                 Collections.emptyMap(),
-                Collections.emptyMap()
-        );
+                Collections.emptyMap());
     }
 
     private ChatRecordChatRespVO buildChatResp(ChatRecordDO record,
-                                               Long storeId,
-                                               Map<Long, LiveOrderDO> orderMap,
-                                               Map<Long, RoomDO> roomMap,
-                                               Map<Long, RoomExtensionDO> extensionMap) {
+            Long storeId,
+            Map<Long, LiveOrderDO> orderMap,
+            Map<Long, RoomDO> roomMap,
+            Map<Long, RoomExtensionDO> extensionMap) {
         validateStoreId(storeId);
 
         ChatRecordChatRespVO vo = BeanUtils.toBean(record, ChatRecordChatRespVO.class);
@@ -1379,7 +1411,6 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 .collect(Collectors.toMap(RoomExtensionDO::getId, Function.identity(), (a, b) -> a));
     }
 
-
     /**
      * 解析当前聊天消息对应的入住订单。
      *
@@ -1407,8 +1438,6 @@ public class ChatRecordServiceImpl implements ChatRecordService {
         return resolveCurrentLiveOrderByStoreIdAndPhone(storeId, phone, reqVO.getRoomId());
     }
 
-
-
     /**
      * 校验指定订单是否可以聊天。
      *
@@ -1424,8 +1453,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                 new LambdaQueryWrapper<LiveOrderDO>()
                         .eq(LiveOrderDO::getId, orderId)
                         .eq(LiveOrderDO::getStoreId, storeId)
-                        .last("LIMIT 1")
-        );
+                        .last("LIMIT 1"));
 
         if (liveOrder == null) {
             throw exception(CHAT_ORDER_NOT_EXISTS);
@@ -1444,8 +1472,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .and(wrapper -> wrapper
                                 .eq(GuestsDO::getStatus, 1)
                                 .or()
-                                .isNull(GuestsDO::getStatus))
-        );
+                                .isNull(GuestsDO::getStatus)));
 
         if (guestCount == null || guestCount <= 0) {
             throw exception(CHAT_ORDER_PHONE_NOT_MATCH);
@@ -1475,8 +1502,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .and(wrapper -> wrapper
                                 .eq(GuestsDO::getStatus, 1)
                                 .or()
-                                .isNull(GuestsDO::getStatus))
-        );
+                                .isNull(GuestsDO::getStatus)));
 
         if (guestsList == null || guestsList.isEmpty()) {
             throw exception(CHAT_GUEST_NOT_FOUND);

@@ -103,4 +103,46 @@ public class ChatRecordChatRespVO {
     @Schema(description = "房间号")
     private String nickNum;
 
+    /**
+     * 发票抬头 ID（仅 applyType=5 时有值）
+     */
+    @Schema(description = "发票抬头 ID")
+    private Long companyId;
+
+    /**
+     * 发票抬头名称（仅 applyType=5 时有值）
+     */
+    @Schema(description = "发票抬头")
+    private String companyName;
+
+    /**
+     * 税号（仅 applyType=5 时有值）
+     */
+    @Schema(description = "税号")
+    private String taxNumber;
+
+    /**
+     * 公司地址（仅 applyType=5 时有值）
+     */
+    @Schema(description = "公司地址")
+    private String companyAddress;
+
+    /**
+     * 公司电话（仅 applyType=5 时有值）
+     */
+    @Schema(description = "公司电话")
+    private String companyPhone;
+
+    /**
+     * 开户银行（仅 applyType=5 时有值）
+     */
+    @Schema(description = "开户银行")
+    private String bankName;
+
+    /**
+     * 银行账号（仅 applyType=5 时有值）
+     */
+    @Schema(description = "银行账号")
+    private String bankCardNumber;
+
 }
