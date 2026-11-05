@@ -189,21 +189,15 @@ public class AlertEventServiceImpl implements AlertEventService {
         if (CollUtil.isEmpty(candidates)) {
             return;
         }
-        // 必须查询启用+停用规则，门店停用规则才能真正覆盖全局启用规则。
+
         List<AlertRuleDO> rules = alertRuleService.getApplicableRules(logDO.getStoreId());
         for (AlertCandidate candidate : candidates) {
             AlertRuleDO rule = findEffectiveRule(rules, logDO.getStoreId(), candidate.getEventType());
-            if (rule != null && !Integer.valueOf(1).equals(rule.getEnableStatus())) {
-                log.info("[detectByLockLog][门店有效规则已停用，跳过 eventType={}, storeId={}, ruleId={}]",
-                        candidate.getEventType(), logDO.getStoreId(), rule.getId());
+            if (rule == null || !Integer.valueOf(1).equals(rule.getEnableStatus())) {
+                log.debug("[detectByLockLog][酒店未勾选或全局规则停用，跳过 eventType={}, storeId={}]",
+                        candidate.getEventType(), logDO.getStoreId());
                 continue;
             }
-            if (rule == null) {
-                // 没有任何门店/全局规则时，只落告警事件，不允许“凭代码默认值”静默开启微信推送。
-                // 是否推送必须由数据库规则显式配置，避免新门店或漏初始化门店意外通知。
-                rule = buildRuntimeDefaultRule(candidate.getEventType(), candidate.getEventLevel());
-            }
-            applySameEventGlobalTemplate(rule, findGlobalRule(rules, candidate.getEventType()));
             createEventIfNeeded(context, candidate, rule);
         }
     }

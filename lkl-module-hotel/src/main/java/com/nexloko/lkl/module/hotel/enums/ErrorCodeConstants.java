@@ -1229,4 +1229,38 @@ public interface ErrorCodeConstants {
 
 
 
+
+    // =====================================================================================
+    // 096 微信服务号绑定 1_002_096_xxx（保留原有错误码，统一复用常量）
+    // =====================================================================================
+    ErrorCode WX_BIND_STORE_REQUIRED = new ErrorCode(1_002_096_001, "门店ID不能为空");
+    ErrorCode WX_BIND_USER_NOT_FOUND = new ErrorCode(1_002_096_002, "当前门店没有匹配到可绑定后台用户，请检查用户手机号和 system_user_store 显式授权关系");
+    ErrorCode WX_BIND_USER_NOT_IN_STORE = new ErrorCode(1_002_096_003, "当前用户ID不属于该门店，或该用户没有手机号，不能生成服务号绑定二维码");
+    ErrorCode WX_BIND_PHONE_NOT_IN_STORE = new ErrorCode(1_002_096_004, "手机号 {} 没有匹配到当前门店后台用户，不能绑定服务号");
+    ErrorCode WX_BIND_USER_PHONE_MISMATCH = new ErrorCode(1_002_096_005, "后台用户ID与手机号不属于同一个用户，请重新选择接收人");
+    ErrorCode WX_BIND_USER_REQUIRED = new ErrorCode(1_002_096_006, "请先选择后台用户或填写当前门店后台用户的手机号");
+    ErrorCode WX_BIND_USER_INVALID = new ErrorCode(1_002_096_007, "绑定目标账号无效或未配置手机号");
+    ErrorCode WX_BIND_OPENID_CONFLICT = new ErrorCode(1_002_096_009, "该微信 OpenID 已关联其他后台账号，请核对人员身份或解除旧绑定");
+    ErrorCode WX_BIND_ACCESS_FORBIDDEN = new ErrorCode(1_002_096_010, "当前账号无权访问或操作服务号门店绑定");
+    ErrorCode WX_BIND_QR_CREATE_FAILED = new ErrorCode(1_002_096_011, "生成微信服务号绑定二维码失败，请稍后重试");
+
+    // =====================================================================================
+    // 120 飞房预警规则与告警接收人 1_002_120_xxx
+    // =====================================================================================
+    ErrorCode FLY_RULE_EVENT_TYPE_INVALID = new ErrorCode(1_002_120_001, "事件类型不存在，需先在告警事件枚举中定义和实现检测逻辑");
+    ErrorCode FLY_RULE_GLOBAL_ONLY = new ErrorCode(1_002_120_003, "仅允许维护全局预警规则，酒店规则请使用勾选配置");
+    ErrorCode FLY_RULE_GLOBAL_NOT_FOUND = new ErrorCode(1_002_120_004, "全局预警规则不存在，或所选记录是历史酒店覆盖规则");
+    ErrorCode FLY_RULE_EVENT_TYPE_DUPLICATE = new ErrorCode(1_002_120_007, "全局规则中已有该事件类型，请修改已有规则，不能重复新增");
+    ErrorCode FLY_RULE_SILENCE_MINUTES_INVALID = new ErrorCode(1_002_120_008, "重复提醒间隔必须为1至1440分钟");
+    ErrorCode FLY_RULE_STATUS_INVALID = new ErrorCode(1_002_120_009, "规则状态只能为启用或停用");
+    ErrorCode FLY_RULE_EVENT_NOT_IMPLEMENTED = new ErrorCode(1_002_120_011, "该事件类型尚未实现告警识别，不能启用；请先补齐检测与推送逻辑");
+    ErrorCode FLY_RULE_EVENT_TYPE_IMMUTABLE = new ErrorCode(1_002_120_012, "全局规则的事件类型不能更改，请新增对应事件类型的全局规则");
+    ErrorCode FLY_RULE_DELETE_FORBIDDEN = new ErrorCode(1_002_120_013, "全局规则禁止删除；酒店取消勾选即可停用");
+    ErrorCode FLY_RULE_IDS_REQUIRED = new ErrorCode(1_002_120_014, "规则列表不能为空，请传空数组表示全部取消");
+    ErrorCode FLY_RULE_ID_NULL = new ErrorCode(1_002_120_015, "勾选项不能包含空规则ID");
+    ErrorCode FLY_RULE_STORE_EVENT_NOT_IMPLEMENTED = new ErrorCode(1_002_120_016, "此全局规则尚未实现检测逻辑，不能供酒店启用：{}");
+    ErrorCode FLY_RECEIVER_RULE_NOT_ENABLED = new ErrorCode(1_002_120_017, "接收人只能选择该酒店已经启用的规则，请重新选择");
+    ErrorCode FLY_RULE_STORE_EVENT_DUPLICATE = new ErrorCode(1_002_120_018, "同一家酒店不能勾选两条相同事件类型的全局规则");
+    ErrorCode FLY_ROOM_ACCESS_FORBIDDEN = new ErrorCode(1_002_120_019, "无权访问当前飞房门店或人员");
+
 }

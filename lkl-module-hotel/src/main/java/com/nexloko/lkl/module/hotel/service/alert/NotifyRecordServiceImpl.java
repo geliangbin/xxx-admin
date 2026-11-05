@@ -83,6 +83,14 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             createSkippedRecord(eventDO, "非配置的飞房/告警条件，不推送");
             return NotifyStatusEnum.SKIPPED;
         }
+        AlertRuleDO selectedRule = alertRuleMapper.selectEnabledByStoreId(eventDO.getStoreId()).stream()
+                .filter(r -> Objects.equals(r.getEventType(), eventDO.getEventType()))
+                .findFirst().orElse(null);
+        if (selectedRule == null) {
+            createSkippedRecord(eventDO, "当前酒店未勾选此预警规则或全局规则已停用");
+            return NotifyStatusEnum.SKIPPED;
+        }
+        ruleDO = selectedRule;
         if (ruleDO != null && Integer.valueOf(0).equals(ruleDO.getNotifyWechat())) {
             createSkippedRecord(eventDO, "规则未开启微信推送");
             return NotifyStatusEnum.SKIPPED;
