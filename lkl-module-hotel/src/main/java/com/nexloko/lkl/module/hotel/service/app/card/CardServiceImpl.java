@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.app.card;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -48,6 +49,7 @@ import javax.annotation.Resource;
 import java.text.SimpleDateFormat;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -1089,7 +1091,7 @@ public class CardServiceImpl implements CardService {
             String localRaw) {
         JSONObject json;
         try {
-            json = StrUtil.isBlank(cardContent) ? new JSONObject() : JSONUtil.parseObj(cardContent);
+            json = StrUtil.isBlank(cardContent) ? new JSONObject() : JSON.parseObject(cardContent);
         } catch (Exception ex) {
             json = new JSONObject();
             json.put("originCardContent", cardContent);
