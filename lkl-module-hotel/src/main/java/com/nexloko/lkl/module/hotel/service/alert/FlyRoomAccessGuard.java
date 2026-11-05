@@ -79,6 +79,14 @@ public class FlyRoomAccessGuard {
                 || userStoreMapper.existsByUserIdAndStoreId(userId, storeId);
     }
 
+    /**
+     * 只有超级管理员可以直接维护影响所有酒店的全局预警模板。
+     * 其它角色即使有当前酒店的规则修改权限，也只能生成/修改当前酒店覆盖规则。
+     */
+    public boolean isSuperAdministrator() {
+        return RoleCodeEnum.SUPER_ADMIN.getCode().equals(getSingleEnabledRoleCode(requireActor()));
+    }
+
     private String getSingleEnabledRoleCode(Long userId) {
         if (userId == null) return null;
         Set<Long> roleIds = permissionService.getUserRoleIdListByUserId(userId);

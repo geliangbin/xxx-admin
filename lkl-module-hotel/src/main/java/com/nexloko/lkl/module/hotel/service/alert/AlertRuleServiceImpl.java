@@ -65,6 +65,88 @@ public class AlertRuleServiceImpl implements AlertRuleService {
         alertRuleMapper.updateById(rule);
     }
 
+    /**
+     * 列表中直接修改重复提醒间隔。
+     * 超级管理员点击全局模板时直接更新全局默认值；其它角色只为当前酒店创建/更新覆盖规则。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateSilenceMinutes(Long id, Long storeId, Integer silenceMinutes) {
+        if (silenceMinutes == null || silenceMinutes < 1 || silenceMinutes > 1440) {
+            throw exception0(1_002_120_008, "重复提醒间隔必须在1到1440分钟之间");
+        }
+        AlertRuleDO target = resolveInlineUpdateTarget(id, storeId, "修改重复提醒间隔");
+        AlertRuleDO patch = new AlertRuleDO();
+        patch.setId(target.getId());
+        patch.setSilenceMinutes(silenceMinutes);
+        alertRuleMapper.updateById(patch);
+    }
+
+    /**
+     * 列表中直接切换规则状态。超级管理员可修改全局模板，其它角色只修改当前酒店覆盖规则。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateEnableStatus(Long id, Long storeId, Integer enableStatus) {
+        if (enableStatus == null || (enableStatus != 0 && enableStatus != 1)) {
+            throw exception0(1_002_120_009, "规则状态只能设置为启用或禁用");
+        }
+        AlertRuleDO target = resolveInlineUpdateTarget(id, storeId, "修改规则状态");
+        AlertRuleDO patch = new AlertRuleDO();
+        patch.setId(target.getId());
+        patch.setEnableStatus(enableStatus);
+        alertRuleMapper.updateById(patch);
+    }
+
+    /**
+     * 解析列表内联更新的目标记录。
+     * 全局规则仅允许超级管理员直接修改；其它角色点击全局规则的内联编辑时，复制为当前门店覆盖规则。
+     * 如果覆盖规则已存在，则只更新覆盖规则对应字段，避免用全局模板覆盖门店其它自定义项。
+     */
+    private AlertRuleDO resolveInlineUpdateTarget(Long id, Long storeId, String actionName) {
+        validateCurrentStoreRule(storeId, actionName);
+        AlertRuleDO source = alertRuleMapper.selectById(id);
+        if (source == null || Boolean.TRUE.equals(source.getDeleted())) {
+            throw exception0(1_002_120_004, "预警规则不存在或已删除");
+        }
+
+        if (source.getStoreId() == null || source.getStoreId() <= 0) {
+            // 全局默认值只允许超级管理员直接修改，避免门店管理员的操作影响其它酒店。
+            if (flyRoomAccessGuard.isSuperAdministrator()) {
+                return source;
+            }
+            AlertRuleDO override = alertRuleMapper.selectByStoreIdAndEventType(storeId, source.getEventType());
+            if (override != null) {
+                return override;
+            }
+            AlertRuleDO copy = copyGlobalRuleToStore(source, storeId);
+            alertRuleMapper.insert(copy);
+            return copy;
+        }
+
+        validateRuleWritable(source, storeId, actionName);
+        return source;
+    }
+
+    private AlertRuleDO copyGlobalRuleToStore(AlertRuleDO source, Long storeId) {
+        AlertRuleDO copy = new AlertRuleDO();
+        copy.setStoreId(storeId);
+        copy.setRuleName(source.getRuleName());
+        copy.setEventType(source.getEventType());
+        copy.setEnableStatus(source.getEnableStatus());
+        copy.setEventLevel(source.getEventLevel());
+        copy.setTimeWindowMinutes(source.getTimeWindowMinutes());
+        copy.setThresholdCount(source.getThresholdCount());
+        copy.setSilenceMinutes(source.getSilenceMinutes());
+        copy.setNotifyWechat(source.getNotifyWechat());
+        copy.setNotifySms(source.getNotifySms());
+        copy.setTemplateId(source.getTemplateId());
+        copy.setDetailUrl(source.getDetailUrl());
+        copy.setRemark(source.getRemark());
+        copy.setDeleted(false);
+        return copy;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteRule(Long id, Long storeId) {
