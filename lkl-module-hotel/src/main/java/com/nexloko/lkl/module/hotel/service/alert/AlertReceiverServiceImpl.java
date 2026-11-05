@@ -19,7 +19,8 @@ import java.util.stream.Collectors;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertRuleMapper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
-import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception0;
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.FLY_RECEIVER_RULE_NOT_ENABLED;
 
 @Service
 @Validated
@@ -49,7 +50,7 @@ public class AlertReceiverServiceImpl implements AlertReceiverService {
             return;
         }
         if (!available.containsAll(requested))
-            throw exception0(1_002_120_017, "接收人只能选择该酒店已经启用的规则，请重新选择");
+            throw exception(FLY_RECEIVER_RULE_NOT_ENABLED);
         receiver.setReceiveEventTypes(String.join(",", requested));
     }
 

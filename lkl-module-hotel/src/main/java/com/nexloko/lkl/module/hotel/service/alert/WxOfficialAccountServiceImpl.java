@@ -5,12 +5,10 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
-import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
-import org.springframework.security.access.AccessDeniedException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.datapermission.core.annotation.DataPermission;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
@@ -51,7 +49,8 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception0;
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
 @Service
 @Validated
@@ -111,7 +110,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         try {
             ticket = wxMpService.getQrcodeService().qrCodeCreateTmpTicket(sceneStr, QR_EXPIRE_SECONDS);
         } catch (WxErrorException ex) {
-            throw new IllegalStateException("生成微信服务号绑定二维码失败：" + ex.getMessage(), ex);
+            log.error("[createBindQrCode][获取微信临时二维码失败 storeId={}, userId={}]",
+                    reqVO.getStoreId(), reqVO.getUserId(), ex);
+            throw exception(WX_BIND_QR_CREATE_FAILED);
         }
 
         String qrUrl = wxMpService.getQrcodeService().qrCodePictureUrl(ticket.getTicket());
@@ -134,7 +135,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         flyRoomAccessGuard.scopedStoreIds(reqVO.getStoreId());
         Long actor = SecurityFrameworkUtils.getLoginUserId();
         if (actor == null) {
-            throw exception0(1_002_096_010, "当前账号无权访问服务号门店绑定");
+            throw exception(WX_BIND_ACCESS_FORBIDDEN);
         }
         if (reqVO.getStoreId() != null) {
             assertActorStorePermission(reqVO.getStoreId());
@@ -168,12 +169,20 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Override
     public List<WxBindUserRespVO> getBindableUsers(Long storeId, String keyword) {
         if (storeId == null) {
-            throw exception0(1_002_096_001, "门店ID不能为空");
+            throw exception(WX_BIND_STORE_REQUIRED);
         }
         flyRoomAccessGuard.assertStore(storeId);
-        return selectBindableUsersByMyBatisPlus(storeId, blankToNull(keyword)).stream()
-                .filter(user -> canActorRead(user.getUserId()))
-                .collect(Collectors.toList());
+        // Batch the visibility boundary once; the old per-candidate assertReadable() caused N+1 queries.
+        // Only the sole enabled super_admin has global visibility. All other users are store-scoped.
+        Set<Long> visibleUserIds = null;
+        if (!administrationScope.isSuperAdministrator()) {
+            List<Long> visible = administrationScope.getVisibleUserIds(storeId);
+            visibleUserIds = new HashSet<>(visible == null ? Collections.emptyList() : visible);
+            // The operator may always see their own eligible account; store eligibility is checked below.
+            Long actor = SecurityFrameworkUtils.getLoginUserId();
+            if (actor != null) visibleUserIds.add(actor);
+        }
+        return selectBindableUsersByMyBatisPlus(storeId, blankToNull(keyword), visibleUserIds);
     }
 
     @Override
@@ -181,7 +190,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     public WxUserBindDO simulateScan(WxMockScanReqVO reqVO) {
         if (!mockScanEnabled) throw FlyRoomAccessGuard.forbidden();
         if (SecurityFrameworkUtils.getLoginUserId() == null) {
-            throw exception0(1_002_096_010, "当前账号无权模拟服务号扫码");
+            throw exception(WX_BIND_ACCESS_FORBIDDEN);
         }
         WxBindQrCodeDO qr = wxBindQrCodeMapper.selectBySceneStr(normalizeScene(reqVO.getSceneStr()));
         if (qr != null) {
@@ -205,15 +214,6 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             administrationScope.assertReadable(userId);
         } else {
             administrationScope.assertManageable(userId);
-        }
-    }
-
-    private boolean canActorRead(Long userId) {
-        try {
-            administrationScope.assertReadable(userId);
-            return true;
-        } catch (ServiceException | AccessDeniedException denied) {
-            return false;
         }
     }
 
@@ -329,116 +329,73 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     }
 
     /**
-     * 使用 MyBatis-Plus 原始单表查询方式获取当前门店可绑定用户。
-     *
-     * 说明：
-     * 1. 不使用 XML；
-     * 2. 不使用 @Select；
-     * 3. 不写 JOIN SQL；
-     * 4. 通过 h_store、system_dept、system_user_store、system_users 多次单表查询后在 Java 内存中合并。
-     *
-     * 匹配规则：
-     * 1. h_store.id = 当前门店；
-     * 2. system_user_store 显式关联当前门店，或用户持有启用的 super_admin；
-     * 3. 部门及同名关系只补充展示信息，不能扩大授权；
-     * 4. system_users.mobile 必须存在，避免生成二维码后扫码无法校验手机号。
+     * 下拉候选：一次批量范围判定 + 按门店授权过滤 + 限量查询 + 批量角色/部门补齐。
+     * 仅 system_user_store 显式授权或唯一有效超级管理员可以入选；部门名称绝不授予权限。
+     * visibleUserIds=null 只可由超级管理员前台查询或内部服务端校验使用。
      */
-    private List<WxBindUserRespVO> selectBindableUsersByMyBatisPlus(Long storeId, String keyword) {
-        StoreDO store = storeMapper.selectOne(new LambdaQueryWrapper<StoreDO>()
-                .eq(StoreDO::getId, storeId)
-                .eq(StoreDO::getDeleted, false));
-        if (store == null) {
-            return Collections.emptyList();
-        }
+    private List<WxBindUserRespVO> selectBindableUsersByMyBatisPlus(
+            Long storeId, String keyword, Set<Long> visibleUserIds) {
+        StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
+        if (store == null) return Collections.emptyList();
 
-        DeptDO deptByStoreDeptId = null;
-        if (store.getDeptId() != null) {
-            deptByStoreDeptId = deptMapper.selectOne(new LambdaQueryWrapper<DeptDO>()
-                    .eq(DeptDO::getId, store.getDeptId())
-                    .eq(DeptDO::getDeleted, false));
-        }
-
-        List<DeptDO> deptByStoreNameList = Collections.emptyList();
-        if (StrUtil.isNotBlank(store.getName())) {
-            deptByStoreNameList = deptMapper.selectList(new LambdaQueryWrapper<DeptDO>()
-                    .eq(DeptDO::getName, store.getName())
-                    .eq(DeptDO::getDeleted, false));
-        }
-
-        Map<Long, String> deptNameMap = new HashMap<>();
-        if (store.getDeptId() != null) {
-        }
-        if (deptByStoreDeptId != null) {
-            deptNameMap.put(deptByStoreDeptId.getId(), deptByStoreDeptId.getName());
-        }
-        for (DeptDO dept : deptByStoreNameList) {
-            if (dept == null || dept.getId() == null) {
-                continue;
-            }
-            deptNameMap.putIfAbsent(dept.getId(), dept.getName());
-        }
-
-        List<UserStoreDO> userStoreList = userStoreMapper.selectList(new LambdaQueryWrapper<UserStoreDO>()
-                .eq(UserStoreDO::getStoreId, storeId)
-                .eq(UserStoreDO::getDeleted, false));
-        Set<Long> userStoreUserIds = userStoreList == null ? Collections.emptySet() : userStoreList.stream()
-                .map(UserStoreDO::getUserId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Set<Long> globalUserIds = getGlobalStoreUserIds();
-
-        // Department/name matches are metadata, never an authorization grant.
+        // Query only grants of the requested store; no scans of all departments or all employees.
+        Set<Long> userStoreUserIds = new HashSet<>(userStoreMapper.selectUserIdsByStoreId(storeId));
+        Set<Long> globalUserIds = visibleUserIds == null ? getGlobalStoreUserIds() : Collections.emptySet();
         Set<Long> eligibleUserIds = new LinkedHashSet<>(userStoreUserIds);
         eligibleUserIds.addAll(globalUserIds);
-        if (eligibleUserIds.isEmpty()) {
-            return Collections.emptyList();
-        }
+        if (visibleUserIds != null) eligibleUserIds.retainAll(visibleUserIds);
+        if (eligibleUserIds.isEmpty()) return Collections.emptyList();
 
-        LambdaQueryWrapper<AdminUserDO> userQuery = new LambdaQueryWrapper<AdminUserDO>()
+        LambdaQueryWrapper<AdminUserDO> query = new LambdaQueryWrapper<AdminUserDO>()
                 .eq(AdminUserDO::getDeleted, false)
                 .and(wrapper -> wrapper.eq(AdminUserDO::getStatus, 0).or().isNull(AdminUserDO::getStatus))
                 .isNotNull(AdminUserDO::getMobile)
+                .in(AdminUserDO::getId, eligibleUserIds)
                 .orderByDesc(AdminUserDO::getId);
-
-        userQuery.in(AdminUserDO::getId, eligibleUserIds);
-
         if (StrUtil.isNotBlank(keyword)) {
             String kw = StrUtil.trim(keyword);
-            userQuery.and(wrapper -> wrapper
-                    .like(AdminUserDO::getUsername, kw)
-                    .or()
-                    .like(AdminUserDO::getNickname, kw)
-                    .or()
-                    .like(AdminUserDO::getMobile, kw));
+            query.and(wrapper -> wrapper.like(AdminUserDO::getUsername, kw)
+                    .or().like(AdminUserDO::getNickname, kw)
+                    .or().like(AdminUserDO::getMobile, kw));
         }
 
-        Page<AdminUserDO> page = adminUserMapper.selectPage(new Page<>(1, 100, false), userQuery);
-        List<AdminUserDO> userList = page == null ? Collections.emptyList() : page.getRecords();
-        if (userList == null || userList.isEmpty()) {
-            return Collections.emptyList();
-        }
+        // Bound initial load; remote search can find additional matches beyond the first 100.
+        Page<AdminUserDO> page = adminUserMapper.selectPage(new Page<>(1, 100, false), query);
+        List<AdminUserDO> users = page == null ? Collections.emptyList() : page.getRecords();
+        if (users == null || users.isEmpty()) return Collections.emptyList();
 
-        Map<Long, String> roleNameByUserId = loadRoleNamesForUsers(userList);
-        List<WxBindUserRespVO> result = new ArrayList<>();
-        for (AdminUserDO user : userList) {
-            if (user == null || !eligibleUserIds.contains(user.getId())) {
-                continue;
-            }
+        Map<Long, String> roleNames = loadRoleNamesForUsers(users);
+        Set<Long> deptIds = users.stream().map(AdminUserDO::getDeptId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, DeptDO> depts = deptIds.isEmpty() ? Collections.emptyMap()
+                : deptMapper.selectList(new LambdaQueryWrapper<DeptDO>()
+                        .in(DeptDO::getId, deptIds).eq(DeptDO::getDeleted, false)).stream()
+                    .collect(Collectors.toMap(DeptDO::getId, dept -> dept, (a, b) -> a));
+        List<WxBindUserRespVO> result = new ArrayList<>(users.size());
+        for (AdminUserDO user : users) {
+            if (user == null || !eligibleUserIds.contains(user.getId())) continue;
             String phone = cleanPhone(user.getMobile());
-            if (StrUtil.isBlank(phone)) {
-                continue;
-            }
+            if (StrUtil.isBlank(phone)) continue;
             WxBindUserRespVO vo = new WxBindUserRespVO();
             vo.setUserId(user.getId());
             vo.setUsername(user.getUsername());
             vo.setNickname(user.getNickname());
             vo.setPhone(phone);
             vo.setDeptId(user.getDeptId());
-            vo.setDeptName(deptNameMap.get(user.getDeptId()));
+            DeptDO dept = depts.get(user.getDeptId());
+            vo.setDeptName(dept == null ? null : dept.getName());
             vo.setStoreId(store.getId());
             vo.setStoreName(store.getName());
-            vo.setRoleName(roleNameByUserId.getOrDefault(user.getId(), "未分配角色"));
-            vo.setMatchedBy(resolveMatchedBy(store, deptByStoreNameList, userStoreUserIds, globalUserIds, user));
+            vo.setRoleName(roleNames.getOrDefault(user.getId(), "未分配角色"));
+            if (store.getDeptId() != null && store.getDeptId().equals(user.getDeptId())) {
+                vo.setMatchedBy("STORE_DEPT_ID");
+            } else if (dept != null && StrUtil.equals(dept.getName(), store.getName())) {
+                vo.setMatchedBy("STORE_DEPT_NAME");
+            } else if (userStoreUserIds.contains(user.getId())) {
+                vo.setMatchedBy("USER_STORE");
+            } else {
+                vo.setMatchedBy("SUPER_ADMIN");
+            }
             result.add(vo);
         }
         return result;
@@ -480,33 +437,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         return result;
     }
 
-    private String resolveMatchedBy(StoreDO store,
-                                    List<DeptDO> deptByStoreNameList,
-                                    Set<Long> userStoreUserIds,
-                                    Set<Long> globalUserIds,
-                                    AdminUserDO user) {
-        if (store != null && store.getDeptId() != null && store.getDeptId().equals(user.getDeptId())) {
-            return "STORE_DEPT_ID";
-        }
-        if (deptByStoreNameList != null && !deptByStoreNameList.isEmpty()) {
-            for (DeptDO dept : deptByStoreNameList) {
-                if (dept != null && dept.getId() != null && dept.getId().equals(user.getDeptId())) {
-                    return "STORE_DEPT_NAME";
-                }
-            }
-        }
-        if (userStoreUserIds != null && userStoreUserIds.contains(user.getId())) {
-            return "USER_STORE";
-        }
-        if (globalUserIds != null && globalUserIds.contains(user.getId())) {
-            return "SUPER_ADMIN";
-        }
-        return "UNKNOWN";
-    }
-
     private WxBindUserRespVO validateAndGetBindableUser(Long storeId, Long userId, String phone) {
         if (storeId == null) {
-            throw exception0(1_002_096_001, "门店ID不能为空");
+            throw exception(WX_BIND_STORE_REQUIRED);
         }
         // QR callbacks are keyed by immutable userId. Never validate them through the
         // UI's top-100 search page; stores with >100 employees would otherwise fail.
@@ -514,11 +447,11 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             flyRoomAccessGuard.assertBindableUser(userId, storeId);
             AdminUserDO target = adminUserMapper.selectById(userId);
             if (!isAdminUserEnabled(target) || StrUtil.isBlank(cleanPhone(target.getMobile()))) {
-                throw exception0(1_002_096_007, "绑定目标账号无效或未配置手机号");
+                throw exception(WX_BIND_USER_INVALID);
             }
             String actualPhone = cleanPhone(target.getMobile());
             if (StrUtil.isNotBlank(cleanPhone(phone)) && !Objects.equals(actualPhone, cleanPhone(phone))) {
-                throw exception0(1_002_096_005, "后台用户ID与手机号不属于同一个用户，请重新选择接收人");
+                throw exception(WX_BIND_USER_PHONE_MISMATCH);
             }
             StoreDO store = storeMapper.selectByIdAndDeletedFalse(storeId);
             if (store == null) throw FlyRoomAccessGuard.forbidden();
@@ -527,9 +460,9 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             matched.setStoreName(store.getName());
             return matched;
         }
-        List<WxBindUserRespVO> users = selectBindableUsersByMyBatisPlus(storeId, null);
+        List<WxBindUserRespVO> users = selectBindableUsersByMyBatisPlus(storeId, null, null);
         if (users == null || users.isEmpty()) {
-            throw exception0(1_002_096_002, "当前门店没有匹配到可绑定后台用户，请检查用户手机号和 system_user_store 显式授权关系");
+            throw exception(WX_BIND_USER_NOT_FOUND);
         }
         String cleanedPhone = cleanPhone(phone);
         WxBindUserRespVO byUserId = null;
@@ -543,20 +476,20 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             }
         }
         if (userId != null && byUserId == null) {
-            throw exception0(1_002_096_003, "当前用户ID不属于该门店，或该用户没有手机号，不能生成服务号绑定二维码");
+            throw exception(WX_BIND_USER_NOT_IN_STORE);
         }
         if (StrUtil.isNotBlank(cleanedPhone) && byPhone == null) {
-            throw exception0(1_002_096_004, "手机号 {} 没有匹配到当前门店后台用户，不能绑定服务号", cleanedPhone);
+            throw exception(WX_BIND_PHONE_NOT_IN_STORE, cleanedPhone);
         }
         if (byUserId != null && byPhone != null && !byUserId.getUserId().equals(byPhone.getUserId())) {
-            throw exception0(1_002_096_005, "后台用户ID与手机号不属于同一个用户，请重新选择接收人");
+            throw exception(WX_BIND_USER_PHONE_MISMATCH);
         }
         WxBindUserRespVO user = byUserId != null ? byUserId : byPhone;
         if (user == null) {
-            throw exception0(1_002_096_006, "请先选择后台用户或填写当前门店后台用户的手机号");
+            throw exception(WX_BIND_USER_REQUIRED);
         }
         if (StrUtil.isBlank(cleanPhone(user.getPhone()))) {
-            throw exception0(1_002_096_007, "后台用户未配置手机号，不能绑定服务号");
+            throw exception(WX_BIND_USER_INVALID);
         }
         return user;
     }
@@ -756,7 +689,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             }
         }
         if (exists.getUserId() != null && !Objects.equals(exists.getUserId(), user.getUserId())) {
-            throw exception0(1_002_096_009, "历史 OpenID 已关联其他后台账号，拒绝通过扫码转移身份");
+            throw exception(WX_BIND_OPENID_CONFLICT);
         }
         boolean wasDisabled = !Integer.valueOf(1).equals(exists.getBindStatus());
         exists.setUserId(user.getUserId());
@@ -835,8 +768,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             }
             boolean sameUser = targetUser.getUserId() != null && targetUser.getUserId().equals(oldBind.getUserId());
             if (!sameUser) {
-                throw exception0(1_002_096_009,
-                        "该微信 openid 已绑定其他后台用户，不能再次绑定当前手机号；请先核对人员身份或解除旧绑定");
+                throw exception(WX_BIND_OPENID_CONFLICT);
             }
         }
     }
@@ -862,23 +794,30 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     }
 
     private Set<Long> getGlobalStoreUserIds() {
-        List<RoleDO> allRoles = roleService.getRoleList();
-        if (allRoles == null || allRoles.isEmpty()) {
-            return Collections.emptySet();
-        }
-        Set<Long> platformRoleIds = allRoles.stream()
-                .filter(Objects::nonNull)
+        List<RoleDO> roles = roleService.getRoleList();
+        if (roles == null || roles.isEmpty()) return Collections.emptySet();
+        Set<Long> superRoleIds = roles.stream().filter(Objects::nonNull)
                 .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
                 .filter(role -> RoleCodeEnum.SUPER_ADMIN.getCode().equals(StrUtil.trim(role.getCode())))
-                .map(RoleDO::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (platformRoleIds.isEmpty()) {
-            return Collections.emptySet();
-        }
-        Set<Long> userIds = permissionService.getUserRoleIdListByRoleId(platformRoleIds);
-        if (userIds == null) return Collections.emptySet();
-        return userIds.stream().filter(this::isSuperAdministrator).collect(Collectors.toSet());
+                .map(RoleDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (superRoleIds.isEmpty()) return Collections.emptySet();
+        Set<Long> candidates = permissionService.getUserRoleIdListByRoleId(superRoleIds);
+        if (candidates == null || candidates.isEmpty()) return Collections.emptySet();
+
+        // Batch all assignments, fail closed for accounts with multiple enabled roles.
+        Set<Long> enabledRoleIds = roles.stream().filter(Objects::nonNull)
+                .filter(role -> Objects.equals(CommonStatusEnum.ENABLE.getStatus(), role.getStatus()))
+                .map(RoleDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Set<Long>> activeRoles = new HashMap<>();
+        userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleDO>()
+                .in(UserRoleDO::getUserId, candidates)).forEach(binding -> {
+            if (binding.getUserId() != null && enabledRoleIds.contains(binding.getRoleId())) {
+                activeRoles.computeIfAbsent(binding.getUserId(), id -> new HashSet<>()).add(binding.getRoleId());
+            }
+        });
+        return activeRoles.entrySet().stream()
+                .filter(e -> e.getValue().size() == 1 && superRoleIds.contains(e.getValue().iterator().next()))
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
     }
 
     private boolean isSuperAdministrator(Long userId) {

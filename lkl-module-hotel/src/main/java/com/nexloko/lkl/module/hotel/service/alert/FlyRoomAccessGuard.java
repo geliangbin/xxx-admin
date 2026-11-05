@@ -22,11 +22,9 @@ import javax.annotation.Resource;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/**
- * Flight-room authorization boundary. Functional RBAC remains in @PreAuthorize.
- * Store access and object ownership are checked independently, at service layer.
- * No platform role except the sole enabled super_admin implies access to all stores.
- */
+import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.FLY_ROOM_ACCESS_FORBIDDEN;
+
+
 @Component
 @DataPermission(enable = false)
 public class FlyRoomAccessGuard {
@@ -121,6 +119,6 @@ public class FlyRoomAccessGuard {
     }
 
     public static AccessDeniedException forbidden() {
-        return new AccessDeniedException("无权访问当前飞房门店或人员");
+        return new AccessDeniedException(FLY_ROOM_ACCESS_FORBIDDEN.getMsg());
     }
 }
