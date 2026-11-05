@@ -28,8 +28,11 @@ public class WxBindUserRespVO {
     @Schema(description = "门店ID")
     private Long storeId;
 
-    @Schema(description = "门店名称")
+    @Schema(description = "门店名称（当前选中酒店）")
     private String storeName;
+
+    @Schema(description = "用户当前生效的角色名称，多个角色用顿号分隔")
+    private String roleName;
 
     @Schema(description = "匹配来源：STORE_DEPT_ID / STORE_DEPT_NAME / USER_STORE")
     private String matchedBy;

@@ -119,9 +119,12 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Resource
     private LogMongoRepository logMongoRepository;
 
+    @Resource
+    private FlyRoomAccessGuard flyRoomAccessGuard;
+
     @Override
     public PageResult<AlertEventDO> getEventPage(AlertEventPageReqVO reqVO) {
-        PageResult<AlertEventDO> pageResult = alertEventMapper.selectPage(reqVO);
+        PageResult<AlertEventDO> pageResult = alertEventMapper.selectPageScoped(reqVO, flyRoomAccessGuard.scopedStoreIds(reqVO.getStoreId()));
         if (pageResult != null && CollUtil.isNotEmpty(pageResult.getList())) {
             // 历史记录中的 eventBrief 可能还是旧版“泛化说明”。
             // 返回给前端前统一根据 eventContent 重新生成用户可读摘要，不改动原始技术内容。
@@ -133,6 +136,7 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Override
     public AlertEventDO getEvent(Long id) {
         AlertEventDO event = alertEventMapper.selectById(id);
+        if (event != null) flyRoomAccessGuard.assertStore(event.getStoreId());
         if (event != null) {
             event.setEventBrief(resolveEventBrief(event));
         }
@@ -142,6 +146,9 @@ public class AlertEventServiceImpl implements AlertEventService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleEvent(AlertEventHandleReqVO reqVO) {
+        AlertEventDO existing = alertEventMapper.selectById(reqVO.getId());
+        if (existing == null) throw FlyRoomAccessGuard.forbidden();
+        flyRoomAccessGuard.assertStore(existing.getStoreId());
         String username;
         Long userId;
         try {
@@ -158,6 +165,7 @@ public class AlertEventServiceImpl implements AlertEventService {
                 .set(AlertEventDO::getHandleTime, LocalDateTime.now())
                 .set(AlertEventDO::getHandleRemark, reqVO.getHandleRemark())
                 .eq(AlertEventDO::getId, reqVO.getId())
+                .eq(AlertEventDO::getStoreId, existing.getStoreId())
                 .eq(AlertEventDO::getDeleted, false));
     }
 
@@ -2158,6 +2166,7 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     @Override
     public List<AppAlertEventSummaryRespVO> getEventSummary(Long storeId) {
+        flyRoomAccessGuard.assertStore(storeId);
         List<AlertEventDO> allEvents = alertEventMapper.selectList(new LambdaQueryWrapper<AlertEventDO>()
                 .eq(AlertEventDO::getStoreId, storeId)
                 .eq(AlertEventDO::getDeleted, false));
@@ -2206,6 +2215,7 @@ public class AlertEventServiceImpl implements AlertEventService {
 
     @Override
     public PageResult<AppAlertEventDetailRespVO> getEventDetailPage(AppAlertEventDetailReqVO reqVO) {
+        flyRoomAccessGuard.assertStore(reqVO.getStoreId());
         LambdaQueryWrapper<AlertEventDO> wrapper = new LambdaQueryWrapper<AlertEventDO>()
                 .eq(AlertEventDO::getStoreId, reqVO.getStoreId())
                 .eq(AlertEventDO::getDeleted, false)
@@ -2267,6 +2277,7 @@ public class AlertEventServiceImpl implements AlertEventService {
 
         @Override
     public AppAlertEventStatsRespVO getEventStats(Long storeId) {
+        flyRoomAccessGuard.assertStore(storeId);
         AppAlertEventStatsRespVO resp = new AppAlertEventStatsRespVO();
         if (storeId == null) {
             resp.setChartData(Collections.emptyList());

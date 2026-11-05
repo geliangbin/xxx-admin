@@ -41,6 +41,29 @@ public interface AlertEventMapper extends BaseMapperX<AlertEventDO> {
     }
 
 
+    /** SQL-side data scope: always filter before pagination, never filter a paged result in memory. */
+    default PageResult<AlertEventDO> selectPageScoped(AlertEventPageReqVO reqVO, java.util.List<Long> stores) {
+        if (stores == null || stores.isEmpty()) return PageResult.empty();
+        String excluded = reqVO.getExcludeEventType();
+        if (excluded != null) excluded = excluded.trim();
+        if (excluded != null && excluded.isEmpty()) excluded = null;
+        return selectPage(reqVO, new LambdaQueryWrapperX<AlertEventDO>()
+                .in(AlertEventDO::getStoreId, stores)
+                .eqIfPresent(AlertEventDO::getStoreId, reqVO.getStoreId())
+                .eqIfPresent(AlertEventDO::getRoomId, reqVO.getRoomId())
+                .likeIfPresent(AlertEventDO::getRoomNo, reqVO.getRoomNo())
+                .likeIfPresent(AlertEventDO::getDeviceMac, reqVO.getDeviceMac())
+                .eqIfPresent(AlertEventDO::getEventType, reqVO.getEventType())
+                .neIfPresent(AlertEventDO::getEventType, excluded)
+                .eqIfPresent(AlertEventDO::getEventLevel, reqVO.getEventLevel())
+                .eqIfPresent(AlertEventDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(AlertEventDO::getNotifyStatus, reqVO.getNotifyStatus())
+                .betweenIfPresent(AlertEventDO::getEventTime, reqVO.getEventTime())
+                .betweenIfPresent(AlertEventDO::getCreateTime, reqVO.getCreateTime())
+                .orderByDesc(AlertEventDO::getEventTime)
+                .orderByDesc(AlertEventDO::getId));
+    }
+
     default AlertEventDO selectRecentDuplicate(Long storeId,
                                                String roomNo,
                                                String deviceMac,

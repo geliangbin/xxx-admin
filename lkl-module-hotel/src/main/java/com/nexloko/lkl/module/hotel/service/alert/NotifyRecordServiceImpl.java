@@ -55,9 +55,16 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     @Resource
     private AlertRuleMapper alertRuleMapper;
 
+    @Resource
+    private FlyRoomAccessGuard flyRoomAccessGuard;
+    @Resource
+    private com.nexloko.lkl.module.hotel.dal.mysql.alert.AlertReceiverMapper alertReceiverMapper;
+    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.mock-send-enabled:false}")
+    private boolean mockSendEnabled;
+
     @Override
     public PageResult<NotifyRecordDO> getNotifyRecordPage(NotifyRecordPageReqVO reqVO) {
-        return notifyRecordMapper.selectPage(reqVO);
+        return notifyRecordMapper.selectPageScoped(reqVO, flyRoomAccessGuard.scopedStoreIds(reqVO.getStoreId()));
     }
 
     @Override
@@ -94,7 +101,9 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         Set<String> sentOpenids = new HashSet<>();
 
         for (AlertReceiverDO receiver : receivers) {
-            if (!matchReceiver(receiver, eventDO)) {
+            if (receiver.getUserId() == null
+                    || !flyRoomAccessGuard.isUserCurrentlyInStore(receiver.getUserId(), eventDO.getStoreId())
+                    || !matchReceiver(receiver, eventDO)) {
                 continue;
             }
             hasMatchedReceiver = true;
@@ -179,6 +188,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long mockAlertSend(NotifyMockAlertSendReqVO reqVO) {
+        flyRoomAccessGuard.assertStore(reqVO.getStoreId());
+        if (!mockSendEnabled) throw FlyRoomAccessGuard.forbidden();
         String eventType = StrUtil.blankToDefault(reqVO.getEventType(), AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode());
         if (!AlertEventTypeEnum.isEnabled(eventType)) {
             eventType = AlertEventTypeEnum.SUSPECTED_FLY_ROOM.getCode();
@@ -210,6 +221,12 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     @Transactional(rollbackFor = Exception.class)
     public void retry(Long notifyRecordId) {
         NotifyRecordDO record = notifyRecordMapper.selectById(notifyRecordId);
+        if (record == null) throw FlyRoomAccessGuard.forbidden();
+        flyRoomAccessGuard.assertStore(record.getStoreId());
+        retryInternal(record);
+    }
+
+    private void retryInternal(NotifyRecordDO record) {
         if (record == null || record.getAlertEventId() == null) {
             return;
         }
@@ -241,7 +258,21 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         }
         int count = 0;
         for (NotifyRecordDO record : list) {
-            retry(record.getId());
+            retryInternal(record);
+            count++;
+        }
+        return count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Integer retryWaitingForCurrentUser(Integer limit) {
+        List<Long> stores = flyRoomAccessGuard.scopedStoreIds(null);
+        List<NotifyRecordDO> list = notifyRecordMapper.selectNeedRetryScoped(LocalDateTime.now(), limit, stores);
+        int count = 0;
+        for (NotifyRecordDO record : list) {
+            flyRoomAccessGuard.assertStore(record.getStoreId());
+            retryInternal(record);
             count++;
         }
         return count;
@@ -314,11 +345,44 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
         notifyRecordMapper.insert(record);
     }
 
+    private boolean canDeliverNow(NotifyRecordDO record, AlertEventDO eventDO) {
+        if (record == null || eventDO == null || record.getStoreId() == null
+                || !Objects.equals(record.getStoreId(), eventDO.getStoreId())
+                || record.getReceiverUserId() == null || StrUtil.isBlank(record.getOpenid())) return false;
+        if (!flyRoomAccessGuard.isUserCurrentlyInStore(record.getReceiverUserId(), record.getStoreId())) return false;
+        // Only an explicitly configured, currently enabled receiver can receive alerts.
+        List<AlertReceiverDO> enabled = alertReceiverMapper.selectEnabledByStoreId(record.getStoreId());
+        if (enabled == null || enabled.stream().noneMatch(r -> Objects.equals(r.getUserId(), record.getReceiverUserId())
+                && matchReceiver(r, eventDO))) return false;
+        // A queued/retried message must not bypass a store rule that was disabled later.
+        List<AlertRuleDO> applicable = alertRuleMapper.selectApplicableByStoreId(record.getStoreId());
+        AlertRuleDO effective = applicable == null ? null : applicable.stream()
+                .filter(r -> Objects.equals(r.getEventType(), eventDO.getEventType()))
+                .filter(r -> Objects.equals(r.getStoreId(), record.getStoreId()))
+                .findFirst().orElse(null);
+        if (effective == null && applicable != null) {
+            effective = applicable.stream()
+                    .filter(r -> Objects.equals(r.getEventType(), eventDO.getEventType()))
+                    .filter(r -> r.getStoreId() == null || r.getStoreId() == 0L)
+                    .findFirst().orElse(null);
+        }
+        if (effective == null || !Integer.valueOf(1).equals(effective.getEnableStatus())
+                || !Integer.valueOf(1).equals(effective.getNotifyWechat())) return false;
+        return wxUserBindMapper.selectActiveByStoreAndReceiver(record.getStoreId(), record.getReceiverUserId(), null)
+                .stream().anyMatch(bind -> Objects.equals(bind.getUserId(), record.getReceiverUserId())
+                        && Objects.equals(bind.getOpenid(), record.getOpenid()));
+    }
+
     private Integer sendWechat(NotifyRecordDO record, AlertEventDO eventDO, AlertRuleDO ruleDO) {
         if (record == null) {
             return NotifyStatusEnum.SKIPPED;
         }
         int retry = record.getRetryCount() == null ? 0 : record.getRetryCount();
+        if (!canDeliverNow(record, eventDO)) {
+            notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(),
+                    "用户/门店授权、接收策略或微信绑定已失效", retry, null);
+            return NotifyStatusEnum.SKIPPED;
+        }
         if (StrUtil.isBlank(record.getOpenid())) {
             notifyRecordMapper.updateSendResult(record.getId(), NotifyStatusEnum.SKIPPED, LocalDateTime.now(), "openid 为空，无法推送", retry, null);
             return NotifyStatusEnum.SKIPPED;

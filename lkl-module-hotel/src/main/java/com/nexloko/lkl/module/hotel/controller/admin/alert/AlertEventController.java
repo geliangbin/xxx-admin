@@ -33,6 +33,9 @@ public class AlertEventController {
     @Resource
     private LogMongoRepository logMongoRepository;
 
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard flyRoomAccessGuard;
+
     @GetMapping("/page")
     @Operation(summary = "获得告警事件分页")
     @PreAuthorize("@ss.hasPermission('hotel:alert-event:query')")
@@ -64,6 +67,8 @@ public class AlertEventController {
     @PreAuthorize("@ss.hasPermission('hotel:alert-event:create')")
     public CommonResult<Boolean> manualDetect(@RequestParam("logId") Long logId) {
         LogDO log = logMongoRepository.selectByBusinessId(logId);
+        if (log == null) throw com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard.forbidden();
+        flyRoomAccessGuard.assertStore(log.getStoreId());
         alertEventService.detectByLockLog(log);
         return success(true);
     }
@@ -73,6 +78,7 @@ public class AlertEventController {
     public CommonResult<Integer> scanDisconnectedLocks(@RequestParam("storeId") Long storeId,
                                                        @RequestParam(value = "minutes", required = false, defaultValue = "1440") Integer minutes,
                                                        @RequestParam(value = "limit", required = false, defaultValue = "200") Integer limit) {
+        flyRoomAccessGuard.assertStore(storeId);
         return success(alertEventService.scanDisconnectedLocks(storeId, minutes, limit));
     }
 

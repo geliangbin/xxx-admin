@@ -6,6 +6,8 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRulePageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleSaveReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleSilenceUpdateReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertRuleStatusUpdateReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertRuleDO;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
 import com.nexloko.lkl.module.hotel.service.alert.AlertRuleService;
@@ -46,6 +48,22 @@ public class AlertRuleController {
     @PreAuthorize("@ss.hasPermission('hotel:alert-rule:update')")
     public CommonResult<Boolean> updateRule(@Valid @RequestBody AlertRuleSaveReqVO updateReqVO) {
         alertRuleService.updateRule(updateReqVO);
+        return success(true);
+    }
+
+    @PutMapping("/update-silence-minutes")
+    @Operation(summary = "列表内联修改预警规则重复提醒间隔")
+    @PreAuthorize("@ss.hasPermission('hotel:alert-rule:update')")
+    public CommonResult<Boolean> updateSilenceMinutes(@Valid @RequestBody AlertRuleSilenceUpdateReqVO reqVO) {
+        alertRuleService.updateSilenceMinutes(reqVO.getId(), reqVO.getStoreId(), reqVO.getSilenceMinutes());
+        return success(true);
+    }
+
+    @PutMapping("/update-status")
+    @Operation(summary = "列表内联切换预警规则启用状态")
+    @PreAuthorize("@ss.hasPermission('hotel:alert-rule:update')")
+    public CommonResult<Boolean> updateEnableStatus(@Valid @RequestBody AlertRuleStatusUpdateReqVO reqVO) {
+        alertRuleService.updateEnableStatus(reqVO.getId(), reqVO.getStoreId(), reqVO.getEnableStatus());
         return success(true);
     }
 

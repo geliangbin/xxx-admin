@@ -45,6 +45,24 @@ public interface AlertRuleMapper extends BaseMapperX<AlertRuleDO> {
     }
 
 
+    default PageResult<AlertRuleDO> selectPageScoped(AlertRulePageReqVO reqVO, List<Long> authorizedStores) {
+        if (authorizedStores == null || authorizedStores.isEmpty()) return PageResult.empty();
+        LambdaQueryWrapperX<AlertRuleDO> wrapper = new LambdaQueryWrapperX<AlertRuleDO>()
+                .in(AlertRuleDO::getEventType, AlertEventTypeEnum.getEnabledCodes())
+                .likeIfPresent(AlertRuleDO::getRuleName, reqVO.getRuleName())
+                .eqIfPresent(AlertRuleDO::getEventType, reqVO.getEventType())
+                .eqIfPresent(AlertRuleDO::getEnableStatus, reqVO.getEnableStatus())
+                .eqIfPresent(AlertRuleDO::getEventLevel, reqVO.getEventLevel())
+                .betweenIfPresent(AlertRuleDO::getCreateTime, reqVO.getCreateTime());
+        List<Long> scoped = reqVO.getStoreId() == null ? authorizedStores
+                : java.util.Collections.singletonList(reqVO.getStoreId());
+        wrapper.and(w -> w.isNull(AlertRuleDO::getStoreId)
+                .or().eq(AlertRuleDO::getStoreId, 0L)
+                .or().in(AlertRuleDO::getStoreId, scoped));
+        wrapper.orderByDesc(AlertRuleDO::getStoreId).orderByDesc(AlertRuleDO::getId);
+        return selectPage(reqVO, wrapper);
+    }
+
     default AlertRuleDO selectByStoreIdAndEventType(Long storeId, String eventType) {
         if (storeId == null || eventType == null) {
             return null;

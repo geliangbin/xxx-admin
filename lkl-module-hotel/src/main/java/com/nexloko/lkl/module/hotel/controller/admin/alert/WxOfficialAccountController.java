@@ -6,14 +6,15 @@ import com.nexloko.lkl.framework.common.util.object.BeanUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindUserRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxManualBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxMockScanReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxBindQrCodeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxUserBindDO;
 import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
-import com.nexloko.lkl.module.system.service.user.UserAdministrationScope;
+import com.nexloko.lkl.module.system.dal.dataobject.user.AdminUserDO;
+import com.nexloko.lkl.module.system.dal.mysql.user.AdminUserMapper;
+import cn.hutool.core.util.StrUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import me.chanjar.weixin.common.error.WxErrorException;
@@ -24,6 +25,11 @@ import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
 import javax.validation.Valid;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Collections;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 
@@ -37,7 +43,7 @@ public class WxOfficialAccountController {
     private WxOfficialAccountService wxOfficialAccountService;
 
     @Resource
-    private UserAdministrationScope administrationScope;
+    private AdminUserMapper adminUserMapper;
 
     @PostMapping("/bind-qrcode/create")
     @Operation(summary = "生成微信服务号关注/绑定二维码")
@@ -60,8 +66,21 @@ public class WxOfficialAccountController {
     @Operation(summary = "获得微信服务号绑定用户分页")
     @PreAuthorize("@ss.hasPermission('hotel:wx-bind:query')")
     public CommonResult<PageResult<WxUserBindRespVO>> getUserBindPage(@Valid WxUserBindPageReqVO reqVO) {
+        // Service applies store/user authorization BEFORE this enrichment. Never infer identity by phone.
         PageResult<WxUserBindDO> pageResult = wxOfficialAccountService.getUserBindPage(reqVO);
-        return success(BeanUtils.toBean(pageResult, WxUserBindRespVO.class));
+        PageResult<WxUserBindRespVO> response = BeanUtils.toBean(pageResult, WxUserBindRespVO.class);
+        List<Long> userIds = pageResult.getList().stream().map(WxUserBindDO::getUserId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, AdminUserDO> users = userIds.isEmpty() ? Collections.emptyMap()
+                : adminUserMapper.selectBatchIds(userIds).stream()
+                    .collect(Collectors.toMap(AdminUserDO::getId, Function.identity(), (a, b) -> a));
+        for (WxUserBindRespVO row : response.getList()) {
+            AdminUserDO user = users.get(row.getUserId());
+            if (user == null) continue;
+            row.setUsername(user.getUsername());
+            row.setEmployeeName(StrUtil.blankToDefault(user.getNickname(), user.getUsername()));
+        }
+        return success(response);
     }
 
 
@@ -73,19 +92,5 @@ public class WxOfficialAccountController {
         return success(BeanUtils.toBean(bind, WxUserBindRespVO.class));
     }
 
-    @PostMapping("/manual-bind")
-    @Operation(summary = "手工绑定 openid 与门店/手机号")
-    @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
-    public CommonResult<Long> manualBind(@Valid @RequestBody WxManualBindReqVO reqVO) {
-        return success(wxOfficialAccountService.manualBind(reqVO));
-    }
-
-    @PostMapping("/sync-user-stores")
-    @Operation(summary = "按后台用户最新授权同步微信服务号多店绑定")
-    @PreAuthorize("@ss.hasPermission('hotel:wx-bind:create')")
-    public CommonResult<Integer> syncUserStores(@RequestParam("userId") Long userId) {
-        administrationScope.assertReadable(userId);
-        return success(wxOfficialAccountService.syncUserStoreBindings(userId));
-    }
 
 }
