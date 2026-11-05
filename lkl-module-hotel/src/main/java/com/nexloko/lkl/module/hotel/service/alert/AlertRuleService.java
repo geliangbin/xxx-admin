@@ -15,6 +15,10 @@ public interface AlertRuleService {
     void deleteRule(Long id, Long storeId);
     AlertRuleDO getRule(Long id);
     PageResult<AlertRuleDO> getRulePage(AlertRulePageReqVO reqVO);
+    List<AlertRuleDO> getGlobalRuleList();
     List<AlertRuleDO> getEnabledRules(Long storeId);
     List<AlertRuleDO> getApplicableRules(Long storeId);
+    List<Long> getSelectedStoreRuleIds(Long storeId);
+    void saveSelectedStoreRuleIds(Long storeId, List<Long> ruleIds);
+    List<AlertRuleDO> getStoreEnabledRulesScoped(Long storeId);
 }
