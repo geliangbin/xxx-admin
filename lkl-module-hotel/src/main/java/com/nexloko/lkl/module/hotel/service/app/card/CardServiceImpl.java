@@ -55,7 +55,6 @@ import java.util.stream.Collectors;
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.*;
 
-
 /**
  * 楼层 Service 实现类
  *
@@ -92,7 +91,6 @@ public class CardServiceImpl implements CardService {
     /** 历史手机 NFC 制卡来源值：更早版本曾保存为 nfc。 */
     private static final String CARD_SOURCE_MOBILE_NFC_LEGACY = "nfc";
 
-
     @Resource
     private CardRecordMapper cardRecordMapper;
 
@@ -128,7 +126,6 @@ public class CardServiceImpl implements CardService {
 
     @Resource
     private FloorMapper floorMapper;
-
 
     @Override
     public DeleteProductionCardRespVO buildCard(RoomExtension roomExtension) {
@@ -167,8 +164,10 @@ public class CardServiceImpl implements CardService {
             String fullCardNumber = normalizeFullCardNumber(rawCardNumber);
             List<String> cardNumbers = buildCardNumberCandidates(rawCardNumber);
 
-            log.info("[开卡][{}] 解析入参 id={}, submitPhone={}, orderId={}, roomId={}, storeId={}, rawCardNumber={}, fullCardNumber={}, cardNumbers={}, cardType={}, functionMode={}",
-                    traceId, id, submitPhone, requestOrderId, roomId, storeId, rawCardNumber, fullCardNumber, cardNumbers, cardType, functionMode);
+            log.info(
+                    "[开卡][{}] 解析入参 id={}, submitPhone={}, orderId={}, roomId={}, storeId={}, rawCardNumber={}, fullCardNumber={}, cardNumbers={}, cardType={}, functionMode={}",
+                    traceId, id, submitPhone, requestOrderId, roomId, storeId, rawCardNumber, fullCardNumber,
+                    cardNumbers, cardType, functionMode);
 
             if (storeId == null) {
                 log.warn("[开卡][{}] 参数错误：storeId为空，id={}, orderId={}, roomId={}, rawCardNumber={}",
@@ -194,7 +193,8 @@ public class CardServiceImpl implements CardService {
                 }
             }
 
-            String repeatKey = "new_card:" + storeId + ":" + roomId + ":" + String.valueOf(id) + ":" + String.valueOf(requestOrderId) + ":" + fullCardNumber;
+            String repeatKey = "new_card:" + storeId + ":" + roomId + ":" + String.valueOf(id) + ":"
+                    + String.valueOf(requestOrderId) + ":" + fullCardNumber;
             long now = System.currentTimeMillis();
             Long lastTime = CARD_REQUEST_LOCK.get(repeatKey);
             if (lastTime != null && now - lastTime < CARD_REPEAT_INTERVAL_MS) {
@@ -204,17 +204,20 @@ public class CardServiceImpl implements CardService {
             CARD_REQUEST_LOCK.put(repeatKey, now);
             cleanExtensionCardRequestLock(now);
 
-
             RoomExtension roomExtension1 = null;
             if (isRoomCard) {
                 roomExtension1 = findRoomExtensionForCard(id, storeId, roomId, requestOrderId, submitPhone);
                 if (roomExtension1 == null) {
-                    log.warn("[开卡][{}] 未查询到续住申请，准备按无申请模式制卡/开卡。id={}, storeId={}, roomId={}, orderId={}, submitPhone={}, cardNumbers={}",
+                    log.warn(
+                            "[开卡][{}] 未查询到续住申请，准备按无申请模式制卡/开卡。id={}, storeId={}, roomId={}, orderId={}, submitPhone={}, cardNumbers={}",
                             traceId, id, storeId, roomId, requestOrderId, submitPhone, cardNumbers);
-                    roomExtension1 = buildDirectCardContext(traceId, roomExtension, storeId, roomId, requestOrderId, submitPhone);
+                    roomExtension1 = buildDirectCardContext(traceId, roomExtension, storeId, roomId, requestOrderId,
+                            submitPhone);
                     if (roomExtension1 == null) {
-                        log.warn("[开卡][{}] 无申请模式上下文构建失败，orderId={}, roomId={}, storeId={}, extendStayTime={}, cardNumbers={}",
-                                traceId, requestOrderId, roomId, storeId, roomExtension.getExtendStayTime(), cardNumbers);
+                        log.warn(
+                                "[开卡][{}] 无申请模式上下文构建失败，orderId={}, roomId={}, storeId={}, extendStayTime={}, cardNumbers={}",
+                                traceId, requestOrderId, roomId, storeId, roomExtension.getExtendStayTime(),
+                                cardNumbers);
                         throw exception(ROOM_CONTINUE_NOT_EXISTS);
                     }
                 }
@@ -223,9 +226,17 @@ public class CardServiceImpl implements CardService {
             }
 
             boolean directCardWithoutApply = roomExtension1 == null || roomExtension1.getId() == null;
-            log.info("[开卡][{}] 开卡/制卡上下文准备完成 mode={}, extensionId={}, type={}, status={}, orderId={}, roomId={}, storeId={}, submitPhone={}, extendStayTime={}",
-                    traceId, directCardWithoutApply ? "NO_EXTENSION_APPLY" : "EXTENSION_APPLY", roomExtension1 != null ? roomExtension1.getId() : null, roomExtension1 != null ? roomExtension1.getType() : null, roomExtension1 != null ? roomExtension1.getStatus() : null, roomExtension1 != null ? roomExtension1.getOrderId() : null,
-                    roomExtension1 != null ? roomExtension1.getRoomId() : null, roomExtension1 != null ? roomExtension1.getStoreId() : null, roomExtension1 != null ? roomExtension1.getSubmitPhone() : null, roomExtension1 != null ? roomExtension1.getExtendStayTime() : null);
+            log.info(
+                    "[开卡][{}] 开卡/制卡上下文准备完成 mode={}, extensionId={}, type={}, status={}, orderId={}, roomId={}, storeId={}, submitPhone={}, extendStayTime={}",
+                    traceId, directCardWithoutApply ? "NO_EXTENSION_APPLY" : "EXTENSION_APPLY",
+                    roomExtension1 != null ? roomExtension1.getId() : null,
+                    roomExtension1 != null ? roomExtension1.getType() : null,
+                    roomExtension1 != null ? roomExtension1.getStatus() : null,
+                    roomExtension1 != null ? roomExtension1.getOrderId() : null,
+                    roomExtension1 != null ? roomExtension1.getRoomId() : null,
+                    roomExtension1 != null ? roomExtension1.getStoreId() : null,
+                    roomExtension1 != null ? roomExtension1.getSubmitPhone() : null,
+                    roomExtension1 != null ? roomExtension1.getExtendStayTime() : null);
 
             if (isRoomCard) {
                 validateExtensionForWriteCard(traceId, roomExtension1, roomId, storeId);
@@ -253,10 +264,12 @@ public class CardServiceImpl implements CardService {
             if (sameValidCardRecordExists) {
                 cardWriteMode = "REWRITE_CARD";
             }
-            log.info("[开卡][{}] 同有效期制卡记录校验 alreadyRenewCount={}, allowRewrite=true, cardWriteMode={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
+            log.info(
+                    "[开卡][{}] 同有效期制卡记录校验 alreadyRenewCount={}, allowRewrite=true, cardWriteMode={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
                     traceId, alreadyRenewCount, cardWriteMode, actualOrderId, actualRoomId, cardNumbers, dateTime);
             if (sameValidCardRecordExists) {
-                log.warn("[开卡][{}] 当前卡片已存在该有效期写卡记录，本次仍允许重复生成写卡指令并重新写入实体卡；回调阶段刷新已存在制卡记录的操作时间、cmd、baseId、状态等信息。orderId={}, roomId={}, cardNumbers={}, validTime={}",
+                log.warn(
+                        "[开卡][{}] 当前卡片已存在该有效期写卡记录，本次仍允许重复生成写卡指令并重新写入实体卡；回调阶段刷新已存在制卡记录的操作时间、cmd、baseId、状态等信息。orderId={}, roomId={}, cardNumbers={}, validTime={}",
                         traceId, actualOrderId, actualRoomId, cardNumbers, dateTime);
             }
 
@@ -370,15 +383,19 @@ public class CardServiceImpl implements CardService {
                 if (cardUuidForPwd != null && storeCode != null) {
                     // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
                     // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
-                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId, storeCode, sectorPassword);
+                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId,
+                    // storeCode, sectorPassword);
                 }
             } catch (Exception e) {
                 log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
             }
 
-            log.info("[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
-                    traceId, cardType, actualFunctionMode, roomExtension1 != null ? roomExtension1.getId() : null, actualOrderId, actualRoomId, storeId,
-                    room != null ? room.getNickNum() : null, messageId, timeUTC, dateTime, actualBaseId, macValue, hotelUuid, buildingHex, floorHex, body, pwd, crcStr, cmd, cmd.length());
+            log.info(
+                    "[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
+                    traceId, cardType, actualFunctionMode, roomExtension1 != null ? roomExtension1.getId() : null,
+                    actualOrderId, actualRoomId, storeId,
+                    room != null ? room.getNickNum() : null, messageId, timeUTC, dateTime, actualBaseId, macValue,
+                    hotelUuid, buildingHex, floorHex, body, pwd, crcStr, cmd, cmd.length());
 
             CardRecordDO card = new CardRecordDO();
             card.setId(null);
@@ -415,8 +432,11 @@ public class CardServiceImpl implements CardService {
             respVO.setData(Collections.singletonList(sectorDataVO));
 
             long cost = System.currentTimeMillis() - startTime;
-            log.info("[开卡][{}] 接口处理成功，耗时={}ms，cardType={}, functionMode={}, mode={}, extensionId={}, orderId={}, roomId={}, cardNumber={}, cardNumbers={}",
-                    traceId, cost, cardType, actualFunctionMode, cardWriteMode, roomExtension1 != null ? roomExtension1.getId() : null, actualOrderId, actualRoomId, fullCardNumber, cardNumbers);
+            log.info(
+                    "[开卡][{}] 接口处理成功，耗时={}ms，cardType={}, functionMode={}, mode={}, extensionId={}, orderId={}, roomId={}, cardNumber={}, cardNumbers={}",
+                    traceId, cost, cardType, actualFunctionMode, cardWriteMode,
+                    roomExtension1 != null ? roomExtension1.getId() : null, actualOrderId, actualRoomId, fullCardNumber,
+                    cardNumbers);
             log.info("====================【开卡接口结束：成功 traceId={}】====================", traceId);
 
             return respVO;
@@ -428,37 +448,44 @@ public class CardServiceImpl implements CardService {
         }
     }
 
-
-    private void validateExtensionForWriteCard(String traceId, RoomExtension roomExtension, Long requestRoomId, Long requestStoreId) {
+    private void validateExtensionForWriteCard(String traceId, RoomExtension roomExtension, Long requestRoomId,
+            Long requestStoreId) {
         if (roomExtension.getOrderId() == null) {
             log.warn("[开卡][{}] 申请orderId为空，extensionId={}", traceId, roomExtension.getId());
             throw exception(PRODUCTION_CARD_ORDER_NOT_EXISTS);
         }
         if (roomExtension.getRoomId() == null) {
-            log.warn("[开卡][{}] 申请roomId为空，extensionId={}, orderId={}", traceId, roomExtension.getId(), roomExtension.getOrderId());
+            log.warn("[开卡][{}] 申请roomId为空，extensionId={}, orderId={}", traceId, roomExtension.getId(),
+                    roomExtension.getOrderId());
             throw exception(PRODUCTION_CARD_ROOM_NOT_EXISTS);
         }
         if (roomExtension.getStoreId() == null) {
-            log.warn("[开卡][{}] 申请storeId为空，extensionId={}, orderId={}", traceId, roomExtension.getId(), roomExtension.getOrderId());
+            log.warn("[开卡][{}] 申请storeId为空，extensionId={}, orderId={}", traceId, roomExtension.getId(),
+                    roomExtension.getOrderId());
             throw exception(PRODUCTION_CARD_STORE_NOT_EXISTS);
         }
-//        //房间不匹配
-//        if (!roomExtension.getRoomId().equals(requestRoomId)) {
-//            log.warn("[开卡][{}] 请求roomId和开卡申请roomId不一致，requestRoomId={}, extensionRoomId={}, extensionId={}",
-//                    traceId, requestRoomId, roomExtension.getRoomId(), roomExtension.getId());
-//            throw  exception(PRODUCTION_CARD_STORE_ROOM_NOT_MATCH);
-//
-//        }
+        // //房间不匹配
+        // if (!roomExtension.getRoomId().equals(requestRoomId)) {
+        // log.warn("[开卡][{}] 请求roomId和开卡申请roomId不一致，requestRoomId={},
+        // extensionRoomId={}, extensionId={}",
+        // traceId, requestRoomId, roomExtension.getRoomId(), roomExtension.getId());
+        // throw exception(PRODUCTION_CARD_STORE_ROOM_NOT_MATCH);
+        //
+        // }
         if (!roomExtension.getStoreId().equals(requestStoreId)) {
             log.warn("[开卡][{}] 请求storeId和续住申请storeId不一致，requestStoreId={}, extensionStoreId={}, extensionId={}",
                     traceId, requestStoreId, roomExtension.getStoreId(), roomExtension.getId());
             throw exception(PRODUCTION_CARD_STORE_NOT_MATCH);
         }
-//        if (roomExtension.getId() != null && roomExtension.getType() != null && !Integer.valueOf(1).equals(roomExtension.getType())) {
-//            log.warn("[开卡][{}] 申请类型不是续住，extensionId={}, type={}", traceId, roomExtension.getId(), roomExtension.getType());
-//            return new ResponseEntity<ResultResponse>(new ResultResponse(400, "当前申请不是续住申请，不能开卡"), HttpStatus.OK);
-//        }
-        if (roomExtension.getId() != null && roomExtension.getStatus() != null && !Integer.valueOf(0).equals(roomExtension.getStatus())) {
+        // if (roomExtension.getId() != null && roomExtension.getType() != null &&
+        // !Integer.valueOf(1).equals(roomExtension.getType())) {
+        // log.warn("[开卡][{}] 申请类型不是续住，extensionId={}, type={}", traceId,
+        // roomExtension.getId(), roomExtension.getType());
+        // return new ResponseEntity<ResultResponse>(new ResultResponse(400,
+        // "当前申请不是续住申请，不能开卡"), HttpStatus.OK);
+        // }
+        if (roomExtension.getId() != null && roomExtension.getStatus() != null
+                && !Integer.valueOf(0).equals(roomExtension.getStatus())) {
             log.warn("[开卡][{}] 申请不是申请中状态，但本次属于实体卡重复写入场景，允许继续生成写卡指令。extensionId={}, status={}",
                     traceId, roomExtension.getId(), roomExtension.getStatus());
         }
@@ -514,7 +541,6 @@ public class CardServiceImpl implements CardService {
         return fallbackLock;
     }
 
-
     /**
      * 构建“无续房申请”的制卡/开卡上下文。
      *
@@ -522,7 +548,8 @@ public class CardServiceImpl implements CardService {
      * 这里不落库创建 h_room_extension，避免把普通制卡误记成真实续房申请；只构建一个内存上下文，
      * 后续回调保存 h_card_record，extensionId 为空时不会强制更新 h_room_extension。
      */
-    private RoomExtension buildDirectCardContext(String traceId, RoomExtension request, Long requestStoreId, Long requestRoomId, Long requestOrderId, String submitPhone) {
+    private RoomExtension buildDirectCardContext(String traceId, RoomExtension request, Long requestStoreId,
+            Long requestRoomId, Long requestOrderId, String submitPhone) {
         if (request == null) {
             return null;
         }
@@ -585,7 +612,8 @@ public class CardServiceImpl implements CardService {
         direct.setStoreId(storeId);
         direct.setRoomId(roomId);
         direct.setSubmitPhone(submitPhone);
-        direct.setBeginTime(liveOrder == null ? request.getBeginTime() : Date.from(liveOrder.getLiveInAt().atZone(ZoneId.systemDefault()).toInstant()));
+        direct.setBeginTime(liveOrder == null ? request.getBeginTime()
+                : Date.from(liveOrder.getLiveInAt().atZone(ZoneId.systemDefault()).toInstant()));
         direct.setEndTime(validTime);
         direct.setExtendStayTime(validTime);
         direct.setRemark("DIRECT_CARD_NO_EXTENSION_APPLY");
@@ -619,7 +647,8 @@ public class CardServiceImpl implements CardService {
      * 注意：这里仍然只负责“查真实续房申请”。如果查不到，调用方会走 buildDirectCardContext，
      * 支持没有申请续房记录时直接制卡/开卡。
      */
-    private RoomExtension findRoomExtensionForCard(Long id, Long storeId, Long roomId, Long orderId, String submitPhone) {
+    private RoomExtension findRoomExtensionForCard(Long id, Long storeId, Long roomId, Long orderId,
+            String submitPhone) {
         if (id != null) {
             RoomExtensionDO extensionDO = roomExtensionService.getRoomExtension(id);
             if (extensionDO != null) {
@@ -671,9 +700,9 @@ public class CardServiceImpl implements CardService {
         return value.length() == 0 ? null : value;
     }
 
-
     private String buildTraceId(String prefix) {
-        return prefix + "-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        return prefix + "-" + System.currentTimeMillis() + "-"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 
     private String normalizeFullCardNumber(String cardNumber) {
@@ -769,7 +798,8 @@ public class CardServiceImpl implements CardService {
 
     @Transactional
     public Boolean cardCallBack(CardRecordDO cardRecord) {
-        // These checks precede insert, rewrite/invalidation, and extension state updates.
+        // These checks precede insert, rewrite/invalidation, and extension state
+        // updates.
         validateCallbackTarget(cardRecord);
         long startTime = System.currentTimeMillis();
         String traceId = buildTraceId("NEW-CARD-BACK");
@@ -796,8 +826,10 @@ public class CardServiceImpl implements CardService {
 
             boolean isUniversalCard = orderId == null && roomId == null;
 
-            log.info("[开卡成功回调][{}] 解析入参 extensionId={}, hotelId={}, orderId={}, roomId={}, rawCardNumber={}, fullCardNumber={}, cardNumbers={}, validTime={}, cmd={}, baseId={}, status={}, isUniversalCard={}",
-                    traceId, extensionId, hotelId, orderId, roomId, cardRecord.getCardNumber(), fullCardNumber, cardNumbers, validTime,
+            log.info(
+                    "[开卡成功回调][{}] 解析入参 extensionId={}, hotelId={}, orderId={}, roomId={}, rawCardNumber={}, fullCardNumber={}, cardNumbers={}, validTime={}, cmd={}, baseId={}, status={}, isUniversalCard={}",
+                    traceId, extensionId, hotelId, orderId, roomId, cardRecord.getCardNumber(), fullCardNumber,
+                    cardNumbers, validTime,
                     cardRecord.getCmd(), cardRecord.getBaseId(), cardRecord.getStatus(), isUniversalCard);
 
             if (hotelId == null) {
@@ -814,7 +846,8 @@ public class CardServiceImpl implements CardService {
                 throw exception(PRODUCTION_CARD_ORDER_NOT_EXISTS);
             }
             if (trimToNull(cardRecord.getCmd()) == null) {
-                log.warn("[开卡成功回调][{}] 参数错误：cmd为空，orderId={}, roomId={}, cardNumber={}", traceId, orderId, roomId, fullCardNumber);
+                log.warn("[开卡成功回调][{}] 参数错误：cmd为空，orderId={}, roomId={}, cardNumber={}", traceId, orderId, roomId,
+                        fullCardNumber);
                 throw exception(CARD_ANALYSIS_CMD_REQUIRED);
             }
 
@@ -822,20 +855,22 @@ public class CardServiceImpl implements CardService {
             Integer count = isUniversalCard
                     ? cardRecordMapper.countByStoreCardNumbersAndValidTime(hotelId, cardNumbers, dateTime)
                     : cardRecordMapper.countByOrderRoomCardNumbersAndValidTime(orderId, roomId, cardNumbers, dateTime);
-            log.info("[开卡成功回调][{}] 幂等查询结果 count={}, isUniversalCard={}, hotelId={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
+            log.info(
+                    "[开卡成功回调][{}] 幂等查询结果 count={}, isUniversalCard={}, hotelId={}, orderId={}, roomId={}, cardNumbers={}, validTime={}",
                     traceId, count, isUniversalCard, hotelId, orderId, roomId, cardNumbers, dateTime);
 
             prepareMobileNfcCardRecordForInsert(cardRecord, fullCardNumber);
 
-            /*
-             * 手机 NFC 的 /nfc-back 是“真实写入手机 NFC 成功后”的回调。
-             * 所以这里和写卡器 /production/write-result(success=true) 保持一致：
-             * 1. 先插入本次新记录为 生效中；
-             * 2. 插入成功后，再把同门店同卡号其它仍生效记录改为 已重制；
-             * 3. 如果前端显式传 status=4/3/2 等非生效状态，则只落本次失败/失效记录，不影响旧生效卡。
-             */
             boolean writeSuccess = cardRecord.getStatus() == null || Integer.valueOf(1).equals(cardRecord.getStatus());
             cardRecord.setStatus(writeSuccess ? 1 : cardRecord.getStatus());
+
+            cardRecord.setCardContent(appendWriteResultToCardContent(
+                    cardRecord.getCardContent(),
+                    writeSuccess,
+                    writeSuccess ? "写卡成功" : StrUtil.blankToDefault(cardRecord.getRemark(), "手机NFC写卡失败"),
+                    null,
+                    null));
+
             cardRecordMapper.insert(cardRecord);
 
             if (writeSuccess) {
@@ -843,19 +878,22 @@ public class CardServiceImpl implements CardService {
                         hotelId,
                         cardNumbers,
                         2,
-                        cardRecord.getId()
-                );
-                log.info("[开卡成功回调][{}] 手机NFC写卡成功，旧生效记录已改为已重制 rewriteCount={}, newRecordId={}, storeId={}, cardNumbers={}",
+                        cardRecord.getId());
+                log.info(
+                        "[开卡成功回调][{}] 手机NFC写卡成功，旧生效记录已改为已重制 rewriteCount={}, newRecordId={}, storeId={}, cardNumbers={}",
                         traceId, rewriteCount, cardRecord.getId(), hotelId, cardNumbers);
                 markRoomExtensionCardSuccess(cardRecord, "手机NFC写卡成功回调", traceId);
             } else {
-                log.info("[开卡成功回调][{}] 手机NFC回调为非成功状态，仅保存本次记录，不重制旧生效卡 newRecordId={}, status={}, storeId={}, cardNumbers={}",
+                log.info(
+                        "[开卡成功回调][{}] 手机NFC回调为非成功状态，仅保存本次记录，不重制旧生效卡 newRecordId={}, status={}, storeId={}, cardNumbers={}",
                         traceId, cardRecord.getId(), cardRecord.getStatus(), hotelId, cardNumbers);
             }
 
             long cost = System.currentTimeMillis() - startTime;
-            log.info("[开卡成功回调][{}] 接口处理成功，耗时={}ms，extensionId={}, orderId={}, roomId={}, cardNumber={}, newRecordId={}, status={}",
-                    traceId, cost, extensionId, orderId, roomId, fullCardNumber, cardRecord.getId(), cardRecord.getStatus());
+            log.info(
+                    "[开卡成功回调][{}] 接口处理成功，耗时={}ms，extensionId={}, orderId={}, roomId={}, cardNumber={}, newRecordId={}, status={}",
+                    traceId, cost, extensionId, orderId, roomId, fullCardNumber, cardRecord.getId(),
+                    cardRecord.getStatus());
             log.info("====================【开卡成功回调结束：成功 traceId={}】====================", traceId);
             return true;
         } catch (Exception e) {
@@ -884,7 +922,8 @@ public class CardServiceImpl implements CardService {
         }
 
         String normalizedCardType = normalizeCardTypeForRecord(cardRecord.getCardType());
-        String normalizedPermission = normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType());
+        String normalizedPermission = normalizePermissionForRecord(cardRecord.getPermission(),
+                cardRecord.getCardType());
         cardRecord.setCardType(normalizedCardType);
         cardRecord.setPermission(normalizedPermission);
 
@@ -925,8 +964,10 @@ public class CardServiceImpl implements CardService {
                     .eq(RoomExtensionDO::getOrderId, cardRecord.getOrderId())
                     .eq(RoomExtensionDO::getRoomId, cardRecord.getRoomId())
                     .eq(RoomExtensionDO::getStatus, 0));
-            log.info("[开卡成功回调][{}] 按extensionId更新续住申请状态完成 updated={}, extensionId={}, orderId={}, roomId={}, storeId={}, validTime={}",
-                    traceId, updated, cardRecord.getExtensionId(), cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(), cardRecord.getValidTime());
+            log.info(
+                    "[开卡成功回调][{}] 按extensionId更新续住申请状态完成 updated={}, extensionId={}, orderId={}, roomId={}, storeId={}, validTime={}",
+                    traceId, updated, cardRecord.getExtensionId(), cardRecord.getOrderId(), cardRecord.getRoomId(),
+                    cardRecord.getStoreId(), cardRecord.getValidTime());
             return;
         }
 
@@ -942,11 +983,13 @@ public class CardServiceImpl implements CardService {
         updated = roomExtensionMapper.update(extension, updateWrapper);
         if (updated == null || updated == 0) {
             log.info("[开卡成功回调][{}] 未找到需要更新的续房申请，按无申请制卡/开卡回调成功处理。orderId={}, roomId={}, storeId={}, validTime={}",
-                    traceId, cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(), cardRecord.getValidTime());
+                    traceId, cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(),
+                    cardRecord.getValidTime());
             return;
         }
         log.info("[开卡成功回调][{}] 按订单房间更新续住申请状态完成 updated={}, orderId={}, roomId={}, storeId={}, validTime={}",
-                traceId, updated, cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(), cardRecord.getValidTime());
+                traceId, updated, cardRecord.getOrderId(), cardRecord.getRoomId(), cardRecord.getStoreId(),
+                cardRecord.getValidTime());
     }
 
     /**
@@ -959,10 +1002,10 @@ public class CardServiceImpl implements CardService {
      * 4. 不修改 cardNumber，避免历史 8 位卡号与 12 位补零卡号被批量改成同一个值导致唯一索引冲突。
      */
     private int refreshExistingCardRecordAfterWrite(String traceId,
-                                                    CardRecordDO cardRecord,
-                                                    List<String> cardNumbers,
-                                                    String dateTime,
-                                                    String updateBy) {
+            CardRecordDO cardRecord,
+            List<String> cardNumbers,
+            String dateTime,
+            String updateBy) {
         if (cardRecord == null || cardRecord.getOrderId() == null || cardRecord.getRoomId() == null
                 || cardNumbers == null || cardNumbers.isEmpty() || isEmpty(dateTime)) {
             log.warn("[开卡成功回调][{}] 刷新已存在制卡记录失败：关键参数为空 cardRecord={}, cardNumbers={}, validTime={}",
@@ -981,10 +1024,13 @@ public class CardServiceImpl implements CardService {
                 .set(CardRecordDO::getType, normalizeCardSource(cardRecord.getType()))
                 .set(CardRecordDO::getRemark, null)
                 .set(CardRecordDO::getCardType, normalizeCardTypeForRecord(cardRecord.getCardType()))
-                .set(CardRecordDO::getPermission, normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType()))
+                .set(CardRecordDO::getPermission,
+                        normalizePermissionForRecord(cardRecord.getPermission(), cardRecord.getCardType()))
                 .set(CardRecordDO::getStatus, cardRecord.getStatus() == null ? 1 : cardRecord.getStatus())
                 .set(CardRecordDO::getUpdater, trimToNull(updateBy) == null ? "小程序NFC重复写卡成功回调" : updateBy)
-                .set(CardRecordDO::getCardContent, trimToNull(cardRecord.getCardContent()) == null ? buildCardContent(cardRecord) : trimToNull(cardRecord.getCardContent()));
+                .set(CardRecordDO::getCardContent,
+                        trimToNull(cardRecord.getCardContent()) == null ? buildCardContent(cardRecord)
+                                : trimToNull(cardRecord.getCardContent()));
 
         String baseId = trimToNull(cardRecord.getBaseId());
         if (baseId != null) {
@@ -992,8 +1038,10 @@ public class CardServiceImpl implements CardService {
         }
 
         int updated = cardRecordMapper.update(null, updateWrapper);
-        log.info("[开卡成功回调][{}] 刷新已存在制卡记录完成 updated={}, orderId={}, roomId={}, cardNumbers={}, validTime={}, cmd={}, baseId={}",
-                traceId, updated, cardRecord.getOrderId(), cardRecord.getRoomId(), cardNumbers, dateTime, cardRecord.getCmd(), baseId);
+        log.info(
+                "[开卡成功回调][{}] 刷新已存在制卡记录完成 updated={}, orderId={}, roomId={}, cardNumbers={}, validTime={}, cmd={}, baseId={}",
+                traceId, updated, cardRecord.getOrderId(), cardRecord.getRoomId(), cardNumbers, dateTime,
+                cardRecord.getCmd(), baseId);
         return updated;
     }
 
@@ -1032,6 +1080,34 @@ public class CardServiceImpl implements CardService {
             log.warn("[开卡成功回调] 构建cardContent异常 cmd={}", cardRecord.getCmd(), e);
             return null;
         }
+    }
+
+    private String appendWriteResultToCardContent(String cardContent,
+            boolean success,
+            String message,
+            String localCode,
+            String localRaw) {
+        JSONObject json;
+        try {
+            json = StrUtil.isBlank(cardContent) ? new JSONObject() : JSONUtil.parseObj(cardContent);
+        } catch (Exception ex) {
+            json = new JSONObject();
+            json.put("originCardContent", cardContent);
+        }
+
+        String safeMessage = StrUtil.blankToDefault(message, success ? "写卡成功" : "写卡失败");
+        boolean pending = !success && (safeMessage.contains("等待") || safeMessage.contains("待"));
+        json.put("writeSuccess", success);
+        json.put("writeStatus", pending ? "PENDING" : (success ? "SUCCESS" : "FAIL"));
+        json.put("writeMessage", safeMessage);
+        if (StrUtil.isNotBlank(localCode)) {
+            json.put("localCode", localCode);
+        }
+        if (StrUtil.isNotBlank(localRaw)) {
+            json.put("localRaw", localRaw);
+        }
+        json.put("writeResultTime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        return json.toString();
     }
 
     private String determineFunctionMode(String cardType, String functionMode) {
@@ -1160,7 +1236,8 @@ public class CardServiceImpl implements CardService {
         return String.format("%06d", id);
     }
 
-    private RoomExtension buildUniversalCardContext(String traceId, RoomExtension request, Long storeId, Long roomId, Long orderId) {
+    private RoomExtension buildUniversalCardContext(String traceId, RoomExtension request, Long storeId, Long roomId,
+            Long orderId) {
         RoomExtension context = new RoomExtension();
         context.setStoreId(storeId);
         context.setRoomId(roomId);
