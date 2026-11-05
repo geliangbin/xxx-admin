@@ -21,10 +21,15 @@ public class WxUserBindRespVO {
     private Long storeId;
     private String phone;
     private String nickname;
+    @Schema(description = "后台员工姓名（system_users.nickname，空时回退到用户名）")
+    private String employeeName;
+    @Schema(description = "后台登录用户名")
+    private String username;
     private Integer subscribeStatus;
     private Integer bindStatus;
     private String bindScene;
     private LocalDateTime bindTime;
+    private LocalDateTime lastOperationTime;
     private LocalDateTime unsubscribeTime;
     private LocalDateTime createTime;
 }

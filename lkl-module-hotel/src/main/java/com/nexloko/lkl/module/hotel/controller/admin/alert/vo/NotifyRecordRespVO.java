@@ -17,6 +17,20 @@ public class NotifyRecordRespVO {
     private Long id;
     private Long storeId;
     private Long alertEventId;
+    @Schema(description = "关联告警房间号")
+    private String roomNo;
+    @Schema(description = "关联告警事件类型")
+    private String eventType;
+    @Schema(description = "关联告警等级")
+    private Integer eventLevel;
+    @Schema(description = "关联告警标题")
+    private String eventTitle;
+    @Schema(description = "关联告警简明说明，不含内部技术证据")
+    private String eventBrief;
+    @Schema(description = "关联告警处理状态")
+    private Integer eventStatus;
+    @Schema(description = "关联告警发生时间")
+    private LocalDateTime eventTime;
     private String channel;
     private Long receiverUserId;
     private String receiverName;

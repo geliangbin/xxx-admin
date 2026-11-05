@@ -95,17 +95,9 @@ public interface WxUserBindMapper extends BaseMapperX<WxUserBindDO> {
                 .eq(WxUserBindDO::getSubscribeStatus, 1)
                 .eq(WxUserBindDO::getBindStatus, 1)
                 .eq(WxUserBindDO::getDeleted, false);
-        if (userId != null && cleanedPhone != null && !cleanedPhone.isEmpty()) {
-            wrapper.and(item -> item.eq(WxUserBindDO::getUserId, userId)
-                    .or()
-                    .eq(WxUserBindDO::getPhone, cleanedPhone));
-        } else if (userId != null) {
-            wrapper.eq(WxUserBindDO::getUserId, userId);
-        } else if (cleanedPhone != null && !cleanedPhone.isEmpty()) {
-            wrapper.eq(WxUserBindDO::getPhone, cleanedPhone);
-        } else {
-            return Collections.emptyList();
-        }
+        // A phone match is not proof of identity; reject legacy phone-only recipients.
+        if (userId == null) return Collections.emptyList();
+        wrapper.eq(WxUserBindDO::getUserId, userId);
         return selectList(wrapper.orderByDesc(WxUserBindDO::getId));
     }
 

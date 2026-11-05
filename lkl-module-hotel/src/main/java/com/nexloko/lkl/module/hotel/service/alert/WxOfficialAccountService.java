@@ -3,7 +3,6 @@ package com.nexloko.lkl.module.hotel.service.alert;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindQrCreateReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxBindUserRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxManualBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxMockScanReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.WxUserBindPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.WxBindQrCodeDO;
@@ -19,8 +18,6 @@ public interface WxOfficialAccountService {
     PageResult<WxUserBindDO> getUserBindPage(WxUserBindPageReqVO reqVO);
 
     List<WxBindUserRespVO> getBindableUsers(Long storeId, String keyword);
-
-    Long manualBind(WxManualBindReqVO reqVO);
 
     WxUserBindDO simulateScan(WxMockScanReqVO reqVO);
 

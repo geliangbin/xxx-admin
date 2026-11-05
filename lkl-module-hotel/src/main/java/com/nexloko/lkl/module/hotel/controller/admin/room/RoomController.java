@@ -264,6 +264,22 @@ public class RoomController {
     }
 
     /**
+     * 仅供 PC 房态卡片页面使用：返回当前门店符合筛选条件的全部房间。
+     *
+     * 注意：
+     * 1. 服务层复用原分页接口的筛选规则、门店权限校验与批量状态组装；
+     * 2. -1 只能由服务端在 @Valid 参数校验通过后设置，客户端不必传递分页参数；
+     * 3. 原 /status-page 和小程序 /app-api/hotel/room/page 均不做修改。
+     */
+    @GetMapping("/status-all")
+    @Operation(summary = "PC 房态管理 - 查询当前门店全部房间（无分页）")
+    public CommonResult<List<RoomStatusRespVO>> getRoomStatusAll(@Valid RoomStatusPageReqVO reqVO) {
+        reqVO.setPageNo(1);
+        reqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
+        return success(roomService.getRoomStatusPage(reqVO).getList());
+    }
+
+    /**
      * 根据设备ID全局查询绑定房间
      *
      * 注意：
