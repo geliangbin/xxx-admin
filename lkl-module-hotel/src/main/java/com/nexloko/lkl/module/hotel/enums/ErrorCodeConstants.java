@@ -248,7 +248,7 @@ public interface ErrorCodeConstants {
 
     // =====================================================================================
     // 010 版本升级模块 1_002_010_xxx
-    // =====================================================================================
+    // =======================================go==============================================
 
     ErrorCode VERSION_NOT_EXISTS = new ErrorCode(1_002_010_001, "版本升级不存在");
 
@@ -1263,4 +1263,5 @@ public interface ErrorCodeConstants {
     ErrorCode FLY_RULE_STORE_EVENT_DUPLICATE = new ErrorCode(1_002_120_018, "同一家酒店不能勾选两条相同事件类型的全局规则");
     ErrorCode FLY_ROOM_ACCESS_FORBIDDEN = new ErrorCode(1_002_120_019, "无权访问当前飞房门店或人员");
 
+    ErrorCode FACTORY_TEST_RECORD_NOT_EXISTS = new ErrorCode(2_002_120_019,"工厂测试记录不存在");
 }
