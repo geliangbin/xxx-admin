@@ -31,6 +31,26 @@ class WxMpPortalControllerTest {
         ResponseEntity<String> response = controller.authGet("sig", "123", "456", "echo-raw");
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("echo-raw", response.getBody());
+        assertEquals("20261106-callback-v2", response.getHeaders().getFirst("X-Nexloko-Wx-Callback-Revision"));
+    }
+
+    @Test
+    void getShouldRespondPlain400WhenWechatParametersAreIncomplete() {
+        ResponseEntity<String> response = controller.authGet(null, "123", "456", "echo");
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("missing required parameters", response.getBody());
+        assertEquals("20261106-callback-v2", response.getHeaders().getFirst("X-Nexloko-Wx-Callback-Revision"));
+        verifyNoInteractions(wxMpService, officialService);
+    }
+
+    @Test
+    void getShouldSetNoStoreAndKeepExactEchoString() {
+        when(wxMpService.checkSignature("123", "456", "sig")).thenReturn(true);
+        String echo = "echo+special/=中文";
+        ResponseEntity<String> response = controller.authGet("sig", "123", "456", echo);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(echo, response.getBody());
+        assertEquals("no-store", response.getHeaders().getFirst("Cache-Control"));
     }
 
     @Test
@@ -49,6 +69,7 @@ class WxMpPortalControllerTest {
         ResponseEntity<String> response = controller.post(xml, "sig", "123", "456", null, null);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("success", response.getBody());
+        assertEquals("20261106-callback-v2", response.getHeaders().getFirst("X-Nexloko-Wx-Callback-Revision"));
         verify(officialService).handleSubscribeOrScan("openid_1", "qrscene_store_1");
     }
 
