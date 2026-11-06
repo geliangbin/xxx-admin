@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.message.WxMpXmlMessage;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,48 +30,80 @@ public class WxMpPortalController {
     @Resource
     private WxOfficialAccountService wxOfficialAccountService;
 
+    /** 微信验签结果必须是原始 echostr，不允许包装为 CommonResult。 */
+    private static final String PLAIN = "text/plain;charset=utf-8";
+
     /**
      * 微信公众平台「配置消息推送」首次保存时，会通过 GET 请求校验 URL。
      * 外部访问地址：/admin-api/mp/open/portal
      */
-    @GetMapping(produces = "text/plain;charset=utf-8")
-    public String authGet(@RequestParam("signature") String signature,
-                          @RequestParam("timestamp") String timestamp,
-                          @RequestParam("nonce") String nonce,
-                          @RequestParam("echostr") String echostr) {
-        log.info("[authGet][微信服务号URL校验 signature={} timestamp={} nonce={} echostrLength={}]",
-                signature, timestamp, nonce, echostr == null ? 0 : echostr.length());
-        if (wxMpService.checkSignature(timestamp, nonce, signature)) {
-            log.info("[authGet][微信服务号URL校验成功]");
-            return echostr;
+    @GetMapping(produces = PLAIN)
+    public ResponseEntity<String> authGet(@RequestParam("signature") String signature,
+                                          @RequestParam("timestamp") String timestamp,
+                                          @RequestParam("nonce") String nonce,
+                                          @RequestParam("echostr") String echostr) {
+        long startedAt = System.nanoTime();
+        boolean valid;
+        try {
+            valid = wxMpService.checkSignature(timestamp, nonce, signature);
+        } catch (RuntimeException ex) {
+            log.error("[wx-mp-callback][GET][配置/验签服务异常]", ex);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("signature service error");
         }
-        log.warn("[authGet][微信服务号URL校验失败 verify token fail]");
-        return "";
+        if (!valid) {
+            log.warn("[wx-mp-callback][GET][验签失败 timestamp={} costMs={}]",
+                    timestamp, elapsedMs(startedAt));
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("invalid signature");
+        }
+        log.info("[wx-mp-callback][GET][验签通过 timestamp={} costMs={}]", timestamp, elapsedMs(startedAt));
+        return ResponseEntity.ok(echostr);
     }
 
     /**
-     * 接收服务号关注、扫码、取消关注等事件。
-     * 注意：微信要求尽快返回 success，业务异常只记录日志，避免微信重复推送。
+     * 微信事件必须在业务持久化成功后 ACK；异常不可再吞掉并返回 success，
+     * 否则微信不会重试，绑定将永久丢失。
      */
-    @PostMapping(produces = "application/xml;charset=utf-8")
-    public String post(@RequestBody String requestBody,
-                       @RequestParam("signature") String signature,
-                       @RequestParam("timestamp") String timestamp,
-                       @RequestParam("nonce") String nonce,
-                       @RequestParam(value = "encrypt_type", required = false) String encryptType,
-                       @RequestParam(value = "msg_signature", required = false) String msgSignature) {
+    @PostMapping(produces = PLAIN)
+    public ResponseEntity<String> post(@RequestBody String requestBody,
+                                       @RequestParam("signature") String signature,
+                                       @RequestParam("timestamp") String timestamp,
+                                       @RequestParam("nonce") String nonce,
+                                       @RequestParam(value = "encrypt_type", required = false) String encryptType,
+                                       @RequestParam(value = "msg_signature", required = false) String msgSignature) {
+        long startedAt = System.nanoTime();
+        if (StrUtil.isBlank(requestBody)) {
+            log.warn("[wx-mp-callback][POST][空消息体]");
+            return ResponseEntity.badRequest().body("empty body");
+        }
         if (!wxMpService.checkSignature(timestamp, nonce, signature)) {
-            log.warn("[post][微信服务号回调签名校验失败]");
-            return "非法请求";
+            log.warn("[wx-mp-callback][POST][签名不合法 timestamp={}]", timestamp);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("invalid signature");
+        }
+        // 不能把加密消息当普通 XML 解析并静默 ACK，导致订阅/扫码事件丢失。
+        if ((StrUtil.equalsIgnoreCase(encryptType, "aes") && StrUtil.isBlank(msgSignature))
+                || (StrUtil.isBlank(encryptType) && requestBody.contains("<Encrypt>"))) {
+            log.warn("[wx-mp-callback][POST][加密参数不完整 encryptType={}]", encryptType);
+            return ResponseEntity.badRequest().body("invalid encryption parameters");
         }
         try {
             WxMpXmlMessage inMessage = parseMessage(requestBody, timestamp, nonce, encryptType, msgSignature);
+            if (inMessage == null) {
+                return ResponseEntity.badRequest().body("invalid xml");
+            }
             handleEventMessage(inMessage);
+            log.info("[wx-mp-callback][POST][处理成功 event={} costMs={}]",
+                    inMessage.getEvent(), elapsedMs(startedAt));
+            return ResponseEntity.ok("success");
         } catch (Exception ex) {
-            // 微信回调必须尽快返回 success，避免微信重复推送；异常在日志中保留。
-            log.warn("[post][微信服务号回调处理异常 reason={}]", ex.getMessage(), ex);
+            // 业务写库/事务失败时返回 500 触发微信的有限次重试；数据库侧保持幂等。
+            // 注意：不记录 XML 原文、OpenID、Token、AESKey，避免泄露敏感信息。
+            log.error("[wx-mp-callback][POST][处理失败，等待平台重试 costMs={}]", elapsedMs(startedAt), ex);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("processing failed");
         }
-        return "success";
+    }
+
+    private long elapsedMs(long startedAt) {
+        return (System.nanoTime() - startedAt) / 1_000_000;
     }
 
     private WxMpXmlMessage parseMessage(String requestBody,

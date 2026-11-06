@@ -404,3 +404,7 @@ lkl:
     bridge:
       mqtt-to-kafka-enabled: false
       kafka-to-mqtt-enabled: false
+
+  flyroom:
+    mock-scan-enabled: true
+    wx-bind-qrcode-enabled: false

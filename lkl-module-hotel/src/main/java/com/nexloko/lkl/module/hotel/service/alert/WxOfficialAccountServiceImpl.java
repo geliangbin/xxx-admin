@@ -97,9 +97,16 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.mock-scan-enabled:false}")
     private boolean mockScanEnabled;
 
+    /** 同一公众号 AppID 只能将扫码事件发送到平台当前配置的一处回调；非主环境可关闭真实二维码。 */
+    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.wx-bind-qrcode-enabled:true}")
+    private boolean wxBindQrcodeEnabled;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WxBindQrCodeDO createBindQrCode(WxBindQrCreateReqVO reqVO) throws WxErrorException {
+        if (!wxBindQrcodeEnabled) {
+            throw exception(WX_BIND_QR_CALLBACK_NOT_ACTIVE);
+        }
         // Store + target must be explicitly selected and within the issuer's management scope.
         if (reqVO.getUserId() == null) throw FlyRoomAccessGuard.forbidden();
         flyRoomAccessGuard.assertQrIssuer(reqVO.getStoreId(), reqVO.getUserId());

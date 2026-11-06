@@ -526,6 +526,11 @@ lkl:
       kafka-to-mqtt-enabled: false
 
 
+
+  flyroom:
+    mock-scan-enabled: false
+    wx-bind-qrcode-enabled: true
+
   beancomm:
     open:
       enabled: true
