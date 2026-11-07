@@ -9,7 +9,7 @@ import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUt
 import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
 
 /**
- * 自有门锁协议V1 20B A4帧；仅供协议实验室验证通过后启用。
+ * 门锁协议V1 20B A4帧；仅供协议实验室验证通过后启用。
  * 不得与翼数RCU的10B A4格式混用。所有时效/校验数据只在服务端生成。
  */
 public final class BleA4UnlockCodec {

@@ -82,16 +82,16 @@ public class SelfGatewayLockLogProjectionService {
             // Durable state + delayed recheck. Never invent a binding from the BLE payload.
             mark(event.getId(), STATUS_WAITING_ASSOCIATION, ex.getMessage());
             if (!Objects.equals(event.getLockLogSyncStatus(), STATUS_WAITING_ASSOCIATION)) {
-                log.warn("[自有门锁日志][待关联，延迟补偿][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
+                log.warn("[门锁日志][待关联，延迟补偿][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
                         event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex.getMessage());
             } else {
-                log.debug("[自有门锁日志][关联仍未恢复][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
+                log.debug("[门锁日志][关联仍未恢复][eventId={}, gatewayMac={}, lockMac={}, reason={}]",
                         event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex.getMessage());
             }
         } catch (RuntimeException ex) {
             String error = ex.getClass().getSimpleName() + ":" + ex.getMessage();
             mark(event.getId(), STATUS_RETRY_FAILURE, truncate(error));
-            log.error("[自有门锁日志][投影技术失败，等待补偿][eventId={}, gatewayMac={}, lockMac={}]",
+            log.error("[门锁日志][投影技术失败，等待补偿][eventId={}, gatewayMac={}, lockMac={}]",
                     event.getId(), event.getGatewayMac(), event.getDeviceMac(), ex);
         }
     }
@@ -106,7 +106,7 @@ public class SelfGatewayLockLogProjectionService {
         try {
             decoded = GatewayBleLockLogDecoder.decode(event.getContentHex());
         } catch (IllegalArgumentException ex) {
-            log.warn("[自有门锁日志][协议非法，已隔离][eventId={}, reason={}]",event.getId(),ex.getMessage());
+            log.warn("[门锁日志][协议非法，已隔离][eventId={}, reason={}]",event.getId(),ex.getMessage());
             return 3;
         }
         if (decoded == null) return 2;
@@ -120,18 +120,18 @@ public class SelfGatewayLockLogProjectionService {
         if (event.getRoomId() != null && topology.getRoomId() != null
                 && !event.getRoomId().equals(topology.getRoomId())) return 3;
         if (event.getDeviceId() != null && !event.getDeviceId().equals(topology.getChildDeviceId())) {
-            log.warn("[自有门锁日志][事件与拓扑设备ID不一致][eventId={}]", event.getId());
+            log.warn("[门锁日志][事件与拓扑设备ID不一致][eventId={}]", event.getId());
             return 3;
         }
         IotDeviceAuthDO auth = authMapper.selectByProductKeyAndDeviceMac(event.getProductKey(), event.getGatewayMac());
         if (auth == null || !(Integer.valueOf(1).equals(auth.getAuthStatus())
                 || Integer.valueOf(3).equals(auth.getAuthStatus()))) {
-            log.warn("[自有门锁日志][网关授权不合法][eventId={}]", event.getId());
+            log.warn("[门锁日志][网关授权不合法][eventId={}]", event.getId());
             return 3;
         }
         if (auth.getDeviceDbId() != null && topology.getGatewayDeviceId() != null
                 && !auth.getDeviceDbId().equals(topology.getGatewayDeviceId())) {
-            log.warn("[自有门锁日志][网关认证设备ID与拓扑不一致][eventId={}]", event.getId());
+            log.warn("[门锁日志][网关认证设备ID与拓扑不一致][eventId={}]", event.getId());
             return 3;
         }
         // Event was resolved at receipt time; topology can change after the event arrives.
@@ -158,7 +158,7 @@ public class SelfGatewayLockLogProjectionService {
         }
         if (auth.getTenantId() != null && store.getTenantId() != null
                 && !auth.getTenantId().equals(store.getTenantId().longValue())) {
-            log.warn("[自有门锁日志][网关认证和门店租户冲突][eventId={}, storeId={}]", event.getId(), storeId);
+            log.warn("[门锁日志][网关认证和门店租户冲突][eventId={}, storeId={}]", event.getId(), storeId);
             return 3;
         }
         final Date received = date(event.getReceiveTime() == null ? LocalDateTime.now(CHINA) : event.getReceiveTime());
@@ -206,7 +206,7 @@ public class SelfGatewayLockLogProjectionService {
             // Another consumer may have won the insert. Only accept a same-source document.
             if (!mongoTemplate.exists(query, COLLECTION)) throw ex;
         }
-        log.info("[自有门锁日志][Mongo投影完成][eventId={}, cmd={}, childMac={}, roomId={}, result={}]",
+        log.info("[门锁日志][Mongo投影完成][eventId={}, cmd={}, childMac={}, roomId={}, result={}]",
                 event.getId(), decoded.cmd, decoded.lockMac, roomId, decoded.resultHex());
         return 1;
     }
@@ -249,11 +249,11 @@ public class SelfGatewayLockLogProjectionService {
             logDO.setCreateTime(event.getReceiveTime());
             alertEventService.detectByLockLogStrict(logDO);
             markAlert(event.getId(), 1, null);
-            log.info("[自有门锁日志][飞房检测完成][eventId={}, mongoLogId={}]", event.getId(), logDO.getId());
+            log.info("[门锁日志][飞房检测完成][eventId={}, mongoLogId={}]", event.getId(), logDO.getId());
         } catch (RuntimeException ex) {
             String err = ex.getClass().getSimpleName() + ":" + ex.getMessage();
             markAlert(event.getId(), -1, err.substring(0, Math.min(err.length(), 240)));
-            log.error("[自有门锁日志][飞房检测失败，留待重试][eventId={}]", event.getId(), ex);
+            log.error("[门锁日志][飞房检测失败，留待重试][eventId={}]", event.getId(), ex);
         }
     }
 

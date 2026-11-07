@@ -3,7 +3,7 @@ package com.nexloko.lkl.module.hotel.enums;
 import com.nexloko.lkl.framework.common.exception.ErrorCode;
 
 /**
- * 正式自有门锁远程开锁（F3/01 -> BLE A4 -> C4/01 B0）专用业务错误码。
+ * 正式门锁远程开锁（F3/01 -> BLE A4 -> C4/01 B0）专用业务错误码。
  * 号段：1_002_025_101 ~ 1_002_025_139（以现有 MQTT 1_002_025_xxx 号段扩展）。
  * 前端只使用 code 判断分支；msg 为固定、安全的操作提示，绝不拼接底层异常内容。
  */

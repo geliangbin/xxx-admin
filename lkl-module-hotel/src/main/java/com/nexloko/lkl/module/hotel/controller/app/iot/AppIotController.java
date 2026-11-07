@@ -70,7 +70,7 @@ public class AppIotController {
 
     /** 正式普通开门：仅后台合法操作者可调用，Service重查实时拓扑和网关连接。 */
     @PostMapping("/remote-lock/open")
-    @Operation(summary = "正式业务：F3/01自有门锁普通开门")
+    @Operation(summary = "正式业务：F3/01门锁普通开门")
     public CommonResult<SelfRemoteLockSubmitResp> remoteLockOpen(
             @Valid @RequestBody SelfRemoteUnlockReqVO req) {
         return remoteUnlockApi("open", REMOTE_UNLOCK_INTERNAL_ERROR,
@@ -80,7 +80,7 @@ public class AppIotController {
 
     /** 应急权限需单独授权，不得复用普通设备修改权限。 */
     @PostMapping("/remote-lock/emergency-open")
-    @Operation(summary = "正式业务：F3/01自有门锁应急开门（特殊权限）")
+    @Operation(summary = "正式业务：F3/01门锁应急开门（特殊权限）")
     public CommonResult<SelfRemoteLockSubmitResp> remoteLockEmergencyOpen(
             @Valid @RequestBody SelfRemoteUnlockReqVO req) {
         return remoteUnlockApi("emergency-open", REMOTE_UNLOCK_INTERNAL_ERROR,

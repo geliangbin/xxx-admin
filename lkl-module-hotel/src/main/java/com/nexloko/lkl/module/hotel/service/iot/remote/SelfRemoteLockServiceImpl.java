@@ -48,7 +48,7 @@ import java.util.*;
 public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
 
     /**
-     * 自有门锁正式业务的专用 Mapper。
+     * 门锁正式业务的专用 Mapper。
      * 不能命名为 roomMapper：该名称已被房间模块 RoomMapper Bean 占用，
      * 此类依赖统一使用 @Autowired 按类型注入，避免旧的按名称注入造成跨模块 Bean 冲突。
      */
@@ -296,7 +296,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setGatewayDeviceId(selected.getGatewayDeviceId());
         req.setGatewayMac(selected.getGatewayMac());
         req.setCommandType("BLE_REMOTE_UNLOCK");
-        req.setCommandName(emergency ? "自有门锁-应急开门" : "自有门锁-普通开门");
+        req.setCommandName(emergency ? "门锁-应急开门" : "门锁-普通开门");
         req.setAction(emergency ? "remote_emergency_unlock" : "remote_normal_unlock");
         req.setSourceType("BUSINESS");
         req.setCmdTypeHex("F3");
@@ -368,7 +368,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setGatewayDeviceId(selected.getGatewayDeviceId());
         req.setGatewayMac(selected.getGatewayMac());
         req.setCommandType("BLE_REMOTE_TIME_SYNC");
-        req.setCommandName("自有门锁-开锁前A0对时");
+        req.setCommandName("门锁-开锁前A0对时");
         req.setAction("remote_unlock_sync_clock");
         req.setSourceType("BUSINESS");
         req.setCmdTypeHex("F3");

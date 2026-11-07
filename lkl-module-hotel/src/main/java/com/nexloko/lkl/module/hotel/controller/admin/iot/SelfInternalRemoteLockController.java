@@ -63,7 +63,7 @@ public class SelfInternalRemoteLockController {
     }
 
     @PostMapping("/availability")
-    @Operation(summary = "C端自有门锁在线预检（不下发）")
+    @Operation(summary = "C端门锁在线预检（不下发）")
     public CommonResult<Map<String, Object>> availability(
             @Valid @RequestBody RemoteLockReq req,
             HttpServletRequest request) {
@@ -72,7 +72,7 @@ public class SelfInternalRemoteLockController {
     }
 
     @PostMapping("/open")
-    @Operation(summary = "C端自有门锁普通开锁，禁止应急开锁")
+    @Operation(summary = "C端门锁普通开锁，禁止应急开锁")
     public CommonResult<Object> open(@Valid @RequestBody RemoteLockReq req,
                                       HttpServletRequest request) {
         if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
@@ -101,7 +101,7 @@ public class SelfInternalRemoteLockController {
     }
 
     @PostMapping("/status")
-    @Operation(summary = "C端自有门锁本轮B0执行状态查询")
+    @Operation(summary = "C端门锁本轮B0执行状态查询")
     public CommonResult<Object> status(@Valid @RequestBody RemoteLockReq req,
                                         HttpServletRequest request) {
         if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
