@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.google.common.util.concurrent.UncheckedExecutionException;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.util.Assert;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 import javax.servlet.http.HttpServletRequest;
@@ -104,6 +106,9 @@ public class GlobalExceptionHandler {
         }
         if (ex instanceof HttpMediaTypeNotSupportedException) {
             return httpMediaTypeNotSupportedExceptionHandler((HttpMediaTypeNotSupportedException) ex);
+        }
+        if (ex instanceof ResponseStatusException) {
+            return responseStatusExceptionHandler(request, (ResponseStatusException) ex);
         }
         if (ex instanceof ServiceException) {
             return serviceExceptionHandler((ServiceException) ex);
@@ -299,6 +304,54 @@ public class GlobalExceptionHandler {
             }
         }
         return CommonResult.error(ex.getCode(), ex.getMessage());
+    }
+
+    /**
+     * 处理业务代码主动抛出的 HTTP 状态异常。
+     *
+     * ResponseStatusException 通常用于参数错误、权限不足、资源不存在等可预期场景。
+     * 这些异常必须转换为项目统一的 CommonResult，并保留业务代码提供的 reason，
+     * 否则会落入 defaultExceptionHandler，被错误地包装成 500“系统异常”。
+     * 仅向前端返回 4xx 的可读原因；5xx 仍走系统异常兜底，避免泄露内部实现信息。
+     */
+    @ExceptionHandler(value = ResponseStatusException.class)
+    public CommonResult<?> responseStatusExceptionHandler(HttpServletRequest req, ResponseStatusException ex) {
+        HttpStatus status = ex.getStatus();
+        if (!status.is4xxClientError()) {
+            return defaultExceptionHandler(req, ex);
+        }
+
+        String message = StrUtil.trimToNull(ex.getReason());
+        if (message == null) {
+            message = getResponseStatusDefaultMessage(status);
+        }
+        log.warn("[responseStatusExceptionHandler][uri={}][status={}][message={}]",
+                req == null ? null : req.getRequestURI(), status.value(), message);
+        return CommonResult.error(status.value(), message);
+    }
+
+    /**
+     * ResponseStatusException 未提供 reason 时，使用项目统一的中文错误提示。
+     */
+    private String getResponseStatusDefaultMessage(HttpStatus status) {
+        switch (status) {
+            case BAD_REQUEST:
+                return BAD_REQUEST.getMsg();
+            case UNAUTHORIZED:
+                return UNAUTHORIZED.getMsg();
+            case FORBIDDEN:
+                return FORBIDDEN.getMsg();
+            case NOT_FOUND:
+                return NOT_FOUND.getMsg();
+            case METHOD_NOT_ALLOWED:
+                return METHOD_NOT_ALLOWED.getMsg();
+            case LOCKED:
+                return LOCKED.getMsg();
+            case TOO_MANY_REQUESTS:
+                return TOO_MANY_REQUESTS.getMsg();
+            default:
+                return "请求处理失败，请检查请求参数或操作权限后重试";
+        }
     }
 
     /**

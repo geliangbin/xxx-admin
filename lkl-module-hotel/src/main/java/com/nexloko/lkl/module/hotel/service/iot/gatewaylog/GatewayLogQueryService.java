@@ -117,8 +117,11 @@ public class GatewayLogQueryService {
             from = params.get("from") == null || params.get("from").isBlank()
                     ? to.minus(Duration.ofHours(24)) : Instant.parse(params.get("from"));
         } catch (RuntimeException error) { throw bad("时间必须为ISO-8601 UTC格式"); }
-        if (to.isBefore(from) || Duration.between(from, to).compareTo(Duration.ofDays(30)) > 0) {
-            throw bad("时间范围不得超过30天，结束时间不得早于开始时间");
+        if (to.isBefore(from)) {
+            throw bad("结束时间不能早于开始时间");
+        }
+        if (Duration.between(from, to).compareTo(Duration.ofDays(30)) > 0) {
+            throw bad("查询时间范围不能超过30天，请调整开始时间或结束时间后重试");
         }
         List<Criteria> conditions = new ArrayList<>();
         conditions.add(scope(params));
