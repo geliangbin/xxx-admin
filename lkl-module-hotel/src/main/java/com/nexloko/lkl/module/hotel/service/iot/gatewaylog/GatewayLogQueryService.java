@@ -223,15 +223,28 @@ public class GatewayLogQueryService {
             catch (NumberFormatException e) { throw bad("pageSize无效"); }
         }
         if (limit < 1 || limit > 100) throw bad("pageSize取值1～100");
+        long filterStartedAt = System.nanoTime();
         Query query = query(params, true);
+        long filterElapsedMs = (System.nanoTime() - filterStartedAt) / 1_000_000L;
         // MongoDB 服务端投影：大报文日志中 rawPayloadHex/payloadJson 可能非常大。
         for (String field : PAGE_FIELDS) query.fields().include(field);
         query.with(Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("_id"))).limit(limit + 1);
+        long mongoStartedAt = System.nanoTime();
         List<Document> docs = mongoTemplate.find(query, Document.class, GatewayLogRepository.COLLECTION);
+        long mongoElapsedMs = (System.nanoTime() - mongoStartedAt) / 1_000_000L;
         boolean hasMore = docs.size() > limit;
         if (hasMore) docs = docs.subList(0, limit);
         List<Map<String, Object>> list = new ArrayList<>();
+        long storeLookupStartedAt = System.nanoTime();
         Map<Long, String> names = storeNames(docs);
+        long storeLookupMs = (System.nanoTime() - storeLookupStartedAt) / 1_000_000L;
+        if (filterElapsedMs > 500L || mongoElapsedMs > 1000L || storeLookupMs > 500L) {
+            // 过滤条件授权/构造、Mongo 查询、MySQL 门店名称查询分别计时，便于定位慢点。
+            // 日志不包含原始消息、设备 MAC、游标或用户输入内容。
+            log.warn("[gateway-audit][SLOW_PAGE][filterMs={},mongoMs={},storeLookupMs={},pageSize={},storeId={},scopeType={}]",
+                    filterElapsedMs, mongoElapsedMs, storeLookupMs,
+                    limit, params.get("storeId"), params.get("scopeType"));
+        }
         for (Document doc : docs) list.add(safe(doc, names));
         String next = null;
         if (hasMore && !docs.isEmpty()) {
