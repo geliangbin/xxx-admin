@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.outbound;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.outbound.vo.ErpOutboundRespVO;
@@ -86,11 +87,17 @@ public class ErpOutboundController {
     @Operation(summary = "导出出库单 Excel")
     @PreAuthorize("@ss.hasPermission('erp:outbound:export')")
     public void exportOutboundExcel(@Valid ErpOutboundPageReqVO pageReqVO,
-                                     HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpOutboundDO> list = outboundService.getOutboundPage(pageReqVO).getList();
-        ExcelUtils.write(response, "出库单数据.xls", "数据", ErpOutboundRespVO.class,
-                ErpOutboundConvert.INSTANCE.convertList(list));
+        List<ErpOutboundRespVO> voList = ErpOutboundConvert.INSTANCE.convertList(list);
+        for (ErpOutboundRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "出库单数据.xls", "数据", ErpOutboundRespVO.class, voList);
     }
 
 }

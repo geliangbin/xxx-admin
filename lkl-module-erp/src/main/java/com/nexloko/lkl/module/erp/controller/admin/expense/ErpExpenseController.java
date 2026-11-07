@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.expense;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.expense.vo.ErpExpensePageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.expense.vo.ErpExpenseRespVO;
@@ -86,11 +87,17 @@ public class ErpExpenseController {
     @Operation(summary = "导出费用记录 Excel")
     @PreAuthorize("@ss.hasPermission('erp:expense:export')")
     public void exportExpenseExcel(@Valid ErpExpensePageReqVO pageReqVO,
-                                    HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpExpenseDO> list = expenseService.getExpensePage(pageReqVO).getList();
-        ExcelUtils.write(response, "费用记录数据.xls", "数据", ErpExpenseRespVO.class,
-                ErpExpenseConvert.INSTANCE.convertList(list));
+        List<ErpExpenseRespVO> voList = ErpExpenseConvert.INSTANCE.convertList(list);
+        for (ErpExpenseRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "费用记录数据.xls", "数据", ErpExpenseRespVO.class, voList);
     }
 
 }

@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.sign;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.sign.vo.ErpSignPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.sign.vo.ErpSignRespVO;
@@ -86,11 +87,17 @@ public class ErpSignController {
     @Operation(summary = "导出签收记录 Excel")
     @PreAuthorize("@ss.hasPermission('erp:sign:export')")
     public void exportSignExcel(@Valid ErpSignPageReqVO pageReqVO,
-                                 HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpSignDO> list = signService.getSignPage(pageReqVO).getList();
-        ExcelUtils.write(response, "签收记录数据.xls", "数据", ErpSignRespVO.class,
-                ErpSignConvert.INSTANCE.convertList(list));
+        List<ErpSignRespVO> voList = ErpSignConvert.INSTANCE.convertList(list);
+        for (ErpSignRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "签收记录数据.xls", "数据", ErpSignRespVO.class, voList);
     }
 
 }

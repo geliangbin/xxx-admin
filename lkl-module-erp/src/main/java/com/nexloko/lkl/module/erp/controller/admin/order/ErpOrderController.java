@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.order;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.order.vo.ErpOrderPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.order.vo.ErpOrderRespVO;
@@ -104,11 +105,16 @@ public class ErpOrderController {
     @Operation(summary = "导出订单 Excel")
     @PreAuthorize("@ss.hasPermission('erp:order:export')")
     public void exportOrderExcel(@Valid ErpOrderPageReqVO pageReqVO,
-                                  HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpOrderDO> list = orderService.getOrderPage(pageReqVO).getList();
-        ExcelUtils.write(response, "订单数据.xls", "数据", ErpOrderRespVO.class,
-                ErpOrderConvert.INSTANCE.convertList(list));
+        List<ErpOrderRespVO> voList = ErpOrderConvert.INSTANCE.convertList(list);
+        for (ErpOrderRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "订单数据.xls", "数据", ErpOrderRespVO.class, voList);
     }
-
 }
