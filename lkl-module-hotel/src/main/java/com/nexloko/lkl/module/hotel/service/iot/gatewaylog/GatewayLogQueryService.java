@@ -3,6 +3,11 @@ package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService;
 import com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog.GatewayLogRepository;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +15,8 @@ import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
@@ -27,6 +34,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Set;
 import java.util.HashSet;
 
@@ -37,6 +45,8 @@ import java.util.HashSet;
 public class GatewayLogQueryService {
     private final MongoTemplate mongoTemplate;
     private final UserStoreService userStoreService;
+    private final StoreMapper storeMapper;
+    private final RoomMapper roomMapper;
     private final SecurityFrameworkService securityFrameworkService;
     private final GatewayLogCaptureService gatewayLogCaptureService;
     private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
@@ -44,6 +54,11 @@ public class GatewayLogQueryService {
             "publishStatus", "processingStatus", "parseStatus", "logKind", "matchedCommandNo",
             "sourceClient", "sourceType", "logType", "logSubType", "cmdType", "cmdSubType",
             "businessStatus", "commandAckMatched", "roomId", "operatorId"));
+    /** 列表仅加载实际可见的字段，禁止将完整 HEX / 解码负载从 Mongo 拉到应用再丢弃。 */
+    private static final List<String> PAGE_FIELDS = Arrays.asList(
+            "ingestId", "createdAt", "receivedAt", "publishedAt", "direction", "storeId", "roomId",
+            "gatewayMac", "deviceMac", "eventCode", "eventName", "commandName", "logKind",
+            "commandNo", "matchedCommandNo");
     private static final List<String> SAFE = Arrays.asList(
             "ingestId", "environment", "direction", "logKind", "sourceType", "sourceClient", "scopeType",
             "createdAt", "receivedAt", "reportedAt", "publishedAt", "processedAt", "storeId", "roomId",
@@ -143,10 +158,61 @@ public class GatewayLogQueryService {
         return Query.query(new Criteria().andOperator(conditions.toArray(new Criteria[0])));
     }
 
-    private Map<String, Object> safe(Document doc) {
+    /**
+     * 只查当前页实际涉及的门店（最多100个），避免对Mongo审计日志做N+1 MySQL查询。
+     * 分页/详情的数据已通过scope或authorized做过授权校验；此处只负责显示名称。
+     * 门店已被删除或找不到名称时不泄露ID作为门店名称。
+     */
+    /** 门店房间下拉专用接口：先校验门店授权，再以 MySQL 投影只取房间标识及房号。 */
+    public List<Map<String, Object>> roomOptions(Long storeId) {
+        if (storeId == null || storeId <= 0) throw bad("storeId无效");
+        if (!allowedStores().contains(storeId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作当前门店");
+        }
+        List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
+                .select(RoomDO::getId, RoomDO::getNum, RoomDO::getNickNum, RoomDO::getName)
+                .eq(RoomDO::getStoreId, storeId)
+                .eq(RoomDO::getDeleted, false)
+                .orderByAsc(RoomDO::getNum)
+                .orderByAsc(RoomDO::getId));
+        List<Map<String, Object>> options = new ArrayList<>();
+        for (RoomDO room : rooms) {
+            String label = firstNonBlank(room.getNickNum(), room.getNum(), room.getName());
+            Map<String, Object> option = new LinkedHashMap<>();
+            option.put("id", room.getId());
+            option.put("roomNo", label == null ? "未命名房间" : label);
+            options.add(option);
+        }
+        return options;
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) if (value != null && !value.isBlank()) return value.trim();
+        return null;
+    }
+
+    private Map<Long, String> storeNames(List<Document> documents) {
+        Set<Long> ids = new HashSet<>();
+        for (Document document : documents) {
+            Object id = document.get("storeId");
+            if (id instanceof Number) ids.add(((Number) id).longValue());
+        }
+        if (ids.isEmpty()) return Collections.emptyMap();
+        return storeMapper.selectListByIds(ids).stream()
+                .filter(store -> store.getName() != null && !store.getName().isBlank())
+                .collect(Collectors.toMap(StoreDO::getId, StoreDO::getName,
+                        (first, second) -> first));
+    }
+
+    private Map<String, Object> safe(Document doc, Map<Long, String> names) {
         if (doc == null) return null;
         Map<String, Object> data = new LinkedHashMap<>();
         for (String field : SAFE) if (doc.containsKey(field)) data.put(field, doc.get(field));
+        Object storeId = doc.get("storeId");
+        if (storeId instanceof Number) {
+            String name = names.get(((Number) storeId).longValue());
+            if (name != null) data.put("storeName", name);
+        }
         return data;
     }
 
@@ -157,13 +223,29 @@ public class GatewayLogQueryService {
             catch (NumberFormatException e) { throw bad("pageSize无效"); }
         }
         if (limit < 1 || limit > 100) throw bad("pageSize取值1～100");
+        long filterStartedAt = System.nanoTime();
         Query query = query(params, true);
+        long filterElapsedMs = (System.nanoTime() - filterStartedAt) / 1_000_000L;
+        // MongoDB 服务端投影：大报文日志中 rawPayloadHex/payloadJson 可能非常大。
+        for (String field : PAGE_FIELDS) query.fields().include(field);
         query.with(Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("_id"))).limit(limit + 1);
+        long mongoStartedAt = System.nanoTime();
         List<Document> docs = mongoTemplate.find(query, Document.class, GatewayLogRepository.COLLECTION);
+        long mongoElapsedMs = (System.nanoTime() - mongoStartedAt) / 1_000_000L;
         boolean hasMore = docs.size() > limit;
         if (hasMore) docs = docs.subList(0, limit);
         List<Map<String, Object>> list = new ArrayList<>();
-        for (Document doc : docs) list.add(safe(doc));
+        long storeLookupStartedAt = System.nanoTime();
+        Map<Long, String> names = storeNames(docs);
+        long storeLookupMs = (System.nanoTime() - storeLookupStartedAt) / 1_000_000L;
+        if (filterElapsedMs > 500L || mongoElapsedMs > 1000L || storeLookupMs > 500L) {
+            // 过滤条件授权/构造、Mongo 查询、MySQL 门店名称查询分别计时，便于定位慢点。
+            // 日志不包含原始消息、设备 MAC、游标或用户输入内容。
+            log.warn("[gateway-audit][SLOW_PAGE][filterMs={},mongoMs={},storeLookupMs={},pageSize={},storeId={},scopeType={}]",
+                    filterElapsedMs, mongoElapsedMs, storeLookupMs,
+                    limit, params.get("storeId"), params.get("scopeType"));
+        }
+        for (Document doc : docs) list.add(safe(doc, names));
         String next = null;
         if (hasMore && !docs.isEmpty()) {
             Document last = docs.get(docs.size() - 1);
@@ -197,20 +279,30 @@ public class GatewayLogQueryService {
             result.remove("_id");
             return result;
         }
-        return safe(doc);
+        return safe(doc, storeNames(Collections.singletonList(doc)));
     }
 
     public Map<String, Object> summary(Map<String, String> params) {
-        // For large fleets aggregation is deliberately time-scoped; do not poll it every 5 seconds.
+        // 一次 $match + $group 替代三次独立 count；只在筛选条件变化时调用。
+        // 统计与分页独立请求，慢统计不得拖慢列表首屏。
         Query query = query(params, false);
-        long total = mongoTemplate.count(query, GatewayLogRepository.COLLECTION);
+        Aggregation aggregation = Aggregation.newAggregation(
+                (AggregationOperation) context -> new Document("$match", query.getQueryObject()),
+                Aggregation.group("direction").count().as("count"));
+        long total = 0L;
+        long up = 0L;
+        long down = 0L;
+        for (Document bucket : mongoTemplate.aggregate(aggregation, GatewayLogRepository.COLLECTION,
+                Document.class).getMappedResults()) {
+            long count = ((Number) bucket.get("count")).longValue();
+            total += count;
+            if ("UP".equals(bucket.getString("_id"))) up += count;
+            if ("DOWN".equals(bucket.getString("_id"))) down += count;
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", total);
-        for (String dir : Arrays.asList("UP", "DOWN")) {
-            Map<String, String> values = new LinkedHashMap<>(params);
-            values.put("direction", dir);
-            result.put(dir.toLowerCase(), mongoTemplate.count(query(values, false), GatewayLogRepository.COLLECTION));
-        }
+        result.put("up", up);
+        result.put("down", down);
         return result;
     }
 }

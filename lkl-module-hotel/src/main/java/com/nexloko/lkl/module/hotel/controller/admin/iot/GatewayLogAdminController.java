@@ -34,6 +34,13 @@ public class GatewayLogAdminController {
     }
 
 
+    @GetMapping("/rooms")
+    @Operation(summary = "按授权门店获取精简的房间筛选选项")
+    @PreAuthorize("@ss.hasPermission('iot:gateway-log:query')")
+    public CommonResult<java.util.List<Map<String, Object>>> rooms(@RequestParam("storeId") Long storeId) {
+        return success(service.roomOptions(storeId));
+    }
+
     @GetMapping("/page")
     @Operation(summary = "按授权门店分页查询网关日志（不返回敏感原文）")
     @PreAuthorize("@ss.hasPermission('iot:gateway-log:query')")
