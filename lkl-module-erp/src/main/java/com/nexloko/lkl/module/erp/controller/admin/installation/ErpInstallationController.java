@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.installation;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.installation.vo.ErpInstallationPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.installation.vo.ErpInstallationRespVO;
@@ -70,7 +71,8 @@ public class ErpInstallationController {
     @GetMapping("/page")
     @Operation(summary = "获得安装记录分页")
     @PreAuthorize("@ss.hasPermission('erp:installation:query')")
-    public CommonResult<PageResult<ErpInstallationRespVO>> getInstallationPage(@Valid ErpInstallationPageReqVO pageReqVO) {
+    public CommonResult<PageResult<ErpInstallationRespVO>> getInstallationPage(
+            @Valid ErpInstallationPageReqVO pageReqVO) {
         PageResult<ErpInstallationDO> pageResult = installationService.getInstallationPage(pageReqVO);
         return success(ErpInstallationConvert.INSTANCE.convertPage(pageResult));
     }
@@ -86,11 +88,17 @@ public class ErpInstallationController {
     @Operation(summary = "导出安装记录 Excel")
     @PreAuthorize("@ss.hasPermission('erp:installation:export')")
     public void exportInstallationExcel(@Valid ErpInstallationPageReqVO pageReqVO,
-                                         HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpInstallationDO> list = installationService.getInstallationPage(pageReqVO).getList();
-        ExcelUtils.write(response, "安装记录数据.xls", "数据", ErpInstallationRespVO.class,
-                ErpInstallationConvert.INSTANCE.convertList(list));
+        List<ErpInstallationRespVO> voList = ErpInstallationConvert.INSTANCE.convertList(list);
+        for (ErpInstallationRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "安装记录数据.xls", "数据", ErpInstallationRespVO.class, voList);
     }
 
 }

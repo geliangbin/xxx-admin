@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.returnexchange;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.returnexchange.vo.ErpReturnExchangePageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.returnexchange.vo.ErpReturnExchangeRespVO;
@@ -70,7 +71,8 @@ public class ErpReturnExchangeController {
     @GetMapping("/page")
     @Operation(summary = "获得退换货记录分页")
     @PreAuthorize("@ss.hasPermission('erp:return-exchange:query')")
-    public CommonResult<PageResult<ErpReturnExchangeRespVO>> getReturnExchangePage(@Valid ErpReturnExchangePageReqVO pageReqVO) {
+    public CommonResult<PageResult<ErpReturnExchangeRespVO>> getReturnExchangePage(
+            @Valid ErpReturnExchangePageReqVO pageReqVO) {
         PageResult<ErpReturnExchangeDO> pageResult = returnExchangeService.getReturnExchangePage(pageReqVO);
         return success(ErpReturnExchangeConvert.INSTANCE.convertPage(pageResult));
     }
@@ -86,11 +88,17 @@ public class ErpReturnExchangeController {
     @Operation(summary = "导出退换货记录 Excel")
     @PreAuthorize("@ss.hasPermission('erp:return-exchange:export')")
     public void exportReturnExchangeExcel(@Valid ErpReturnExchangePageReqVO pageReqVO,
-                                           HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpReturnExchangeDO> list = returnExchangeService.getReturnExchangePage(pageReqVO).getList();
-        ExcelUtils.write(response, "退换货记录数据.xls", "数据", ErpReturnExchangeRespVO.class,
-                ErpReturnExchangeConvert.INSTANCE.convertList(list));
+        List<ErpReturnExchangeRespVO> voList = ErpReturnExchangeConvert.INSTANCE.convertList(list);
+        for (ErpReturnExchangeRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "退换货记录数据.xls", "数据", ErpReturnExchangeRespVO.class, voList);
     }
 
 }

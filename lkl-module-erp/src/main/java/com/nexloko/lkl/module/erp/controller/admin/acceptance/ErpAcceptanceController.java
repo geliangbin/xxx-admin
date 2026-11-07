@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.acceptance;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.acceptance.vo.ErpAcceptancePageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.acceptance.vo.ErpAcceptanceRespVO;
@@ -86,11 +87,17 @@ public class ErpAcceptanceController {
     @Operation(summary = "导出验收记录 Excel")
     @PreAuthorize("@ss.hasPermission('erp:acceptance:export')")
     public void exportAcceptanceExcel(@Valid ErpAcceptancePageReqVO pageReqVO,
-                                       HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpAcceptanceDO> list = acceptanceService.getAcceptancePage(pageReqVO).getList();
-        ExcelUtils.write(response, "验收记录数据.xls", "数据", ErpAcceptanceRespVO.class,
-                ErpAcceptanceConvert.INSTANCE.convertList(list));
+        List<ErpAcceptanceRespVO> voList = ErpAcceptanceConvert.INSTANCE.convertList(list);
+        for (ErpAcceptanceRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "验收记录数据.xls", "数据", ErpAcceptanceRespVO.class, voList);
     }
 
 }

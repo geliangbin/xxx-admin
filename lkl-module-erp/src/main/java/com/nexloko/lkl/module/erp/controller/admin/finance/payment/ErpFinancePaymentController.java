@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.erp.controller.admin.finance.payment;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.excel.core.util.AttachmentExcelUtils;
 import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.erp.controller.admin.finance.payment.vo.ErpFinancePaymentPageReqVO;
 import com.nexloko.lkl.module.erp.controller.admin.finance.payment.vo.ErpFinancePaymentRespVO;
@@ -78,7 +79,8 @@ public class ErpFinancePaymentController {
     @GetMapping("/page")
     @Operation(summary = "获得付款单分页")
     @PreAuthorize("@ss.hasPermission('erp:finance-payment:query')")
-    public CommonResult<PageResult<ErpFinancePaymentRespVO>> getFinancePaymentPage(@Valid ErpFinancePaymentPageReqVO pageReqVO) {
+    public CommonResult<PageResult<ErpFinancePaymentRespVO>> getFinancePaymentPage(
+            @Valid ErpFinancePaymentPageReqVO pageReqVO) {
         return success(financePaymentService.getFinancePaymentDetailPage(pageReqVO));
     }
 
@@ -93,10 +95,16 @@ public class ErpFinancePaymentController {
     @Operation(summary = "导出付款单 Excel")
     @PreAuthorize("@ss.hasPermission('erp:finance-payment:export')")
     public void exportFinancePaymentExcel(@Valid ErpFinancePaymentPageReqVO pageReqVO,
-                                          HttpServletResponse response) throws IOException {
+            HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
-        List<ErpFinancePaymentRespVO> list = financePaymentService.getFinancePaymentDetailPage(pageReqVO).getList();
-        ExcelUtils.write(response, "付款单数据.xls", "数据", ErpFinancePaymentRespVO.class, list);
+        List<ErpFinancePaymentRespVO> voList = financePaymentService.getFinancePaymentDetailPage(pageReqVO).getList();
+        for (ErpFinancePaymentRespVO vo : voList) {
+            List<String> images = AttachmentExcelUtils.filterImages(vo.getAttachments());
+            List<String> files = AttachmentExcelUtils.filterFiles(vo.getAttachments());
+            vo.setAttachmentImages(images != null ? String.join("\n", images) : null);
+            vo.setAttachmentFiles(files != null ? String.join("\n", files) : null);
+        }
+        ExcelUtils.write(response, "付款单数据.xls", "数据", ErpFinancePaymentRespVO.class, voList);
     }
 
 }
