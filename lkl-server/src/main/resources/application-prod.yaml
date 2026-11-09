@@ -353,18 +353,15 @@ lkl:
       # 不要使用真实网关：
       # e6cf1296.xxx
       #
-#      client-id: e6cf1296.DC0D3080D2EA
-#      username: DC0D3080D2EA&e6cf1296
-#      password: 5d372619129201fe1cccedd44ae0d868
+#      client-id: e6cf1296.789F3800000C
+#      username: 789F3800000C&e6cf1296
+#      password: a699ae4d6d4f2af401f7f447a5a77e8b
       # 避免与设备 ClientID 冲突导致互踢。
       # ------------------------------------------------------
 
-      client-id: e6cf1296.789F3800000C
-      username: 789F3800000C&e6cf1296
-      password: a699ae4d6d4f2af401f7f447a5a77e8b
-
-
-
+      client-id: e6cf1296.DC0D3080D2EA
+      username: DC0D3080D2EA&e6cf1296
+      password: 5d372619129201fe1cccedd44ae0d868
 
       # ======================================================
       # MQTT Session
