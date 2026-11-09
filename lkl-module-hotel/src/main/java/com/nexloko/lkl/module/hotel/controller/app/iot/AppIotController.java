@@ -3,40 +3,24 @@ package com.nexloko.lkl.module.hotel.controller.app.iot;
 import com.nexloko.lkl.framework.common.exception.ErrorCode;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
-import com.nexloko.lkl.framework.common.pojo.PageResult;
-import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluatePageReqVO;
-import com.nexloko.lkl.module.hotel.controller.admin.evaluate.vo.EvaluateRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.SelfRemoteUnlockReqVO;
-import com.nexloko.lkl.module.hotel.service.evaluate.EvaluateService;
-import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockAvailability;
-import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus;
-import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp;
-import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockView;
-
+import com.nexloko.lkl.module.hotel.service.iot.remote.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
-
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.validation.Valid;
-
-import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
-import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.*;
-import com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockService;
-
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
+import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.REMOTE_UNLOCK_INTERNAL_ERROR;
+import static com.nexloko.lkl.module.hotel.enums.SelfRemoteUnlockErrorCodeConstants.REMOTE_UNLOCK_QUERY_FAILED;
 
 @Tag(name = "B端小程序 - 网关控制")
 @RestController

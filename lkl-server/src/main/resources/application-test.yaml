@@ -51,9 +51,9 @@ spring:
       primary: master
       datasource:
         master:
-          url: jdbc:mysql://47.107.62.167:3308/nexloko_lock?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true&rewriteBatchedStatements=true # MySQL Connector/J 8.X 连接的示例
-          username: root
-          password: Nexloko@2026
+          url: jdbc:mysql://rm-wz9mmp96upqkyidyhho.mysql.rds.aliyuncs.com:3306/nexloko_lock?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true&rewriteBatchedStatements=true # MySQL Connector/J 8.X 连接的示例
+          username: nexloko_lock_user
+          password: NexLoko@2026#9Qx
 
 #        slave: # 模拟从库，可根据自己需要修改 # 模拟从库，可根据自己需要修改
 #          lazy: true # 开启懒加载，保证启动速度
