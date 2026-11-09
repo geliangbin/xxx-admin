@@ -296,7 +296,7 @@ lkl:
         enabled: true
         environment: dev
       debug:
-        # 仅测试环境打开：提供 /admin-api/iot/mqtt-gateway/debug/** 联调接口。
+        # 开发环境开放匿名 MQTT 调试；仍执行协议校验并强制写入 MongoDB 审计。
         enabled: true
 
     # MQTT5 是当前主用客户端：后台作为云端 MQTT 客户端连接 EMQX，订阅网关上行 event，发布云端下行 service。

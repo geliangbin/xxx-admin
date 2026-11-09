@@ -32,7 +32,7 @@ import com.nexloko.lkl.module.hotel.service.iot.command.CommandAckPolicyResolver
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayChinaTimeSync;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayCommandService;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewaySimulatedUplinkPublishService;
-import org.springframework.security.access.prepost.PreAuthorize;
+import javax.annotation.security.PermitAll;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandRequest;
 import com.nexloko.lkl.module.hotel.service.iot.command.GatewayDynamicCommandResult;
 import com.nexloko.lkl.module.hotel.service.iot.debug.MqttDebugF004RelationService;
@@ -50,7 +50,6 @@ import com.nexloko.lkl.module.hotel.service.iot.status.GatewayHeartbeatPropertie
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -62,7 +61,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
 import javax.annotation.PostConstruct;
-import javax.annotation.security.PermitAll;
 import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import java.nio.charset.StandardCharsets;
@@ -89,7 +87,7 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 /**
  * LKL 网关 MQTT 联调接口。
  *
- * <p>只在 lkl.iot.gateway.debug.enabled=true 时注册，用于 mqtt.fx / EMQX 联调。</p>
+ * <p>测试、生产环境均注册；本调试专用 Controller 按需求匿名开放，不要求后台登录、Token 或角色权限。</p>
  */
 @Tag(name = "管理后台 - LKL网关MQTT联调")
 @PermitAll
@@ -97,7 +95,6 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @RestController
 @RequestMapping("/iot/mqtt-gateway/debug")
 @Validated
-@ConditionalOnProperty(prefix = "lkl.iot.gateway.debug", name = "enabled", havingValue = "true")
 public class LklGatewayMqttDebugController {
 
     private static final int DEFAULT_QOS = 1;
@@ -132,7 +129,6 @@ public class LklGatewayMqttDebugController {
      *
      * @return 包含服务器当前时间与时区信息的统一响应
      */
-    @PermitAll
     @GetMapping("/server-time")
     @Operation(summary = "调试：获取服务器权威时间，供浏览器校时并消除客户端时钟/时区偏差")
     public CommonResult<Map<String, Object>> getServerTime() {
@@ -169,7 +165,6 @@ public class LklGatewayMqttDebugController {
      *
      * @return 后台 MQTT 客户端的诊断字段
      */
-    @PermitAll
     @GetMapping("/connection-status")
     @Operation(summary = "调试：查看lkl-server自身MQTT连接状态（不是网关设备在线状态）")
     public CommonResult<Map<String, Object>> connectionStatus() {
@@ -190,7 +185,6 @@ public class LklGatewayMqttDebugController {
      * @param gatewayMac 目标网关 MAC
      * @return 目标网关在线快照
      */
-    @PermitAll
     @GetMapping("/gateway-online-status")
     @Operation(summary = "调试：查询当前目标网关的真实 MQTT 在线状态")
     public CommonResult<GatewayOnlineGuardService.GatewayOnlineSnapshot> gatewayOnlineStatus(
@@ -213,7 +207,6 @@ public class LklGatewayMqttDebugController {
      * @param expectedType 期望类型，可选；网关/门锁类型约定由身份识别服务解释
      * @return 设备身份、型号及是否接受该输入的识别结果
      */
-    @PermitAll
     @GetMapping("/device-identity")
     @Operation(summary = "调试：按 MAC 动态识别网关/门锁及具体产品型号")
     public CommonResult<LklGatewayMqttDebugDeviceIdentityRespVO> deviceIdentity(
@@ -237,7 +230,6 @@ public class LklGatewayMqttDebugController {
      * @param deviceModel 旧版调用方手工传入的硬件型号
      * @return 固件服务返回的参考固件选项
      */
-    @PermitAll
     @GetMapping("/ota/firmware-options")
     @Operation(summary = "调试：查询当前网关 F1/09 可选择的版本管理固件")
     public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptions(
@@ -262,7 +254,6 @@ public class LklGatewayMqttDebugController {
      * @param gatewayMac 目标网关 MAC，服务据此读取当前硬件型号
      * @return 该网关对应的固件选项列表
      */
-    @PermitAll
     @GetMapping("/ota/firmware-options-by-gateway")
     @Operation(summary = "调试：按当前网关查询 F1/09 可升级固件，content取固件版本HEX")
     public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptionsByGateway(
@@ -288,7 +279,6 @@ public class LklGatewayMqttDebugController {
      * @return 按旧协议版本条件筛选后的固件选项
      */
     @Deprecated
-    @PermitAll
     @GetMapping("/ota/firmware-options-by-protocol")
     @Operation(summary = "调试：兼容旧版按protocol查询F1/09固件（新版不再使用）")
     public CommonResult<List<LklGatewayOtaFirmwareOptionRespVO>> listGatewayOtaFirmwareOptionsByProtocol(
@@ -311,7 +301,6 @@ public class LklGatewayMqttDebugController {
      * @param firmwareId 版本管理中的目标固件记录 ID
      * @return 固件 URL 可达性、HTTP 状态和探测说明
      */
-    @PermitAll
     @GetMapping("/ota/firmware-probe")
     @Operation(summary = "调试：F1/09 下发前检测版本管理固件URL是否真实可下载")
     public CommonResult<LklGatewayOtaFirmwareProbeRespVO> probeGatewayOtaFirmware(
@@ -334,7 +323,6 @@ public class LklGatewayMqttDebugController {
      * @param versionHex F1/09 所携带的目标版本 HEX 字节
      * @return 匹配且可下载的固件清单
      */
-    @PermitAll
     @GetMapping("/ota/manifest")
     @Operation(summary = "调试：网关收到F1/09版本字节后获取真实固件URL")
     public CommonResult<LklGatewayOtaManifestRespVO> getGatewayOtaManifest(
@@ -356,7 +344,6 @@ public class LklGatewayMqttDebugController {
      * @param gatewayMac 要查看直连门锁关系的网关 MAC
      * @return 当前已确认绑定的门锁、槽位及关系信息
      */
-    @PermitAll
     @GetMapping("/f004/bindings")
     @Operation(summary = "调试：查询当前网关 F0/04 门锁测试关系（默认仅独立调试关系）")
     public CommonResult<List<MqttDebugF004RelationService.BindingView>> listF004Bindings(
@@ -379,7 +366,6 @@ public class LklGatewayMqttDebugController {
      * @return 删除关系数、收敛命令数及历史保留说明
      * @throws IllegalArgumentException 未提供指定的确认值时
      */
-    @PermitAll
     @PostMapping("/f004/reset-history")
     @Operation(summary = "调试：清空当前网关F0/04测试关系；保留命令/事件日志，不修改正式业务绑定")
     public CommonResult<MqttDebugF004RelationService.ResetResult> resetF004History(
@@ -407,7 +393,6 @@ public class LklGatewayMqttDebugController {
      * @param operation 操作意图，默认 BIND；UNBIND 表示解绑
      * @return 可用性、原因和建议槽位等预校验信息
      */
-    @PermitAll
     @GetMapping("/f004/precheck")
     @Operation(summary = "调试：F0/04绑定/解绑前置校验（默认只校验当前网关-门锁关系，不校验入库/酒店/房间/其它网关）")
     public CommonResult<MqttDebugF004RelationService.PrecheckResult> precheckF004(
@@ -434,7 +419,6 @@ public class LklGatewayMqttDebugController {
      * @param reqVO 网关与产品参数、wifiName、wifiPassword、QoS 及等待时长
      * @return 两条命令结果、批次号、回复关联 ID 和可能的部分失败信息
      */
-    @PermitAll
     @PostMapping("/publish-wifi-config")
     @Operation(summary = "调试：WiFi名称+密码组合下发（按F0/01 -> F0/02拆成两条真实协议命令）")
     public CommonResult<LklGatewayMqttDebugWifiConfigRespVO> publishWifiConfig(
@@ -594,7 +578,6 @@ public class LklGatewayMqttDebugController {
      * @return 实际下发帧、Topic、commandNo、commandId、状态、ACK 模式和可选 OTA 信息
      * @throws RuntimeException 在线、协议、关系、固件校验或命令提交失败时，保留原异常上抛
      */
-    @PermitAll
     @PostMapping("/publish-service")
     @Operation(summary = "调试：通过公共GatewayCommandService创建正式命令并统一发布网关下行")
     public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(
@@ -1759,7 +1742,6 @@ public class LklGatewayMqttDebugController {
      * @param limit 请求记录数，默认50，实际范围由查询服务限制
      * @return 该查询服务筛选后的近期下行历史
      */
-    @PermitAll
     @GetMapping("/commands")
     @Operation(summary = "调试：查询当前网关正式下行历史（不要求房间/设备绑定）")
     public CommonResult<List<SelfIotMqttCommandHistoryRespVO>> listDebugCommands(
@@ -1787,7 +1769,6 @@ public class LklGatewayMqttDebugController {
      * @param limit 请求记录数，默认50，沿用 Service 的范围限制
      * @return 符合网关、日志 ID 及游标条件的上行事件
      */
-    @PermitAll
     @GetMapping("/events")
     @Operation(summary = "调试：查询当前网关真实上行事件（不要求房间/设备绑定）")
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugEvents(
@@ -1816,7 +1797,6 @@ public class LklGatewayMqttDebugController {
      * @param response 用于写入 Cache-Control、Pragma 和 Expires 响应头
      * @return 查询服务最终分类为 DEVICE_REPORT 的事件
      */
-    @PermitAll
     @GetMapping("/events/reports")
     @Operation(summary = "调试：查询网关主动上报；严格排除任何已关联下行命令的回复")
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugDirectReports(
@@ -1849,7 +1829,6 @@ public class LklGatewayMqttDebugController {
      * @return 当前 commandIds 对应的真实命令回复
      * @throws IllegalArgumentException commandIds 中存在无法按无符号 long 解析的值时
      */
-    @PermitAll
     @GetMapping("/events/replies")
     @Operation(summary = "调试：按commandId批量精确补偿设备回复；严格只返回当前commandIds相关回复，兼容F0/04异步logId")
     public CommonResult<List<SelfIotMqttEventRespVO>> listDebugReplies(
@@ -1890,7 +1869,6 @@ public class LklGatewayMqttDebugController {
      * @return 按请求 ID 顺序组织的下发与多条回复追踪结果
      * @throws IllegalArgumentException commandIds 包含非法无符号 long 文本时
      */
-    @PermitAll
     @GetMapping("/command-traces")
     @Operation(summary = "调试：按commandId返回一条下发关联的0..N条真实设备回复（不含主动上报）")
     public CommonResult<List<LklGatewayMqttDebugCommandTraceRespVO>> listDebugCommandTraces(
@@ -1981,12 +1959,19 @@ public class LklGatewayMqttDebugController {
      * @return MQTT 发布结果和已解析的上行协议字段
      * @throws Exception 签名保留原有异常声明，解析与参数错误按原实现传播
      */
-//    @PreAuthorize("@ss.hasPermission('iot:gateway-debug:simulate')")
-    @PermitAll
     @PostMapping("/publish-event")
     @Operation(summary = "调试：模拟网关发布上行event并返回协议解析结果")
     public CommonResult<LklGatewayMqttDebugPublishEventRespVO> publishEvent(
             @Valid @RequestBody LklGatewayMqttDebugPublishEventReqVO reqVO) throws Exception {
+        String simulationMode = "BUSINESS_FLOW".equalsIgnoreCase(reqVO.getSimulationMode())
+                ? "BUSINESS_FLOW" : "OBSERVE_ONLY";
+        // 调试专用入口按需求匿名开放；保留协议校验、Topic/MAC 一致性校验和生产模拟模式约束。
+        // BUSINESS_FLOW 会进入真实上行消费链路，可能改变生产业务数据；调用方必须明确选择并承担该行为。
+        if ("BUSINESS_FLOW".equals(simulationMode)) {
+            if (Boolean.TRUE.equals(reqVO.getRetained()) || (reqVO.getQos() != null && reqVO.getQos() == 0)) {
+                throw new IllegalArgumentException("BUSINESS_FLOW模式禁止Retained且要求QoS 1或2，避免重复模拟消息污染真实业务");
+            }
+        }
         byte[] protocolPayload = resolveUplinkPayload(reqVO);
         LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplink(protocolPayload);
         String gatewayMac = normalizeMac(reqVO.getGatewayMac());
@@ -2011,9 +1996,10 @@ public class LklGatewayMqttDebugController {
             log.warn("[LKL网关MQTT联调][模拟上行拒绝][{}]", message);
             return error(500, message);
         }
+        String simulationIngestId;
         try {
-            gatewaySimulatedUplinkPublishService.publish(
-                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS);
+            simulationIngestId = gatewaySimulatedUplinkPublishService.publish(
+                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS, simulationMode);
         } catch (Exception ex) {
             Throwable cause = rootCause(ex);
             String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
@@ -2054,6 +2040,8 @@ public class LklGatewayMqttDebugController {
         resp.setContentHex(frame.getContentHex());
         resp.setDecoded(decoded.getFields());
         resp.setWarnings(decoded.getWarnings());
+        resp.setSimulationMode(simulationMode);
+        resp.setSimulationIngestId(simulationIngestId);
         if (publishAsHexText) {
             resp.getWarnings().add("本次故意以ASCII HEX文本发布，仅用于验证兼容解析；正式设备应发送原始二进制");
         }
@@ -2079,7 +2067,6 @@ public class LklGatewayMqttDebugController {
      * @param gatewayMac 用于构建 Topic 和示例帧的网关 MAC
      * @return Topic、共享组、心跳参数和协议示例
      */
-    @PermitAll
     @GetMapping("/subscribe-info")
     @Operation(summary = "调试：查看mqtt.fx订阅/发布Topic与示例Payload")
     public CommonResult<LklGatewayMqttDebugSubscribeInfoRespVO> subscribeInfo(@RequestParam("productKey") String productKey,

@@ -1,6 +1,8 @@
 package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
+import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
+import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,12 +16,27 @@ public class GatewaySimulatedUplinkPublishService {
     private final LklMqttTemplate mqttTemplate;
     private final GatewayLogCaptureService captureService;
 
-    public void publish(String topic, byte[] payload, LklGatewayMqttFrame frame,
-                        int qos, boolean retained, long timeoutSeconds) throws Exception {
-        String ingestId = captureService.simulatedUp(topic, payload, frame, qos, retained);
+    public String publish(String topic, byte[] payload, LklGatewayMqttFrame frame,
+                          int qos, boolean retained, long timeoutSeconds) throws Exception {
+        return publish(topic, payload, frame, qos, retained, timeoutSeconds, "OBSERVE_ONLY");
+    }
+
+    public String publish(String topic, byte[] payload, LklGatewayMqttFrame frame,
+                          int qos, boolean retained, long timeoutSeconds, String simulationMode) throws Exception {
+        String normalizedMode = "BUSINESS_FLOW".equalsIgnoreCase(simulationMode) ? "BUSINESS_FLOW" : "OBSERVE_ONLY";
+        if (mqttTemplate.protocolVersion() != MqttProtocolVersion.MQTT_5_0) {
+            throw new IllegalStateException("生产模拟上报需要 MQTT 5 User Properties 关联模拟消息，当前客户端协议不支持");
+        }
+        String ingestId = captureService.simulatedUp(topic, payload, frame, qos, retained, normalizedMode);
         try {
-            mqttTemplate.publish(topic, payload, qos, retained).get(timeoutSeconds, TimeUnit.SECONDS);
+            LklMqttPublishRequest publishRequest = LklMqttPublishRequest.of(topic, payload)
+                    .qos(qos).retained(retained)
+                    .userProperty("x-nexloko-simulation-id", ingestId)
+                    .userProperty("x-nexloko-simulation-mode", normalizedMode)
+                    .userProperty("x-nexloko-simulation-marker", "true");
+            mqttTemplate.publish(publishRequest).get(timeoutSeconds, TimeUnit.SECONDS);
             captureService.downResult(ingestId, "BROKER_ACCEPTED", null);
+            return ingestId;
         } catch (TimeoutException ex) {
             captureService.downResult(ingestId, "UNKNOWN", "PUBLISH_TIMEOUT");
             throw ex;

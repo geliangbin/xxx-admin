@@ -52,4 +52,7 @@ public class LklGatewayMqttDebugPublishEventReqVO {
     private Integer qos = 1;
 
     private Boolean retained = false;
+
+    /** OBSERVE_ONLY只验证MQTT接收与协议解析；BUSINESS_FLOW会进入真实业务处理链路。 */
+    private String simulationMode = "OBSERVE_ONLY";
 }

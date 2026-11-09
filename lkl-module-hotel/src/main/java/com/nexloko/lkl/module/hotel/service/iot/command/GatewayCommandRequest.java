@@ -23,6 +23,8 @@ public class GatewayCommandRequest {
     private String commandName;
     private String action;
     private String sourceType;
+    /** 调用渠道；为空时由服务端根据认证上下文与请求路径推断。 */
+    private String sourceChannel;
     private Object payload;
 
     /** 指定4B protocol commandId；为空时由公共 Service 统一生成。 */

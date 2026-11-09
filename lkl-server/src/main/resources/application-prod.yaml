@@ -322,7 +322,7 @@ lkl:
     mqtt3:
       enabled: false
 
-    # 生产环境关闭 MQTT 调试接口
+    # 生产环境开放匿名 MQTT 调试；仍执行协议校验和 MongoDB 审计，模拟上报默认仅观察。
     gateway:
       audit:
         # MQTT UP/DOWN unified MongoDB audit is mandatory in prod; independent of debug console.
@@ -353,12 +353,17 @@ lkl:
       # 不要使用真实网关：
       # e6cf1296.xxx
       #
+#      client-id: e6cf1296.DC0D3080D2EA
+#      username: DC0D3080D2EA&e6cf1296
+#      password: 5d372619129201fe1cccedd44ae0d868
       # 避免与设备 ClientID 冲突导致互踢。
       # ------------------------------------------------------
 
-      client-id: e6cf1296.DC0D3080D2EA
-      username: DC0D3080D2EA&e6cf1296
-      password: 5d372619129201fe1cccedd44ae0d868
+      client-id: e6cf1296.789F3800000C
+      username: 789F3800000C&e6cf1296
+      password: a699ae4d6d4f2af401f7f447a5a77e8b
+
+
 
 
       # ======================================================

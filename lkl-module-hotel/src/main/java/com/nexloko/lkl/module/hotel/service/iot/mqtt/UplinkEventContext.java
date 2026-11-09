@@ -53,6 +53,10 @@ public class UplinkEventContext {
     private String matchedCommandNo;
     /** Internal audit correlation across ingress -> ACK/business processing; not sourced from the device. */
     private String auditIngestId;
+    private Boolean simulated = false;
+    private String simulationMode;
+    private String simulationIngestId;
+    private Boolean simulationDuplicate = false;
 
     public static UplinkEventContext from(LklMqttMessage message,
                                           LklGatewayMqttFrame frame,
@@ -102,14 +106,7 @@ public class UplinkEventContext {
                 context.warnings.add("C2/03上行帧头北京时间与对时回显内容偏差超过5秒");
             }
         }
-        // MQTT 联调台需要保留设备真实 C3/01 全量配置原包，否则 F2/01 回复会被重建成 C3/01 + len=0。
-        // WiFi 密码(F0/02)允许在 debug API 中查看，但 INFO/WARN 日志必须脱敏；
-        // 读卡A密钥(F0/09)仍属于不可暴露配置，一旦配置链包含它则不保留原始 content/rawPayload。
-        if (context.containsF0Configuration("09")) {
-            context.contentHex = null;
-            context.rawPayloadHex = null;
-        }
-        // 安全边界同时由 toSafeLogMap() 控制：即使 F0/02 API 可见，INFO/WARN 日志仍然脱敏。
+        // 原始 F0/02、F0/09 配置完整保留在持久化对象中；toSafeLogMap 仅用于应用日志输出。
         if (!Boolean.TRUE.equals(context.topicGatewayMacMatched)) {
             context.warnings.add("Topic中的gatewayMac与51帧内gatewayMac不一致");
         }
@@ -137,20 +134,16 @@ public class UplinkEventContext {
      */
     public Map<String, Object> toSafeLogMap() {
         Map<String, Object> result = baseMap();
-        boolean wifiPassword = containsF0Configuration("02");
-        result.put("contentHex", wifiPassword ? "<REDACTED:SENSITIVE_F0_02>" : contentHex);
+        boolean sensitiveConfig = containsF0Configuration("02") || containsF0Configuration("09");
+        result.put("contentHex", sensitiveConfig ? "<REDACTED:SENSITIVE_F0_CONFIGURATION>" : contentHex);
         Map<String, Object> decoded = payload == null ? new LinkedHashMap<>() : deepCopyMap(payload);
-        if (wifiPassword) {
-            redactWifiPassword(decoded.get("configuration"));
-            Object configurations = decoded.get("configurations");
-            if (configurations instanceof List) {
-                for (Object item : (List<?>) configurations) {
-                    redactWifiPassword(item);
-                }
-            }
+        redactSensitiveConfiguration(decoded.get("configuration"));
+        Object configurations = decoded.get("configurations");
+        if (configurations instanceof List) {
+            for (Object item : (List<?>) configurations) redactSensitiveConfiguration(item);
         }
         result.put("decoded", decoded);
-        result.put("rawPayloadHex", wifiPassword ? "<REDACTED:SENSITIVE_F0_02>" : rawPayloadHex);
+        result.put("rawPayloadHex", sensitiveConfig ? "<REDACTED:SENSITIVE_F0_CONFIGURATION>" : rawPayloadHex);
         return result;
     }
 
@@ -211,14 +204,20 @@ public class UplinkEventContext {
     }
 
     @SuppressWarnings("unchecked")
-    private static void redactWifiPassword(Object value) {
+    private static void redactSensitiveConfiguration(Object value) {
         if (!(value instanceof Map)) return;
         Map<String, Object> configuration = (Map<String, Object>) value;
-        if (!matchesF0Configuration(configuration, "02")) return;
-        configuration.put("wifiPassword", "<REDACTED>");
-        configuration.put("decodedValue", "<WIFI密码已脱敏>");
-        configuration.put("valueHex", "<REDACTED>");
-        configuration.put("recordHex", "<REDACTED>");
+        if (matchesF0Configuration(configuration, "02")) {
+            configuration.put("wifiPassword", "<REDACTED>");
+            configuration.put("decodedValue", "<WIFI密码已脱敏>");
+            configuration.put("valueHex", "<REDACTED>");
+            configuration.put("recordHex", "<REDACTED>");
+        } else if (matchesF0Configuration(configuration, "09")) {
+            configuration.put("readCardAKeyHex", "<REDACTED>");
+            configuration.put("decodedValue", "<读卡A密钥已脱敏>");
+            configuration.put("valueHex", "<REDACTED>");
+            configuration.put("recordHex", "<REDACTED>");
+        }
     }
 
     @SuppressWarnings("unchecked")

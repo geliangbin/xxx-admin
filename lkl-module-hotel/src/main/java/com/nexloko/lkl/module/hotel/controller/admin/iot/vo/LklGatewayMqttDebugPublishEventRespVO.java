@@ -32,4 +32,6 @@ public class LklGatewayMqttDebugPublishEventRespVO extends LklGatewayMqttDebugPu
     private String contentHex;
     private Map<String, Object> decoded;
     private List<String> warnings;
+    private String simulationMode;
+    private String simulationIngestId;
 }

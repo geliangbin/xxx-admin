@@ -114,6 +114,7 @@ public class LklGatewayMqttController {
     @Resource private GatewayHeartbeatProperties gatewayHeartbeatProperties;
     @Resource private GatewayCommandService gatewayCommandService;
     @Resource private GatewaySimulatedUplinkPublishService gatewaySimulatedUplinkPublishService;
+    @Resource private com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService securityFrameworkService;
     @Resource private SelfIotCommandMapper commandMapper;
     @Resource private GatewayPhysicalBindingService physicalBindingService;
     @Resource private com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockService selfRemoteLockService;
@@ -701,7 +702,7 @@ public class LklGatewayMqttController {
      * @return 实际下发帧、Topic、commandNo、commandId、状态、ACK 模式和可选 OTA 信息
      * @throws RuntimeException 在线、协议、关系、固件校验或命令提交失败时，保留原异常上抛
      */
-    @PermitAll
+    @PreAuthorize("@ss.hasPermission('iot:gateway-command:publish')")
     @PostMapping("/publish-service")
     @Operation(summary = "业务：通过公共GatewayCommandService创建正式命令并统一发布网关下行")
     public CommonResult<LklGatewayMqttDebugPublishRespVO> publishService(
@@ -1081,7 +1082,7 @@ public class LklGatewayMqttController {
             // 6. 设置公共命令属性
             // ========================================================
             commandRequest.setSourceType(
-                    CommandAckPolicyResolver.SOURCE_DEBUG
+                    CommandAckPolicyResolver.SOURCE_BUSINESS
             );
 
             int expireSeconds =
@@ -2093,13 +2094,16 @@ public class LklGatewayMqttController {
     @Operation(summary = "业务：模拟网关发布上行event并返回协议解析结果")
     public CommonResult<LklGatewayMqttDebugPublishEventRespVO> publishEvent(
             @Valid @RequestBody LklGatewayMqttDebugPublishEventReqVO reqVO) throws Exception {
-        if (Arrays.asList(environment.getActiveProfiles()).contains("prod")) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "生产环境禁止模拟设备上报");
-        }
-        if (com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.UNAUTHORIZED, "请先登录再执行模拟上报");
+        String simulationMode = "BUSINESS_FLOW".equalsIgnoreCase(reqVO.getSimulationMode())
+                ? "BUSINESS_FLOW" : "OBSERVE_ONLY";
+        if ("BUSINESS_FLOW".equals(simulationMode)) {
+            if (!securityFrameworkService.hasPermission("iot:gateway-debug:simulate-business")) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.FORBIDDEN, "当前账号没有进入真实业务链路的模拟调试权限");
+            }
+            if (Boolean.TRUE.equals(reqVO.getRetained()) || (reqVO.getQos() != null && reqVO.getQos() == 0)) {
+                throw new IllegalArgumentException("BUSINESS_FLOW模式禁止Retained且要求QoS 1或2，避免重复模拟消息污染真实业务");
+            }
         }
         byte[] protocolPayload = resolveUplinkPayload(reqVO);
         LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplink(protocolPayload);
@@ -2125,9 +2129,10 @@ public class LklGatewayMqttController {
             log.warn("[LKL网关MQTT业务][模拟上行拒绝][{}]", message);
             return error(500, message);
         }
+        String simulationIngestId;
         try {
-            gatewaySimulatedUplinkPublishService.publish(
-                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS);
+            simulationIngestId = gatewaySimulatedUplinkPublishService.publish(
+                    topic, mqttPayload, frame, qos, retained, PUBLISH_TIMEOUT_SECONDS, simulationMode);
         } catch (Exception ex) {
             Throwable cause = rootCause(ex);
             String message = "后台MQTT发布失败: " + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
@@ -2168,6 +2173,8 @@ public class LklGatewayMqttController {
         resp.setContentHex(frame.getContentHex());
         resp.setDecoded(decoded.getFields());
         resp.setWarnings(decoded.getWarnings());
+        resp.setSimulationMode(simulationMode);
+        resp.setSimulationIngestId(simulationIngestId);
         if (publishAsHexText) {
             resp.getWarnings().add("本次故意以ASCII HEX文本发布，仅用于验证兼容解析；正式设备应发送原始二进制");
         }

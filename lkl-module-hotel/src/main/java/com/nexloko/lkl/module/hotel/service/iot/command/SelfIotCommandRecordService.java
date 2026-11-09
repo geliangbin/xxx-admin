@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotDeviceProjectionService;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,7 @@ public class SelfIotCommandRecordService {
     @Resource private SelfIotCommandDeliveryService deliveryService;
     @Resource private CommandAckPolicyResolver ackPolicyResolver;
     @Resource private IotDeviceProjectionService projectionService;
+    @Resource private GatewayLogCaptureService gatewayLogCaptureService;
 
     @Transactional(rollbackFor = Exception.class)
     public SelfIotCommandDO createAndDispatch(SelfIotCommandDO command) {
@@ -72,6 +74,8 @@ public class SelfIotCommandRecordService {
         if (commandId == null) return;
         Runnable task = () -> {
             try {
+                SelfIotCommandDO committed = commandMapper.selectById(commandId);
+                if (committed != null) gatewayLogCaptureService.commandRequested(committed);
                 deliveryService.dispatchById(commandId);
             } catch (Exception ex) {
                 log.error("[SelfIotCommandRecord][事务后投递异常][commandId={}]，保留status=0由补偿Job处理", commandId, ex);

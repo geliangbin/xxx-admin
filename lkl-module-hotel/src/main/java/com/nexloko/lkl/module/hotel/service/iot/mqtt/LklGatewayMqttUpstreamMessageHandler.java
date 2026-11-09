@@ -71,6 +71,23 @@ public class LklGatewayMqttUpstreamMessageHandler
             }
             context.setAuditIngestId(gatewayLogCaptureService.up(message, frame, context,
                     mqttIngressId, i, frames.size()));
+            if (Boolean.TRUE.equals(context.getSimulated()) && Boolean.TRUE.equals(context.getSimulationDuplicate())) {
+                gatewayLogCaptureService.upSimulationDuplicate(context.getAuditIngestId(), context.getGatewayMac());
+                log.info("[LKL网关MQTT模拟上行][DUPLICATE] gatewayMac={}, event={}/{}, simulationIngestId={}，重复消息已跳过业务处理",
+                        context.getGatewayMac(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                        context.getSimulationIngestId());
+                continue;
+            }
+            if (Boolean.TRUE.equals(context.getSimulated())
+                    && "OBSERVE_ONLY".equalsIgnoreCase(context.getSimulationMode())) {
+                // Production/test simulation default: prove broker ingress + frame parsing,
+                // but never mutate real device status, command ACK, topology or business events.
+                gatewayLogCaptureService.upSimulationOnly(context.getAuditIngestId(), context.getGatewayMac());
+                log.info("[LKL网关MQTT模拟上行][OBSERVE_ONLY] gatewayMac={}, event={}/{}, simulationIngestId={}, ingestId={}，已跳过真实业务处理",
+                        context.getGatewayMac(), context.getLogTypeHex(), context.getLogSubTypeHex(),
+                        context.getSimulationIngestId(), context.getAuditIngestId());
+                continue;
+            }
             if ((frame.getCommandType() & 0xFF) == 0xC1 && (frame.getCommandSubType() & 0xFF) == 0x01) {
                 // 这条日志是“Java MQTT消费者真正收到心跳”的边界证据。
                 // 设备串口出现 publish 只能证明设备调用过发送；只有这里出现才证明消息已经到达当前后台实例。

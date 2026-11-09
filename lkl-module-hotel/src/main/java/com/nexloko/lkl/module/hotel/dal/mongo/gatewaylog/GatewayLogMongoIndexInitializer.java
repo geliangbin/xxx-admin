@@ -47,7 +47,16 @@ public class GatewayLogMongoIndexInitializer implements ApplicationRunner {
                 new Index().on("ingestId", Sort.Direction.ASC)
                         .named("idx_gw_audit_ingest_id"),
                 new Index().on("relatedIngestId", Sort.Direction.ASC)
-                        .named("idx_gw_audit_related_ingest_id")
+                        .named("idx_gw_audit_related_ingest_id"),
+                new Index().on("environment", Sort.Direction.ASC).on("sourceChannel", Sort.Direction.ASC)
+                        .on("createdAt", Sort.Direction.DESC).on("_id", Sort.Direction.DESC)
+                        .named("idx_gw_audit_env_channel_time_id"),
+                new Index().on("environment", Sort.Direction.ASC).on("topic", Sort.Direction.ASC)
+                        .on("payloadSha256", Sort.Direction.ASC).on("simulationMatched", Sort.Direction.ASC)
+                        .on("createdAt", Sort.Direction.DESC)
+                        .named("idx_gw_audit_simulation_fingerprint"),
+                new Index().on("environment", Sort.Direction.ASC).on("commandNo", Sort.Direction.ASC)
+                        .on("logKind", Sort.Direction.ASC).named("idx_gw_audit_command_no_kind")
         );
     }
 

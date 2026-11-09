@@ -60,6 +60,32 @@ public final class LklGatewayDownlinkContentParser {
         return new DecodedContent(commandName, resolveCategory(type), fields, warnings);
     }
 
+    /**
+     * Full-fidelity parser for MongoDB gateway audit records. The ordinary parse() method
+     * remains safe for operational logs; this method retains F0/02 and F0/09 values.
+     */
+    public static DecodedContent parseForAudit(int cmdType, int cmdSubType, byte[] content) {
+        DecodedContent parsed = parse(cmdType, cmdSubType, content);
+        int type = cmdType & 0xFF;
+        int subType = cmdSubType & 0xFF;
+        if (type != 0xF0 || (subType != 0x02 && subType != 0x09)) return parsed;
+        byte[] body = content == null ? new byte[0] : Arrays.copyOf(content, content.length);
+        String rawHex = LklHexUtils.toHex(body);
+        Map<String, Object> fields = parsed.getFields();
+        fields.put("contentHex", rawHex);
+        fields.put("valueHex", rawHex);
+        fields.put("sensitive", true);
+        if (subType == 0x02) {
+            String value = printableUtf8(body);
+            fields.put("wifiPassword", value == null ? rawHex : value);
+            fields.put("decodedValue", value == null ? rawHex : value);
+        } else {
+            fields.put("readCardAKeyHex", rawHex);
+            fields.put("decodedValue", rawHex);
+        }
+        return new DecodedContent(parsed.getCommandName(), parsed.getCategory(), fields, parsed.getWarnings());
+    }
+
     public static String resolveCommandName(int cmdType, int cmdSubType) {
         int type = cmdType & 0xFF;
         int subType = cmdSubType & 0xFF;

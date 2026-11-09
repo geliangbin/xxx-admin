@@ -59,8 +59,7 @@ public final class LklGatewayUplinkContentParser {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         fields.put("contentLength", content.length);
-        // 先保留协议 content。F0/02 WiFi 密码允许在 MQTT debug API 中查看，但普通日志必须脱敏；
-        // F0/09 读卡A密钥属于不可暴露配置，解析确认包含 F0/09 后再移除外层 contentHex。
+        // 解析层保留设备真实 content 与 F0 配置字段；普通应用日志由 UplinkEventContext.toSafeLogMap 单独脱敏，Mongo 审计不脱敏。
         fields.put("contentHex", LklHexUtils.toHex(content));
 
         if (logType == 0xC1 && logSubType == 0x01) {
@@ -75,11 +74,9 @@ public final class LklGatewayUplinkContentParser {
                     fields.put("sensitive", true);
                 }
                 if (containsF0Configuration(fields, 0x09)) {
-                    // F0/09 是读卡 A 密钥：结构化字段继续保留“已隐藏”，同时不在持久化/API 视图暴露
-                    // 外层 contentHex，避免密钥通过整段配置链反向泄露。
+                    // MongoDB网关审计需要保留完整设备回读字段；普通应用日志由 UplinkEventContext.toSafeLogMap 脱敏。
                     fields.put("containsReadCardKey", true);
                     fields.put("sensitive", true);
-                    fields.remove("contentHex");
                 }
             }
         } else if (logType == 0xC4 && logSubType == 0x01) {
@@ -206,11 +203,8 @@ public final class LklGatewayUplinkContentParser {
             item.put("hasF0TypePrefix", hasTypePrefix);
             item.put("declaredLength", length);
             item.put("recordLength", length + 3);
-            // 调试台“F0 配置明细”需要看到每一条配置对应的协议 HEX。
-            // F0/09 是读卡 A 密钥，仍然禁止通过 recordHex 反向暴露。
-            if (configSubType != 0x09) {
-                item.put("recordHex", "F0" + hexByte(configSubType) + hexByte(length) + LklHexUtils.toHex(value));
-            }
+            // 原始配置记录完整保存；普通应用日志通过 toSafeLogMap 单独脱敏。
+            item.put("recordHex", "F0" + hexByte(configSubType) + hexByte(length) + LklHexUtils.toHex(value));
             configurations.add(item);
         }
         fields.put("configurations", configurations);
@@ -244,7 +238,7 @@ public final class LklGatewayUplinkContentParser {
         config.put("hasF0TypePrefix", hasTypePrefix);
         if (nestedLength != null) config.put("declaredLength", nestedLength);
         int canonicalLength = nestedLength != null ? nestedLength : value.length;
-        if (configSubType != 0x09 && canonicalLength == value.length) {
+        if (canonicalLength == value.length) {
             config.put("recordLength", canonicalLength + 3);
             config.put("recordHex", "F0" + hexByte(configSubType) + hexByte(canonicalLength) + LklHexUtils.toHex(value));
         }
@@ -259,9 +253,7 @@ public final class LklGatewayUplinkContentParser {
         config.put("valueLength", value.length);
         boolean sensitive = subType == 0x02 || subType == 0x09;
         config.put("sensitive", sensitive);
-        if (subType != 0x09) {
-            config.put("valueHex", LklHexUtils.toHex(value));
-        }
+        config.put("valueHex", LklHexUtils.toHex(value));
 
         if (subType == 0x01) {
             String ssid = printableUtf8(value);
@@ -341,7 +333,8 @@ public final class LklGatewayUplinkContentParser {
             // PDF 同一页“指令内容=0x05(默认)”与“解释=默认0x02”互相矛盾，因此只解释实发字节。
             config.put("protocolNote", "协议文档默认值存在0x05/0x02两种描述，当前仅按实发字节解析");
         } else if (subType == 0x09) {
-            config.put("decodedValue", "读卡A密钥已隐藏");
+            config.put("readCardAKeyHex", LklHexUtils.toHex(value));
+            config.put("decodedValue", LklHexUtils.toHex(value));
         } else if (subType >= 0x0A && subType <= 0x0D && value.length >= 1) {
             int count = unsigned(value[0]);
             config.put("thresholdCount", count);

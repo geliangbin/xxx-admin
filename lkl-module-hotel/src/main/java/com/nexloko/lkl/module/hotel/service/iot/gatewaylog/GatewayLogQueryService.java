@@ -52,16 +52,18 @@ public class GatewayLogQueryService {
     private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
             "gatewayMac", "deviceMac", "direction", "eventCode", "commandNo", "batchId",
             "publishStatus", "processingStatus", "parseStatus", "logKind", "matchedCommandNo",
-            "sourceClient", "sourceType", "logType", "logSubType", "cmdType", "cmdSubType",
-            "businessStatus", "commandAckMatched", "roomId", "operatorId"));
+            "sourceClient", "sourceType", "sourceChannel", "logType", "logSubType", "cmdType", "cmdSubType",
+            "businessStatus", "commandAckMatched", "roomId", "operatorId", "simulation", "simulationDuplicate"));
     /** 列表仅加载实际可见的字段，禁止将完整 HEX / 解码负载从 Mongo 拉到应用再丢弃。 */
     private static final List<String> PAGE_FIELDS = Arrays.asList(
             "ingestId", "createdAt", "receivedAt", "publishedAt", "direction", "storeId", "roomId",
             "gatewayMac", "deviceMac", "eventCode", "eventName", "commandName", "logKind",
-            "commandNo", "matchedCommandNo");
+            "commandNo", "matchedCommandNo", "sourceType", "sourceChannel", "simulation", "simulationMode", "simulationDuplicate");
     private static final List<String> SAFE = Arrays.asList(
-            "ingestId", "environment", "direction", "logKind", "sourceType", "sourceClient", "scopeType",
-            "createdAt", "receivedAt", "reportedAt", "publishedAt", "processedAt", "storeId", "roomId",
+            "ingestId", "environment", "direction", "logKind", "sourceType", "sourceClient", "sourceChannel", "scopeType",
+            "operatorId", "operatorName", "externalAppId", "requestId", "requestUri", "clientIp", "sourceReference",
+            "businessBatchId", "businessBatchType", "businessBatchStep",
+            "simulation", "simulationMode", "simulationDuplicate", "simulationIngestId", "createdAt", "receivedAt", "reportedAt", "publishedAt", "processedAt", "storeId", "roomId",
             "gatewayMac", "deviceMac", "deviceName", "topic", "eventCode", "eventName", "commandName",
             "commandNo", "matchedCommandNo", "commandAckMatched", "mqttQos", "frameIndex", "frameCount",
             "mqttIngressId", "mysqlEventId", "mysqlCommandId", "logIdHex", "logType", "logSubType",
@@ -134,8 +136,8 @@ public class GatewayLogQueryService {
                         && !value.matches("(?i)[0-9a-f]{2,12}")) throw bad("MAC筛选只支持2～12位HEX前缀");
                 if (key.equals("gatewayMac") || key.equals("deviceMac")) {
                     conditions.add(Criteria.where(key).regex("^" + value.toUpperCase()));
-                } else if (key.equals("commandAckMatched")) {
-                    if (!value.equals("true") && !value.equals("false")) throw bad("ACK匹配仅支持true/false");
+                } else if (key.equals("commandAckMatched") || key.equals("simulation") || key.equals("simulationDuplicate")) {
+                    if (!value.equals("true") && !value.equals("false")) throw bad(key + "仅支持true/false");
                     conditions.add(Criteria.where(key).is(Boolean.parseBoolean(value)));
                 } else if (key.equals("roomId") || key.equals("operatorId")) {
                     try { conditions.add(Criteria.where(key).is(Long.parseLong(value))); }

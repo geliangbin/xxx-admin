@@ -5,9 +5,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import java.time.Instant;
+import java.util.Date;
 import org.springframework.stereotype.Repository;
 
 import java.util.Map;
@@ -20,7 +23,7 @@ public class GatewayLogRepository {
     public static final String COLLECTION = "iot_gateway_logs";
     private final MongoTemplate mongoTemplate;
 
-    /** Fail-open for business path, but never swallow an audit failure without observable ERROR. */
+    /** Returns false on persistence failure; GatewayLogCaptureService converts it to a fail-closed control decision. */
     public boolean append(Document document) {
         try {
             mongoTemplate.insert(document, COLLECTION);
@@ -31,6 +34,71 @@ public class GatewayLogRepository {
         } catch (RuntimeException failure) {
             log.error("[gateway-audit][APPEND_FAILED][ingestId={},direction={},kind={}]",
                     document.getString("ingestId"), document.getString("direction"), document.getString("logKind"), failure);
+            return false;
+        }
+    }
+
+
+    /** Atomically claims the exact simulator publish identified by an MQTT5 user property. */
+    public Document claimSimulationById(String environment, String topic, String payloadSha256,
+                                        String simulationIngestId, String uplinkIngestId, String mqttIngressId) {
+        if (environment == null || topic == null || payloadSha256 == null
+                || simulationIngestId == null || uplinkIngestId == null) return null;
+        try {
+            Query query = Query.query(new Criteria().andOperator(
+                    Criteria.where("environment").is(environment),
+                    Criteria.where("logKind").is("SIMULATED_UPLINK"),
+                    Criteria.where("ingestId").is(simulationIngestId),
+                    Criteria.where("topic").is(topic),
+                    Criteria.where("payloadSha256").is(payloadSha256),
+                    Criteria.where("simulationMatched").ne(true)
+            ));
+            Update update = new Update()
+                    .set("simulationMatched", true)
+                    .set("matchedUplinkIngestId", uplinkIngestId)
+                    .set("matchedMqttIngressId", mqttIngressId)
+                    .set("matchedAt", Date.from(Instant.now()));
+            Document claimed = mongoTemplate.findAndModify(query, update,
+                    FindAndModifyOptions.options().returnNew(true), Document.class, COLLECTION);
+            if (claimed != null) return claimed;
+            // QoS1 redelivery / retained replay may arrive after the first matching ingress.
+            // It is still simulation traffic; return the exact simulator row without replacing
+            // the first matched uplink id, so it can never fall through into real business flow.
+            Query existingQuery = Query.query(new Criteria().andOperator(
+                    Criteria.where("environment").is(environment),
+                    Criteria.where("logKind").is("SIMULATED_UPLINK"),
+                    Criteria.where("ingestId").is(simulationIngestId),
+                    Criteria.where("topic").is(topic),
+                    Criteria.where("payloadSha256").is(payloadSha256)
+            ));
+            return mongoTemplate.findOne(existingQuery, Document.class, COLLECTION);
+        } catch (RuntimeException failure) {
+            log.error("[gateway-audit][SIMULATION_MATCH_FAILED][topic={},simulationIngestId={},ingestId={}]",
+                    topic, simulationIngestId, uplinkIngestId, failure);
+            throw new IllegalStateException("MongoDB模拟消息关联失败，已阻止该上行进入真实业务处理", failure);
+        }
+    }
+
+    public Document findCommandRequest(String environment, String commandNo) {
+        if (commandNo == null) return null;
+        try {
+            return mongoTemplate.findOne(Query.query(Criteria.where("environment").is(environment)
+                    .and("commandNo").is(commandNo).and("logKind").is("COMMAND_REQUEST")),
+                    Document.class, COLLECTION);
+        } catch (RuntimeException failure) {
+            log.error("[gateway-audit][COMMAND_REQUEST_READ_FAILED][commandNo={}]", commandNo, failure);
+            return null;
+        }
+    }
+
+    public boolean existsCommandRequest(String environment, String commandNo) {
+        if (commandNo == null) return false;
+        try {
+            return mongoTemplate.findOne(Query.query(Criteria.where("environment").is(environment)
+                    .and("commandNo").is(commandNo).and("logKind").is("COMMAND_REQUEST")),
+                    Document.class, COLLECTION) != null;
+        } catch (RuntimeException failure) {
+            log.error("[gateway-audit][COMMAND_REQUEST_LOOKUP_FAILED][commandNo={}]", commandNo, failure);
             return false;
         }
     }

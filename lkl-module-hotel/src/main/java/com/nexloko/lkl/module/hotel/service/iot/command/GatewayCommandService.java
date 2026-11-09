@@ -7,6 +7,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchProperties;
+import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayAuditContextResolver;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import org.springframework.stereotype.Service;
 
@@ -229,7 +230,8 @@ public class GatewayCommandService {
         command.setCommandName(request.getCommandName());
         command.setAction(request.getAction());
         command.setSourceType(request.getSourceType());
-        command.setPayloadJson(JsonUtils.toJsonString(payload == null ? Collections.emptyMap() : payload));
+        Object persistedPayload = attachAuditMetadata(payload, request);
+        command.setPayloadJson(JsonUtils.toJsonString(persistedPayload == null ? Collections.emptyMap() : persistedPayload));
         command.setExpireTime(LocalDateTime.now().plusSeconds(resolveExpireSeconds(request.getExpireSeconds())));
         command.setStatus(0);
         command.setRetryCount(0);
@@ -238,6 +240,24 @@ public class GatewayCommandService {
         command.setResultCode("CREATED");
         command.setResultMsg(StrUtil.blankToDefault(request.getResultMsg(), "命令已进入公共GatewayCommandService，等待统一Dispatcher投递"));
         return command;
+    }
+
+
+    /**
+     * 审计元数据与设备协议 payload 同库存入，但只作为 JSON 上下文，不参与 0x50 帧编码。
+     * 这样 after-commit 异步投递、补偿 Job 重试时仍能识别 PC/B端/C端/第三方调用来源。
+     */
+    private Object attachAuditMetadata(Object payload, GatewayCommandRequest request) {
+        if (!(payload instanceof Map)) return payload;
+        Map<String, Object> enriched = toStringObjectMap(payload);
+        Map<String, Object> audit = GatewayAuditContextResolver.resolve(request.getSourceChannel());
+        audit.put("sourceType", request.getSourceType());
+        if (request.getStoreId() != null) audit.put("storeId", request.getStoreId());
+        if (request.getRoomId() != null) audit.put("roomId", request.getRoomId());
+        if (request.getDeviceId() != null) audit.put("deviceId", request.getDeviceId());
+        if (request.getBindId() != null) audit.put("bindId", request.getBindId());
+        enriched.put("_audit", audit);
+        return enriched;
     }
 
     private void preflightBusinessProtocol(GatewayCommandRequest request, String gatewayMac, long protocolCommandId) {
