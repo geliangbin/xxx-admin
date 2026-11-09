@@ -271,7 +271,11 @@ lkl:
   iot:
     gateway:
       audit:
-        # Audit capture is mandatory; dev/test/prod additionally set their environment name.
+        # Every gateway command and uplink must be captured in MongoDB in all environments.
+        enabled: true
+        environment: ${LKL_GATEWAY_AUDIT_ENVIRONMENT:dev}
+      debug:
+        # PC MQTT debug is anonymously available in dev/test/prod; command protocol validation and Mongo audit remain mandatory.
         enabled: true
     message-bus:
       type: redis # 消息总线的类型
