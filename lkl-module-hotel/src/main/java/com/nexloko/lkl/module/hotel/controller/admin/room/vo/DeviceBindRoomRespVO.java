@@ -47,6 +47,9 @@ public class DeviceBindRoomRespVO {
     @Schema(description = "网关全部有效子设备拓扑条数，包含待确认与非门锁，用于解绑阻断")
     private Integer gatewayActiveChildCount;
 
+    @Schema(description = "网关尚未完成的子设备业务指令条数；在途指令禁止解绑")
+    private Integer gatewayPendingCommandCount;
+
     @Schema(description = "是否允许解除当前网关房间归属：必须无有效子设备拓扑及从属房间绑定")
     private Boolean gatewayRoomUnbindAllowed;
 }

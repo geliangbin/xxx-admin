@@ -10,6 +10,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewa
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionSummaryVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayCandidateRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.RoomGatewayBindReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomBindDeviceReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.roomdevicebind.vo.RoomUnbindDeviceReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
@@ -213,14 +216,27 @@ public class StoreGatewayPositionManageService {
      * 当前绑定的门店/房号仅对有对应门店权限的管理员展示。
      */
     public List<StoreGatewayCandidateRespVO> candidates(Long storeId, String subType, String keyword) {
+        return searchCandidates(storeId, subType, keyword, true);
+    }
+
+    /** 房间绑定不受“位置网关”的历史 0 号唯一索引限制。 */
+    public List<StoreGatewayCandidateRespVO> roomCandidates(Long storeId, String subType, String keyword) {
+        return searchCandidates(storeId, subType, keyword, false);
+    }
+
+    private List<StoreGatewayCandidateRespVO> searchCandidates(Long storeId, String subType,
+                                                                 String keyword, boolean forPosition) {
         requireStore(storeId);
         String type = subType == null ? "" : subType.trim().toUpperCase(Locale.ROOT);
         if (!type.isEmpty() && GatewaySubTypeEnum.fromCode(type) == null) {
             throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_185);
         }
         String raw = keyword == null ? "" : keyword.trim();
-        if (raw.length() < 4 || raw.length() > 100) {
-            throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_186);
+        // 房间绑定允许输入短中文名称（如“网关”）自动模糊搜索；
+        // 位置绑定旧页面继续维持至少 4 字符的既有约束。
+        int minKeywordLength = forPosition ? 4 : 2;
+        if (raw.length() < minKeywordLength || raw.length() > 100) {
+            throw exception(forPosition ? HOTEL_STORE_GATEWAY_POSITION_MANAGE_186 : HOTEL_ROOM_GATEWAY_552);
         }
         // 不能从中文产品名称提取 A-F 拼凑 MAC 关键字，以免出现无关命中。
         String macKey = raw.matches("[0-9a-fA-F:：\\-\\s]+")
@@ -283,7 +299,7 @@ public class StoreGatewayPositionManageService {
         // Display and submission must honor the SAME physical constraint.
         // Before the DB migration, the original index reserves (0,GATEWAY,1)
         // for a single location gateway across all stores, even if the device is free.
-        boolean legacySlotOccupied = bindMapper.countLegacyPositionSlotIndex() > 0
+        boolean legacySlotOccupied = forPosition && bindMapper.countLegacyPositionSlotIndex() > 0
                 && bindMapper.countLegacyPositionSlotOccupancy() > 0;
         List<StoreGatewayCandidateRespVO> result = new ArrayList<>(devices.size());
         for (DeviceDO d : devices) {
@@ -340,6 +356,55 @@ public class StoreGatewayPositionManageService {
             result.add(vo);
         }
         return result;
+    }
+
+    /** 服务端只信任设备ID；房间归属/型号/MAC 均重查数据库，真正的锁和唯一性由 RoomDeviceBindService 负责。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void bindRoom(RoomGatewayBindReqVO req) {
+        if (req == null) throw exception(HOTEL_ROOM_GATEWAY_545);
+        requireStore(req.getStoreId());
+        RoomDO room = req.getRoomId() == null ? null : roomMapper.selectById(req.getRoomId());
+        if (room == null || !Objects.equals(room.getStoreId(), req.getStoreId())) {
+            throw exception(HOTEL_ROOM_GATEWAY_545);
+        }
+        DeviceDO device = req.getDeviceId() == null ? null : deviceMapper.selectById(req.getDeviceId());
+        if (device == null || !Integer.valueOf(7).equals(device.getDeviceType())
+                || GatewaySubTypeEnum.fromHardwareVersion(device.getHardwareVersion()) == null
+                || !normalizedMac(device.getDeviceMac()).matches("[0-9A-F]{12}")) {
+            throw exception(HOTEL_ROOM_GATEWAY_546);
+        }
+        RoomBindDeviceReqVO bindReq = new RoomBindDeviceReqVO();
+        bindReq.setStoreId(req.getStoreId());
+        bindReq.setRoomId(req.getRoomId());
+        bindReq.setDeviceMac(normalizedMac(device.getDeviceMac()));
+        bindReq.setBindRole("GATEWAY");
+        bindReq.setPositionNo(1);
+        bindReq.setPrimaryFlag(1);
+        bindReq.setForceRebind(false);
+        bindReq.setRemark("房间管理-设备统计-固定房间网关绑定（平台归属，不发送MQTT）");
+        roomDeviceBindService.bindDevice(bindReq);
+    }
+
+    /** 必须同时匹配店、房、绑定ID及网关角色，阻止过期页面误解绑或伪造参数。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void unbindRoom(Long storeId, Long roomId, Long bindId) {
+        requireStore(storeId);
+        RoomDeviceBindDO bind = bindId == null ? null : bindMapper.selectById(bindId);
+        if (bind == null || Boolean.TRUE.equals(bind.getDeleted())
+                || roomId == null || roomId <= 0
+                || !Objects.equals(bind.getStoreId(), storeId)
+                || !Objects.equals(bind.getRoomId(), roomId)
+                || !Integer.valueOf(7).equals(bind.getDeviceType())
+                || !"GATEWAY".equals(bind.getBindRole())) {
+            throw exception(HOTEL_ROOM_GATEWAY_548);
+        }
+        RoomUnbindDeviceReqVO req = new RoomUnbindDeviceReqVO();
+        req.setStoreId(storeId);
+        req.setRoomId(roomId);
+        req.setBindId(bindId);
+        req.setBindRole("GATEWAY");
+        req.setRemark("房间管理-设备统计-解除固定房间网关绑定");
+        roomDeviceBindService.unbindDevice(req);
     }
 
     private String normalizedMac(String mac) {

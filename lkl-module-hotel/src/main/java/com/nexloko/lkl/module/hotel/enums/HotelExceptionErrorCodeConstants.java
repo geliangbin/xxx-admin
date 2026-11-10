@@ -623,4 +623,14 @@ public interface HotelExceptionErrorCodeConstants {
     ErrorCode HOTEL_GATEWAY_LOG_QUERY_542 = new ErrorCode(1_002_097_542, "pageSize无效");
     ErrorCode HOTEL_GATEWAY_LOG_QUERY_543 = new ErrorCode(1_002_097_543, "pageSize取值1～100");
     ErrorCode HOTEL_GATEWAY_LOG_QUERY_544 = new ErrorCode(1_002_097_544, "ingestId无效");
+    // ROOM_GATEWAY_BIND - 固定房间网关独立入口的业务约束
+    ErrorCode HOTEL_ROOM_GATEWAY_545 = new ErrorCode(1_002_097_545, "房间不存在，或房间不属于当前授权门店");
+    ErrorCode HOTEL_ROOM_GATEWAY_546 = new ErrorCode(1_002_097_546, "只能绑定真实且未删除的 WiFi/蓝牙网关（设备类型7、支持的硬件版本、12位MAC）");
+    ErrorCode HOTEL_ROOM_GATEWAY_547 = new ErrorCode(1_002_097_547, "固定房间网关不可直接强制换绑，请先在原位置执行正常解绑");
+    ErrorCode HOTEL_ROOM_GATEWAY_548 = new ErrorCode(1_002_097_548, "房间网关已变化，请刷新页面后重试");
+    ErrorCode HOTEL_ROOM_GATEWAY_549 = new ErrorCode(1_002_097_549, "网关仍有正在进行的门锁绑定/解绑指令，请等待回执或指令超时后再解绑");
+    ErrorCode HOTEL_ROOM_GATEWAY_550 = new ErrorCode(1_002_097_550, "网关绑定角色与设备类型不匹配，请重新选择网关");
+    ErrorCode HOTEL_ROOM_GATEWAY_551 = new ErrorCode(1_002_097_551, "一个固定房间只能绑定一台网关，且网关绑定位置序号必须为1");
+    ErrorCode HOTEL_ROOM_GATEWAY_552 = new ErrorCode(1_002_097_552, "请输入 2 至 100 个字符的 MAC、SN、设备名称或产品名称");
 }
+

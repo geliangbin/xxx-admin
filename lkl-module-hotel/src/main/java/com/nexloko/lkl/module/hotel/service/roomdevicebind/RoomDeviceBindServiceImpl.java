@@ -221,6 +221,24 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (device == null) {
             throw exception(DEVICE_NOT_EXISTS);
         }
+        // 网关业务只能使用 GATEWAY 角色；禁止伪装成其它设备类型占用房间槽位。
+        boolean gatewayRole = "GATEWAY".equals(bindRole);
+        boolean gatewayDevice = Integer.valueOf(7).equals(device.getDeviceType());
+        if (gatewayRole != gatewayDevice) {
+            throw exception(HOTEL_ROOM_GATEWAY_550);
+        }
+        if (gatewayDevice) {
+            if (GatewaySubTypeEnum.fromHardwareVersion(device.getHardwareVersion()) == null
+                    || !deviceMac.matches("[0-9A-F]{12}")) {
+                throw exception(HOTEL_ROOM_GATEWAY_546);
+            }
+            if (!Integer.valueOf(1).equals(positionNo)) {
+                throw exception(HOTEL_ROOM_GATEWAY_551);
+            }
+            if (forceRebind) {
+                throw exception(HOTEL_ROOM_GATEWAY_547);
+            }
+        }
         // 房间网关与固定位置网关共用设备行锁，防止跨入口并发争抢同一网关。
         // 锁定后再检查 h_room_device_bind 的真实有效关系。
         if (Integer.valueOf(7).equals(device.getDeviceType())
@@ -229,7 +247,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         }
 
         // 1. 查询该设备当前是否已经绑定到其它房间。
-        RoomDeviceBindDO existsDeviceBind = roomDeviceBindMapper.selectActiveByDeviceMac(deviceMac);
+        RoomDeviceBindDO existsDeviceBind = roomDeviceBindMapper.selectLatestActiveByDeviceIdentity(device.getId(), deviceMac);
         if (existsDeviceBind != null
                 && Objects.equals(existsDeviceBind.getRoomId(), roomId)
                 && Objects.equals(existsDeviceBind.getStoreId(), storeId)
@@ -238,6 +256,15 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
             return;
         }
 
+        // 同房间仅允许一台网关；兼容历史 positionNo!=1 数据，不得绕过唯一槽位检查。
+        if (gatewayDevice) {
+            Long count = roomDeviceBindMapper.selectCount(new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .eq(RoomDeviceBindDO::getStoreId, storeId)
+                    .eq(RoomDeviceBindDO::getRoomId, roomId)
+                    .eq(RoomDeviceBindDO::getBindRole, "GATEWAY")
+                    .eq(RoomDeviceBindDO::getDeleted, false));
+            if (count != null && count > 0) throw exception(HOTEL_ROOM_GATEWAY_551);
+        }
         // 2. 目标房间同角色同位置已有设备时，不允许覆盖，避免一个房间出现两个主门锁。
         RoomDeviceBindDO existsRoleBind = roomDeviceBindMapper.selectActiveByRoomRolePosition(
                 storeId, roomId, bindRole, positionNo);
@@ -250,14 +277,15 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         // 2）前端二次确认后传 forceRebind=true，才能解除原绑定并换绑。
         // 如果没有原绑定门店权限，只提示“该门锁已经绑定”，不能泄露原门店/房间，也不能强制换绑。
         if (existsDeviceBind != null) {
-            // “强制换绑”同样不能跳过现有子设备的物理解绑。
-            ensureGatewayHasNoChildren(existsDeviceBind);
+            // 优先校验原门店数据权限，禁止通过子设备数量等差异侧信道泄露未授权网关状态。
             if (!hasStorePermission(existsDeviceBind.getStoreId())) {
                 throw exception(ROOM_DEVICE_ALREADY_BIND_NO_PERMISSION);
             }
             if (!forceRebind) {
                 throw exception(ROOM_DEVICE_ID_ALREADY_BIND, buildBindLocation(existsDeviceBind));
             }
+            // “强制换绑”同样不能跳过现有子设备的物理解绑。
+            ensureGatewayHasNoChildren(existsDeviceBind);
 
             int unbindRows = roomDeviceBindMapper.logicDeleteById(existsDeviceBind.getId(), operator);
             if (unbindRows <= 0) {
@@ -376,6 +404,12 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         if (bind == null) {
             return;
         }
+        // 带 bindId 的操作必须与当前房间及业务角色完全一致，禁止过期页面误删。
+        if ((reqVO.getRoomId() != null && !Objects.equals(reqVO.getRoomId(), bind.getRoomId()))
+                || (StrUtil.isNotBlank(reqVO.getBindRole())
+                    && !reqVO.getBindRole().equals(bind.getBindRole()))) {
+            throw exception(HOTEL_ROOM_GATEWAY_548);
+        }
 
         // 如果传了 subType，需要校验设备的 hardware_version 是否匹配
         if (StrUtil.isNotBlank(reqVO.getSubType()) && bind.getDeviceId() != null) {
@@ -461,6 +495,18 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         long linkedRoomChildren = linkedCount == null ? 0L : linkedCount;
         if (!active.isEmpty() || linkedRoomChildren > 0) {
             throw exception(GATEWAY_UNBIND_HAS_CHILDREN, active.size(), linkedRoomChildren);
+        }
+        // 与固定位置网关相同：在途 BUSINESS F0/04 子设备操作同样阻止解除房间归属。
+        Long pending = selfIotCommandMapper.selectCount(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayDeviceId, bind.getDeviceId())
+                .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                .eq(SelfIotCommandDO::getDeleted, false));
+        if (pending != null && pending > 0) {
+            throw exception(HOTEL_ROOM_GATEWAY_549);
         }
     }
 

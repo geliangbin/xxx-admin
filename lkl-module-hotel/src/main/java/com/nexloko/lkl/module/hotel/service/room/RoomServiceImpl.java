@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
@@ -37,6 +38,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
@@ -148,6 +150,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private SelfIotGatewayTopologyMapper selfIotGatewayTopologyMapper;
+
+    @Resource
+    private SelfIotCommandMapper roomGatewayCommandMapper;
 
     @Resource
     private RoomDeviceBindService roomDeviceBindService;
@@ -2967,6 +2972,23 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
         }
 
+        // 与服务端解绑判定一致：对在途 F0/04 BUSINESS 指令只查一次，避免 N+1。
+        Map<Long, Long> pendingChildCommands = new HashMap<>();
+        if (!gatewayDeviceIds.isEmpty()) {
+            List<SelfIotCommandDO> pending = roomGatewayCommandMapper.selectList(
+                    new LambdaQueryWrapperX<SelfIotCommandDO>()
+                            .in(SelfIotCommandDO::getGatewayDeviceId, gatewayDeviceIds)
+                            .eq(SelfIotCommandDO::getSourceType, "BUSINESS")
+                            .in(SelfIotCommandDO::getAction, "bind_child", "unbind_child")
+                            .in(SelfIotCommandDO::getStatus, 0, 1)
+                            .and(w -> w.isNull(SelfIotCommandDO::getExpireTime)
+                                    .or().ge(SelfIotCommandDO::getExpireTime, LocalDateTime.now()))
+                            .eq(SelfIotCommandDO::getDeleted, false));
+            for (SelfIotCommandDO command : pending) {
+                pendingChildCommands.merge(command.getGatewayDeviceId(), 1L, Long::sum);
+            }
+        }
+
         // 4.1 预取全部已绑定设备的 hardware_version：取电开关(4)/网关(7) 用于推导子类型 BLE/WIFI，同时为所有类型展示「硬件版本」字段
         Set<Long> needDeviceIds = new HashSet<>();
         Set<String> needDeviceMacs = new HashSet<>();
@@ -3080,9 +3102,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                                     .distinct().count();
                             roomVO.setGatewayLockCount((int) confirmedLockCount);
                             roomVO.setGatewayActiveChildCount(children.size());
+                            long pendingCount = pendingChildCommands.getOrDefault(gatewayBind.getDeviceId(), 0L);
+                            roomVO.setGatewayPendingCommandCount((int) pendingCount);
                             roomVO.setGatewayRoomUnbindAllowed(children.isEmpty()
                                     && roomBoundChildrenByGatewayBindId.getOrDefault(gatewayBind.getId(), 0L) == 0L
-                                    && roomBoundChildrenByGatewayDeviceId.getOrDefault(gatewayBind.getDeviceId(), 0L) == 0L);
+                                    && roomBoundChildrenByGatewayDeviceId.getOrDefault(gatewayBind.getDeviceId(), 0L) == 0L
+                                    && pendingCount == 0L);
                         } else {
                             // 同房间存在异常非 GATEWAY 角色的网关绑定；不臆选其它 MAC。
                             roomVO.setDeviceMac("");

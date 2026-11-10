@@ -258,10 +258,11 @@ public class DeviceServiceImpl implements DeviceService {
 
       DeviceRespVO resp = BeanUtils.toBean(device, DeviceRespVO.class);
       resp.setBindStatus(1);
-      // 按需求展示真实绑定位置，包括当前用户未授权的其它门店；权限只影响能否执行换绑。
-      resp.setBindLocation(buildLocationStr(bind));
-      resp.setPermissionDenied(!globalInventoryAccess
-          && (bind.getStoreId() == null || !storeIds.contains(bind.getStoreId())));
+      // 无原门店权限只能看“已被占用”，不返回任何其它门店、楼栋、楼层、房号信息。
+      boolean denied = !globalInventoryAccess
+          && (bind.getStoreId() == null || !storeIds.contains(bind.getStoreId()));
+      resp.setBindLocation(denied ? "已绑定其他门店（位置无权查看）" : buildLocationStr(bind));
+      resp.setPermissionDenied(denied);
       boundDevices.add(resp);
     }
 

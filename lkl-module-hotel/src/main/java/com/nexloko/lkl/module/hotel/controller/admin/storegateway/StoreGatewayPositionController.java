@@ -6,6 +6,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewa
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionSummaryVO;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayCandidateRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.RoomGatewayBindReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.device.vo.GatewayStoreBindReqVO;
 import com.nexloko.lkl.module.hotel.service.storegateway.StoreGatewayPositionManageService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -49,6 +50,34 @@ public class StoreGatewayPositionController {
             @RequestParam(value = "subType", required = false) String subType,
             @RequestParam("keyword") String keyword) {
         return success(service.candidates(storeId, subType, keyword));
+    }
+
+    @GetMapping("/room-candidates")
+    @Operation(summary = "固定房间网关搜索（已占用设备仅展示脱敏原因，不可直接换绑）")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<List<StoreGatewayCandidateRespVO>> roomCandidates(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "subType", required = false) String subType,
+            @RequestParam("keyword") String keyword) {
+        return success(service.roomCandidates(storeId, subType, keyword));
+    }
+
+    @PostMapping("/room-bind")
+    @Operation(summary = "将未占用网关绑定至固定房间，不发送MQTT")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<Boolean> roomBind(@Valid @RequestBody RoomGatewayBindReqVO req) {
+        service.bindRoom(req);
+        return success(true);
+    }
+
+    @DeleteMapping("/room-unbind")
+    @Operation(summary = "按绑定ID解除固定房间网关归属，存在子设备或在途指令时禁止")
+    @PreAuthorize("@ss.hasPermission('hotel:room:update')")
+    public CommonResult<Boolean> roomUnbind(@RequestParam("storeId") Long storeId,
+                                              @RequestParam("roomId") Long roomId,
+                                              @RequestParam("bindId") Long bindId) {
+        service.unbindRoom(storeId, roomId, bindId);
+        return success(true);
     }
 
     @PostMapping("/bind")

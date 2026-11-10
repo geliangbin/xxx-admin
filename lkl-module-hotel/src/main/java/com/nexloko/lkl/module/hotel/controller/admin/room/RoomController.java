@@ -336,6 +336,7 @@ public class RoomController {
     }
 
     @GetMapping("/device/bind-stat")
+    @PreAuthorize("@ss.hasPermission('hotel:room:query')")
     @Operation(summary = "按设备类型统计房间绑定情况（已绑定/未绑定房间列表）")
     @Parameter(name = "storeId", description = "门店ID", required = true, example = "1")
     public CommonResult<List<DeviceBindStatRespVO>> getDeviceBindStat(@RequestParam("storeId") Long storeId) {
