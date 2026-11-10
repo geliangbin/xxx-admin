@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.controller.admin.internal.LocalProfileApiBridgeAccess;
@@ -71,7 +75,7 @@ public class FactoryGatewaySyncInternalController {
     }
     private String mac(String s){
         String m = s==null?"":s.replace(":","").replace("-","").trim().toUpperCase(Locale.ROOT);
-        if (!m.matches("[0-9A-F]{12}"))throw new IllegalArgumentException("INVALID_GATEWAY_MAC");
+        if (!m.matches("[0-9A-F]{12}"))throw exception(HOTEL_FACTORY_GATEWAY_SYNC_INTERNAL_059);
         return m;
     }
     @PostMapping("/start")
@@ -80,7 +84,7 @@ public class FactoryGatewaySyncInternalController {
         if (denied != null) return denied;
         String deviceMac=mac(String.valueOf(body.get("gatewayMac")));
         String requestId=String.valueOf(body.get("requestId"));
-        if(!requestId.matches("[0-9a-fA-F-]{36}"))throw new IllegalArgumentException("INVALID_REQUEST_ID");
+        if(!requestId.matches("[0-9a-fA-F-]{36}"))throw exception(HOTEL_FACTORY_GATEWAY_SYNC_INTERNAL_060);
         if (!sessionGuard.allow(dispatch.getProductKey(), deviceMac)) {
             return CommonResult.error(409, "FACTORY_GATEWAY_SESSION_NOT_READY: 网关未建立有效的认证 MQTT 会话，请检查 iot_device_session");
         }
@@ -95,7 +99,7 @@ public class FactoryGatewaySyncInternalController {
         GatewayDynamicCommandResult result = commands.submitDynamic(req);
         SelfIotCommandDO c = result == null ? null : result.getPersistedCommand();
         if (c == null || c.getCommandNo() == null || c.getProtocolCommandId() == null) {
-            throw new IllegalStateException("FACTORY_COMMAND_PERSIST_FAILED");
+            throw exception(HOTEL_FACTORY_GATEWAY_SYNC_INTERNAL_061);
         }
         Map<String,Object> r=new LinkedHashMap<>();
         r.put("commandNo",c.getCommandNo());r.put("status","PENDING");
@@ -109,7 +113,7 @@ public class FactoryGatewaySyncInternalController {
         String gatewayMac = mac(String.valueOf(body.get("gatewayMac")));
         String commandNo = String.valueOf(body.get("commandNo"));
         if (!requestId.matches("[0-9a-fA-F-]{36}") || !commandNo.matches("CMD[0-9]{10,30}")) {
-            throw new IllegalArgumentException("INVALID_FACTORY_REQUEST_OR_COMMAND_NO");
+            throw exception(HOTEL_FACTORY_GATEWAY_SYNC_INTERNAL_062);
         }
         SelfIotCommandDO c=mapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SelfIotCommandDO>()
             .eq(SelfIotCommandDO::getCommandNo,commandNo)
@@ -121,7 +125,7 @@ public class FactoryGatewaySyncInternalController {
                 || c.getPayloadJson() == null || !c.getPayloadJson().contains(requestId)
                 || !c.getPayloadJson().contains("\"cmdType\":\"F1\"")
                 || !c.getPayloadJson().contains("\"cmdSubType\":\"0A\"")) {
-            throw new IllegalArgumentException("FACTORY_COMMAND_NOT_FOUND_OR_MISMATCH");
+            throw exception(HOTEL_FACTORY_GATEWAY_SYNC_INTERNAL_063);
         }
         String state=Integer.valueOf(2).equals(c.getStatus()) ? "ACK_OK"
                  : Integer.valueOf(3).equals(c.getStatus()) ? "FAILED"

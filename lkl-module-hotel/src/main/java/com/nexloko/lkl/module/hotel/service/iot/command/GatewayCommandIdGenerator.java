@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -39,17 +43,16 @@ public class GatewayCommandIdGenerator {
                 return candidate;
             }
         }
-        throw new IllegalStateException("无法生成不冲突的4字节MQTT commandId: gatewayMac=" + mac);
+        throw exception(HOTEL_GATEWAY_COMMAND_ID_GENERATOR_248, mac);
     }
 
     public void assertAvailable(String gatewayMac, Long commandId) {
         if (commandId == null || commandId < 0 || commandId > UINT32_MASK) {
-            throw new IllegalArgumentException("commandId必须是0~4294967295的4字节无符号整数: " + commandId);
+            throw exception(HOTEL_GATEWAY_COMMAND_ID_GENERATOR_249, commandId);
         }
         String mac = requireMac(gatewayMac);
         if (commandMapper.existsProtocolCommandId(mac, commandId)) {
-            throw new IllegalArgumentException("当前网关commandId已存在，拒绝产生ACK歧义: gatewayMac="
-                    + mac + ", commandId=" + commandId);
+            throw exception(HOTEL_GATEWAY_COMMAND_ID_GENERATOR_250, mac, commandId);
         }
     }
 
@@ -66,10 +69,10 @@ public class GatewayCommandIdGenerator {
     }
 
     private String requireMac(String mac) {
-        if (mac == null) throw new IllegalArgumentException("gatewayMac不能为空");
+        if (mac == null) throw exception(HOTEL_GATEWAY_COMMAND_ID_GENERATOR_251);
         String value = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
         if (!value.matches("^[0-9A-F]{12}$")) {
-            throw new IllegalArgumentException("gatewayMac必须为12位HEX: " + mac);
+            throw exception(HOTEL_GATEWAY_COMMAND_ID_GENERATOR_252, mac);
         }
         return value;
     }

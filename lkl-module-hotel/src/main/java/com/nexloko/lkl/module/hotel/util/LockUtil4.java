@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -42,7 +46,7 @@ public class LockUtil4 {
      */
     public static long hexToLong(String hex) {
         if (hex == null || hex.isEmpty()) {
-            throw new IllegalArgumentException("hex不能为空");
+            throw exception(HOTEL_LOCK_UTIL4_001);
         }
         return Long.parseLong(hex, 16);
     }
@@ -400,7 +404,7 @@ public class LockUtil4 {
      */
     public static int[] binaryStringToBitArray(String binaryStr) {
         if (binaryStr == null || binaryStr.length() != 8) {
-            throw new IllegalArgumentException("必须是8位二进制字符串");
+            throw exception(HOTEL_LOCK_UTIL4_002);
         }
 
         int[] bits = new int[8];
@@ -408,7 +412,7 @@ public class LockUtil4 {
             char c = binaryStr.charAt(i);
             if (c == '0') bits[i] = 0;
             else if (c == '1') bits[i] = 1;
-            else throw new IllegalArgumentException("二进制字符串只能包含0或1");
+            else throw exception(HOTEL_LOCK_UTIL4_003);
         }
         return bits;
     }

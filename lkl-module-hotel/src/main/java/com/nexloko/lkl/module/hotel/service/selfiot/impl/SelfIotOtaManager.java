@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -85,30 +89,30 @@ public class SelfIotOtaManager {
     public SelfIotOtaTaskDO createTask(RoomDeviceBindDO bind, DeviceDO device,
                                        VersionDO firmware, String requestedMode) {
         if (bind == null || firmware == null) {
-            throw new IllegalArgumentException("OTA绑定和固件不能为空");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_476);
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("version表中的固件URL不能为空；OTA固件必须有稳定下载地址");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_477);
         }
         if (StrUtil.isBlank(firmware.getVersion())) {
-            throw new IllegalArgumentException("目标固件版本不能为空");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_478);
         }
         String mode = normalizeMode(requestedMode, firmware.getUpgradeMode());
         if (!"gateway".equals(mode) && !"mqtt".equals(mode)) {
-            throw new IllegalArgumentException("当前自有IoT OTA仅支持MQTT远程升级(gateway/mqtt)，不支持: " + mode);
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_479, mode);
         }
 
         RoomDeviceBindDO gateway = resolveGateway(bind);
         if (gateway == null) {
-            throw new IllegalArgumentException("未找到OTA承载网关，请先建立网关拓扑关系");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_480);
         }
         String gatewayProductKey = resolveProductKey(gateway);
         if (StrUtil.isBlank(gatewayProductKey)) {
-            throw new IllegalArgumentException("网关未配置MQTT ProductKey，无法执行OTA");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_481);
         }
         String gatewayMac = normalizeMac(gateway.getDeviceMac());
         if (!isGatewayOnline(gateway, gatewayProductKey)) {
-            throw new IllegalArgumentException("父网关当前离线，无法执行OTA升级，请设备上线后重新操作：" + gatewayMac);
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_482, gatewayMac);
         }
         ensureNoActiveTask(bind.getDeviceId());
 
@@ -116,8 +120,7 @@ public class SelfIotOtaManager {
             // 当前用户提供的协议 PDF 只定义 F1/09 WiFi 主控 OTA，没有给出门锁/其它子设备的 OTA
             // 寻址或 BLE 透传格式。mqtt-client-test 的 topology/ota JSON 又是另一套 Topic 合约，
             // 不能在既有 thing/service 二进制协议里凭空混用，因此这里 fail-closed。
-            throw new UnsupportedOperationException(
-                    "当前协议仅确认网关F1/09 OTA；子设备OTA协议/寻址未确认，已禁止下发，避免把F1/08语音等指令误当OTA");
+            throw exception(HOTEL_SELF_IOT_OTA_MANAGER_483);
         }
         String targetMac = normalizeMac(bind.getDeviceMac());
         String publishProductKey = StrUtil.blankToDefault(dispatchProperties.getProductKey(), gatewayProductKey);
@@ -451,7 +454,7 @@ public class SelfIotOtaManager {
                     "OTA命令等待设备版本/进度回执超时");
             return;
         }
-        throw new IllegalStateException("设备存在进行中的OTA任务，请等待结束后再升级：taskNo=" + active.getTaskNo());
+        throw exception(HOTEL_SELF_IOT_OTA_MANAGER_484, active.getTaskNo());
     }
 
     private RoomDeviceBindDO resolveGateway(RoomDeviceBindDO bind) {

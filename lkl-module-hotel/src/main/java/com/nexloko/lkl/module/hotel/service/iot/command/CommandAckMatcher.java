@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
@@ -222,7 +228,7 @@ public class CommandAckMatcher {
             java.util.Map<String, Object> value = JsonUtils.parseObject(command.getPayloadJson(), java.util.Map.class);
             return value == null ? java.util.Collections.emptyMap() : value;
         } catch (Exception e) {
-            throw new IllegalStateException("F0/04命令上下文JSON不可解析：" + command.getCommandNo(), e);
+            throw exceptionWithCause(HOTEL_COMMAND_ACK_MATCHER_267, e, command.getCommandNo());
         }
     }
 
@@ -550,7 +556,7 @@ public class CommandAckMatcher {
                 || Integer.valueOf(1).equals(topology.getConfiguredFlag())))) {
             log.warn("[网关绑定ACK][忽略不匹配拓扑][commandNo={}, childId={}, gatewayId={}]",
                     command.getCommandNo(), command.getDeviceId(), command.getGatewayDeviceId());
-            throw new IllegalStateException("绑定成功回执与当前拓扑冲突，拒绝把命令提交成成功：" + command.getCommandNo());
+            throw exception(HOTEL_COMMAND_ACK_MATCHER_268, command.getCommandNo());
         }
 
         if (!success) {
@@ -569,7 +575,7 @@ public class CommandAckMatcher {
                     && !command.getGatewayDeviceId().equals(childBind.getGatewayDeviceId())) {
                 log.error("[网关绑定ACK][并发关系冲突，拒绝覆盖][commandNo={}, currentGateway={}, ackGateway={}]",
                         command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
-                throw new IllegalStateException("门锁已被其它网关占用，拒绝提交绑定ACK：" + command.getCommandNo());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_269, command.getCommandNo());
             }
 
             // 已存在房间/酒店业务绑定时同步更新 h_room_device_bind 的网关路由。
@@ -579,27 +585,27 @@ public class CommandAckMatcher {
             childBind.setUpdateTime(LocalDateTime.now());
             roomDeviceBindMapper.updateById(childBind);
         } else if (isBusinessPhysicalF004(command)) {
-            throw new IllegalStateException("正式F004绑定确认时门锁业务归属已经失效：" + command.getCommandNo());
+            throw exception(HOTEL_COMMAND_ACK_MATCHER_270, command.getCommandNo());
         }
 
         if (topology == null) {
             // 仅此处，在与本轮C3/02证据关联的C5/01到达以后，创建正式有效拓扑。
             if (!isBusinessPhysicalF004(command)) {
-                throw new IllegalStateException("非正式F004命令不得创建正式拓扑：" + command.getCommandNo());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_271, command.getCommandNo());
             }
             Long slotValue = payloadLong(command, "positionNo");
             if (slotValue == null || slotValue < 1 || slotValue > 20) {
-                throw new IllegalStateException("绑定成功ACK缺少合法的预留槽位：" + command.getCommandNo());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_272, command.getCommandNo());
             }
             int slot = slotValue.intValue();
             SelfIotGatewayTopologyDO occupied = topologyMapper.selectActiveByGatewayDeviceAndDirectIndex(
                     command.getGatewayDeviceId(), slot - 1);
             if (occupied != null) {
-                throw new IllegalStateException("网关槽位已被其它门锁占用，拒绝提交绑定ACK：" + slot);
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_273, slot);
             }
             DeviceDO child = deviceMapper.selectById(command.getDeviceId());
             if (child == null || Boolean.TRUE.equals(child.getDeleted())) {
-                throw new IllegalStateException("绑定成功ACK的门锁不存在：" + command.getDeviceId());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_274, command.getDeviceId());
             }
             topology = new SelfIotGatewayTopologyDO();
             topology.setStoreId(childBind == null ? command.getStoreId() : childBind.getStoreId());
@@ -627,7 +633,7 @@ public class CommandAckMatcher {
             topologyMapper.insert(topology);
         } else {
             int changed = topologyMapper.confirmByIdAndGateway(topology.getId(), command.getGatewayDeviceId(), command.getDeviceId());
-            if (changed != 1) throw new IllegalStateException("待确认拓扑已变化，拒绝提交绑定ACK：" + command.getCommandNo());
+            if (changed != 1) throw exception(HOTEL_COMMAND_ACK_MATCHER_275, command.getCommandNo());
         }
         topologyMapper.updateRuntimeStatus(topology.getId(), 1, 1, null, null,
                 "mqtt_bind_ack", "BLE直连门锁连接成功", null, LocalDateTime.now());
@@ -651,9 +657,7 @@ public class CommandAckMatcher {
         if (topology == null || !Objects.equals(command.getGatewayDeviceId(), topology.getGatewayDeviceId())
                 || !Integer.valueOf(1).equals(topology.getConfiguredFlag())
                 || !Objects.equals(payloadLong(command, "topologyId"), topology.getId())) {
-            throw new IllegalStateException("解绑ACK命中的拓扑已切换到其它网关，拒绝误删：commandNo="
-                    + command.getCommandNo() + ", currentGateway=" + (topology == null ? null : topology.getGatewayDeviceId())
-                    + ", ackGateway=" + command.getGatewayDeviceId());
+            throw exception(HOTEL_COMMAND_ACK_MATCHER_276, command.getCommandNo(), (topology == null ? null : topology.getGatewayDeviceId()), command.getGatewayDeviceId());
         }
 
         RoomDeviceBindDO gatewayBind = command.getGatewayDeviceId() == null
@@ -662,9 +666,7 @@ public class CommandAckMatcher {
         if (childBind != null && command.getGatewayDeviceId() != null) {
             if (childBind.getGatewayDeviceId() != null
                     && !Objects.equals(childBind.getGatewayDeviceId(), command.getGatewayDeviceId())) {
-                throw new IllegalStateException("解绑ACK到达时子设备已绑定其它网关，拒绝清除新关系：commandNo="
-                        + command.getCommandNo() + ", currentGateway=" + childBind.getGatewayDeviceId()
-                        + ", ackGateway=" + command.getGatewayDeviceId());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_277, command.getCommandNo(), childBind.getGatewayDeviceId(), command.getGatewayDeviceId());
             }
             if (Objects.equals(childBind.getGatewayDeviceId(), command.getGatewayDeviceId())
                     || (childBind.getGatewayDeviceId() == null && childBind.getGatewayBindId() != null
@@ -672,8 +674,7 @@ public class CommandAckMatcher {
                 int affected = roomDeviceBindMapper.clearGatewayRelation(
                         childBind.getId(), childBind.getGatewayDeviceId(), childBind.getGatewayBindId());
                 if (affected <= 0) {
-                    throw new IllegalStateException("解绑ACK清除房间网关关系失败，关系可能并发变化：commandNo="
-                            + command.getCommandNo() + ", childBindId=" + childBind.getId());
+                    throw exception(HOTEL_COMMAND_ACK_MATCHER_278, command.getCommandNo(), childBind.getId());
                 }
             }
         }
@@ -686,8 +687,7 @@ public class CommandAckMatcher {
             int deleted = topologyMapper.logicDeleteByIdAndGateway(topology.getId(), command.getGatewayDeviceId(),
                     command.getDeviceId(), "mqtt-unbind-ack");
             if (deleted != 1) {
-                throw new IllegalStateException("解绑ACK删除拓扑失败：commandNo=" + command.getCommandNo()
-                        + ", childId=" + command.getDeviceId());
+                throw exception(HOTEL_COMMAND_ACK_MATCHER_279, command.getCommandNo(), command.getDeviceId());
             }
         }
         log.info("[网关解绑ACK][平台关系解除完成][commandNo={}, childId={}, gatewayId={}, eventLogId={}]",

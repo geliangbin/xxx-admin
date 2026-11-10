@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.debug.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayMqttDebugDeviceIdentityRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -148,7 +152,7 @@ public class MqttDebugDeviceIdentityServiceImpl implements MqttDebugDeviceIdenti
     private LklGatewayMqttDebugDeviceIdentityRespVO require(String mac, String expectedType) {
         LklGatewayMqttDebugDeviceIdentityRespVO result = identify(mac, expectedType);
         if (!result.isAccepted()) {
-            throw new IllegalArgumentException(result.getMessage());
+            throw exception(HOTEL_MQTT_DEBUG_DEVICE_IDENTITY_408, result.getMessage());
         }
         return result;
     }

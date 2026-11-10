@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.framework.security.core.service.SecurityFrameworkService;
 import com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog.GatewayLogRepository;
@@ -20,8 +24,8 @@ import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
+
+
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -71,13 +75,9 @@ public class GatewayLogQueryService {
             "correlationStatus", "relatedIngestId", "parseStatus", "frameKind",
             "identityVerified", "reconstructed");
 
-    private ResponseStatusException bad(String why) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, why);
-    }
-
     private List<Long> allowedStores() {
         if (SecurityFrameworkUtils.getLoginUserId() == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "尚未登录");
+            throw exception(com.nexloko.lkl.framework.common.exception.enums.GlobalErrorCodeConstants.UNAUTHORIZED);
         }
         List<Long> ids = userStoreService.getLoginAuthorizedStoreIds();
         return ids == null ? Collections.emptyList() : ids;
@@ -87,23 +87,23 @@ public class GatewayLogQueryService {
         List<Long> allowed = allowedStores();
         if ("UNASSIGNED".equals(params.get("scopeType"))) {
             if (!securityFrameworkService.hasPermission("iot:gateway-log:unassigned")) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看未归属网关审计日志");
+                throw exception(HOTEL_GATEWAY_LOG_QUERY_219);
             }
             if (params.get("storeId") != null && !params.get("storeId").isBlank()) {
-                throw bad("未归属查询不能同时指定门店");
+                throw exception(HOTEL_GATEWAY_LOG_QUERY_530);
             }
             return Criteria.where("scopeType").is("UNASSIGNED");
         }
         if (params.containsKey("scopeType") && !params.get("scopeType").isBlank()) {
-            throw bad("scopeType仅支持UNASSIGNED");
+            throw exception(HOTEL_GATEWAY_LOG_QUERY_531);
         }
         if (allowed.isEmpty()) return Criteria.where("_id").exists(false);
         String storeId = params.get("storeId");
         if (storeId != null && !storeId.isBlank()) {
             long id;
             try { id = Long.parseLong(storeId); }
-            catch (NumberFormatException e) { throw bad("storeId格式不正确"); }
-            if (!allowed.contains(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作当前门店");
+            catch (NumberFormatException e) { throw exception(HOTEL_GATEWAY_LOG_QUERY_532); }
+            if (!allowed.contains(id)) throw exception(HOTEL_GATEWAY_LOG_QUERY_220);
             return Criteria.where("storeId").is(id);
         }
         // Unknown store is always excluded, including for platform users: there is no safe ownership proof.
@@ -118,12 +118,12 @@ public class GatewayLogQueryService {
                     ? Instant.now() : Instant.parse(params.get("to"));
             from = params.get("from") == null || params.get("from").isBlank()
                     ? to.minus(Duration.ofHours(24)) : Instant.parse(params.get("from"));
-        } catch (RuntimeException error) { throw bad("时间必须为ISO-8601 UTC格式"); }
+        } catch (RuntimeException error) { throw exception(HOTEL_GATEWAY_LOG_QUERY_533); }
         if (to.isBefore(from)) {
-            throw bad("结束时间不能早于开始时间");
+            throw exception(HOTEL_GATEWAY_LOG_QUERY_534);
         }
         if (Duration.between(from, to).compareTo(Duration.ofDays(30)) > 0) {
-            throw bad("查询时间范围不能超过30天，请调整开始时间或结束时间后重试");
+            throw exception(HOTEL_GATEWAY_LOG_QUERY_535);
         }
         List<Criteria> conditions = new ArrayList<>();
         conditions.add(scope(params));
@@ -133,17 +133,17 @@ public class GatewayLogQueryService {
             String value = params.get(key);
             if (value != null && !value.isBlank()) {
                 if ((key.equals("gatewayMac") || key.equals("deviceMac"))
-                        && !value.matches("(?i)[0-9a-f]{2,12}")) throw bad("MAC筛选只支持2～12位HEX前缀");
+                        && !value.matches("(?i)[0-9a-f]{2,12}")) throw exception(HOTEL_GATEWAY_LOG_QUERY_536);
                 if (key.equals("gatewayMac") || key.equals("deviceMac")) {
                     conditions.add(Criteria.where(key).regex("^" + value.toUpperCase()));
                 } else if (key.equals("commandAckMatched") || key.equals("simulation") || key.equals("simulationDuplicate")) {
-                    if (!value.equals("true") && !value.equals("false")) throw bad(key + "仅支持true/false");
+                    if (!value.equals("true") && !value.equals("false")) throw exception(HOTEL_GATEWAY_LOG_QUERY_537, key);
                     conditions.add(Criteria.where(key).is(Boolean.parseBoolean(value)));
                 } else if (key.equals("roomId") || key.equals("operatorId")) {
                     try { conditions.add(Criteria.where(key).is(Long.parseLong(value))); }
-                    catch (NumberFormatException invalid) { throw bad(key + "格式错误"); }
+                    catch (NumberFormatException invalid) { throw exception(HOTEL_GATEWAY_LOG_QUERY_538, key); }
                 } else {
-                    if (value.length() > 128) throw bad("筛选字段过长");
+                    if (value.length() > 128) throw exception(HOTEL_GATEWAY_LOG_QUERY_539);
                     conditions.add(Criteria.where(key).is(value));
                 }
             }
@@ -158,7 +158,7 @@ public class GatewayLogQueryService {
                         Criteria.where("createdAt").lt(cut),
                         new Criteria().andOperator(Criteria.where("createdAt").is(cut),
                                 Criteria.where("_id").lt(new ObjectId(parts[1])))));
-            } catch (RuntimeException ex) { throw bad("分页游标无效"); }
+            } catch (RuntimeException ex) { throw exception(HOTEL_GATEWAY_LOG_QUERY_540); }
         }
         return Query.query(new Criteria().andOperator(conditions.toArray(new Criteria[0])));
     }
@@ -170,9 +170,9 @@ public class GatewayLogQueryService {
      */
     /** 门店房间下拉专用接口：先校验门店授权，再以 MySQL 投影只取房间标识及房号。 */
     public List<Map<String, Object>> roomOptions(Long storeId) {
-        if (storeId == null || storeId <= 0) throw bad("storeId无效");
+        if (storeId == null || storeId <= 0) throw exception(HOTEL_GATEWAY_LOG_QUERY_541);
         if (!allowedStores().contains(storeId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作当前门店");
+            throw exception(HOTEL_GATEWAY_LOG_QUERY_220);
         }
         List<RoomDO> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomDO>()
                 .select(RoomDO::getId, RoomDO::getNum, RoomDO::getNickNum, RoomDO::getName)
@@ -225,9 +225,9 @@ public class GatewayLogQueryService {
         int limit = 20;
         if (params.get("pageSize") != null) {
             try { limit = Integer.parseInt(params.get("pageSize")); }
-            catch (NumberFormatException e) { throw bad("pageSize无效"); }
+            catch (NumberFormatException e) { throw exception(HOTEL_GATEWAY_LOG_QUERY_542); }
         }
-        if (limit < 1 || limit > 100) throw bad("pageSize取值1～100");
+        if (limit < 1 || limit > 100) throw exception(HOTEL_GATEWAY_LOG_QUERY_543);
         long filterStartedAt = System.nanoTime();
         Query query = query(params, true);
         long filterElapsedMs = (System.nanoTime() - filterStartedAt) / 1_000_000L;
@@ -265,10 +265,10 @@ public class GatewayLogQueryService {
     }
 
     public Map<String, Object> detail(String ingestId, boolean raw) {
-        if (ingestId == null || !ingestId.matches("[a-zA-Z0-9-]{10,70}")) throw bad("ingestId无效");
+        if (ingestId == null || !ingestId.matches("[a-zA-Z0-9-]{10,70}")) throw exception(HOTEL_GATEWAY_LOG_QUERY_544);
         List<Long> allowed = allowedStores();
         boolean canInspectUnassigned = securityFrameworkService.hasPermission("iot:gateway-log:unassigned");
-        if (allowed.isEmpty() && !canInspectUnassigned) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (allowed.isEmpty() && !canInspectUnassigned) throw exception(HOTEL_GATEWAY_LOG_QUERY_221);
         Criteria authorized = canInspectUnassigned
                 ? new Criteria().orOperator(Criteria.where("storeId").in(allowed),
                     Criteria.where("scopeType").is("UNASSIGNED"))
@@ -276,7 +276,7 @@ public class GatewayLogQueryService {
         Query query = Query.query(new Criteria().andOperator(
                 authorized, Criteria.where("ingestId").is(ingestId)));
         Document doc = mongoTemplate.findOne(query, Document.class, GatewayLogRepository.COLLECTION);
-        if (doc == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在或无权限");
+        if (doc == null) throw exception(HOTEL_GATEWAY_LOG_QUERY_222);
         if (raw) {
             log.warn("[gateway-audit][RAW_READ][operatorId={},ingestId={}]",
                     SecurityFrameworkUtils.getLoginUserId(), ingestId);

@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.app.user;
 
+ import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.codec.Base64;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.IdUtil;
@@ -156,7 +158,7 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     public AppAuthLoginRespVO scanAddUser(UserScanAddReqVO reqVO) {
         // 旧入口只携带可由客户端修改的 storeId/role，不构成管理员的授权凭证。
-        throw exception(403, "旧版员工二维码已停用，请让管理员重新生成二维码后扫码");
+        throw exception(HOTEL_APP_USER_518);
     }
 
     private AppAuthLoginRespVO buildLoginRespVO(OAuth2AccessTokenDO accessTokenDO, Long userId) {
@@ -312,12 +314,12 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     public LiveOrderQrcodeRespVO generateMultiAddUserQrcode(UserQrcodeMultiReqVO reqVO) {
         if (!administrationScope.isPlatformOperator() && !administrationScope.isStoreAdministrator()) {
-            throw exception(403, "只有平台人员或门店管理员可以添加员工");
+            throw exception(HOTEL_APP_USER_519);
         }
         Long issuerId = SecurityFrameworkUtils.getLoginUserId();
         AdminUserDO issuer = userMapper.selectById(issuerId);
         if (issuer == null || !CommonStatusEnum.ENABLE.getStatus().equals(issuer.getStatus())) {
-            throw exception(403, "邀请人账号不可用");
+            throw exception(HOTEL_APP_USER_520);
         }
         UserSaveReqVO grants = invitationGrants(reqVO.getStoreIds(), reqVO.getRole());
         administrationScope.validateSave(grants);
@@ -353,28 +355,28 @@ public class AppUserServiceImpl implements AppUserService {
     @Transactional(rollbackFor = Exception.class)
     public AppAuthLoginRespVO scanAddUserByToken(UserScanAddTokenReqVO reqVO) {
         if (reqVO.getToken() == null || !reqVO.getToken().matches("[a-f0-9]{32}")) {
-            throw exception(400, "员工二维码已失效，请让管理员重新生成");
+            throw exception(HOTEL_APP_USER_521);
         }
         if (StrUtil.isBlank(reqVO.getPhoneCode())) {
-            throw exception(400, "授权code不能为空");
+            throw exception(HOTEL_APP_USER_522);
         }
         // 一次性兑换：原子读取并删除，两个请求不能复用同一邀请。
         String sceneJson = stringRedisTemplate.execute(new DefaultRedisScript<>(
                 "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); end; return v",
                 String.class), Collections.singletonList(QRCODE_TOKEN_REDIS_PREFIX + reqVO.getToken()));
         if (StrUtil.isBlank(sceneJson)) {
-            throw exception(400, "二维码已过期或已使用，请重新生成");
+            throw exception(HOTEL_APP_USER_523);
         }
         JSONObject scene = JSONObject.parseObject(sceneJson);
         Long issuerId = scene.getLong("issuerId");
         if (!Integer.valueOf(2).equals(scene.getInteger("version")) || issuerId == null
                 || scene.getJSONArray("storeIds") == null) {
-            throw exception(403, "旧版员工二维码已停用，请重新生成");
+            throw exception(HOTEL_APP_USER_524);
         }
         AdminUserDO issuer = DataPermissionUtils.executeIgnore(() -> userMapper.selectById(issuerId));
         if (issuer == null || Boolean.TRUE.equals(issuer.getDeleted())
                 || !CommonStatusEnum.ENABLE.getStatus().equals(issuer.getStatus())) {
-            throw exception(403, "邀请人账号已失效，请联系门店管理员");
+            throw exception(HOTEL_APP_USER_525);
         }
         SecurityContext previous = SecurityContextHolder.getContext();
         SecurityContext invitationContext = SecurityContextHolder.createEmptyContext();
@@ -397,7 +399,7 @@ public class AppUserServiceImpl implements AppUserService {
             administrationScope.validateSave(user); // 签发后角色/门店被回收时，也拒绝兑换。
             SocialWxPhoneNumberInfoRespDTO phoneInfo = socialClientApi.getWxMaPhoneNumberInfo(2, reqVO.getPhoneCode());
             if (phoneInfo == null || StrUtil.isBlank(phoneInfo.getPhoneNumber())) {
-                throw exception(400, "获取手机号失败");
+                throw exception(HOTEL_APP_USER_526);
             }
             String phone = phoneInfo.getPhoneNumber();
             user.setUsername(phone);
@@ -417,14 +419,14 @@ public class AppUserServiceImpl implements AppUserService {
     private UserSaveReqVO invitationGrants(List<Long> requestedStores, String roleCode) {
         if (!RoleCodeEnum.STORE_ADMIN.getCode().equals(roleCode)
                 && !RoleCodeEnum.STORE_STAFF.getCode().equals(roleCode)) {
-            throw exception(403, "员工二维码只能分配门店管理员或门店员工角色");
+            throw exception(HOTEL_APP_USER_527);
         }
         if (requestedStores == null || requestedStores.isEmpty() || requestedStores.contains(null)) {
-            throw exception(400, "请选择有效的授权门店");
+            throw exception(HOTEL_APP_USER_528);
         }
         RoleDO role = roleService.getRoleList().stream().filter(item -> roleCode.equals(item.getCode())
                 && CommonStatusEnum.ENABLE.getStatus().equals(item.getStatus())).findFirst()
-                .orElseThrow(() -> exception(400, "所选员工角色不存在或已停用"));
+                .orElseThrow(() -> exception(HOTEL_APP_USER_529));
         UserSaveReqVO grants = new UserSaveReqVO();
         grants.setRoleIds(Collections.singleton(role.getId()));
         grants.setStoreIds(requestedStores.stream().distinct().collect(Collectors.toList()));

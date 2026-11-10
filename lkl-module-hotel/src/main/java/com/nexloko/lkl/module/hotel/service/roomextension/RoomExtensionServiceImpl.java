@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.roomextension;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -26,8 +28,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomextension.RoomExtensionMapper;
 import com.nexloko.lkl.module.hotel.service.chatrecord.ChatRecordService;
 import com.nexloko.lkl.module.hotel.service.liveorder.LiveOrderService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -314,7 +316,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         // 分类工单页必须按被授权的门店分页，防止通过请求参数跨门店读取订单/住客信息。
         Long storeId = pageReqVO.getStoreId();
         if (storeId == null || !userStoreService.getLoginAuthorizedStoreIds().contains(storeId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该门店工单");
+            throw exception(HOTEL_ROOM_EXTENSION_096);
         }
         return roomExtensionMapper.selectPage(pageReqVO);
     }
@@ -337,13 +339,13 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 requestId, chatId, storeId);
 
         if (requestId == null) {
-            throw new RuntimeException("申请ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_097);
         }
         if (chatId == null) {
-            throw new RuntimeException("消息ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_098);
         }
         if (storeId == null) {
-            throw new RuntimeException("门店ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_099);
         }
 
         // 不能使用 selectOne(...last("LIMIT 1 FOR UPDATE"))。
@@ -361,7 +363,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
 
         if (roomExtension == null) {
             log.warn("【完结续房申请】申请不存在或门店不匹配，requestId={}, storeId={}", requestId, storeId);
-            throw new RuntimeException("申请不存在或无权限处理");
+            throw exception(HOTEL_ROOM_EXTENSION_100);
         }
 
         Integer status = roomExtension.getStatus();
@@ -369,7 +371,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 || Objects.equals(status, ROOM_EXTENSION_STATUS_CANCELLED)) {
             log.warn("【完结续房申请】申请已拒绝或取消，requestId={}, storeId={}, status={}",
                     requestId, storeId, status);
-            throw new RuntimeException("申请已拒绝或取消，不能再次完结");
+            throw exception(HOTEL_ROOM_EXTENSION_101);
         }
 
         Integer type = roomExtension.getType();
@@ -389,7 +391,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         // 注意：该判断必须放在“已通过幂等返回”之前，否则历史 status=1 的换房工单会被误判为已处理，
         // 无法继续进入真正的换房链路。
         if (Objects.equals(type, ROOM_EXTENSION_TYPE_CHANGE_ROOM)) {
-            throw new RuntimeException("换房工单不能直接完结，请进入入住详情选择目标房间并执行换房");
+            throw exception(HOTEL_ROOM_EXTENSION_102);
         }
 
         // 非续住、非换房工单已通过时按幂等成功处理，避免重复点击产生 500。
@@ -422,7 +424,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 chatRecordService.markMessageAsRead(chatId, storeId);
                 return;
             }
-            throw new RuntimeException("申请状态已变化，请刷新后重试");
+            throw exception(HOTEL_ROOM_EXTENSION_103);
         }
 
         chatRecordService.markMessageAsRead(chatId, storeId);
@@ -449,13 +451,13 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
      */
     private void approveContinueStayIdempotently(RoomExtensionDO extension, Long chatId, Long storeId) {
         if (extension.getOrderId() == null) {
-            throw new RuntimeException("续住申请订单ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_104);
         }
         if (extension.getRoomId() == null) {
-            throw new RuntimeException("续住申请房间ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_105);
         }
         if (extension.getExtendStayTime() == null) {
-            throw new RuntimeException("续住时间不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_106);
         }
 
         // 同上：selectOne 会把 LIMIT 1 追加到 FOR UPDATE 后面，形成非法 SQL。
@@ -468,13 +470,13 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         LiveOrderDO order = lockedOrders.isEmpty() ? null : lockedOrders.get(0);
 
         if (order == null) {
-            throw new RuntimeException("入住订单不存在、门店不匹配或房间不匹配");
+            throw exception(HOTEL_ROOM_EXTENSION_107);
         }
         if (!Objects.equals(order.getStatus(), 1)) {
-            throw new RuntimeException("当前订单不是入住中状态，不能续住");
+            throw exception(HOTEL_ROOM_EXTENSION_108);
         }
         if (order.getLiveOutAt() == null) {
-            throw new RuntimeException("当前订单离店时间为空，不能续住");
+            throw exception(HOTEL_ROOM_EXTENSION_109);
         }
 
         LocalDateTime target = extension.getExtendStayTime();
@@ -516,7 +518,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                         .set(RoomExtensionDO::getUpdateTime, now));
 
         if (updateCount <= 0) {
-            throw new RuntimeException("续住工单状态已变化，请刷新后重试");
+            throw exception(HOTEL_ROOM_EXTENSION_110);
         }
 
         chatRecordService.markMessageAsRead(chatId, storeId);
@@ -559,7 +561,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 messageInserted);
 
         if (messageInserted <= 0) {
-            throw new RuntimeException("换房成功，但通知消息发送失败");
+            throw exception(HOTEL_ROOM_EXTENSION_111);
         }
     }
 
@@ -584,7 +586,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
      */
     private void handleBill(RoomExtensionDO roomExtension, Long storeId, String updateBy) {
         if (roomExtension == null || roomExtension.getBillId() == null) {
-            throw new RuntimeException("发票申请信息或发票ID不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_112);
         }
 
         BillDO bill = billMapper.selectOne(new LambdaQueryWrapper<BillDO>()
@@ -629,7 +631,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 .status(0)
                 .build();
         if (messageMapper.insert(message) <= 0) {
-            throw new RuntimeException("发票状态已更新，但通知消息发送失败");
+            throw exception(HOTEL_ROOM_EXTENSION_113);
         }
     }
 
@@ -796,13 +798,13 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
 
         // 3. 只有待处理工单允许拒绝，避免已经换房成功后又被改成拒绝。
         if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_APPROVED)) {
-            throw new RuntimeException("工单已处理，不能再次拒绝");
+            throw exception(HOTEL_ROOM_EXTENSION_114);
         }
         if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_REJECTED)) {
-            throw new RuntimeException("工单已拒绝，请勿重复操作");
+            throw exception(HOTEL_ROOM_EXTENSION_115);
         }
         if (Objects.equals(extension.getStatus(), ROOM_EXTENSION_STATUS_CANCELLED)) {
-            throw new RuntimeException("工单已取消，不能拒绝");
+            throw exception(HOTEL_ROOM_EXTENSION_116);
         }
 
         // 原消息必须与工单、订单、门店完全匹配，防止拿错 chatId 后误处理其他住客消息。
@@ -962,7 +964,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
         // 统一由 ChatRecordService.markMessageAsRead 处理。
         try {
             chatRecordService.markMessageAsRead(messageId, storeId);
-        } catch (IllegalArgumentException ex) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
             throw exception(ROOM_EXTENSION_REJECT_CHAT_NOT_EXISTS_OR_STORE_NOT_MATCH);
         }
     }
@@ -1025,7 +1027,7 @@ public class RoomExtensionServiceImpl implements RoomExtensionService {
                 .build();
 
         if (messageMapper.insert(message) <= 0) {
-            throw new RuntimeException(typeName + "申请已同意，但小程序通知消息发送失败");
+            throw exception(HOTEL_ROOM_EXTENSION_117, typeName);
         }
     }
 

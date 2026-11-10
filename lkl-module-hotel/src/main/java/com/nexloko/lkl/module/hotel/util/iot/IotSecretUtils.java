@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.util.iot;
 
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 
 import javax.crypto.Cipher;
@@ -56,7 +60,7 @@ public final class IotSecretUtils {
             byte[] result = digest.digest(text.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(result).toLowerCase();
         } catch (Exception e) {
-            throw new IllegalStateException("SHA256计算失败", e);
+            throw exceptionWithCause(HOTEL_IOT_SECRET_UTILS_091, e);
         }
     }
 
@@ -101,7 +105,7 @@ public final class IotSecretUtils {
                     + ":"
                     + Base64.getUrlEncoder().withoutPadding().encodeToString(encrypted);
         } catch (Exception e) {
-            throw new IllegalStateException("device_secret加密失败", e);
+            throw exceptionWithCause(HOTEL_IOT_SECRET_UTILS_092, e);
         }
     }
 

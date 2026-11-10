@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.version;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
@@ -281,7 +283,7 @@ public class VersionServiceImpl implements VersionService {
         boolean hasAny = reqVO.getCategoryId() != null || reqVO.getProductId() != null || reqVO.getModelId() != null;
         boolean hasAll = reqVO.getCategoryId() != null && reqVO.getProductId() != null && reqVO.getModelId() != null;
         if (hasAny && !hasAll) {
-            throw new IllegalArgumentException("产品分类、产品、硬件型号必须同时传入，或全部不传");
+            throw exception(HOTEL_VERSION_093);
         }
         return hasAll;
     }
@@ -417,7 +419,7 @@ public class VersionServiceImpl implements VersionService {
         }
         String expectedUrl = storageService.getFixedGatewayFirmwareUrl(slot);
         if (!expectedUrl.equals(reqVO.getUrl())) {
-            throw new ServiceException(400, "请先在当前版本表单上传网关 .bin 固件；网关固件只能使用固定下载地址");
+            throw exception(HOTEL_VERSION_094);
         }
         storageService.assertFixedGatewayFirmwareExists(slot);
         reqVO.setUrl(expectedUrl);
@@ -690,7 +692,7 @@ public class VersionServiceImpl implements VersionService {
 
     private void validateReleaseTypeForEnvironment(String releaseType) {
         if ("release".equalsIgnoreCase(releaseType) && !isProdRuntime()) {
-            throw new IllegalArgumentException("当前不是 prod 生产环境，禁止创建或修改为 release 正式版本；请使用 test 版本");
+            throw exception(HOTEL_VERSION_095);
         }
     }
 

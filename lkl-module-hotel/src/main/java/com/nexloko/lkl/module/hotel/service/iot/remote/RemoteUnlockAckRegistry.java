@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.remote;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
 import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
 import org.springframework.stereotype.Component;
@@ -43,7 +47,7 @@ public class RemoteUnlockAckRegistry {
         String key = key(gatewayMac, lockMac, instruction, sequence);
         CompletableFuture<Ack> future = new CompletableFuture<>();
         if (waiting.putIfAbsent(key, future) != null) {
-            throw new IllegalStateException("duplicate pending BLE command sequence");
+            throw exception(HOTEL_REMOTE_UNLOCK_ACK_REGISTRY_212);
         }
         return future;
     }

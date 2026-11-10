@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.LklMqttMessage;
 import com.nexloko.lkl.framework.iot.core.LklMqttMessageHandler;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
@@ -143,7 +147,7 @@ public class LklGatewayMqttUpstreamMessageHandler
                     Thread.sleep(backoffMillis[attempt - 1]);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    throw new IllegalStateException("MQTT上行业务重试被中断", ex);
+                    throw exceptionWithCause(HOTEL_LKL_GATEWAY_MQTT_UPSTREAM_MESSAGE_HANDLER_234, ex);
                 }
             }
             try {

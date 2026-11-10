@@ -1,5 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.beancomm;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.service.beancomm.BeancommNotifyService;
@@ -160,7 +165,7 @@ public class BeancommCallbackController {
             return JsonUtils.parseObject(rawBody, BeancommDeviceNotifyDTO.class);
         } catch (Exception ex) {
             log.error("[BeancommCallbackController][parseDeviceNotify][JSON解析失败][rawBody={}, error={}]", rawBody, ex.getMessage(), ex);
-            throw new IllegalArgumentException("翼数通知 JSON 解析失败：" + ex.getMessage());
+            throw exceptionWithCause(HOTEL_BEANCOMM_CALLBACK_034, ex);
         }
     }
 

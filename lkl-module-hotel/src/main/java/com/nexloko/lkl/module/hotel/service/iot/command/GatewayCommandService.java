@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
@@ -76,25 +80,23 @@ public class GatewayCommandService {
             frame = LklGatewayMqttFrameCodec.parseDownlink(frameBytes);
             validateRuntimeDerivedRawFrame(frame);
             if (!Objects.equals(gatewayMac, frame.getGatewayMac())) {
-                throw new IllegalArgumentException("请求gatewayMac与payloadHex内gatewayMac不一致: request="
-                        + gatewayMac + ", payload=" + frame.getGatewayMac());
+                throw exception(HOTEL_GATEWAY_COMMAND_255, gatewayMac, frame.getGatewayMac());
             }
             Long requested = request.getCommandId() != null
                     ? request.getCommandId() : request.getRequestedProtocolCommandId();
             if (requested != null && !Objects.equals(requested, frame.getCommandId())) {
-                throw new IllegalArgumentException("请求commandId与payloadHex内commandId不一致: request="
-                        + requested + ", frame=" + frame.getCommandId());
+                throw exception(HOTEL_GATEWAY_COMMAND_256, requested, frame.getCommandId());
             }
             protocolCommandId = frame.getCommandId();
             commandIdGenerator.assertAvailable(gatewayMac, protocolCommandId);
         } else {
             if (StrUtil.isBlank(request.getCmdTypeHex()) || StrUtil.isBlank(request.getCmdSubTypeHex())) {
-                throw new IllegalArgumentException("payloadHex为空时cmdTypeHex/cmdSubTypeHex不能为空");
+                throw exception(HOTEL_GATEWAY_COMMAND_257);
             }
             utcGeneratedByServer = isUtcSyncCommand(request.getCmdTypeHex(), request.getCmdSubTypeHex());
             normalizeRuntimeDerivedContent(request);
             if (StrUtil.isNotBlank(request.getContentHex()) && request.getContentText() != null) {
-                throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+                throw exception(HOTEL_GATEWAY_COMMAND_258);
             }
             Long requested = request.getCommandId() != null
                     ? request.getCommandId() : request.getRequestedProtocolCommandId();
@@ -163,14 +165,13 @@ public class GatewayCommandService {
     private void validateRuntimeDerivedRawFrame(LklGatewayMqttFrame frame) {
         if (frame == null || !isUtcSyncCommand(frame.getCommandType(), frame.getCommandSubType())) return;
         if (frame.getContent() == null || frame.getContent().length != 4) {
-            throw new IllegalArgumentException("F1/0A payloadHex 的北京时间编码 content 必须为4字节");
+            throw exception(HOTEL_GATEWAY_COMMAND_259);
         }
         long wireSeconds = unsignedInt32(frame.getContent());
         long nowUtcSeconds = Instant.now().getEpochSecond();
         long skewSeconds = Math.abs(nowUtcSeconds - GatewayChinaTimeSync.toUtcSeconds(wireSeconds));
         if (skewSeconds > 5L) {
-            throw new IllegalArgumentException("F1/0A payloadHex 中的北京时间编码已偏离当前时间 " + skewSeconds
-                    + " 秒；应使用 UTC + 28800 的 4B 编码，建议使用结构化 cmdTypeHex/cmdSubTypeHex 自动生成");
+            throw exception(HOTEL_GATEWAY_COMMAND_260, skewSeconds);
         }
     }
 
@@ -283,8 +284,7 @@ public class GatewayCommandService {
         Long frameCommandId = extractFrameCommandId(payload);
         if (requestedProtocolCommandId != null && frameCommandId != null
                 && !Objects.equals(requestedProtocolCommandId, frameCommandId)) {
-            throw new IllegalArgumentException("请求commandId与frameHex内commandId不一致: request="
-                    + requestedProtocolCommandId + ", frame=" + frameCommandId);
+            throw exception(HOTEL_GATEWAY_COMMAND_261, requestedProtocolCommandId, frameCommandId);
         }
         Long fixed = requestedProtocolCommandId != null ? requestedProtocolCommandId : frameCommandId;
         if (fixed != null) {
@@ -326,17 +326,17 @@ public class GatewayCommandService {
     }
 
     private void requireRequest(GatewayCommandRequest request) {
-        if (request == null) throw new IllegalArgumentException("command request不能为空");
-        if (StrUtil.isBlank(request.getGatewayMac())) throw new IllegalArgumentException("gatewayMac不能为空");
-        if (StrUtil.isBlank(request.getCommandType())) throw new IllegalArgumentException("commandType不能为空");
-        if (StrUtil.isBlank(request.getAction())) throw new IllegalArgumentException("action不能为空");
+        if (request == null) throw exception(HOTEL_GATEWAY_COMMAND_262);
+        if (StrUtil.isBlank(request.getGatewayMac())) throw exception(HOTEL_GATEWAY_COMMAND_263);
+        if (StrUtil.isBlank(request.getCommandType())) throw exception(HOTEL_GATEWAY_COMMAND_264);
+        if (StrUtil.isBlank(request.getAction())) throw exception(HOTEL_GATEWAY_COMMAND_265);
     }
 
     private String normalizeMac(String mac) {
         if (mac == null) return null;
         String value = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
         if (!value.matches("^[0-9A-F]{12}$")) {
-            throw new IllegalArgumentException("MAC必须为12位HEX: " + mac);
+            throw exception(HOTEL_GATEWAY_COMMAND_266, mac);
         }
         return value;
     }

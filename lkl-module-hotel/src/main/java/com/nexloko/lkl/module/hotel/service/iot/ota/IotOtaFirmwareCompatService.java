@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.ota;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -61,9 +63,9 @@ public class IotOtaFirmwareCompatService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(IotOtaFirmwareSaveReqVO reqVO) {
-        if (reqVO.getProductId() == null) throw new IllegalArgumentException("产品不能为空");
-        if (StrUtil.isBlank(reqVO.getVersion())) throw new IllegalArgumentException("版本号不能为空");
-        if (StrUtil.isBlank(reqVO.getFileUrl())) throw new IllegalArgumentException("固件文件不能为空");
+        if (reqVO.getProductId() == null) throw exception(HOTEL_IOT_OTA_FIRMWARE_COMPAT_223);
+        if (StrUtil.isBlank(reqVO.getVersion())) throw exception(HOTEL_IOT_OTA_FIRMWARE_COMPAT_224);
+        if (StrUtil.isBlank(reqVO.getFileUrl())) throw exception(HOTEL_IOT_OTA_FIRMWARE_COMPAT_225);
 
         IotProductDO product = checkProduct(reqVO.getProductId());
         VersionSaveReqVO save = buildSaveReq(reqVO, product, null);
@@ -88,7 +90,7 @@ public class IotOtaFirmwareCompatService {
     private VersionSaveReqVO buildSaveReq(IotOtaFirmwareSaveReqVO reqVO, IotProductDO product, VersionDO old) {
         DeviceModelDO model = product.getModelId() == null ? null : modelMapper.selectById(product.getModelId());
         if (model == null || product.getCategoryId() == null) {
-            throw new IllegalArgumentException("产品没有绑定有效的产品分类/硬件型号，不能创建OTA固件");
+            throw exception(HOTEL_IOT_OTA_FIRMWARE_COMPAT_226);
         }
 
         VersionSaveReqVO save = new VersionSaveReqVO();

@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.roomdevicebind;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -123,7 +125,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                 || !Objects.equals(existing.getDeviceMac(), updateReqVO.getDeviceMac())
                 || !Objects.equals(existing.getBindRole(), updateReqVO.getBindRole())
                 || !Objects.equals(existing.getDeviceType(), updateReqVO.getDeviceType()))) {
-            throw new IllegalStateException("不允许通过通用编辑接口变更网关归属、身份或设备类型，请使用房间管理的正式绑定/解绑入口");
+            throw exception(HOTEL_ROOM_DEVICE_BIND_166);
         }
         RoomDeviceBindDO updateObj = BeanUtils.toBean(updateReqVO, RoomDeviceBindDO.class);
         roomDeviceBindMapper.updateById(updateObj);
@@ -871,7 +873,7 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
                     .eq(SelfIotCommandDO::getDeleted, false)).isEmpty()
                     || !topologyMapper.selectGatewayChildrenForUpdate(deviceId).isEmpty()
                     || !roomDeviceBindMapper.selectGatewayChildRoomRoutesForUpdate(deviceId, bindId).isEmpty()) {
-                throw new IllegalStateException("当前网关仍存在有效子设备关系，请先完成物理解绑并确认回执；如设备损坏请使用平台授权的强制解绑流程");
+                throw exception(HOTEL_ROOM_DEVICE_BIND_167);
             }
         }
 

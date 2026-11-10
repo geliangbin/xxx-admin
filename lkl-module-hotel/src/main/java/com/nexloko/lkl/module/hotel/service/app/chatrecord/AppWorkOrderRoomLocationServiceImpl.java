@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.app.chatrecord;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.module.hotel.controller.app.chatrecord.dto.WorkOrderRoomLocationRespDTO;
 import com.nexloko.lkl.module.hotel.controller.app.chatrecord.dto.WorkOrderSessionRespDTO;
@@ -70,7 +74,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
                 .last("LIMIT 1"));
 
         if (room == null) {
-            throw new RuntimeException("房间不存在或不属于当前门店");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_431);
         }
 
         Long count = roomExtensionMapper.selectCount(new LambdaQueryWrapper<RoomExtensionDO>()
@@ -82,7 +86,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
                 .eq(RoomExtensionDO::getDeleted, false));
 
         if (count != null && count > 0) {
-            throw new RuntimeException("已在处理中，不能重复申请");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_432);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -92,7 +96,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
 
         int insertExtensionCount = roomExtensionMapper.insert(roomExtension);
         if (insertExtensionCount <= 0 || roomExtension.getId() == null) {
-            throw new RuntimeException("保存客需工单失败");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_433);
         }
 
         ChatRecordDO chatRecord = new ChatRecordDO();
@@ -116,7 +120,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
 
         int insertChatCount = chatRecordMapper.insert(chatRecord);
         if (insertChatCount <= 0) {
-            throw new RuntimeException("保存聊天记录失败");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_434);
         }
     }
 
@@ -126,10 +130,10 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
     @Override
     public List<WorkOrderRoomLocationRespDTO> getRoomLocationByPhone(Long storeId, String phone) {
         if (storeId == null) {
-            throw new RuntimeException("门店ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_435);
         }
         if (!StringUtils.hasText(phone)) {
-            throw new RuntimeException("手机号不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_436);
         }
 
         String queryPhone = phone.trim();
@@ -197,7 +201,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
     @Override
     public WorkOrderRoomLocationRespDTO getRoomLocationByChatId(Long chatId) {
         if (chatId == null) {
-            throw new RuntimeException("聊天记录ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_437);
         }
 
         ChatRecordDO chatRecord = chatRecordMapper.selectById(chatId);
@@ -238,7 +242,7 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
     @Override
     public List<WorkOrderSessionRespDTO> getWorkOrderSessionList(Long storeId, String keyword) {
         if (storeId == null) {
-            throw new RuntimeException("门店ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_435);
         }
 
         List<RoomExtensionDO> extensionList = roomExtensionMapper.selectList(new LambdaQueryWrapper<RoomExtensionDO>()
@@ -323,27 +327,27 @@ public class AppWorkOrderRoomLocationServiceImpl implements AppWorkOrderRoomLoca
      */
     private void checkAddRoomExtensionParam(RoomExtensionDO roomExtension) {
         if (roomExtension == null) {
-            throw new RuntimeException("请求参数不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_438);
         }
 
         if (roomExtension.getStoreId() == null) {
-            throw new RuntimeException("门店ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_435);
         }
 
         if (roomExtension.getOrderId() == null) {
-            throw new RuntimeException("订单ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_439);
         }
 
         if (roomExtension.getRoomId() == null) {
-            throw new RuntimeException("房间ID不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_440);
         }
 
         if (roomExtension.getType() == null) {
-            throw new RuntimeException("客需类型不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_441);
         }
 
         if (!StringUtils.hasText(roomExtension.getSubmitPhone())) {
-            throw new RuntimeException("提交人手机号不能为空");
+            throw exception(HOTEL_APP_WORK_ORDER_ROOM_LOCATION_442);
         }
     }
 

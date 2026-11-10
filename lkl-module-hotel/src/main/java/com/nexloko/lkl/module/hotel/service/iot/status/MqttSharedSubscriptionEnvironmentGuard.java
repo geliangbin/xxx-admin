@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.status;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -75,7 +79,7 @@ public class MqttSharedSubscriptionEnvironmentGuard implements ApplicationRunner
 
     private void handleMismatch(String message) {
         if (Boolean.TRUE.equals(heartbeatProperties.getFailOnSharedGroupMismatch())) {
-            throw new IllegalStateException(message);
+            throw exception(HOTEL_MQTT_SHARED_SUBSCRIPTION_ENVIRONMENT_GUARD_241, message);
         }
         log.error("[MQTT共享订阅环境校验][失败] {}", message);
     }

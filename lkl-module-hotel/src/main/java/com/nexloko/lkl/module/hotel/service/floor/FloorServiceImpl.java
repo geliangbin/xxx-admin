@@ -854,7 +854,7 @@ public class FloorServiceImpl implements FloorService {
     private String normalizeProtocolFloorBitNumber(String rawBitNumber) {
         try {
             return ProtocolBitNumberUtils.normalizeOrdinal(rawBitNumber, ProtocolBitNumberUtils.MAX_FLOOR_BIT_NUMBER);
-        } catch (IllegalArgumentException ex) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
             throw exception(FLOOR_BIT_NUMBER_RANGE_ERROR);
         }
     }

@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.storegateway;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.storegateway.vo.StoreGatewayPositionPageReqVO;
@@ -45,7 +49,7 @@ public class StoreGatewayPositionManageService {
 
     private void requireStore(Long storeId) {
         if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
-            throw new IllegalArgumentException("当前账号无该门店操作权限");
+            throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_181);
         }
     }
 
@@ -91,18 +95,18 @@ public class StoreGatewayPositionManageService {
         requireStore(req.getStoreId());
         LambdaQueryWrapper<RoomDeviceBindDO> wrapper = base(req.getStoreId());
         String keyword = req.getKeyword() == null ? "" : req.getKeyword().trim();
-        if (keyword.length() > 100) throw new IllegalArgumentException("搜索关键词过长");
+        if (keyword.length() > 100) throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_182);
         Set<Long> eligibleIds = null;
         LambdaQueryWrapper<DeviceDO> dq = new LambdaQueryWrapper<DeviceDO>()
                 .eq(DeviceDO::getDeviceType, 7).eq(DeviceDO::getDeleted, false);
         boolean filteredDevice = false;
         if (req.getOnlineStatus() != null) {
-            if (req.getOnlineStatus() != 0 && req.getOnlineStatus() != 1) throw new IllegalArgumentException("在线状态不合法");
+            if (req.getOnlineStatus() != 0 && req.getOnlineStatus() != 1) throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_183);
             dq.eq(DeviceDO::getOnlineStatus, req.getOnlineStatus()); filteredDevice = true;
         }
         if (req.getSubType() != null && !req.getSubType().trim().isEmpty()) {
             String subtype = req.getSubType().trim().toUpperCase(Locale.ROOT);
-            if (!"BLE".equals(subtype) && !"WIFI".equals(subtype)) throw new IllegalArgumentException("网关类型不合法");
+            if (!"BLE".equals(subtype) && !"WIFI".equals(subtype)) throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_184);
             dq.eq(DeviceDO::getHardwareVersion, "BLE".equals(subtype) ? "51" : "50"); filteredDevice = true;
         }
         if (filteredDevice) {
@@ -212,11 +216,11 @@ public class StoreGatewayPositionManageService {
         requireStore(storeId);
         String type = subType == null ? "" : subType.trim().toUpperCase(Locale.ROOT);
         if (!type.isEmpty() && GatewaySubTypeEnum.fromCode(type) == null) {
-            throw new IllegalArgumentException("仅支持全部类型、WiFi 网关或蓝牙网关");
+            throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_185);
         }
         String raw = keyword == null ? "" : keyword.trim();
         if (raw.length() < 4 || raw.length() > 100) {
-            throw new IllegalArgumentException("请输入 4 至 100 位 MAC、SN、设备名称或产品名称");
+            throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_186);
         }
         // 不能从中文产品名称提取 A-F 拼凑 MAC 关键字，以免出现无关命中。
         String macKey = raw.matches("[0-9a-fA-F:：\\-\\s]+")
@@ -358,7 +362,7 @@ public class StoreGatewayPositionManageService {
                 || !Integer.valueOf(7).equals(bind.getDeviceType())
                 || !"GATEWAY".equals(bind.getBindRole())
                 || (bind.getRoomId() != null && bind.getRoomId() != 0L)) {
-            throw new IllegalArgumentException("网关绑定已改变，请刷新后操作");
+            throw exception(HOTEL_STORE_GATEWAY_POSITION_MANAGE_187);
         }
         roomDeviceBindService.unbindGatewayFromStore(bindId);
     }

@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.dashboard;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardOverviewRespVO;
@@ -11,8 +15,8 @@ import com.nexloko.lkl.module.hotel.controller.admin.dashboard.vo.DashboardDetai
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
+
+
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.NotifyRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.chatrecord.ChatRecordDO;
@@ -508,7 +512,7 @@ public class DashboardServiceImpl implements DashboardService {
     /** 店铺权限使用当前后台的门店授权规则，不允许仅凭 storeId 横向读取其他门店。 */
     private void verifyStoreAccess(Long storeId) {
         if (storeId == null || !userStoreService.getLoginAuthorizedStoreIds().contains(storeId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该门店数据");
+            throw exception(HOTEL_DASHBOARD_118);
         }
     }
 
@@ -519,7 +523,7 @@ public class DashboardServiceImpl implements DashboardService {
         // 仅允许轻量关键词查询；分页在过滤后执行，确保 total 与列表一致。
         String normalizedKeyword = keyword == null ? null : keyword.trim();
         if (normalizedKeyword != null && normalizedKeyword.length() > 64) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "关键词不能超过64字符");
+            throw exception(HOTEL_DASHBOARD_119);
         }
         final String search = normalizedKeyword != null && !normalizedKeyword.isEmpty() ? normalizedKeyword : null;
         int pn = pageNo == null ? 1 : Math.max(1, pageNo);
@@ -670,7 +674,7 @@ public class DashboardServiceImpl implements DashboardService {
                     : dashboardMessageMapper.selectMessages(storeId, unreadOnly, search, offset, ps);
             return pageDetails(storeId, result, total, items);
         }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的首页详情类型");
+        throw exception(HOTEL_DASHBOARD_120);
     }
 
     @Override
@@ -679,19 +683,19 @@ public class DashboardServiceImpl implements DashboardService {
             Long recordId, LocalDateTime beginTime, LocalDateTime endTime, Integer senderType) {
         verifyStoreAccess(storeId);
         if (status != null && status != 0 && status != 1 && status != 2) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息状态");
+            throw exception(HOTEL_DASHBOARD_121);
         }
         if (source != null && !source.isEmpty() && !"CHAT_RECORD".equals(source) && !"MESSAGE".equals(source)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息来源");
+            throw exception(HOTEL_DASHBOARD_122);
         }
         if (senderType != null && senderType != 0 && senderType != 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的消息方向");
+            throw exception(HOTEL_DASHBOARD_123);
         }
         if (recordId != null && recordId <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "记录ID必须大于0");
+            throw exception(HOTEL_DASHBOARD_124);
         }
         if (beginTime != null && endTime != null && beginTime.isAfter(endTime)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "开始时间不能晚于结束时间");
+            throw exception(HOTEL_DASHBOARD_125);
         }
         if (source != null && source.isEmpty()) source = null;
         String search = normalizeChatFilter(keyword, 64, "关键词");
@@ -717,7 +721,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (raw == null || raw.trim().isEmpty()) return null;
         String value = raw.trim();
         if (value.length() > limit) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, name + "长度不能超过" + limit + "字符");
+            throw exception(HOTEL_DASHBOARD_126, name, limit);
         }
         return value;
     }

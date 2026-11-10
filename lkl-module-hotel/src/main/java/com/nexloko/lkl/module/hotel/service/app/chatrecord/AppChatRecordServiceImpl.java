@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.app.chatrecord;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
@@ -643,10 +645,10 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
     @Transactional(rollbackFor = Exception.class)
     public void markMessageAsRead(Long id, Long storeId) {
         if (id == null) {
-            throw new IllegalArgumentException("消息ID不能为空");
+            throw exception(HOTEL_APP_CHAT_RECORD_427);
         }
         if (storeId == null) {
-            throw new IllegalArgumentException("门店ID不能为空");
+            throw exception(HOTEL_APP_CHAT_RECORD_428);
         }
 
         ChatRecordDO record = chatRecordMapper.selectOne(
@@ -656,7 +658,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
                         .last("LIMIT 1")
         );
         if (record == null) {
-            throw new IllegalArgumentException("消息不存在或不属于当前门店");
+            throw exception(HOTEL_APP_CHAT_RECORD_429);
         }
 
         if (Objects.equals(record.getStatus(), 1)) {
@@ -688,7 +690,7 @@ public class AppChatRecordServiceImpl implements AppChatRecordService {
                         1, 0, "app-message-concurrent-idempotent");
                 return;
             }
-            throw new IllegalArgumentException("消息不存在、状态异常，或不属于当前门店");
+            throw exception(HOTEL_APP_CHAT_RECORD_430);
         }
 
         pushStatusChangedAfterCommit(id, storeId, record.getOrderId(), record.getPhone(),

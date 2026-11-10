@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -264,7 +268,7 @@ public class UplinkEventLogService {
                         context.getLogTypeHex(), context.getLogSubTypeHex(), sameLogId.getId(),
                         Integer.toHexString(Objects.hashCode(sameLogId.getRawPayloadHex())),
                         Integer.toHexString(Objects.hashCode(context.getRawPayloadHex())));
-                throw new IllegalStateException("同一会话logId已被不同原始报文使用；需要核对硬件流水号，若确属合法新事件则应用V2帧指纹唯一键", ex);
+                throw exceptionWithCause(HOTEL_UPLINK_EVENT_LOG_235, ex);
             }
             // 同一原始帧不存在、五元组也不存在：可能还有其他旧版唯一索引、软删除历史行或不相关唯一键。
             log.error("[自有网关上行][无法归类的唯一键冲突] gateway={}, sessionEpoch={}, logId={}, type={}/{}, "
@@ -272,7 +276,7 @@ public class UplinkEventLogService {
                     context.getGatewayMac(), mqttSessionEpoch, context.getLogIdHex(),
                     context.getLogTypeHex(), context.getLogSubTypeHex(),
                     Integer.toHexString(Objects.hashCode(context.getRawPayloadHex())), ex);
-            throw new IllegalStateException("上行事件撞到非幂等数据库唯一约束，请检查实际索引及冲突记录", ex);
+            throw exceptionWithCause(HOTEL_UPLINK_EVENT_LOG_236, ex);
         }
     }
 

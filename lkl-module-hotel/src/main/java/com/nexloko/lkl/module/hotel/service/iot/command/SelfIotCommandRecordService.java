@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
@@ -32,23 +36,23 @@ public class SelfIotCommandRecordService {
 
     @Transactional(rollbackFor = Exception.class)
     public SelfIotCommandDO createAndDispatch(SelfIotCommandDO command) {
-        if (command == null) throw new IllegalArgumentException("command不能为空");
-        if (command.getProtocolCommandId() == null) throw new IllegalArgumentException("protocolCommandId不能为空");
-        if (StrUtil.isBlank(command.getGatewayMac())) throw new IllegalArgumentException("gatewayMac不能为空");
-        if (StrUtil.isBlank(command.getCommandType())) throw new IllegalArgumentException("commandType不能为空");
+        if (command == null) throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_242);
+        if (command.getProtocolCommandId() == null) throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_243);
+        if (StrUtil.isBlank(command.getGatewayMac())) throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_244);
+        if (StrUtil.isBlank(command.getCommandType())) throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_245);
 
         // 业务命令仍保持原来的“必须关联正式设备”约束；MQTT 调试命令只验证协议和 MQTT 通道，
         // 不要求房间绑定，也不要求 h_device 主数据一定已经建立。这样调试台可以直接用真实网关/MQTT.fx 联调。
         if (StrUtil.isBlank(command.getSourceType())) command.setSourceType(CommandAckPolicyResolver.SOURCE_BUSINESS);
         boolean debugCommand = CommandAckPolicyResolver.SOURCE_DEBUG.equalsIgnoreCase(command.getSourceType());
         if (!debugCommand && command.getDeviceId() == null) {
-            throw new IllegalArgumentException("deviceId不能为空，正式业务命令必须关联设备主数据");
+            throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_246);
         }
         if (StrUtil.isBlank(command.getDeviceMac())) {
             if (debugCommand) {
                 command.setDeviceMac(command.getGatewayMac());
             } else {
-                throw new IllegalArgumentException("deviceMac不能为空");
+                throw exception(HOTEL_SELF_IOT_COMMAND_RECORD_247);
             }
         }
 

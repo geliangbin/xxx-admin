@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.room;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -1144,19 +1146,19 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 String roomUniqueKey = store.getId() + "_" + normalizeRoomIdentifierKey(item.getNum());
                 if (!excelIdentifierUniqueSet.add(roomUniqueKey)) {
                     log.warn("[importRoomList] Excel内房间号/别名冲突，rowNum={}, roomNum={}", rowNum, item.getNum());
-                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间号已在本次导入中被占用【" + item.getNum() + "】");
+                    throw exception(HOTEL_ROOM_127, rowNum, item.getNum());
                 }
 
                 String nickUniqueKey = store.getId() + "_" + normalizeRoomIdentifierKey(item.getNickNum());
                 if (!roomUniqueKey.equals(nickUniqueKey) && !excelIdentifierUniqueSet.add(nickUniqueKey)) {
                     log.warn("[importRoomList] Excel内房间别名/房间号冲突，rowNum={}, nickNum={}", rowNum, item.getNickNum());
-                    throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间别名已在本次导入中被占用【" + item.getNickNum() + "】");
+                    throw exception(HOTEL_ROOM_128, rowNum, item.getNickNum());
                 }
 
                 if (StrUtil.isNotBlank(item.getDeviceId())) {
                     if (!excelDeviceUniqueSet.add(item.getDeviceId())) {
                         log.warn("[importRoomList] Excel内设备ID重复，rowNum={}, deviceId={}", rowNum, item.getDeviceId());
-                        throw new IllegalArgumentException("第" + rowNum + "行导入失败：Excel 中绑定设备ID重复【" + item.getDeviceId() + "】");
+                        throw exception(HOTEL_ROOM_129, rowNum, item.getDeviceId());
                     }
                 }
 
@@ -1190,7 +1192,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     // 已存在
                     if (!Boolean.TRUE.equals(updateSupport)) {
                         log.warn("[importRoomList] 导入失败，房间号已存在且不支持更新，rowNum={}, roomNum={}", rowNum, item.getNum());
-                        throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间号已存在【" + item.getNum() + "】");
+                        throw exception(HOTEL_ROOM_130, rowNum, item.getNum());
                     }
 
                     validateRoomIdentifierUnique(existsRoom.getId(), store.getId(), item.getNum(), true);
@@ -1557,11 +1559,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
         if (CollUtil.isEmpty(stores)) {
             log.warn("[getStoreByImport] 导入解析失败，门店不存在，rowNum={}, storeName={}", rowNum, storeName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：门店不存在【" + storeName + "】");
+            throw exception(HOTEL_ROOM_131, rowNum, storeName);
         }
         if (stores.size() > 1) {
             log.warn("[getStoreByImport] 导入解析失败，存在多个同名门店，rowNum={}, storeName={}", rowNum, storeName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：系统存在多个同名门店【" + storeName + "】");
+            throw exception(HOTEL_ROOM_132, rowNum, storeName);
         }
 
         StoreDO store = stores.get(0);
@@ -1583,12 +1585,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (CollUtil.isEmpty(builds)) {
             log.warn("[getBuildByStoreAndName] 导入解析失败，楼栋不存在，rowNum={}, storeId={}, buildName={}",
                     rowNum, storeId, buildName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：所属楼栋不存在【" + buildName + "】");
+            throw exception(HOTEL_ROOM_133, rowNum, buildName);
         }
         if (builds.size() > 1) {
             log.warn("[getBuildByStoreAndName] 导入解析失败，存在多个同名楼栋，rowNum={}, storeId={}, buildName={}",
                     rowNum, storeId, buildName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：系统存在多个同名楼栋【" + buildName + "】");
+            throw exception(HOTEL_ROOM_134, rowNum, buildName);
         }
 
         return builds.get(0);
@@ -1602,12 +1604,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (CollUtil.isEmpty(floors)) {
             log.warn("[getFloorByBuildAndName] 导入解析失败，楼层不存在，rowNum={}, buildId={}, floorName={}",
                     rowNum, buildId, floorName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：所属楼层不存在【" + floorName + "】");
+            throw exception(HOTEL_ROOM_135, rowNum, floorName);
         }
         if (floors.size() > 1) {
             log.warn("[getFloorByBuildAndName] 导入解析失败，存在多个同名楼层，rowNum={}, buildId={}, floorName={}",
                     rowNum, buildId, floorName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：系统存在多个同名楼层【" + floorName + "】");
+            throw exception(HOTEL_ROOM_136, rowNum, floorName);
         }
 
         return floors.get(0);
@@ -1621,12 +1623,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (CollUtil.isEmpty(roomTypes)) {
             log.warn("[getRoomTypeByStoreAndName] 导入解析失败，房型不存在，rowNum={}, storeId={}, typeName={}",
                     rowNum, storeId, typeName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：房间类型不存在【" + typeName + "】");
+            throw exception(HOTEL_ROOM_137, rowNum, typeName);
         }
         if (roomTypes.size() > 1) {
             log.warn("[getRoomTypeByStoreAndName] 导入解析失败，存在多个同名房型，rowNum={}, storeId={}, typeName={}",
                     rowNum, storeId, typeName);
-            throw new IllegalArgumentException("第" + rowNum + "行导入失败：系统存在多个同名房型【" + typeName + "】");
+            throw exception(HOTEL_ROOM_138, rowNum, typeName);
         }
 
         return roomTypes.get(0);
@@ -1639,14 +1641,14 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     private void validateTextRequired(String value, String message) {
         if (StrUtil.isBlank(value)) {
             log.warn("[validateTextRequired] 校验失败，message={}", message);
-            throw new IllegalArgumentException(message);
+            throw exception(HOTEL_ROOM_139, message);
         }
     }
 
     private void validateTextLength(String value, int maxLength, String message) {
         if (StrUtil.isNotBlank(value) && value.trim().length() > maxLength) {
             log.warn("[validateTextLength] 校验失败，value={}, maxLength={}, message={}", value, maxLength, message);
-            throw new IllegalArgumentException(message);
+            throw exception(HOTEL_ROOM_139, message);
         }
     }
 

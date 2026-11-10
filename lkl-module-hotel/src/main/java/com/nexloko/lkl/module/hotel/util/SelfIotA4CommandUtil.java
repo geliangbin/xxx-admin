@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Locale;
@@ -154,7 +160,7 @@ public final class SelfIotA4CommandUtil {
         String cmdHex = cleanHex(header);
         String bodyHex = cleanHex(body);
         if ((cmdHex.length() & 1) != 0 || (bodyHex.length() & 1) != 0) {
-            throw new IllegalArgumentException("HEX长度必须是偶数，header=" + header + ", body=" + body);
+            throw exception(HOTEL_SELF_IOT_A4_COMMAND_009, header, body);
         }
         try {
             MessageDigest md5 = MessageDigest.getInstance("MD5");
@@ -167,7 +173,7 @@ public final class SelfIotA4CommandUtil {
             }
             return String.format(Locale.ROOT, "%02X", sum % 0xFF);
         } catch (Exception e) {
-            throw new IllegalStateException("小指令校验位计算失败：" + e.getMessage(), e);
+            throw exceptionWithCause(HOTEL_SELF_IOT_A4_COMMAND_010, e);
         }
     }
 
@@ -178,7 +184,7 @@ public final class SelfIotA4CommandUtil {
     public static String checksumXor(String hex) {
         String value = cleanHex(hex);
         if (value.length() < 2) {
-            throw new IllegalArgumentException("HEX内容不能为空，value=" + hex);
+            throw exception(HOTEL_SELF_IOT_A4_COMMAND_011, hex);
         }
         return checksumMd5AsciiSumMod255(value.substring(0, 2), value.substring(2));
     }
@@ -217,7 +223,7 @@ public final class SelfIotA4CommandUtil {
         String hex = cleanHex(value);
         int targetLen = byteLen * 2;
         if (hex.length() > targetLen) {
-            throw new IllegalArgumentException(fieldName + "长度超过" + byteLen + "字节，value=" + value);
+            throw exception(HOTEL_SELF_IOT_A4_COMMAND_012, fieldName, byteLen, value);
         }
         while (hex.length() < targetLen) {
             hex = "0" + hex;

@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.protocol;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
@@ -66,7 +70,7 @@ public final class LklGatewayBleProtocol {
                 return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
                         0xF0, 0x04, concat(new byte[]{(byte) marker}, macBytes(childMac)));
             }
-            throw new IllegalArgumentException("apply_config 未指定 F004 子设备配置，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex");
+            throw exception(HOTEL_LKL_GATEWAY_BLE_443);
         }
         if ("unbind_child".equals(action)) {
             // 当前协议约定：解绑 BLE 直连门锁使用 F0/04，content 固定为：
@@ -82,11 +86,11 @@ public final class LklGatewayBleProtocol {
                     payloadMap == null ? null : payloadMap.get("bleCommandHex"),
                     payloadMap == null ? null : payloadMap.get("passthroughHex"));
             if (StrUtil.isBlank(commandHex)) {
-                throw new IllegalArgumentException(action + " 必须提供真实门锁BLE协议payload：lockCommandHex/bleCommandHex；不能只发送门锁MAC");
+                throw exception(HOTEL_LKL_GATEWAY_BLE_444, action);
             }
             byte[] lockCommand = LklHexUtils.fromHex(commandHex);
             if (lockCommand.length == 0) {
-                throw new IllegalArgumentException(action + " 的门锁BLE协议payload不能为空");
+                throw exception(HOTEL_LKL_GATEWAY_BLE_445, action);
             }
             return buildBlePassthroughDownlink(gatewayMac, commandId, targetMac, lockCommand);
         }
@@ -94,7 +98,7 @@ public final class LklGatewayBleProtocol {
             String target = normalizeMac(targetMac);
             String gateway = normalizeMac(gatewayMac);
             if (target != null && !target.equals(gateway)) {
-                throw new UnsupportedOperationException("协议文档未确认F1/01对子设备的MAC寻址格式，已禁止自动拼接MAC+state");
+                throw exception(HOTEL_LKL_GATEWAY_BLE_446);
             }
             byte state = "turn_on".equals(action) ? (byte) 0x01 : (byte) 0x00;
             return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId,
@@ -120,13 +124,12 @@ public final class LklGatewayBleProtocol {
                 target = gateway;
             }
             if (!gateway.equals(target)) {
-                throw new UnsupportedOperationException(
-                        "当前协议PDF只定义网关/WIFI主控F1/09 OTA，未定义子设备OTA寻址/透传格式；已禁止误发升级指令");
+                throw exception(HOTEL_LKL_GATEWAY_BLE_447);
             }
             byte[] content = buildOtaVersionContent(payloadMap);
             return LklGatewayMqttFrameCodec.buildDownlink(gatewayMac, commandId, 0xF1, 0x09, content);
         }
-        throw new IllegalArgumentException("当前action没有默认MQTT协议映射，请在payload中传frameHex，或传cmdTypeHex/cmdSubTypeHex/contentHex: action=" + action);
+        throw exception(HOTEL_LKL_GATEWAY_BLE_448, action);
     }
 
 
@@ -140,11 +143,11 @@ public final class LklGatewayBleProtocol {
                                                      String childMac, byte[] childCommand) {
         byte[] command = childCommand == null ? new byte[0] : Arrays.copyOf(childCommand, childCommand.length);
         if (command.length == 0) {
-            throw new IllegalArgumentException("F3/01门锁透传命令不能为空");
+            throw exception(HOTEL_LKL_GATEWAY_BLE_449);
         }
         // MQTT下行 len 为1B，F3/01还要占用6B门锁MAC，因此门锁透传正文最多249B。
         if (command.length > 249) {
-            throw new IllegalArgumentException("F3/01门锁透传命令超过249字节，实际=" + command.length);
+            throw exception(HOTEL_LKL_GATEWAY_BLE_450, command.length);
         }
         return LklGatewayMqttFrameCodec.buildDownlink(
                 gatewayMac, commandId, 0xF3, 0x01, concat(macBytes(childMac), command));
@@ -153,10 +156,10 @@ public final class LklGatewayBleProtocol {
     /** F3/01 wire content = 6B lock MAC + 1..249B full lock command. */
     public static void validateBlePassthroughContent(byte[] content) {
         if (content == null || content.length < 7) {
-            throw new IllegalArgumentException("F3/01必须包含目标门锁MAC(6B)和完整门锁内部指令，不能只发送MAC");
+            throw exception(HOTEL_LKL_GATEWAY_BLE_451);
         }
         if (content.length > 255) {
-            throw new IllegalArgumentException("F3/01 content不能超过255字节");
+            throw exception(HOTEL_LKL_GATEWAY_BLE_452);
         }
     }
 
@@ -169,12 +172,11 @@ public final class LklGatewayBleProtocol {
      */
     public static void validateF005SearchBroadcastContent(byte[] content) {
         if (content == null || content.length != 7) {
-            throw new IllegalArgumentException("F0/05 content必须是7字节：1B搜索槽位 + 6B从机MAC，实际="
-                    + (content == null ? 0 : content.length) + "B");
+            throw exception(HOTEL_LKL_GATEWAY_BLE_453, (content == null ? 0 : content.length));
         }
         int slot = unsigned(content[0]);
         if (slot < MIN_F005_SEARCH_SLOT || slot > MAX_F005_SEARCH_SLOT) {
-            throw new IllegalArgumentException("F0/05搜索槽位必须为01~2A，实际=" + oneByteHex(content[0]));
+            throw exception(HOTEL_LKL_GATEWAY_BLE_454, oneByteHex(content[0]));
         }
     }
 
@@ -202,7 +204,7 @@ public final class LklGatewayBleProtocol {
             positionNo = 1;
         }
         if (positionNo < 1 || positionNo > MAX_F004_DIRECT_LOCK_SLOTS) {
-            throw new IllegalArgumentException("F004直连门锁位置必须为1~" + MAX_F004_DIRECT_LOCK_SLOTS + "，实际=" + positionNo);
+            throw exception(HOTEL_LKL_GATEWAY_BLE_455, MAX_F004_DIRECT_LOCK_SLOTS, positionNo);
         }
         return positionNo;
     }
@@ -224,7 +226,7 @@ public final class LklGatewayBleProtocol {
             return new byte[]{(byte) (versionByte & 0xFF)};
         }
 
-        throw new IllegalArgumentException("OTA缺少固件版本：F1/09 的 1B content 必须由 version.version 转换，例如 v2.3 -> 0x23");
+        throw exception(HOTEL_LKL_GATEWAY_BLE_456);
     }
 
     private static Integer integerValue(Object value) {
@@ -304,7 +306,7 @@ public final class LklGatewayBleProtocol {
     public static byte[] macBytes(String mac) {
         String value = normalizeMac(mac);
         if (value == null || value.length() != 12) {
-            throw new IllegalArgumentException("MAC必须是6字节/12位HEX: " + mac);
+            throw exception(HOTEL_LKL_GATEWAY_BLE_457, mac);
         }
         return LklHexUtils.fromHex(value);
     }
@@ -315,7 +317,7 @@ public final class LklGatewayBleProtocol {
             out.write(first == null ? new byte[0] : first);
             out.write(second == null ? new byte[0] : second);
         } catch (Exception ex) {
-            throw new IllegalStateException(ex);
+            throw exception(HOTEL_LKL_GATEWAY_BLE_458, ex);
         }
         return out.toByteArray();
     }

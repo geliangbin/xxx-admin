@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.IdUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
@@ -105,7 +109,7 @@ public class SelfGatewayLockLogProjectionService {
         GatewayBleLockLogDecoder.Parsed decoded;
         try {
             decoded = GatewayBleLockLogDecoder.decode(event.getContentHex());
-        } catch (IllegalArgumentException ex) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
             log.warn("[门锁日志][协议非法，已隔离][eventId={}, reason={}]",event.getId(),ex.getMessage());
             return 3;
         }
@@ -225,7 +229,7 @@ public class SelfGatewayLockLogProjectionService {
             Query q = Query.query(Criteria.where("gateway_uplink_event_id").is(event.getId()));
             org.bson.Document doc = mongoTemplate.findOne(q, org.bson.Document.class, COLLECTION);
             if (doc == null || !(doc.get("id") instanceof Number)) {
-                throw new IllegalStateException("Mongo日志不存在，禁止生成飞房告警");
+                throw exception(HOTEL_SELF_GATEWAY_LOCK_LOG_PROJECTION_227);
             }
             LogDO logDO = new LogDO();
             logDO.setId(((Number) doc.get("id")).longValue());

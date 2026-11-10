@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrame;
 import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 
@@ -99,7 +103,7 @@ public class DownlinkCommandContext {
 
     public static DownlinkCommandContext from(String topic, LklGatewayMqttFrame frame) {
         if (frame == null || !frame.isDownlink()) {
-            throw new IllegalArgumentException("只允许构建0x50下行帧日志上下文");
+            throw exception(HOTEL_DOWNLINK_COMMAND_CONTEXT_233);
         }
         DownlinkCommandContext context = new DownlinkCommandContext();
         context.topic = topic;

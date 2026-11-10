@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.dal.mongo.gatewaylog;
 
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
@@ -75,7 +79,7 @@ public class GatewayLogRepository {
         } catch (RuntimeException failure) {
             log.error("[gateway-audit][SIMULATION_MATCH_FAILED][topic={},simulationIngestId={},ingestId={}]",
                     topic, simulationIngestId, uplinkIngestId, failure);
-            throw new IllegalStateException("MongoDB模拟消息关联失败，已阻止该上行进入真实业务处理", failure);
+            throw exceptionWithCause(HOTEL_GATEWAY_LOG_090, failure);
         }
     }
 

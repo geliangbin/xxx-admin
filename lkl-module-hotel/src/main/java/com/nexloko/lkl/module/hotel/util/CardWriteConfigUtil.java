@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 
 import java.text.SimpleDateFormat;
@@ -51,7 +57,7 @@ public final class CardWriteConfigUtil {
             return DEFAULT_CARD_SECTOR;
         }
         if (sector < 1 || sector > 15) {
-            throw new IllegalArgumentException("写卡扇区必须在 1 到 15 之间");
+            throw exception(HOTEL_CARD_WRITE_CONFIG_018);
         }
         return sector;
     }
@@ -68,7 +74,7 @@ public final class CardWriteConfigUtil {
             return DEFAULT_CARD_SECTOR_PWD;
         }
         if (hex.length() != 12 && hex.length() != 16) {
-            throw new IllegalArgumentException("写卡扇区密码必须是 12 位或 16 位 HEX");
+            throw exception(HOTEL_CARD_WRITE_CONFIG_019);
         }
         return hex;
     }
@@ -82,7 +88,7 @@ public final class CardWriteConfigUtil {
             return null;
         }
         if (hex.length() != BASE_ID_HEX_LENGTH) {
-            throw new IllegalArgumentException("baseId 必须是 8 位 HEX");
+            throw exception(HOTEL_CARD_WRITE_CONFIG_020);
         }
         return hex;
     }
@@ -96,7 +102,7 @@ public final class CardWriteConfigUtil {
         try {
             return LockUtil2.getUTCDateTime(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
         } catch (Exception e) {
-            throw new IllegalStateException("生成 baseId 失败：" + e.getMessage(), e);
+            throw exceptionWithCause(HOTEL_CARD_WRITE_CONFIG_021, e);
         }
     }
 

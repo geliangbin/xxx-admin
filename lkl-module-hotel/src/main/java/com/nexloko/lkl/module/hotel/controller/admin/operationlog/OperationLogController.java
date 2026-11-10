@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.controller.admin.operationlog;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageParam;
@@ -22,8 +26,8 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+
+
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -183,16 +187,14 @@ public class OperationLogController {
         pageReqVO.setPageSize(1);
         PageResult<OperationLogPageRespVO> preview = operationLogService.getOperationLogPage(pageReqVO);
         if (preview.getTotal() > MAX_EXPORT_ROWS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "导出记录超过 " + MAX_EXPORT_ROWS + " 条，请先通过订单ID或操作类型缩小范围");
+            throw exception(HOTEL_OPERATION_LOG_032, MAX_EXPORT_ROWS);
         }
 
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<OperationLogPageRespVO> rows = operationLogService.getOperationLogPage(pageReqVO).getList();
         // 与首轮计数之间可能新增日志；二次检查避免竞态下出现意外超量。
         if (rows.size() > MAX_EXPORT_ROWS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "导出记录超过 " + MAX_EXPORT_ROWS + " 条，请缩小筛选范围");
+            throw exception(HOTEL_OPERATION_LOG_033, MAX_EXPORT_ROWS);
         }
         List<OperationLogExportRespVO> exportRows = rows.stream()
                 .map(OperationLogExportRespVO::from).collect(Collectors.toList());

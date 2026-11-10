@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.beancomm;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -928,7 +932,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
             int bytes = countHexBytes(result.commandHex);
             if (bytes != PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
-                throw new IllegalStateException("10字节A4干接点开门指令长度错误，实际=" + bytes + "字节，data=" + result.commandHex);
+                throw exception(HOTEL_BEANCOMM_OPEN_188, bytes, result.commandHex);
             }
             return result;
         } catch (Exception e) {
@@ -993,7 +997,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         String commandHex = LockUtil2.cmdA4DryContactOpen10(messageId, validUtcTime, functionMode).toLowerCase(Locale.ROOT);
         int bytes = countHexBytes(commandHex);
         if (bytes != PLUG_CARD_PASSTHROUGH_MAX_BYTES) {
-            throw new IllegalStateException("10字节A4干接点开门指令长度错误，实际=" + bytes + "字节，data=" + commandHex);
+            throw exception(HOTEL_BEANCOMM_OPEN_188, bytes, commandHex);
         }
         return commandHex;
     }
@@ -1013,7 +1017,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
 
             int bytes = countHexBytes(result.commandHex);
             if (bytes != GATEWAY_TIME_SYNC_MAX_BYTES) {
-                throw new IllegalStateException("9字节A0对时指令长度错误，实际=" + bytes + "字节，data=" + result.commandHex);
+                throw exception(HOTEL_BEANCOMM_OPEN_189, bytes, result.commandHex);
             }
             return result;
         } catch (Exception e) {

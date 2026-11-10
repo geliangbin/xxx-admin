@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.status;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceSessionDO;
@@ -156,7 +158,7 @@ public class GatewayOnlineGuardService {
         if ("DEVICE_NOT_GATEWAY".equals(snapshot.getStatusCode())) {
             log.warn("[网关在线校验][类型错误][禁止下发][gatewayMac={}, statusMessage={}]",
                     snapshot.getGatewayMac(), snapshot.getStatusMessage());
-            throw new IllegalArgumentException(snapshot.getStatusMessage());
+            throw exception(HOTEL_GATEWAY_ONLINE_GUARD_237, snapshot.getStatusMessage());
         }
         if (snapshot.isOnline()) {
             return snapshot;

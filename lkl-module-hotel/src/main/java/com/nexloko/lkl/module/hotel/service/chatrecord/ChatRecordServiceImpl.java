@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.chatrecord;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.collection.CollUtil;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
@@ -673,10 +675,10 @@ public class ChatRecordServiceImpl implements ChatRecordService {
     @Transactional(rollbackFor = Exception.class)
     public void markMessageAsRead(Long id, Long storeId) {
         if (id == null) {
-            throw new IllegalArgumentException("消息ID不能为空");
+            throw exception(HOTEL_CHAT_RECORD_196);
         }
         if (storeId == null) {
-            throw new IllegalArgumentException("门店ID不能为空");
+            throw exception(HOTEL_CHAT_RECORD_197);
         }
 
         // 先查询业务路由字段。状态事件需要 orderId + phone，其他在线管理端才能精确刷新对应房间。
@@ -686,7 +688,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         .eq(ChatRecordDO::getStoreId, storeId)
                         .last("LIMIT 1"));
         if (record == null) {
-            throw new IllegalArgumentException("消息不存在或不属于当前门店");
+            throw exception(HOTEL_CHAT_RECORD_198);
         }
 
         // 已读消息按幂等成功处理。重复完结、网络重试、多个管理端同时处理时不再抛 500。
@@ -742,7 +744,7 @@ public class ChatRecordServiceImpl implements ChatRecordService {
                         id, storeId);
                 return;
             }
-            throw new IllegalArgumentException("消息不存在、状态异常，或不属于当前门店");
+            throw exception(HOTEL_CHAT_RECORD_199);
         }
 
         pushStatusChangedAfterCommit(

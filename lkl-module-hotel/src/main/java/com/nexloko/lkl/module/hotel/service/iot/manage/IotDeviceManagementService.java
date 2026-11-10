@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.manage;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -208,23 +210,23 @@ public class IotDeviceManagementService {
      */
     public IotDeviceRespVO getRoomGatewayForBinding(Long storeId, Long roomId) {
         if (storeId == null || roomId == null || storeId <= 0 || roomId <= 0) {
-            throw new IllegalArgumentException("必须指定有效的门店ID及房间ID");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_378);
         }
         validateCurrentStorePermission(storeId);
         RoomDeviceBindDO bind = bindMapper.selectActiveGatewayByRoom(storeId, roomId);
         if (bind == null || bind.getDeviceId() == null) {
-            throw new IllegalStateException("房间当前未绑定网关，请先在设备统计绑定网关");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_379);
         }
         DeviceDO gateway = check(bind.getDeviceId());
         if (connectType(gateway) != 2 || !Integer.valueOf(7).equals(gateway.getDeviceType())) {
-            throw new IllegalStateException("房间关联的设备不是有效网关，请检查设备类型和型号");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_380);
         }
         // The active record may have changed between the room statistics request and this lookup.
         RoomDeviceBindDO actual = bindMapper.selectActiveByDeviceId(gateway.getId());
         if (actual == null || !Objects.equals(storeId, actual.getStoreId())
                 || !Objects.equals(roomId, actual.getRoomId())
                 || !Objects.equals(bind.getId(), actual.getId())) {
-            throw new IllegalStateException("网关房间归属已发生变化，请刷新设备统计后重试");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_381);
         }
         return resp(gateway);
     }
@@ -326,9 +328,7 @@ public class IotDeviceManagementService {
         IotProductDO product = checkProduct(req.getProductId());
 
         if (!Objects.equals(d.getModelId(), product.getModelId())) {
-            throw new IllegalArgumentException(
-                    "设备创建后禁止直接切换产品/硬件型号，请新建设备或走设备迁移流程"
-            );
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_382);
         }
 
         String mac = IotMacUtils.normalize(req.getDeviceMac());
@@ -397,20 +397,20 @@ public class IotDeviceManagementService {
             );
             try {
                 if (row == null) {
-                    throw new IllegalArgumentException("导入行不能为空");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_383);
                 }
                 String productKey = StrUtil.trim(row.getProductKey());
                 if (StrUtil.isBlank(productKey)) {
-                    throw new IllegalArgumentException("ProductKey 不能为空");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_384);
                 }
                 IotProductDO product = productMapper.selectByProductKey(productKey);
                 if (product == null || Boolean.TRUE.equals(product.getDeleted())) {
-                    throw new IllegalArgumentException("ProductKey 不存在：" + productKey);
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_385, productKey);
                 }
 
                 String mac = IotMacUtils.normalize(row.getDeviceMac());
                 if (StrUtil.isBlank(mac)) {
-                    throw new IllegalArgumentException("设备MAC不能为空");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_386);
                 }
                 displayName = StrUtil.blankToDefault(StrUtil.trim(row.getDeviceName()), mac);
 
@@ -572,10 +572,10 @@ public class IotDeviceManagementService {
         }
         if (!physicalLocks.isEmpty()) {
             if (physicalLocks.size() != new LinkedHashSet<>(req.getSubIds()).size()) {
-                throw new IllegalArgumentException("同批次不能混合BLE门锁与逻辑子设备，请分两次执行以免MQTT与平台事务状态不一致");
+                throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_387);
             }
             if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
-                throw new IllegalArgumentException("BLE直连门锁必须使用正式MQTT物理绑定，禁止仅平台绑定");
+                throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_388);
             }
             physicalBindingService.bind(gateway.getId(), physicalLocks);
         }
@@ -607,14 +607,14 @@ public class IotDeviceManagementService {
             if (Objects.equals(sub.getDeviceType(), 1)) {
                 requirePhysicalGatewayOwnership(gateway, gatewayBind);
                 if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
-                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_389);
                 }
                 if (childBind == null || childBind.getStoreId() == null) {
-                    throw new IllegalStateException("正式F004绑定要求门锁先建立业务归属，不允许库存门锁直接绑定");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_390);
                 }
                 assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
                 if (oldTopology != null && Integer.valueOf(1).equals(oldTopology.getConfiguredFlag())) {
-                    throw new IllegalStateException("当前门锁已经物理绑定成功，不能重复添加，请先解绑");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_391);
                 }
             }
 
@@ -646,10 +646,10 @@ public class IotDeviceManagementService {
                     // 当前 F004 业务命令仍需要 child 的有效业务绑定上下文。
                     // 这里仅取消“网关必须先绑门店/房间”的限制；库存门锁若连 childBind 都没有，
                     // 仍不能伪造酒店/房间上下文下发正式业务命令。
-                    throw new IllegalStateException("BLE直连门锁尚未建立子设备业务绑定，无法下发F004；请先完成门锁自身归属，或使用设备级调试指令");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_392);
                 }
                 if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
-                    throw new IllegalArgumentException("BLE直连绑定必须下发设备侧配置，sendConfigCommand 不能为 false");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_393);
                 }
                 Map<String, Object> config = new LinkedHashMap<>();
                 config.put("gatewayMac", gateway.getDeviceMac());
@@ -721,7 +721,7 @@ public class IotDeviceManagementService {
             if (t != null && "BLE_DIRECT".equals(t.getLinkMode())) physicalCount++;
         }
         if (physicalCount > 0 && physicalCount != new LinkedHashSet<>(req.getSubIds()).size()) {
-            throw new IllegalArgumentException("批量解绑不能混合BLE直连门锁与逻辑子设备，请分两次执行");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_394);
         }
         for (Long subId : new LinkedHashSet<>(req.getSubIds())) {
             DeviceDO sub = check(subId);
@@ -729,7 +729,7 @@ public class IotDeviceManagementService {
             if (Objects.equals(sub.getDeviceType(), 1) && topology != null
                     && "BLE_DIRECT".equals(topology.getLinkMode())) {
                 if (Boolean.FALSE.equals(req.getSendConfigCommand()) || Boolean.TRUE.equals(req.getForcePlatformOnly())) {
-                    throw new IllegalArgumentException("BLE直连门锁解绑必须等待正式MQTT的C5/02回执");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_395);
                 }
                 physicalBindingService.unbind(gateway.getId(), Collections.singletonList(subId));
                 continue;
@@ -756,7 +756,7 @@ public class IotDeviceManagementService {
 
             if (!topologyMatched && !roomBindMatched) {
                 if (Objects.equals(sub.getDeviceType(), 1)) {
-                    throw new IllegalStateException("当前网关不存在目标门锁的有效关系，禁止静默解绑：" + sub.getDeviceMac());
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_396, sub.getDeviceMac());
                 }
                 continue;
             }
@@ -767,20 +767,20 @@ public class IotDeviceManagementService {
             if (bleDirect) {
                 requirePhysicalGatewayOwnership(gateway, gatewayBind);
                 if (deviceMapper.lockGatewayForPhysicalBinding(gateway.getId()) == null) {
-                    throw new IllegalStateException("网关不存在，无法锁定F0/04业务操作");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_389);
                 }
                 if (forcePlatformOnly) {
-                    throw new IllegalArgumentException("常规设备管理禁止绕过MQTT仅删除正式物理拓扑");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_397);
                 }
                 if (!Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
-                    throw new IllegalStateException("当前门锁还未确认物理绑定成功，不允许普通解绑");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_398);
                 }
                 assertNoConcurrentF004(gateway.getDeviceMac(), sub.getDeviceMac());
                 if (childBind == null) {
-                    throw new IllegalStateException("BLE直连解绑缺少子设备业务绑定，无法创建可追踪的unbind_child事务");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_399);
                 }
                 if (Boolean.FALSE.equals(req.getSendConfigCommand())) {
-                    throw new IllegalArgumentException("BLE直连解绑必须先下发设备侧解绑指令，sendConfigCommand 不能为 false");
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_400);
                 }
                 Integer slotNo = topology.getSlotNo();
 
@@ -831,8 +831,7 @@ public class IotDeviceManagementService {
                 int affected = bindMapper.clearGatewayRelation(
                         childBind.getId(), childBind.getGatewayDeviceId(), childBind.getGatewayBindId());
                 if (affected <= 0) {
-                    throw new IllegalStateException(
-                            "解除网关关系失败：房间设备绑定已发生变化，childBindId=" + childBind.getId());
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_401, childBind.getId());
                 }
             }
 
@@ -1261,7 +1260,7 @@ public class IotDeviceManagementService {
     public PageResult<IotDeviceRespVO> searchGatewayLocks(IotDevicePageReqVO req,
                                                              boolean excludeConfirmedCurrent) {
         if (req.getGatewayId() == null) {
-            throw new IllegalArgumentException("gatewayId不能为空");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_402);
         }
         DeviceDO gateway = check(req.getGatewayId());
         if (connectType(gateway) != 2 || !Integer.valueOf(7).equals(gateway.getDeviceType())) {
@@ -1547,12 +1546,12 @@ public class IotDeviceManagementService {
     /** 位置无须落到房间，至少已归属某门店且网关真实在线；库存网关不可进入正式F004。 */
     private void requirePhysicalGatewayOwnership(DeviceDO gateway, RoomDeviceBindDO gatewayBind) {
         if (gatewayBind == null || gatewayBind.getStoreId() == null) {
-            throw new IllegalStateException("网关尚未归属门店/楼栋/楼层/房间，不能绑定或解绑门锁");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_403);
         }
         validateCurrentStorePermission(gatewayBind.getStoreId());
         IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gateway.getId());
         if (auth == null || StrUtil.isBlank(auth.getProductKey())) {
-            throw new IllegalStateException("网关没有可用的MQTT productKey");
+            throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_404);
         }
         gatewayOnlineGuardService.requireOnline(auth.getProductKey(), gateway.getDeviceMac());
     }
@@ -1564,7 +1563,7 @@ public class IotDeviceManagementService {
                     gatewayMac, action, LocalDateTime.now(), 100)) {
                 if (Objects.equals(targetMac,
                         IotMacUtils.normalize(pending.getDeviceMac()))) {
-                    throw new IllegalStateException("门锁已有未完成的F0/04指令：" + pending.getCommandNo());
+                    throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_405, pending.getCommandNo());
                 }
             }
         }
@@ -1810,9 +1809,7 @@ public class IotDeviceManagementService {
                     bindMapper.selectActiveByDeviceId(d.getId());
 
             if (bind == null) {
-                throw new IllegalArgumentException(
-                        "正式私有协议下行要求设备已绑定房间"
-                );
+                throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_406);
             }
 
             Map<?, ?> m = (Map<?, ?>) params;
@@ -1864,11 +1861,7 @@ public class IotDeviceManagementService {
                 "仅记录云端期望值；未配置私有协议 cmdType/cmdSubType，不发送物理指令"
         );
 
-        throw new IllegalArgumentException(
-                "当前设备使用私有二进制协议：真实下行必须携带 cmdType、cmdSubType，" +
-                        "以及 contentHex/contentText；普通物模型属性设置只作为管理模型，" +
-                        "不能伪造物理指令"
-        );
+        throw exception(HOTEL_IOT_DEVICE_MANAGEMENT_407);
     }
 
     private LambdaQueryWrapperX<DeviceDO> deviceWrapper(

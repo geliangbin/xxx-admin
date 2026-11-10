@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -372,7 +376,7 @@ public class LklGatewayMqttDebugController {
             @RequestParam("gatewayMac") String gatewayMac,
             @RequestParam("confirm") String confirm) {
         if (!"RESET_F004".equals(confirm)) {
-            throw new IllegalArgumentException("清空F0/04测试关系必须显式传 confirm=RESET_F004");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_035);
         }
         return success(f004DebugRelationService.resetGatewayHistory(gatewayMac));
     }
@@ -1087,9 +1091,7 @@ public class LklGatewayMqttDebugController {
                             f004 == null ? null : f004.childMac
                     );
 
-                    throw new IllegalStateException(
-                            "GatewayCommandService.submitDynamic 返回空结果"
-                    );
+                    throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_036);
                 }
 
                 SelfIotCommandDO persistedCommand =
@@ -1281,9 +1283,7 @@ public class LklGatewayMqttDebugController {
                         f004 == null ? null : f004.childMac
                 );
 
-                throw new IllegalStateException(
-                        "GatewayCommandService 返回的 MQTT Frame 为空"
-                );
+                throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_037);
             }
 
             byte[] payload = frame.getRawPayload();
@@ -1356,7 +1356,7 @@ public class LklGatewayMqttDebugController {
                         f004 == null ? null : f004.childMac
                 );
 
-                throw new IllegalStateException("MQTT调试命令记录为空");
+                throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_038);
             }
 
             // ========================================================
@@ -1602,20 +1602,18 @@ public class LklGatewayMqttDebugController {
      */
     private void validateWifiConfigPairRequest(LklGatewayMqttDebugWifiConfigReqVO reqVO, String gatewayMac) {
         if (gatewayMac == null || !gatewayMac.matches("^[0-9A-F]{12}$")) {
-            throw new IllegalArgumentException("gatewayMac必须为12位HEX");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_039);
         }
         String configuredProductKey = configuredProductKey();
         if (!configuredProductKey.equals(reqVO.getProductKey().trim())) {
-            throw new IllegalArgumentException("WiFi组合下发必须与真实业务使用同一个productKey: configured="
-                    + configuredProductKey + ", request=" + reqVO.getProductKey());
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_040, configuredProductKey, reqVO.getProductKey());
         }
         int configuredQos = configuredQos();
         if (reqVO.getQos() != null && reqVO.getQos() != configuredQos) {
-            throw new IllegalArgumentException("WiFi组合下发QoS必须与真实业务一致: configured="
-                    + configuredQos + ", request=" + reqVO.getQos());
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_041, configuredQos, reqVO.getQos());
         }
         if (Boolean.TRUE.equals(reqVO.getRetained())) {
-            throw new IllegalArgumentException("WiFi组合下发必须使用retained=false");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_042);
         }
 
         validateUtf8ProtocolText("WIFI名称", reqVO.getWifiName(), 1, 32);
@@ -1638,15 +1636,14 @@ public class LklGatewayMqttDebugController {
      */
     private void validateUtf8ProtocolText(String fieldName, String value, int minChars, int maxBytes) {
         if (StrUtil.isBlank(value)) {
-            throw new IllegalArgumentException(fieldName + "不能为空");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_043, fieldName);
         }
         if (value.length() < minChars) {
-            throw new IllegalArgumentException(fieldName + "长度不能小于" + minChars + "个字符");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_044, fieldName, minChars);
         }
         int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
         if (utf8Bytes > maxBytes) {
-            throw new IllegalArgumentException(fieldName + "UTF-8长度不能超过" + maxBytes
-                    + "B，当前=" + utf8Bytes + "B");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_045, fieldName, maxBytes, utf8Bytes);
         }
     }
 
@@ -1842,7 +1839,7 @@ public class LklGatewayMqttDebugController {
                     try {
                         return Long.parseUnsignedLong(value);
                     } catch (NumberFormatException ex) {
-                        throw new IllegalArgumentException("commandIds包含非法uint32值: " + value);
+                        throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_046, value);
                     }
                 })
                 .distinct()
@@ -1882,7 +1879,7 @@ public class LklGatewayMqttDebugController {
                     try {
                         return Long.parseUnsignedLong(value);
                     } catch (NumberFormatException ex) {
-                        throw new IllegalArgumentException("commandIds包含非法uint32值: " + value);
+                        throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_046, value);
                     }
                 })
                 .distinct()
@@ -1969,15 +1966,14 @@ public class LklGatewayMqttDebugController {
         // BUSINESS_FLOW 会进入真实上行消费链路，可能改变生产业务数据；调用方必须明确选择并承担该行为。
         if ("BUSINESS_FLOW".equals(simulationMode)) {
             if (Boolean.TRUE.equals(reqVO.getRetained()) || (reqVO.getQos() != null && reqVO.getQos() == 0)) {
-                throw new IllegalArgumentException("BUSINESS_FLOW模式禁止Retained且要求QoS 1或2，避免重复模拟消息污染真实业务");
+                throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_047);
             }
         }
         byte[] protocolPayload = resolveUplinkPayload(reqVO);
         LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseUplink(protocolPayload);
         String gatewayMac = normalizeMac(reqVO.getGatewayMac());
         if (!gatewayMac.equals(frame.getGatewayMac())) {
-            throw new IllegalArgumentException("请求gatewayMac与payload内gatewayMac不一致: request="
-                    + gatewayMac + ", payload=" + frame.getGatewayMac());
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_048, gatewayMac, frame.getGatewayMac());
         }
 
         boolean publishAsHexText = Boolean.TRUE.equals(reqVO.getPublishAsHexText());
@@ -2159,14 +2155,12 @@ public class LklGatewayMqttDebugController {
         }
         String contentHex = LklHexUtils.toHex(LklHexUtils.fromHex(reqVO.getContentHex()));
         if (contentHex.length() != 14) {
-            throw new IllegalArgumentException("F0/04 contentHex必须是7字节：1B槽位/解绑标记 + 6B门锁MAC，实际=" + contentHex);
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_049, contentHex);
         }
         int marker = Integer.parseInt(contentHex.substring(0, 2), 16);
         boolean unbind = marker == 0;
         if (!unbind && (marker < 1 || marker > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS)) {
-            throw new IllegalArgumentException("F0/04绑定槽位必须为01~"
-                    + String.format("%02X", LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) + "，实际="
-                    + contentHex.substring(0, 2));
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_050, String.format("%02X", LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS), contentHex.substring(0, 2));
         }
 
         String childMac = normalizeMac(contentHex.substring(2));
@@ -2373,7 +2367,7 @@ public class LklGatewayMqttDebugController {
      */
     private String normalizeF109ManualContentHex(String contentHex) {
         if (StrUtil.isBlank(contentHex)) {
-            throw new IllegalArgumentException("F1/09 请手工输入 1B HEX，例如 23");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_051);
         }
         String value = StrUtil.trim(contentHex)
                 .replace("0x", "")
@@ -2381,7 +2375,7 @@ public class LklGatewayMqttDebugController {
                 .replaceAll("\\s+", "")
                 .toUpperCase();
         if (!value.matches("^[0-9A-F]{2}$")) {
-            throw new IllegalArgumentException("F1/09 contentHex 必须为 1B HEX（2个十六进制字符），例如 23；当前=" + contentHex);
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_052, contentHex);
         }
         return value;
     }
@@ -2399,20 +2393,18 @@ public class LklGatewayMqttDebugController {
      */
     private void validateDebugTransport(LklGatewayMqttDebugPublishReqVO reqVO) {
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
-            throw new IllegalArgumentException("新版下行协议不再接受checkPasswordHex/checksumHex，请删除旧版尾部校验字段");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_053);
         }
         String configuredProductKey = configuredProductKey();
         if (!configuredProductKey.equals(reqVO.getProductKey().trim())) {
-            throw new IllegalArgumentException("Debug下发必须与真实业务使用同一个productKey: configured="
-                    + configuredProductKey + ", request=" + reqVO.getProductKey());
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_054, configuredProductKey, reqVO.getProductKey());
         }
         int configuredQos = configuredQos();
         if (reqVO.getQos() != null && reqVO.getQos() != configuredQos) {
-            throw new IllegalArgumentException("Debug下发QoS必须与真实业务一致: configured="
-                    + configuredQos + ", request=" + reqVO.getQos());
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_055, configuredQos, reqVO.getQos());
         }
         if (Boolean.TRUE.equals(reqVO.getRetained())) {
-            throw new IllegalArgumentException("Debug下发必须与真实业务一致：retained=false");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_056);
         }
     }
 
@@ -2442,7 +2434,7 @@ public class LklGatewayMqttDebugController {
     private int configuredQos() {
         Integer qos = gatewayDispatchProperties.getMqttQos();
         int value = qos == null ? DEFAULT_QOS : qos;
-        if (value < 0 || value > 2) throw new IllegalStateException("MQTT QoS配置非法: " + value);
+        if (value < 0 || value > 2) throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_057, value);
         return value;
     }
 
@@ -2466,7 +2458,7 @@ public class LklGatewayMqttDebugController {
             return payload;
         }
         if (StrUtil.isBlank(reqVO.getLogTypeHex()) || StrUtil.isBlank(reqVO.getLogSubTypeHex())) {
-            throw new IllegalArgumentException("payloadHex为空时，logTypeHex和logSubTypeHex不能为空");
+            throw exception(HOTEL_LKL_GATEWAY_MQTT_DEBUG_058);
         }
         byte[] content;
         if (StrUtil.isNotBlank(reqVO.getContentHex())) {

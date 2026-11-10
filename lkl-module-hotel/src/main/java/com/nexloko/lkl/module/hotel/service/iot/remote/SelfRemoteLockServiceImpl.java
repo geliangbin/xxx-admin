@@ -386,7 +386,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         CompletableFuture<RemoteUnlockAckRegistry.Ack> signal;
         try {
             signal = ackRegistry.register(selected.getGatewayMac(), selected.getLockMac(), 0xA0, seq);
-        } catch (IllegalStateException ex) {
+        } catch (ServiceException | IllegalStateException ex) {
             throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
         }
         try {

@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.app.lock;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.codec.Base64;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.extra.qrcode.QrCodeUtil;
@@ -1382,7 +1384,7 @@ public class AppLockServiceImpl implements AppLockService {
                     .data(command)
                     .build();
         } else {
-            throw new IllegalArgumentException("不支持的指令码: " + code);
+            throw exception(HOTEL_APP_LOCK_409, code);
         }
 
         log.info("【AppLockService】指令生成成功: code={}, command={}, password={}", codeUpper, command, password);
@@ -1500,11 +1502,11 @@ public class AppLockServiceImpl implements AppLockService {
                     .eq(StoreDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (store == null) {
-                throw new IllegalArgumentException("门店不存在: " + storeCode);
+                throw exception(HOTEL_APP_LOCK_410, storeCode);
             }
             Integer sector = store.getCardSector();
             if (sector == null || sector < 0 || sector > 15) {
-                throw new IllegalArgumentException("卡扇区未设置或配置错误，请在门店配置中设置（0-15）");
+                throw exception(HOTEL_APP_LOCK_411);
             }
             cmdContent = String.format("%012x", sector);
             log.info("【AppLockService】A2-01设置卡扇区: 后端数据库读取 sector={}, content={}", sector, cmdContent);
@@ -1515,11 +1517,11 @@ public class AppLockServiceImpl implements AppLockService {
                     .eq(StoreDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (store == null) {
-                throw new IllegalArgumentException("门店不存在: " + storeCode);
+                throw exception(HOTEL_APP_LOCK_410, storeCode);
             }
             String sectorPwd = store.getCardSectorPwd();
             if (StrUtil.isBlank(sectorPwd)) {
-                throw new IllegalArgumentException("卡扇区密码未设置，请在门店配置中设置");
+                throw exception(HOTEL_APP_LOCK_412);
             }
             cmdContent = padTo12Chars(sectorPwd);
             log.info("【AppLockService】A2-02设置卡扇区密码: 后端数据库读取 sectorPwd={}", sectorPwd);
@@ -1530,27 +1532,27 @@ public class AppLockServiceImpl implements AppLockService {
                     .eq(StoreDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (store == null) {
-                throw new IllegalArgumentException("门店不存在: " + storeCode);
+                throw exception(HOTEL_APP_LOCK_410, storeCode);
             }
             if ("0A".equalsIgnoreCase(mode)) {
                 // 客户基准Id
                 cmdContent = store.getBaseIdCustomer();
                 if (StrUtil.isBlank(cmdContent)) {
-                    throw new IllegalArgumentException("客户基准ID未设置，请先在门店配置中设置");
+                    throw exception(HOTEL_APP_LOCK_413);
                 }
                 cmdContent = padTo12Chars(cmdContent);
             } else if ("0B".equalsIgnoreCase(mode)) {
                 // 楼栋/通卡基准ID
                 cmdContent = store.getBaseIdGeneral();
                 if (StrUtil.isBlank(cmdContent)) {
-                    throw new IllegalArgumentException("通卡基准ID未设置，请先在门店配置中设置");
+                    throw exception(HOTEL_APP_LOCK_414);
                 }
                 cmdContent = padTo12Chars(cmdContent);
             } else {
                 // 0E 楼层卡基准ID/通卡公用ID
                 cmdContent = store.getBaseIdFloor();
                 if (StrUtil.isBlank(cmdContent)) {
-                    throw new IllegalArgumentException("楼层卡基准ID未设置，请先在门店配置中设置");
+                    throw exception(HOTEL_APP_LOCK_415);
                 }
                 cmdContent = padTo12Chars(cmdContent);
             }
@@ -1558,7 +1560,7 @@ public class AppLockServiceImpl implements AppLockService {
         } else if ("06".equalsIgnoreCase(mode)) {
             // A2-06 楼栋楼层标识：使用 bit 掩码计算（与制卡逻辑一致）
             if (StrUtil.isBlank(content) || !content.contains("-")) {
-                throw new IllegalArgumentException("楼栋楼层标识需要 buildId-floorId 格式的参数");
+                throw exception(HOTEL_APP_LOCK_416);
             }
             String[] parts = content.split("-");
             Long buildId = Long.parseLong(parts[0]);
@@ -1570,18 +1572,18 @@ public class AppLockServiceImpl implements AppLockService {
                     .eq(StoreDO::getDeleted, false)
                     .last("LIMIT 1"));
             if (store == null) {
-                throw new IllegalArgumentException("门店不存在: " + storeCode);
+                throw exception(HOTEL_APP_LOCK_410, storeCode);
             }
 
             // 查询楼栋和楼层信息
             BuildDO build = buildMapper.selectByIdAndStoreId(buildId, store.getId());
             if (build == null) {
-                throw new IllegalArgumentException("楼栋不存在: buildId=" + buildId);
+                throw exception(HOTEL_APP_LOCK_417, buildId);
             }
 
             FloorDO floor = floorMapper.selectByIdAndStoreId(floorId, store.getId());
             if (floor == null) {
-                throw new IllegalArgumentException("楼层不存在: floorId=" + floorId);
+                throw exception(HOTEL_APP_LOCK_418, floorId);
             }
 
             // 计算楼栋标识（bit掩码）
@@ -1641,7 +1643,7 @@ public class AppLockServiceImpl implements AppLockService {
         }
         String hex = storeCode.replaceAll("[^0-9A-Fa-f]", "");
         if (hex.length() != 12) {
-            throw new IllegalArgumentException("shopId必须是12位HEX: " + storeCode);
+            throw exception(HOTEL_APP_LOCK_419, storeCode);
         }
         return hex.toUpperCase();
     }
@@ -1760,13 +1762,13 @@ public class AppLockServiceImpl implements AppLockService {
         log.info("【AppLockService】获取门锁蓝牙数据: roomId={}, storeId={}", reqVO.getRoomId(), reqVO.getStoreId());
 
         if (reqVO.getRoomId() == null || reqVO.getStoreId() == null) {
-            throw new IllegalArgumentException("房间ID和门店ID不能为空");
+            throw exception(HOTEL_APP_LOCK_420);
         }
 
         // 查询房间信息
         RoomDO room = roomMapper.selectById(reqVO.getRoomId());
         if (room == null || Boolean.TRUE.equals(room.getDeleted())) {
-            throw new IllegalArgumentException("房间不存在");
+            throw exception(HOTEL_APP_LOCK_421);
         }
         if (!Objects.equals(room.getStoreId(), reqVO.getStoreId()) || room.getStoreId() == null
                 || !userStoreService.hasStorePermission(room.getStoreId())) {
@@ -1776,7 +1778,7 @@ public class AppLockServiceImpl implements AppLockService {
         // 查询门店信息
         StoreDO store = storeMapper.selectById(reqVO.getStoreId());
         if (store == null || Boolean.TRUE.equals(store.getDeleted())) {
-            throw new IllegalArgumentException("门店不存在");
+            throw exception(HOTEL_APP_LOCK_422);
         }
 
         LockBleRespVO respVO = new LockBleRespVO();

@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.operationlog;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -21,7 +23,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.operationlog.OperationLogMapper;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
-import org.springframework.security.access.AccessDeniedException;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -230,7 +232,7 @@ public class OperationLogServiceImpl
         }
         // 页面查询和 Excel 导出必须同样校验真实门店授权，不能信任请求中的 storeId。
         if (!userStoreService.hasStorePermission(storeId)) {
-            throw new AccessDeniedException("无权限查看当前门店的订单操作日志");
+            throw exception(HOTEL_OPERATION_LOG_140);
         }
 
         List<String> queryOperationTypeCodes = resolveQueryOperationTypeCodes(reqVO.getOperationType());

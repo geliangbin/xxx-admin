@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.*;
@@ -106,8 +110,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
         // 禁止其它业务ACK入口绕过0x51本轮C3/02 + C5/01/02校验而提交正式物理绑定。
         if ("BUSINESS".equalsIgnoreCase(command.getSourceType())
                 && ("bind_child".equals(command.getAction()) || "unbind_child".equals(command.getAction()))) {
-            throw new IllegalStateException("正式F0/04只能由MQTT设备0x51业务回执确认，不能通过通用HTTP ACK完成："
-                    + command.getCommandNo());
+            throw exception(HOTEL_SELF_IOT_GATEWAY_470, command.getCommandNo());
         }
         boolean success = reqDTO.getStatus() == null || reqDTO.getStatus() == 2;
         LocalDateTime ackTime = reqDTO.getAckTime() == null ? LocalDateTime.now() : reqDTO.getAckTime();
@@ -186,7 +189,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
         String deviceMac = normalizeMac(reqDTO.getDeviceMac());
         DeviceDO device = deviceMapper.selectByDeviceMac(deviceMac);
         if (device == null) {
-            throw new IllegalArgumentException("OTA回执目标设备不存在: " + deviceMac);
+            throw exception(HOTEL_SELF_IOT_GATEWAY_471, deviceMac);
         }
 
         // 子设备回执必须来自当前有效父网关，防止错误网关把别的设备版本改掉。
@@ -195,11 +198,10 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             String expectedGatewayMac = normalizeMac(topology.getGatewayMac());
             String reportedGatewayMac = normalizeMac(reqDTO.getGatewayMac());
             if (StrUtil.isBlank(reportedGatewayMac)) {
-                throw new IllegalArgumentException("子设备OTA回执必须携带 gatewayMac");
+                throw exception(HOTEL_SELF_IOT_GATEWAY_472);
             }
             if (!expectedGatewayMac.equals(reportedGatewayMac)) {
-                throw new IllegalArgumentException("子设备OTA回执网关不匹配: expected=" + expectedGatewayMac
-                        + ", actual=" + reportedGatewayMac);
+                throw exception(HOTEL_SELF_IOT_GATEWAY_473, expectedGatewayMac, reportedGatewayMac);
             }
         }
 
@@ -209,7 +211,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
             return true;
         }
         if (StrUtil.isBlank(reqDTO.getFirmwareVersion())) {
-            throw new IllegalArgumentException("OTA成功回执必须携带升级后的实际 firmwareVersion");
+            throw exception(HOTEL_SELF_IOT_GATEWAY_474);
         }
 
         String firmwareVersion = reqDTO.getFirmwareVersion().trim();
@@ -224,7 +226,7 @@ public class SelfIotGatewayServiceImpl implements SelfIotGatewayService {
     private DeviceDO ensureDevice(String rawMac, String firmware, String hardware, String protocol) {
         String mac = normalizeMac(rawMac);
         if (StrUtil.isBlank(mac)) {
-            throw new IllegalArgumentException("设备MAC不能为空");
+            throw exception(HOTEL_SELF_IOT_GATEWAY_475);
         }
         DeviceDO device = deviceMapper.selectByDeviceMac(mac);
         if (device == null) {

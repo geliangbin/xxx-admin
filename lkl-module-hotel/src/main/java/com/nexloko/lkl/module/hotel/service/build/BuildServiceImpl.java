@@ -368,7 +368,7 @@ public class BuildServiceImpl implements BuildService {
     private String normalizeProtocolBuildBitNumber(String rawBitNumber) {
         try {
             return ProtocolBitNumberUtils.normalizeOrdinal(rawBitNumber, ProtocolBitNumberUtils.MAX_BUILD_BIT_NUMBER);
-        } catch (IllegalArgumentException ex) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
             throw exception(BUILD_BIT_NUMBER_RANGE_ERROR);
         }
     }

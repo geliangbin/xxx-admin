@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.debug;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareOptionRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.vo.LklGatewayOtaFirmwareProbeRespVO;
@@ -149,7 +153,7 @@ public class GatewayOtaFirmwareDebugService {
      */
     public ResolvedFirmware resolveForPublishByFirmwareVersion(String gatewayMac, Long versionId) {
         if (versionId == null) {
-            throw new IllegalArgumentException("F1/09 请先选择版本管理中的目标固件");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_285);
         }
         String normalizedMac = normalizeMac(gatewayMac);
         DeviceDO gateway = requireActiveGateway(normalizedMac);
@@ -157,30 +161,28 @@ public class GatewayOtaFirmwareDebugService {
 
         VersionDO firmware = versionMapper.selectEnabledById(versionId);
         if (firmware == null) {
-            throw new IllegalArgumentException("F1/09 目标固件不存在、已禁用或不是产品固件: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_286, versionId);
         }
         if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("F1/09 仅允许选择网关固件，当前 version.deviceType=" + firmware.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_287, firmware.getDeviceType());
         }
 
         String firmwareDeviceModel = normalizeVersion(firmware.getDeviceModel());
         if (!currentDeviceModel.equals(firmwareDeviceModel)) {
-            throw new IllegalArgumentException("F1/09 固件硬件型号与当前网关不匹配: gateway.deviceModel="
-                    + currentDeviceModel + ", version.deviceModel=" + firmwareDeviceModel);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_288, currentDeviceModel, firmwareDeviceModel);
         }
         assertCompatible(firmware, gateway);
         if (StrUtil.isBlank(firmware.getVersion())) {
-            throw new IllegalArgumentException("目标固件缺少固件版本号: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_289, versionId);
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("目标固件缺少下载URL: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_290, versionId);
         }
 
         String contentHex = GatewayFirmwareVersionCodec.toFirmwareVersionHex(firmware.getVersion());
         LklGatewayOtaFirmwareProbeRespVO probe = probeUrl(firmware);
         if (!Boolean.TRUE.equals(probe.getReachable())) {
-            throw new IllegalArgumentException("F1/09 固件下载地址不可用，已阻止下发: HTTP="
-                    + probe.getHttpStatus() + ", url=" + firmware.getUrl() + ", reason=" + probe.getMessage());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_291, probe.getHttpStatus());
         }
 
         return new ResolvedFirmware(firmware, contentHex);
@@ -195,7 +197,7 @@ public class GatewayOtaFirmwareDebugService {
     @Deprecated
     public ResolvedFirmware resolveForPublishByProtocol(String gatewayMac, Long versionId, String protocol) {
         if (versionId == null) {
-            throw new IllegalArgumentException("F1/09 请先输入目标协议版本并选择匹配固件");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_292);
         }
         String normalizedMac = normalizeMac(gatewayMac);
         String targetProtocol = normalizeProtocolHex(protocol);
@@ -204,35 +206,32 @@ public class GatewayOtaFirmwareDebugService {
 
         VersionDO firmware = versionMapper.selectEnabledById(versionId);
         if (firmware == null) {
-            throw new IllegalArgumentException("F1/09 目标固件不存在、已禁用或不是产品固件: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_286, versionId);
         }
         if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("F1/09 仅允许选择网关固件，当前 version.deviceType=" + firmware.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_287, firmware.getDeviceType());
         }
 
         String firmwareProtocol = normalizeProtocolHex(firmware.getProtocol());
         if (!targetProtocol.equals(firmwareProtocol)) {
-            throw new IllegalArgumentException("F1/09 手工输入协议版本与版本记录不一致: input="
-                    + targetProtocol + ", version.protocol=" + firmwareProtocol);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_293, targetProtocol, firmwareProtocol);
         }
 
         String firmwareDeviceModel = normalizeVersion(firmware.getDeviceModel());
         if (!currentDeviceModel.equals(firmwareDeviceModel)) {
-            throw new IllegalArgumentException("F1/09 固件硬件型号与当前网关不匹配: gateway.deviceModel="
-                    + currentDeviceModel + ", version.deviceModel=" + firmwareDeviceModel);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_288, currentDeviceModel, firmwareDeviceModel);
         }
 
         assertCompatible(firmware, gateway);
         if (StrUtil.isBlank(firmware.getVersion())) {
-            throw new IllegalArgumentException("目标固件缺少固件版本号: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_289, versionId);
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("目标固件缺少下载URL: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_290, versionId);
         }
         LklGatewayOtaFirmwareProbeRespVO probe = probeUrl(firmware);
         if (!Boolean.TRUE.equals(probe.getReachable())) {
-            throw new IllegalArgumentException("F1/09 固件下载地址不可用，已阻止下发: HTTP="
-                    + probe.getHttpStatus() + ", url=" + firmware.getUrl() + ", reason=" + probe.getMessage());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_291, probe.getHttpStatus());
         }
 
         // 即使旧入口仍按 protocol 过滤候选固件，最后 1B 也统一取 version.version 的固件版本编码。
@@ -248,34 +247,32 @@ public class GatewayOtaFirmwareDebugService {
     @Deprecated
     public ResolvedFirmware resolveForPublish(String gatewayMac, Long versionId, String deviceModel) {
         if (versionId == null) {
-            throw new IllegalArgumentException("F1/09 请先输入目标deviceModel并选择匹配固件");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_294);
         }
         String normalizedMac = normalizeMac(gatewayMac);
         String targetDeviceModel = normalizeTargetDeviceModel(deviceModel);
         DeviceDO gateway = activeGateway(normalizedMac);
         VersionDO firmware = versionMapper.selectEnabledById(versionId);
         if (firmware == null) {
-            throw new IllegalArgumentException("F1/09 目标固件不存在、已禁用或不是产品固件: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_286, versionId);
         }
         if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("F1/09 仅允许选择网关固件，当前 version.deviceType=" + firmware.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_287, firmware.getDeviceType());
         }
         String firmwareDeviceModel = normalizeTargetDeviceModel(firmware.getDeviceModel());
         if (!targetDeviceModel.equals(firmwareDeviceModel)) {
-            throw new IllegalArgumentException("F1/09 手工输入deviceModel与版本记录不一致: input="
-                    + targetDeviceModel + ", version.deviceModel=" + firmwareDeviceModel);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_295, targetDeviceModel, firmwareDeviceModel);
         }
         assertCompatible(firmware, gateway);
         if (StrUtil.isBlank(firmware.getVersion())) {
-            throw new IllegalArgumentException("目标固件缺少固件版本号: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_289, versionId);
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("目标固件缺少下载URL: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_290, versionId);
         }
         LklGatewayOtaFirmwareProbeRespVO probe = probeUrl(firmware);
         if (!Boolean.TRUE.equals(probe.getReachable())) {
-            throw new IllegalArgumentException("F1/09 固件下载地址不可用，已阻止下发: HTTP="
-                    + probe.getHttpStatus() + ", url=" + firmware.getUrl() + ", reason=" + probe.getMessage());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_291, probe.getHttpStatus());
         }
 
         // 旧版入口仍只把 deviceModel 当作候选固件过滤条件；真正 wire content 统一取固件版本 version.version 的 1B 编码。
@@ -288,20 +285,20 @@ public class GatewayOtaFirmwareDebugService {
      */
     public LklGatewayOtaFirmwareProbeRespVO probeForDebug(String gatewayMac, Long versionId) {
         if (versionId == null) {
-            throw new IllegalArgumentException("firmwareId不能为空");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_296);
         }
         String normalizedMac = normalizeMac(gatewayMac);
         DeviceDO gateway = activeGateway(normalizedMac);
         VersionDO firmware = versionMapper.selectEnabledById(versionId);
         if (firmware == null) {
-            throw new IllegalArgumentException("目标固件不存在、已禁用或不是产品固件: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_297, versionId);
         }
         if (firmware.getDeviceType() != null && !Objects.equals(firmware.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("仅允许检测网关固件，当前 version.deviceType=" + firmware.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_298, firmware.getDeviceType());
         }
         assertCompatible(firmware, gateway);
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("目标固件缺少下载URL: versionId=" + versionId);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_290, versionId);
         }
         return probeUrl(firmware);
     }
@@ -319,18 +316,15 @@ public class GatewayOtaFirmwareDebugService {
                 .filter(item -> Boolean.TRUE.equals(item.getSelectable()))
                 .filter(item -> normalizedVersionHex.equalsIgnoreCase(item.getContentHex()))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "未找到与F1/09版本字节匹配的可用固件: gatewayMac=" + normalizedMac
-                                + ", versionHex=" + normalizedVersionHex));
+                .orElseThrow(() -> exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_517, normalizedMac, normalizedVersionHex));
 
         VersionDO firmware = versionMapper.selectEnabledById(option.getVersionId());
         if (firmware == null) {
-            throw new IllegalArgumentException("固件记录已失效: versionId=" + option.getVersionId());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_299, option.getVersionId());
         }
         LklGatewayOtaFirmwareProbeRespVO probe = probeUrl(firmware);
         if (!Boolean.TRUE.equals(probe.getReachable())) {
-            throw new IllegalArgumentException("固件下载地址不可用: HTTP=" + probe.getHttpStatus()
-                    + ", url=" + firmware.getUrl() + ", reason=" + probe.getMessage());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_300, probe.getHttpStatus());
         }
 
         LklGatewayOtaManifestRespVO manifest = new LklGatewayOtaManifestRespVO();
@@ -349,11 +343,11 @@ public class GatewayOtaFirmwareDebugService {
 
     private String normalizeProtocolHex(String value) {
         if (value == null) {
-            throw new IllegalArgumentException("versionHex不能为空");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_301);
         }
         String hex = value.trim().replace("0x", "").replace("0X", "").toUpperCase();
         if (!hex.matches("^[0-9A-F]{2}$")) {
-            throw new IllegalArgumentException("versionHex必须为1字节HEX，例如35");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_302);
         }
         return hex;
     }
@@ -369,7 +363,7 @@ public class GatewayOtaFirmwareDebugService {
             URI uri = URI.create(firmware.getUrl().trim());
             String scheme = uri.getScheme();
             if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
-                throw new IllegalArgumentException("只支持HTTP/HTTPS固件下载地址");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_303);
             }
 
             HttpResponse<Void> response = sendProbe(uri, "HEAD");
@@ -433,14 +427,14 @@ public class GatewayOtaFirmwareDebugService {
         try {
             String firmwareDeviceModel = normalizeVersion(firmware.getDeviceModel());
             if (!currentDeviceModel.equals(firmwareDeviceModel)) {
-                throw new IllegalArgumentException("version.deviceModel与当前网关硬件型号不一致");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_304);
             }
             assertCompatible(firmware, gateway);
             if (StrUtil.isBlank(firmware.getVersion())) {
-                throw new IllegalArgumentException("缺少固件版本号");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_305);
             }
             if (StrUtil.isBlank(firmware.getUrl())) {
-                throw new IllegalArgumentException("缺少固件下载URL");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_306);
             }
             vo.setContentHex(GatewayFirmwareVersionCodec.toFirmwareVersionHex(firmware.getVersion()));
             vo.setSelectable(true);
@@ -466,18 +460,18 @@ public class GatewayOtaFirmwareDebugService {
         try {
             String firmwareProtocol = normalizeProtocolHex(firmware.getProtocol());
             if (!targetProtocol.equals(firmwareProtocol)) {
-                throw new IllegalArgumentException("version.protocol与输入目标协议版本不一致");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_307);
             }
             String firmwareDeviceModel = normalizeVersion(firmware.getDeviceModel());
             if (!currentDeviceModel.equals(firmwareDeviceModel)) {
-                throw new IllegalArgumentException("version.deviceModel与当前网关硬件型号不一致");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_304);
             }
             assertCompatible(firmware, gateway);
             if (StrUtil.isBlank(firmware.getVersion())) {
-                throw new IllegalArgumentException("缺少固件版本号");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_305);
             }
             if (StrUtil.isBlank(firmware.getUrl())) {
-                throw new IllegalArgumentException("缺少固件下载URL");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_306);
             }
             vo.setContentHex(GatewayFirmwareVersionCodec.toFirmwareVersionHex(firmware.getVersion()));
             vo.setSelectable(true);
@@ -502,14 +496,14 @@ public class GatewayOtaFirmwareDebugService {
         try {
             String firmwareDeviceModel = normalizeTargetDeviceModel(firmware.getDeviceModel());
             if (!targetDeviceModel.equals(firmwareDeviceModel)) {
-                throw new IllegalArgumentException("version.deviceModel与输入硬件型号不一致");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_308);
             }
             assertCompatible(firmware, gateway);
             if (StrUtil.isBlank(firmware.getVersion())) {
-                throw new IllegalArgumentException("缺少固件版本号");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_305);
             }
             if (StrUtil.isBlank(firmware.getUrl())) {
-                throw new IllegalArgumentException("缺少固件下载URL");
+                throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_306);
             }
             vo.setContentHex(GatewayFirmwareVersionCodec.toFirmwareVersionHex(firmware.getVersion()));
             vo.setSelectable(true);
@@ -525,7 +519,7 @@ public class GatewayOtaFirmwareDebugService {
             return; // 纯联调网关可能尚未进入 h_device。
         }
         if (gateway.getDeviceType() != null && !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("当前MAC在h_device中不是网关设备: deviceType=" + gateway.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_309, gateway.getDeviceType());
         }
 
         // 硬件型号匹配由 F1/09 查询/下发方法单独校验；这里负责产品家族二次保护：
@@ -534,13 +528,12 @@ public class GatewayOtaFirmwareDebugService {
         String firmwareFamily = gatewayFamily(firmware.getProductName());
         if (StrUtil.isNotBlank(gatewayFamily) && StrUtil.isNotBlank(firmwareFamily)
                 && !gatewayFamily.equals(firmwareFamily)) {
-            throw new IllegalArgumentException("固件产品类型与当前网关不匹配: firmware="
-                    + firmware.getProductName() + ", gateway=" + gateway.getProductName());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_310, firmware.getProductName(), gateway.getProductName());
         }
         if (StrUtil.isBlank(gatewayFamily) && StrUtil.isNotBlank(gateway.getProductName())
                 && StrUtil.isNotBlank(firmware.getProductName())
                 && !gateway.getProductName().trim().equalsIgnoreCase(firmware.getProductName().trim())) {
-            throw new IllegalArgumentException("当前网关产品无法识别为WiFi/蓝牙网关，且固件产品名称不一致");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_311);
         }
     }
 
@@ -555,10 +548,10 @@ public class GatewayOtaFirmwareDebugService {
     private DeviceDO requireActiveGateway(String gatewayMac) {
         DeviceDO gateway = activeGateway(gatewayMac);
         if (gateway == null) {
-            throw new IllegalArgumentException("当前网关未入库，无法自动确定硬件型号: gatewayMac=" + gatewayMac);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_312, gatewayMac);
         }
         if (gateway.getDeviceType() != null && !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("当前MAC在h_device中不是网关设备: deviceType=" + gateway.getDeviceType());
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_309, gateway.getDeviceType());
         }
         return gateway;
     }
@@ -566,7 +559,7 @@ public class GatewayOtaFirmwareDebugService {
     private String requireCurrentDeviceModel(DeviceDO gateway) {
         String currentDeviceModel = normalizeVersion(gateway == null ? null : gateway.getHardwareVersion());
         if (StrUtil.isBlank(currentDeviceModel)) {
-            throw new IllegalArgumentException("当前网关未维护硬件型号 hardwareVersion/deviceModel，无法匹配F1/09固件");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_313);
         }
         return currentDeviceModel;
     }
@@ -578,22 +571,22 @@ public class GatewayOtaFirmwareDebugService {
 
     private String normalizeMac(String mac) {
         if (mac == null) {
-            throw new IllegalArgumentException("gatewayMac不能为空");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_314);
         }
         String value = mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
         if (!value.matches("^[0-9A-F]{12}$")) {
-            throw new IllegalArgumentException("gatewayMac必须为12位HEX: " + mac);
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_315, mac);
         }
         return value;
     }
 
     private String normalizeTargetDeviceModel(String value) {
         if (value == null) {
-            throw new IllegalArgumentException("deviceModel不能为空");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_316);
         }
         String hex = value.trim().replace("0x", "").replace("0X", "").toUpperCase();
         if (!hex.matches("^[0-9A-F]{2}$")) {
-            throw new IllegalArgumentException("F1/09 deviceModel必须为1字节HEX，例如67");
+            throw exception(HOTEL_GATEWAY_OTA_FIRMWARE_DEBUG_317);
         }
         return hex;
     }

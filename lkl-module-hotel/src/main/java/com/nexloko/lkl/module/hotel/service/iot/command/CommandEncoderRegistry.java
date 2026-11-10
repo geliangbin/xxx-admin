@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -25,7 +29,7 @@ public class CommandEncoderRegistry {
         return encoders.stream()
                 .filter(encoder -> encoder.supports(type, subType))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(String.format(
+                .orElseThrow(() -> exception(HOTEL_COMMAND_ENCODER_REGISTRY_516, String.format(
                         "unsupported gateway command: %02X/%02X", type, subType)))
                 .encode(mac, content);
     }

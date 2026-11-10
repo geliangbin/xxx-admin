@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.manage;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -223,7 +225,7 @@ public class IotThingModelManagementService {
                 : mapper.selectById(id);
 
         if (data == null || Boolean.TRUE.equals(data.getDeleted())) {
-            throw new IllegalArgumentException("物模型不存在");
+            throw exception(HOTEL_IOT_THING_MODEL_MANAGEMENT_376);
         }
 
         return data;

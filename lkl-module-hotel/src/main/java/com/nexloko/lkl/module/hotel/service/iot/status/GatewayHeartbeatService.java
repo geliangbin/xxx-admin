@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.iot.status;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicBuilder;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -146,7 +152,7 @@ public class GatewayHeartbeatService {
             int rows = sessionMapper.updateHeartbeatAlive(session.getId(), receivedAt, deadlineAt,
                     SOURCE_HEARTBEAT, SYSTEM_OPERATOR);
             if (rows == 0) {
-                throw new IllegalStateException("心跳会话刷新失败: sessionId=" + session.getId());
+                throw exception(HOTEL_GATEWAY_HEARTBEAT_238, session.getId());
             }
         }
 
@@ -178,7 +184,7 @@ public class GatewayHeartbeatService {
         String productKey = trim(context == null ? null : context.getProductKey());
         String gatewayMac = normalizeMac(context == null ? null : context.getGatewayMac());
         if (productKey == null || gatewayMac == null) {
-            throw new IllegalArgumentException("心跳ACK缺少 productKey/gatewayMac");
+            throw exception(HOTEL_GATEWAY_HEARTBEAT_239);
         }
         Long sessionEpoch = context == null ? null : context.getMqttSessionEpoch();
         String logIdHex = context == null ? null : context.getLogIdHex();
@@ -203,7 +209,7 @@ public class GatewayHeartbeatService {
                     ex.getClass().getSimpleName());
             // 失败必须释放幂等锁，否则上层 dispatchWithTransientRetry 无法再次发送 ACK。
             leaseService.releaseAckGuard(productKey, gatewayMac, sessionEpoch, logIdHex);
-            throw new IllegalStateException("心跳ACK发布失败: gatewayMac=" + gatewayMac + ", topic=" + topic, ex);
+            throw exceptionWithCause(HOTEL_GATEWAY_HEARTBEAT_240, ex, gatewayMac, topic);
         }
     }
 

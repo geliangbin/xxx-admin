@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.mqtt;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -13,22 +17,22 @@ public final class GatewayBleLockLogDecoder {
 
     public static Parsed decode(String contentHex) {
         if (contentHex == null || !contentHex.matches("(?i)[0-9a-f]+") || (contentHex.length() & 1) != 0)
-            throw new IllegalArgumentException("C4/01数据非有效HEX");
+            throw exception(HOTEL_GATEWAY_BLE_LOCK_LOG_DECODER_228);
         byte[] bytes = fromHex(contentHex);
-        if (bytes.length < 7) throw new IllegalArgumentException("C4/01缺失门锁MAC或BLE报文");
+        if (bytes.length < 7) throw exception(HOTEL_GATEWAY_BLE_LOCK_LOG_DECODER_229);
         String lockMac = hex(Arrays.copyOfRange(bytes, 0, 6));
         byte[] ble = Arrays.copyOfRange(bytes, 6, bytes.length);
         int type = ble[0] & 255;
         if (type == 0xB0) {
-            if (ble.length != 19) throw new IllegalArgumentException("B0长度必须是19B，实际" + ble.length);
+            if (ble.length != 19) throw exception(HOTEL_GATEWAY_BLE_LOCK_LOG_DECODER_230, ble.length);
             if (!hex(Arrays.copyOfRange(ble, 13, 19)).equals(lockMac))
-                throw new IllegalArgumentException("B0报文内MAC与C4/01门锁MAC不一致");
+                throw exception(HOTEL_GATEWAY_BLE_LOCK_LOG_DECODER_231);
             return new Parsed(lockMac, "B0", hex(ble), ble[1] & 255, unsigned24(ble, 2),
                     ble[6] & 255, ble[5] & 255, ble[7] & 255, ble[8] & 255,
                     utcTime(ble, 9), -1, -1, -1, -1, -1, "");
         }
         if (type == 0xB1) {
-            if (ble.length != 20) throw new IllegalArgumentException("B1长度必须是20B，实际" + ble.length);
+            if (ble.length != 20) throw exception(HOTEL_GATEWAY_BLE_LOCK_LOG_DECODER_232, ble.length);
             return new Parsed(lockMac, "B1", hex(ble), -1, unsigned24(ble, 5),
                     ble[19] & 255, -1, -1, -1, utcTime(ble, 1),
                     ble[8] & 255, ble[14] & 255, ble[9] & 255, ble[10] & 255,

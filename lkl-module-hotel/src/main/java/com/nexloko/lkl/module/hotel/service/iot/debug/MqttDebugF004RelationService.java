@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.debug;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -242,8 +246,8 @@ public class MqttDebugF004RelationService {
     @Transactional(rollbackFor = Exception.class)
     public void prepareBind(String gatewayMac, String childMac, Integer slotNo, Long protocolCommandId) {
         PrecheckResult check = precheck(gatewayMac, childMac, slotNo, false);
-        if (!check.isAvailable()) throw new IllegalStateException(check.getMessage());
-        if (protocolCommandId == null) throw new IllegalArgumentException("F0/04绑定commandId不能为空");
+        if (!check.isAvailable()) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_280, check.getMessage());
+        if (protocolCommandId == null) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_281);
 
         commandMapper.supersedePendingDebugF004ByTarget(check.getGatewayMac(), check.getChildMac(),
                 "新的F0/04绑定重试已发起，旧待回执命令停止参与ACK匹配");
@@ -258,8 +262,8 @@ public class MqttDebugF004RelationService {
     @Transactional(rollbackFor = Exception.class)
     public Integer prepareUnbind(String gatewayMac, String childMac, Long protocolCommandId) {
         PrecheckResult check = precheck(gatewayMac, childMac, null, true);
-        if (!check.isAvailable()) throw new IllegalStateException(check.getMessage());
-        if (protocolCommandId == null) throw new IllegalArgumentException("F0/04解绑commandId不能为空");
+        if (!check.isAvailable()) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_280, check.getMessage());
+        if (protocolCommandId == null) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_282);
 
         commandMapper.supersedePendingDebugF004ByTarget(check.getGatewayMac(), check.getChildMac(),
                 "新的F0/04解绑重试已发起，旧待回执命令停止参与ACK匹配");
@@ -534,7 +538,7 @@ public class MqttDebugF004RelationService {
             row.setStatus(confirmedState);
         } else {
             row = normalizeLegacyRow(gateway, row);
-            if (row == null) throw new IllegalStateException("F0/04调试关系读取失败");
+            if (row == null) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_283);
             row.setStatus(confirmedState);
         }
         if (!keepSlot) row.setSlotNo(null);
@@ -735,7 +739,7 @@ public class MqttDebugF004RelationService {
 
     private String normalizeAndRequireMac(String mac, String fieldName) {
         String normalized = normalizeMac(mac);
-        if (!isMac(normalized)) throw new IllegalArgumentException(fieldName + " 必须为12位HEX MAC");
+        if (!isMac(normalized)) throw exception(HOTEL_MQTT_DEBUG_F004_RELATION_284, fieldName);
         return normalized;
     }
 

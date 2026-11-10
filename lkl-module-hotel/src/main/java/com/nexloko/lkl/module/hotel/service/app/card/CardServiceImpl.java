@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.app.card;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.alibaba.fastjson.JSON;
@@ -1432,15 +1434,15 @@ public class CardServiceImpl implements CardService {
     public String updateBaseId(Long storeId, String cardType) {
         requireStorePermission(storeId);
         if (storeId == null) {
-            throw new IllegalArgumentException("门店ID不能为空");
+            throw exception(HOTEL_CARD_423);
         }
         if (cardType == null) {
-            throw new IllegalArgumentException("通卡类型不能为空");
+            throw exception(HOTEL_CARD_424);
         }
 
         StoreDO store = storeMapper.selectById(storeId);
         if (store == null) {
-            throw new IllegalArgumentException("门店不存在");
+            throw exception(HOTEL_CARD_425);
         }
 
         String baseId = CardWriteConfigUtil.generateBaseId();
@@ -1454,7 +1456,7 @@ public class CardServiceImpl implements CardService {
             storeMapper.updateBaseIdBuildAndGeneral(storeId, baseId);
             log.info("[更新基准ID] 门店={}, 类型={}, 新基准ID={}", storeId, "building".equals(cardType) ? "楼栋卡" : "全通卡", baseId);
         } else {
-            throw new IllegalArgumentException("不支持的通卡类型: " + cardType);
+            throw exception(HOTEL_CARD_426, cardType);
         }
 
         return baseId;

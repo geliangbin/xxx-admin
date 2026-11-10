@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.nfcscheme;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson.JSONObject;
 import com.nexloko.lkl.module.hotel.config.NfcMiniAppProperties;
@@ -74,7 +80,7 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
             sn = trimToNull(reqVO.getSn());
             query = firstNotBlank(reqVO.getQuery(), buildDeviceQuery(reqVO, modelId, target));
             if (StrUtil.isBlank(sn)) {
-                throw new IllegalArgumentException("一机一码模式必须填写标签SN；当前业务如需所有同型号设备共用一个标签内容，请切换为“一型一码”。");
+                throw exception(HOTEL_NFC_SCHEME_168);
             }
         }
 
@@ -99,7 +105,7 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
         OkHttpClient httpClient = buildHttpClient();
         String accessToken = getAccessToken(httpClient);
         if (StrUtil.isBlank(accessToken)) {
-            throw new IllegalStateException("获取微信access_token失败，请检查 wx.nfc-miniapp.appid / wx.nfc-miniapp.secret 配置是否正确，以及服务器是否能访问 api.weixin.qq.com");
+            throw exception(HOTEL_NFC_SCHEME_169);
         }
 
         JSONObject body = new JSONObject(true);
@@ -136,16 +142,16 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
 
             if (!Integer.valueOf(0).equals(errcode) || StrUtil.isBlank(openlink)) {
                 log.warn("[NFC Scheme] 微信返回失败 httpCode={}, body={}", response.code(), responseBody);
-                throw new IllegalStateException(buildWxErrorMessage(errcode, errmsg, codeMode));
+                throw exception(HOTEL_NFC_SCHEME_170, buildWxErrorMessage(errcode, errmsg, codeMode));
             }
 
             log.info("[NFC Scheme] 生成成功 codeMode={}, modelId={}, path={}, envVersion={}", codeMode, modelId, path, envVersion);
             return respVO;
-        } catch (IllegalStateException e) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalStateException e) {
             throw e;
         } catch (Exception e) {
             log.error("[NFC Scheme] 调用微信生成NFC Scheme异常 codeMode={}, modelId={}", codeMode, modelId, e);
-            throw new IllegalStateException("调用微信生成NFC Scheme异常：" + e.getMessage(), e);
+            throw exceptionWithCause(HOTEL_NFC_SCHEME_171, e);
         }
     }
 
@@ -239,31 +245,31 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
 
     private void validateBaseConfig() {
         if (StrUtil.isBlank(nfcMiniAppProperties.getAppid())) {
-            throw new IllegalStateException("未配置 wx.nfc-miniapp.appid，不能生成NFC Scheme");
+            throw exception(HOTEL_NFC_SCHEME_172);
         }
         if (StrUtil.isBlank(nfcMiniAppProperties.getSecret())) {
-            throw new IllegalStateException("未配置 wx.nfc-miniapp.secret，不能生成NFC Scheme");
+            throw exception(HOTEL_NFC_SCHEME_173);
         }
     }
 
     private void validatePath(String path) {
         if (StrUtil.isBlank(path)) {
-            throw new IllegalArgumentException("小程序页面path不能为空");
+            throw exception(HOTEL_NFC_SCHEME_174);
         }
         if (path.contains("?") || path.contains("&")) {
-            throw new IllegalArgumentException("小程序页面path不能携带query参数，请把参数放到query字段");
+            throw exception(HOTEL_NFC_SCHEME_175);
         }
         if (path.startsWith("/")) {
-            throw new IllegalArgumentException("小程序页面path不要以 / 开头，例如 pages/main/main");
+            throw exception(HOTEL_NFC_SCHEME_176);
         }
     }
 
     private void validateWxQuery(String query) {
         if (query != null && query.length() > 1024) {
-            throw new IllegalArgumentException("query超过微信限制1024字符，请缩短参数");
+            throw exception(HOTEL_NFC_SCHEME_177);
         }
         if (query != null && query.startsWith("?")) {
-            throw new IllegalArgumentException("query不要以 ? 开头，请使用 k1=v1&k2=v2 格式");
+            throw exception(HOTEL_NFC_SCHEME_178);
         }
     }
 
@@ -327,7 +333,7 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
         if (CODE_MODE_MODEL.equals(text) || CODE_MODE_DEVICE.equals(text)) {
             return text;
         }
-        throw new IllegalArgumentException("codeMode只能是 MODEL（一型一码）或 DEVICE（一机一码）");
+        throw exception(HOTEL_NFC_SCHEME_179);
     }
 
     private String normalizePath(String path) {
@@ -346,7 +352,7 @@ public class NfcSchemeServiceImpl implements NfcSchemeService {
         if ("release".equals(envVersion) || "trial".equals(envVersion) || "develop".equals(envVersion)) {
             return envVersion;
         }
-        throw new IllegalArgumentException("envVersion只能是 release、trial 或 develop");
+        throw exception(HOTEL_NFC_SCHEME_180);
     }
 
     private int positiveOrDefault(Integer value, int defaultValue) {

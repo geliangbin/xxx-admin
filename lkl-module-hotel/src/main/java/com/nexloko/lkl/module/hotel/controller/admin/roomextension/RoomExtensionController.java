@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.controller.admin.roomextension;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.module.hotel.controller.admin.roomextension.dto.RoomExtensionApproveDTO;
 import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
@@ -118,12 +122,12 @@ public class RoomExtensionController {
 //    @PreAuthorize("@ss.hasPermission('hotel:room-extension:approve')")
     public CommonResult<Boolean> approveRoomExtension(@Valid @RequestBody List<RoomExtensionApproveReqVO> approveReqVOList) {
         if (approveReqVOList == null || approveReqVOList.isEmpty()) {
-            throw new IllegalArgumentException("完结续房申请参数不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_030);
         }
 
         for (RoomExtensionApproveReqVO approveReqVO : approveReqVOList) {
             if (approveReqVO == null) {
-                throw new IllegalArgumentException("完结续房申请参数不能为空");
+                throw exception(HOTEL_ROOM_EXTENSION_030);
             }
             roomExtensionService.approve(
                     approveReqVO.getRequestId(),
@@ -147,12 +151,12 @@ public class RoomExtensionController {
 //    @PreAuthorize("@ss.hasPermission('hotel:room-extension:reject')")
     public CommonResult<Boolean> rejectRoomExtension(@Valid @RequestBody List<RoomExtensionRejectReqVO> rejectReqVOList) {
         if (rejectReqVOList == null || rejectReqVOList.isEmpty()) {
-            throw new IllegalArgumentException("拒绝续房申请参数不能为空");
+            throw exception(HOTEL_ROOM_EXTENSION_031);
         }
 
         for (RoomExtensionRejectReqVO rejectReqVO : rejectReqVOList) {
             if (rejectReqVO == null) {
-                throw new IllegalArgumentException("拒绝续房申请参数不能为空");
+                throw exception(HOTEL_ROOM_EXTENSION_031);
             }
             roomExtensionService.rejectRequest(
                     rejectReqVO.getRequestId(),

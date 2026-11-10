@@ -1108,7 +1108,7 @@ public class StoreServiceImpl implements StoreService {
     private String normalizeBaseIdSilently(String value) {
         try {
             return CardWriteConfigUtil.normalizeBaseId(value);
-        } catch (IllegalArgumentException ex) {
+        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
             return null;
         }
     }

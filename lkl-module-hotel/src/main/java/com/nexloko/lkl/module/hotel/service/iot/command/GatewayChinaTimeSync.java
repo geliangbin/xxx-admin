@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.command;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -21,7 +25,7 @@ public final class GatewayChinaTimeSync {
     /** 从真实 UTC Unix 秒转换为固件兼容的 4B 无符号编码值。 */
     public static long toWireSeconds(long realUtcEpochSeconds) {
         if (realUtcEpochSeconds < 0 || realUtcEpochSeconds > MAX_UNSIGNED_INT32 - CHINA_OFFSET_SECONDS) {
-            throw new IllegalArgumentException("F1/0A 中国时间编码超出 4B 无符号范围");
+            throw exception(HOTEL_GATEWAY_CHINA_TIME_SYNC_253);
         }
         return realUtcEpochSeconds + CHINA_OFFSET_SECONDS;
     }
@@ -29,7 +33,7 @@ public final class GatewayChinaTimeSync {
     /** 所有0x51报文头及C2/03回显编码还原为标准UTC，用于时间差/排序。 */
     public static long toUtcSeconds(long wireSeconds) {
         if (wireSeconds < CHINA_OFFSET_SECONDS || wireSeconds > MAX_UNSIGNED_INT32) {
-            throw new IllegalArgumentException("中国区MQTT时间编码不合法");
+            throw exception(HOTEL_GATEWAY_CHINA_TIME_SYNC_254);
         }
         return wireSeconds - CHINA_OFFSET_SECONDS;
     }

@@ -4400,7 +4400,7 @@ public class WriteCardServiceImpl implements WriteCardService {
     private String normalizeBaseIdForUse(String value) {
         try {
             return CardWriteConfigUtil.normalizeBaseId(value);
-        } catch (IllegalArgumentException ex) {
+        } catch (ServiceException | IllegalArgumentException ex) {
             return null;
         }
     }

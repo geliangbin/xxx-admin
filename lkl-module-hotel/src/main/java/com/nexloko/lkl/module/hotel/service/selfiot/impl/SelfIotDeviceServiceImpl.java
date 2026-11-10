@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -141,7 +145,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             String gatewayMac, Long afterId, Integer limit) {
         String mac = normalizeMac(gatewayMac);
         if (StrUtil.isBlank(mac)) {
-            throw new IllegalArgumentException("gatewayMac不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_485);
         }
 
         int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
@@ -209,7 +213,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             String gatewayMac, List<Long> commandIds, Integer limit) {
         String mac = normalizeMac(gatewayMac);
         if (StrUtil.isBlank(mac)) {
-            throw new IllegalArgumentException("gatewayMac不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_485);
         }
         if (commandIds == null || commandIds.isEmpty()) {
             return Collections.emptyList();
@@ -288,7 +292,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
         String mac = normalizeMac(gatewayMac);
         if (StrUtil.isBlank(mac)) {
-            throw new IllegalArgumentException("gatewayMac不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_485);
         }
         int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
         int queryLimit = (!debugQuery && storeId == null) ? Math.min(1000, safeLimit * 5) : safeLimit;
@@ -950,7 +954,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         }
         String mac = normalizeMac(gatewayMac);
         if (StrUtil.isBlank(mac)) {
-            throw new IllegalArgumentException("gatewayMac不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_485);
         }
         String expectedType = normalizeProtocolByte(cmdType);
         String expectedSubType = normalizeProtocolByte(cmdSubType);
@@ -1288,7 +1292,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (Boolean.TRUE.equals(reqVO.getSendCommand())) {
             // 当前上传协议没有定义正式解绑指令。旧代码自创 F00400 会造成协议风险，
             // 因此在任何数据库删除发生之前 fail-closed，避免“库已解绑、设备未解绑”的半状态。
-            throw new UnsupportedOperationException(Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)
+            throw exception(HOTEL_SELF_IOT_DEVICE_486, Objects.equals(bind.getDeviceType(), DEVICE_TYPE_GATEWAY)
                     ? "协议文档未定义网关解绑控制指令，请关闭sendCommand后仅解除平台绑定"
                     : "协议文档未定义F004子设备解绑指令，已禁止自动发送F00400；请先通过已确认的固件指令解除设备侧关系，再关闭sendCommand解除平台绑定");
         }
@@ -1349,7 +1353,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
         if (gatewayBind != null && gatewayBind.getStoreId() != null
                 && !Objects.equals(bind.getStoreId(), gatewayBind.getStoreId())) {
-            throw new IllegalArgumentException("已归属门店的网关与子设备必须属于同一门店");
+            throw exception(HOTEL_SELF_IOT_DEVICE_487);
         }
 
         // 网关指令最终通过 MQTT 下发，在线状态必须以设备主表 h_device.online_status 为准。
@@ -1389,7 +1393,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         RoomDeviceBindDO gatewayBind = roomDeviceBindMapper.selectActiveByDeviceId(gatewayDeviceId);
         if (gatewayBind != null && gatewayBind.getStoreId() != null
                 && !Objects.equals(bind.getStoreId(), gatewayBind.getStoreId())) {
-            throw new IllegalArgumentException("已归属门店的网关与子设备必须属于同一门店");
+            throw exception(HOTEL_SELF_IOT_DEVICE_487);
         }
         assertGatewayMqttOnline(gatewayDevice);
 
@@ -1399,8 +1403,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 gatewayDevice.getDeviceMac(), "unbind_child", LocalDateTime.now(), 50);
         for (SelfIotCommandDO item : pending) {
             if (Objects.equals(normalizeMac(item.getDeviceMac()), normalizeMac(bind.getDeviceMac()))) {
-                throw new IllegalStateException("该门锁已有解绑请求正在等待网关C5/02回执，请勿重复下发：commandNo="
-                        + item.getCommandNo());
+                throw exception(HOTEL_SELF_IOT_DEVICE_488, item.getCommandNo());
             }
         }
 
@@ -1477,7 +1480,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         int cmdType = LklGatewayMqttFrameCodec.oneByteFromHex(reqVO.getCmdType(), "cmdType");
         int cmdSubType = LklGatewayMqttFrameCodec.oneByteFromHex(reqVO.getCmdSubType(), "cmdSubType");
         if (StrUtil.isNotBlank(reqVO.getContentHex()) && reqVO.getContentText() != null) {
-            throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+            throw exception(HOTEL_SELF_IOT_DEVICE_489);
         }
         byte[] content = StrUtil.isNotBlank(reqVO.getContentHex())
                 ? LklHexUtils.fromHex(reqVO.getContentHex())
@@ -1486,7 +1489,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 : reqVO.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         validateBlePassthroughTarget(gatewayMac, cmdType, cmdSubType, content);
         if (StrUtil.isNotBlank(reqVO.getCheckPasswordHex()) || StrUtil.isNotBlank(reqVO.getChecksumHex())) {
-            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
+            throw exception(HOTEL_SELF_IOT_DEVICE_490);
         }
 
         GatewayDynamicCommandRequest commandRequest = new GatewayDynamicCommandRequest();
@@ -1564,19 +1567,19 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
         // 当前只开放“门锁子设备”透传 OTA；其它子设备协议尚未确认，避免误发。
         if (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_LOCK)) {
-            throw new UnsupportedOperationException("当前仅支持网关和门锁子设备OTA，deviceType=" + device.getDeviceType());
+            throw exception(HOTEL_SELF_IOT_DEVICE_491, device.getDeviceType());
         }
 
         // 子设备必须存在真实有效的“网关 -> 子设备”拓扑，不能仅凭同房间猜父网关。
         if (topology == null || topology.getGatewayDeviceId() == null || StrUtil.isBlank(topology.getGatewayMac())) {
-            throw new IllegalArgumentException("门锁未绑定网关，不能升级；请先完成网关与门锁绑定");
+            throw exception(HOTEL_SELF_IOT_DEVICE_492);
         }
         if (topology.getConfiguredFlag() != null && !Integer.valueOf(1).equals(topology.getConfiguredFlag())) {
-            throw new IllegalArgumentException("门锁与网关关系尚未被硬件确认(configuredFlag!=1)，不能执行 OTA");
+            throw exception(HOTEL_SELF_IOT_DEVICE_493);
         }
         DeviceDO gateway = deviceMapper.selectById(topology.getGatewayDeviceId());
         if (gateway == null || !Objects.equals(gateway.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("绑定网关设备不存在或类型错误: gatewayDeviceId=" + topology.getGatewayDeviceId());
+            throw exception(HOTEL_SELF_IOT_DEVICE_494, topology.getGatewayDeviceId());
         }
         assertGatewayMqttOnline(gateway);
         return otaDirectService.publishSubdevice(device, firmware, topology);
@@ -1595,7 +1598,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         if (device.getModelId() == null
                 && (StrUtil.isBlank(hardwareVersion)
                 || (!Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY) && StrUtil.isBlank(protocolVersion)))) {
-            throw new IllegalArgumentException("设备缺少 modelId，且 OTA 兼容匹配字段不完整，无法安全匹配固件");
+            throw exception(HOTEL_SELF_IOT_DEVICE_495);
         }
 
         if (isProdRuntime()) {
@@ -1607,24 +1610,24 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
                 break; // Mapper 已按 id 倒序，第一条就是当前最终 release 候选。
             }
             if (release == null) {
-                throw new IllegalArgumentException("prod 环境未找到与当前设备兼容的启用 release 固件");
+                throw exception(HOTEL_SELF_IOT_DEVICE_496);
             }
             if (requestedVersionId != null && !Objects.equals(requestedVersionId, release.getId())) {
-                throw new IllegalArgumentException("prod 环境只能升级最终 release 固件，当前 release versionId=" + release.getId());
+                throw exception(HOTEL_SELF_IOT_DEVICE_497, release.getId());
             }
             validateUpgradeFirmwareCommon(release, device);
             return release;
         }
 
         if (requestedVersionId == null) {
-            throw new IllegalArgumentException("当前为非 prod 环境，请从可选 test 固件中选择一个版本后再升级");
+            throw exception(HOTEL_SELF_IOT_DEVICE_498);
         }
         VersionDO testFirmware = versionMapper.selectEnabledById(requestedVersionId);
         if (testFirmware == null) {
-            throw new IllegalArgumentException("目标固件不存在、已禁用或不是产品固件: versionId=" + requestedVersionId);
+            throw exception(HOTEL_SELF_IOT_DEVICE_499, requestedVersionId);
         }
         if (!"test".equalsIgnoreCase(StrUtil.blankToDefault(testFirmware.getReleaseType(), ""))) {
-            throw new IllegalArgumentException("当前为非 prod 环境，只允许升级 test 固件，禁止选择 release: versionId=" + requestedVersionId);
+            throw exception(HOTEL_SELF_IOT_DEVICE_500, requestedVersionId);
         }
         validateUpgradeFirmwareCommon(testFirmware, device);
         return testFirmware;
@@ -1632,20 +1635,19 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     private void validateUpgradeFirmwareCommon(VersionDO firmware, DeviceDO device) {
         if (!isUpgradeFirmwareCompatible(firmware, device)) {
-            throw new IllegalArgumentException("固件与当前设备不兼容: versionId=" + (firmware == null ? null : firmware.getId()));
+            throw exception(HOTEL_SELF_IOT_DEVICE_501, (firmware == null ? null : firmware.getId()));
         }
         if (StrUtil.isBlank(firmware.getUrl())) {
-            throw new IllegalArgumentException("固件未配置下载地址: versionId=" + firmware.getId());
+            throw exception(HOTEL_SELF_IOT_DEVICE_502, firmware.getId());
         }
         if (StrUtil.isBlank(firmware.getVersion())) {
-            throw new IllegalArgumentException("固件未配置固件版本: versionId=" + firmware.getId());
+            throw exception(HOTEL_SELF_IOT_DEVICE_503, firmware.getId());
         }
         if (Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
             try {
                 GatewayFirmwareVersionCodec.toFirmwareVersionByte(firmware.getVersion());
             } catch (IllegalArgumentException ex) {
-                throw new IllegalArgumentException("网关固件版本无法转换为F1/09的1Byte HEX: versionId="
-                        + firmware.getId() + ", version=" + firmware.getVersion() + "; " + ex.getMessage(), ex);
+                throw exceptionWithCause(HOTEL_SELF_IOT_DEVICE_504, ex, firmware.getId(), firmware.getVersion());
             }
         }
     }
@@ -1689,12 +1691,12 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     private DeviceDO resolveUpgradeDevice(SelfIotUpgradeReqVO reqVO) {
         if (reqVO == null) {
-            throw new IllegalArgumentException("OTA请求不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_505);
         }
         if (reqVO.getDeviceId() != null) {
             DeviceDO device = deviceMapper.selectById(reqVO.getDeviceId());
             if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
-                throw new IllegalArgumentException("设备不存在: deviceId=" + reqVO.getDeviceId());
+                throw exception(HOTEL_SELF_IOT_DEVICE_506, reqVO.getDeviceId());
             }
             return device;
         }
@@ -1702,11 +1704,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             RoomDeviceBindDO bind = requireBind(reqVO.getBindId());
             DeviceDO device = deviceMapper.selectById(bind.getDeviceId());
             if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
-                throw new IllegalArgumentException("设备不存在: deviceId=" + bind.getDeviceId());
+                throw exception(HOTEL_SELF_IOT_DEVICE_506, bind.getDeviceId());
             }
             return device;
         }
-        throw new IllegalArgumentException("OTA升级必须传 deviceId；旧版调用可继续传 bindId");
+        throw exception(HOTEL_SELF_IOT_DEVICE_507);
     }
 
     private void requireUpgradePermission(DeviceDO device, RoomDeviceBindDO activeBind,
@@ -1732,11 +1734,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             return null;
         }
         if (deviceId == null) {
-            throw new IllegalArgumentException("deviceId不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_508);
         }
         DeviceDO device = deviceMapper.selectById(deviceId);
         if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
-            throw new IllegalArgumentException("设备不存在: deviceId=" + deviceId);
+            throw exception(HOTEL_SELF_IOT_DEVICE_506, deviceId);
         }
 
         SelfIotGatewayTopologyDO topology = Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
@@ -1763,11 +1765,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Override
     public List<SelfIotFirmwareOptionRespVO> listUpgradeFirmwareOptions(Long deviceId) {
         if (deviceId == null) {
-            throw new IllegalArgumentException("deviceId不能为空");
+            throw exception(HOTEL_SELF_IOT_DEVICE_508);
         }
         DeviceDO device = deviceMapper.selectById(deviceId);
         if (device == null || Boolean.TRUE.equals(device.getDeleted())) {
-            throw new IllegalArgumentException("设备不存在: deviceId=" + deviceId);
+            throw exception(HOTEL_SELF_IOT_DEVICE_506, deviceId);
         }
 
         SelfIotGatewayTopologyDO topology = Objects.equals(device.getDeviceType(), DEVICE_TYPE_GATEWAY)
@@ -1849,7 +1851,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
     @Override
     public SelfIotOtaTaskRespVO getOtaTask(String taskNo) {
         SelfIotOtaTaskDO task = otaTaskMapper.selectByTaskNo(taskNo);
-        if (task == null) throw new IllegalArgumentException("OTA任务不存在: " + taskNo);
+        if (task == null) throw exception(HOTEL_SELF_IOT_DEVICE_509, taskNo);
         RoomDeviceBindDO bind = requireBind(task.getBindId());
         requireStorePermission(bind.getStoreId());
         return otaManager.toResp(task);
@@ -2069,8 +2071,7 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
         String childMac = normalizeMac(bind.getDeviceMac());
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByGatewayChildMac(gatewayMac, childMac);
         if (topology == null) {
-            throw new IllegalArgumentException("子设备尚未建立网关拓扑关系，禁止下发BLE透传/子设备控制：gatewayMac="
-                    + gatewayMac + ", childMac=" + childMac);
+            throw exception(HOTEL_SELF_IOT_DEVICE_510, gatewayMac, childMac);
         }
     }
 
@@ -2079,13 +2080,12 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
             return;
         }
         if (content == null || content.length < 6) {
-            throw new IllegalArgumentException("F3/01 BLE透传content必须以门锁MAC 6B开头");
+            throw exception(HOTEL_SELF_IOT_DEVICE_511);
         }
         String childMac = LklHexUtils.toHex(Arrays.copyOfRange(content, 0, 6));
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByGatewayChildMac(gatewayMac, childMac);
         if (topology == null) {
-            throw new IllegalArgumentException("BLE透传目标门锁不属于当前网关，禁止下发：gatewayMac="
-                    + normalizeMac(gatewayMac) + ", lockMac=" + childMac);
+            throw exception(HOTEL_SELF_IOT_DEVICE_512, normalizeMac(gatewayMac), childMac);
         }
     }
 
@@ -2432,11 +2432,11 @@ public class SelfIotDeviceServiceImpl implements SelfIotDeviceService {
 
     private Map<String, Object> defaultChildConfigPayload(RoomDeviceBindDO bind) {
         if (!Objects.equals(bind.getDeviceType(), DEVICE_TYPE_LOCK)) {
-            throw new UnsupportedOperationException("F004只用于已确认的BLE直连门锁配置，其它子设备请使用对应协议");
+            throw exception(HOTEL_SELF_IOT_DEVICE_513);
         }
         SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByChildDeviceId(bind.getDeviceId());
         if (topology == null || !"BLE_DIRECT".equals(topology.getLinkMode()) || topology.getSlotNo() == null) {
-            throw new IllegalStateException("门锁尚未分配网关F004直连槽位，不能下发BLE直连配置");
+            throw exception(HOTEL_SELF_IOT_DEVICE_514);
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("gatewayMac", bind.getGatewayMac());

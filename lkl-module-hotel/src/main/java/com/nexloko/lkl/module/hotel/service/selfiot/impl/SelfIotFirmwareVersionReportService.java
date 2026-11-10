@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
@@ -83,7 +87,7 @@ public class SelfIotFirmwareVersionReportService {
     public DeviceDO updateByMac(String rawMac, String firmwareVersion, String wifiFirmwareVersion,
                                 String bluetoothFirmwareVersion, LocalDateTime reportTime) {
         String mac = normalizeMac(rawMac);
-        if (StrUtil.isBlank(mac)) throw new IllegalArgumentException("设备MAC不能为空");
+        if (StrUtil.isBlank(mac)) throw exception(HOTEL_SELF_IOT_FIRMWARE_VERSION_REPORT_515);
         DeviceDO device = deviceMapper.selectByDeviceMac(mac);
         if (device == null) return null;
         return updateExisting(device, firmwareVersion, wifiFirmwareVersion, bluetoothFirmwareVersion, reportTime);

@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.iot.business;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
@@ -60,15 +66,15 @@ public class GatewayPhysicalBindingService {
 
     private List<Submission> submit(Long gatewayId, List<Long> ids, boolean bind) {
         if (gatewayId == null || ids == null || ids.isEmpty() || ids.size() > 20) {
-            throw new IllegalArgumentException("请选择网关和1~20把门锁");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_318);
         }
         LinkedHashSet<Long> children = new LinkedHashSet<>(ids);
-        if (children.size() != ids.size()) throw new IllegalArgumentException("门锁设备ID不能重复");
+        if (children.size() != ids.size()) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_319);
         DeviceDO gateway = requireDevice(gatewayId, 7);
         RoomDeviceBindDO gatewayOwnership = requireOwnership(gatewayId, "网关");
         IotDeviceAuthDO auth = authMapper.selectByDeviceDbId(gatewayId);
         if (auth == null || StrUtil.isBlank(auth.getProductKey()) || !Integer.valueOf(1).equals(auth.getAuthStatus())) {
-            throw new IllegalStateException("网关缺少有效MQTT认证身份，不能建立物理关系");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_320);
         }
         onlineGuard.requireOnline(auth.getProductKey(), normalizeMac(gateway.getDeviceMac()));
 
@@ -78,48 +84,47 @@ public class GatewayPhysicalBindingService {
         Collections.sort(sortedIds);
         for (Long childId : sortedIds) {
             if (deviceMapper.lockChildForPhysicalBinding(childId) == null) {
-                throw new IllegalStateException("门锁不存在或已删除：" + childId);
+                throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_321, childId);
             }
         }
 
         // 预检全部门锁，避免因第N把不合法导致前N把被下发而数据库事务回滚。
         for (Long childId : sortedIds) {
-            if (Objects.equals(childId, gatewayId)) throw new IllegalArgumentException("网关不能绑定自己");
+            if (Objects.equals(childId, gatewayId)) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_322);
             DeviceDO child = requireDevice(childId, 1);
             RoomDeviceBindDO childOwnership = requireOwnership(childId, "门锁");
             if (!Objects.equals(gatewayOwnership.getStoreId(), childOwnership.getStoreId())) {
-                throw new IllegalArgumentException("网关和门锁必须归属同一门店");
+                throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_323);
             }
             SelfIotGatewayTopologyDO existing = topologyMapper.selectActiveByChildForUpdate(childId);
             if (bind) {
                 if (existing != null && !Objects.equals(existing.getGatewayDeviceId(), gatewayId)) {
-                    throw new IllegalStateException("门锁已经属于其它网关：" + child.getDeviceMac());
+                    throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_324, child.getDeviceMac());
                 }
                 if (existing != null && Integer.valueOf(1).equals(existing.getConfiguredFlag())) {
-                    throw new IllegalStateException("门锁已与当前网关完成绑定，请勿重复绑定：" + child.getDeviceMac());
+                    throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_325, child.getDeviceMac());
                 }
                 if (existing != null && !"BLE_DIRECT".equals(existing.getLinkMode())) {
-                    throw new IllegalStateException("门锁存在非BLE直连的历史待确认关系，请核实后再绑定：" + child.getDeviceMac());
+                    throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_326, child.getDeviceMac());
                 }
                 if (childOwnership.getGatewayDeviceId() != null && !Objects.equals(childOwnership.getGatewayDeviceId(), gatewayId)) {
-                    throw new IllegalStateException("门锁房间路由已关联其它网关：" + child.getDeviceMac());
+                    throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_327, child.getDeviceMac());
                 }
             } else if (existing == null || !Objects.equals(existing.getGatewayDeviceId(), gatewayId)
                     || !"BLE_DIRECT".equals(existing.getLinkMode())
                     || !Integer.valueOf(1).equals(existing.getConfiguredFlag())) {
-                throw new IllegalStateException("未找到当前网关的已确认BLE门锁关系，不允许解绑：" + child.getDeviceMac());
+                throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_328, child.getDeviceMac());
             }
             // 多台网关绑定同一门锁：不能只检查当前网关的 pending，否则新流程没有占位拓扑。
             for (SelfIotCommandDO pending : commandMapper.selectPendingPhysicalByChildForUpdate(childId, LocalDateTime.now())) {
-                throw new IllegalStateException("门锁在网关" + pending.getGatewayMac()
-                        + "存在未完成的F0/04命令：" + pending.getCommandNo());
+                throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_329, pending.getGatewayMac(), pending.getCommandNo());
             }
             // 两种方向都防止正在执行的旧命令被新命令覆盖。
             for (String action : Arrays.asList("bind_child", "unbind_child")) {
                 for (SelfIotCommandDO pending : commandMapper.selectPendingByGatewayMacAndAction(
                         normalizeMac(gateway.getDeviceMac()), action, LocalDateTime.now(), 100)) {
                     if (Objects.equals(normalizeMac(pending.getDeviceMac()), normalizeMac(child.getDeviceMac()))) {
-                        throw new IllegalStateException("门锁已有未结束的F0/04操作：" + pending.getCommandNo());
+                        throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_330, pending.getCommandNo());
                     }
                 }
             }
@@ -128,7 +133,7 @@ public class GatewayPhysicalBindingService {
         // 不再调用 managementService.bindGateway：它会提前把 configured=0 的关系写入正式拓扑！
         // 此处只在命令 payload 中预留槽位；真实关系由 CommandAckMatcher 在本轮 C5/01 后创建。
         if (deviceMapper.lockGatewayForPhysicalBinding(gatewayId) == null) {
-            throw new IllegalStateException("网关已删除，无法下发F0/04");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_331);
         }
         boolean[] reservedSlots = new boolean[LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS];
         for (SelfIotGatewayTopologyDO row : topologyMapper.selectGatewayChildrenForUpdate(gatewayId)) {
@@ -141,7 +146,7 @@ public class GatewayPhysicalBindingService {
                 Map<String, Object> payload = parsePayload(pending.getPayloadJson());
                 Integer pendingSlot = asInteger(payload.get("positionNo"));
                 if (pendingSlot == null || pendingSlot < 1 || pendingSlot > reservedSlots.length) {
-                    throw new IllegalStateException("存在无效的待确认F0/04槽位预留，拒绝继续绑定：" + pending.getCommandNo());
+                    throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_332, pending.getCommandNo());
                 }
                 reserveSlot(reservedSlots, pendingSlot);
             }
@@ -179,7 +184,7 @@ public class GatewayPhysicalBindingService {
                     ? selfIotDeviceService.requestGatewayBind(ownership.getId(), gatewayId, config, F004_BUSINESS_TIMEOUT_SECONDS)
                     : selfIotDeviceService.requestGatewayUnbind(ownership.getId(), gatewayId, config, F004_BUSINESS_TIMEOUT_SECONDS);
             if (cmd == null || StrUtil.isBlank(cmd.getCommandNo()) || cmd.getProtocolCommandId() == null) {
-                throw new IllegalStateException("未生成可追踪的正式MQTT命令，禁止报告成功");
+                throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_333);
             }
             Submission item = new Submission();
             item.setChildDeviceId(childId);
@@ -194,7 +199,7 @@ public class GatewayPhysicalBindingService {
 
     private static void reserveSlot(boolean[] reserved, Integer slot) {
         if (slot == null || slot < 1 || slot > reserved.length) {
-            throw new IllegalStateException("网关已绑定拓扑的BLE槽位无效，请先清理历史脏数据");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_334);
         }
         reserved[slot - 1] = true;
     }
@@ -206,14 +211,14 @@ public class GatewayPhysicalBindingService {
                 return i + 1;
             }
         }
-        throw new IllegalStateException("网关F0/04直连槽位已满（最多" + reserved.length + "把门锁）");
+        throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_335, reserved.length);
     }
 
     private static int requireConfirmedSlot(SelfIotGatewayTopologyDO topology) {
         if (topology == null || !Integer.valueOf(1).equals(topology.getConfiguredFlag())
                 || topology.getSlotNo() == null || topology.getSlotNo() < 1
                 || topology.getSlotNo() > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) {
-            throw new IllegalStateException("解绑缺少合法的已确认拓扑槽位，请先核查设备关系");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_336);
         }
         return topology.getSlotNo();
     }
@@ -223,7 +228,7 @@ public class GatewayPhysicalBindingService {
                 || !Integer.valueOf(0).equals(topology.getConfiguredFlag())
                 || topology.getSlotNo() == null || topology.getSlotNo() < 1
                 || topology.getSlotNo() > LklGatewayBleProtocol.MAX_F004_DIRECT_LOCK_SLOTS) {
-            throw new IllegalStateException("旧待确认拓扑槽位不合法，必须人工核对后恢复");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_337);
         }
         return topology.getSlotNo();
     }
@@ -234,7 +239,7 @@ public class GatewayPhysicalBindingService {
             Map<String, Object> data = JsonUtils.parseObject(json, Map.class);
             return data == null ? Collections.emptyMap() : data;
         } catch (Exception e) {
-            throw new IllegalStateException("网关存在不可解析的待执行F0/04命令，停止槽位分配，避免串锁", e);
+            throw exceptionWithCause(HOTEL_GATEWAY_PHYSICAL_BINDING_338, e);
         }
     }
 
@@ -249,10 +254,10 @@ public class GatewayPhysicalBindingService {
         SelfIotCommandDO cmd = commandMapper.selectByCommandNo(commandNo);
         if (cmd == null || !"BUSINESS".equalsIgnoreCase(cmd.getSourceType())
                 || !("bind_child".equals(cmd.getAction()) || "unbind_child".equals(cmd.getAction()))) {
-            throw new IllegalArgumentException("正式门锁绑定命令不存在");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_339);
         }
         if (cmd.getStoreId() == null || !storePermissionHelper.hasStorePermission(cmd.getStoreId())) {
-            throw new IllegalStateException("无权查看当前绑定命令");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_340);
         }
         CommandStatus status = new CommandStatus();
         status.setCommandNo(cmd.getCommandNo());
@@ -289,19 +294,19 @@ public class GatewayPhysicalBindingService {
     private DeviceDO requireDevice(Long id, int type) {
         DeviceDO d = deviceMapper.selectById(id);
         if (d == null || Boolean.TRUE.equals(d.getDeleted()) || !Integer.valueOf(type).equals(d.getDeviceType())) {
-            throw new IllegalArgumentException(type == 7 ? "网关不存在或类型错误" : "门锁不存在或类型错误");
+            throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_341, type == 7 ? "网关不存在或类型错误" : "门锁不存在或类型错误");
         }
-        if (!normalizeMac(d.getDeviceMac()).matches("[0-9A-F]{12}")) throw new IllegalArgumentException("设备MAC必须是12位HEX");
+        if (!normalizeMac(d.getDeviceMac()).matches("[0-9A-F]{12}")) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_342);
         DeviceModelDO model = d.getModelId() == null ? null : modelMapper.selectById(d.getModelId());
-        if (model == null || !Integer.valueOf(1).equals(model.getStatus())) throw new IllegalStateException("设备型号不存在或被禁用");
+        if (model == null || !Integer.valueOf(1).equals(model.getStatus())) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_343);
         return d;
     }
 
     private RoomDeviceBindDO requireOwnership(Long deviceId, String label) {
         RoomDeviceBindDO bind = roomBindMapper.selectActiveByDeviceId(deviceId);
         // roomId非必填：可归属门店、楼栋、楼层或房间；但不能是全未归属库存设备。
-        if (bind == null || bind.getStoreId() == null) throw new IllegalStateException(label + "尚未建立有效的业务归属绑定");
-        if (!storePermissionHelper.hasStorePermission(bind.getStoreId())) throw new IllegalStateException(label + "不在当前用户门店权限内");
+        if (bind == null || bind.getStoreId() == null) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_344, label);
+        if (!storePermissionHelper.hasStorePermission(bind.getStoreId())) throw exception(HOTEL_GATEWAY_PHYSICAL_BINDING_345, label);
         return bind;
     }
 

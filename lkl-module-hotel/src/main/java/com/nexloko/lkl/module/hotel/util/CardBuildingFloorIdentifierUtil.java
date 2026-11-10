@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import java.util.Collection;
 import java.util.Locale;
 
@@ -109,7 +115,7 @@ public final class CardBuildingFloorIdentifierUtil {
                                              int hexWidth,
                                              String fieldName) {
         if (bitNumbers == null || bitNumbers.isEmpty()) {
-            throw new IllegalArgumentException(fieldName + "bitNumber集合不能为空");
+            throw exception(HOTEL_CARD_BUILDING_FLOOR_IDENTIFIER_004, fieldName);
         }
 
         int mask = 0;
@@ -125,24 +131,23 @@ public final class CardBuildingFloorIdentifierUtil {
                                       int maxBit,
                                       String fieldName) {
         if (rawBitNumber == null || rawBitNumber.trim().isEmpty()) {
-            throw new IllegalArgumentException(fieldName + "bitNumber不能为空");
+            throw exception(HOTEL_CARD_BUILDING_FLOOR_IDENTIFIER_005, fieldName);
         }
 
         String value = rawBitNumber.trim();
         if (!value.matches("\\d+")) {
-            throw new IllegalArgumentException(fieldName + "bitNumber必须是十进制数字，value=" + rawBitNumber);
+            throw exception(HOTEL_CARD_BUILDING_FLOOR_IDENTIFIER_006, fieldName, rawBitNumber);
         }
 
         final int bitNumber;
         try {
             bitNumber = Integer.parseInt(value);
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException(fieldName + "bitNumber格式错误，value=" + rawBitNumber, ex);
+            throw exceptionWithCause(HOTEL_CARD_BUILDING_FLOOR_IDENTIFIER_007, ex, fieldName, rawBitNumber);
         }
 
         if (bitNumber < 1 || bitNumber > maxBit) {
-            throw new IllegalArgumentException(
-                    fieldName + "bitNumber超出协议范围，value=" + rawBitNumber + "，允许范围=1~" + maxBit);
+            throw exception(HOTEL_CARD_BUILDING_FLOOR_IDENTIFIER_008, fieldName, rawBitNumber, maxBit);
         }
 
         return bitNumber;

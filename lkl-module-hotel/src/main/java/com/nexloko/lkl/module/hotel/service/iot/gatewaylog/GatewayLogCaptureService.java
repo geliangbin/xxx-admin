@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.LklMqttMessage;
 import com.nexloko.lkl.framework.iot.core.GatewayMqttPublishAuditRecorder;
 import com.nexloko.lkl.framework.iot.core.LklMqttTopicParser;
@@ -63,7 +69,7 @@ public class GatewayLogCaptureService implements GatewayMqttPublishAuditRecorder
                     .findFirst().orElse("");
         }
         if (!name.equals("dev") && !name.equals("test") && !name.equals("prod")) {
-            throw new IllegalStateException("Gateway audit environment must be explicitly dev/test/prod");
+            throw exception(HOTEL_GATEWAY_LOG_CAPTURE_214);
         }
         return name;
     }
@@ -120,7 +126,7 @@ public class GatewayLogCaptureService implements GatewayMqttPublishAuditRecorder
             // Fail closed: never allow a gateway command/simulation to leave the server
             // without its Mongo audit row. Uplink business processing is also held until
             // its raw ingress fact has been persisted.
-            throw new IllegalStateException("MongoDB网关审计日志写入失败，已阻止本次网关操作");
+            throw exception(HOTEL_GATEWAY_LOG_CAPTURE_215);
         }
         appendSucceeded.incrementAndGet();
         lastAppendAt = Instant.now();
@@ -348,7 +354,7 @@ public class GatewayLogCaptureService implements GatewayMqttPublishAuditRecorder
             Document simulation = repository.claimSimulationById(environmentName(), message.getTopic(),
                     sha256(message.getPayload()), simulationIngestId, doc.getString("ingestId"), mqttIngressId);
             if (simulation == null) {
-                throw new IllegalStateException("收到模拟标记但找不到对应 MongoDB 模拟发布记录，已阻止真实业务处理");
+                throw exception(HOTEL_GATEWAY_LOG_CAPTURE_216);
             }
             String simulationMode = normalizeSimulationMode(simulation.getString("simulationMode"));
             doc.put("simulation", true);
@@ -589,7 +595,7 @@ public class GatewayLogCaptureService implements GatewayMqttPublishAuditRecorder
             for (byte value : digest) hex.append(String.format("%02x", value & 0xff));
             return hex.toString();
         } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is not available", impossible);
+            throw exceptionWithCause(HOTEL_GATEWAY_LOG_CAPTURE_217, impossible);
         }
     }
 

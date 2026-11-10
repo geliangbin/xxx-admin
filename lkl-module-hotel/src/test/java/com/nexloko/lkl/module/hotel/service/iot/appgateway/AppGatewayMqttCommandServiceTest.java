@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.service.iot.appgateway;
 
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.module.hotel.commont.StorePermissionHelper;
 import com.nexloko.lkl.module.hotel.controller.admin.selfiot.vo.SelfIotMqttCommandReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.iot.gateway.vo.AppGatewayCommandReqVO;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -72,26 +74,30 @@ class AppGatewayMqttCommandServiceTest {
 
     @Test
     void f009RejectsInvalidKeyLength() {
-        assertThrows(IllegalArgumentException.class, () -> service.send(0xF0, 0x09, request("AABB")));
+        assertEquals(HOTEL_APP_GATEWAY_MQTT_COMMAND_370.getCode(),
+                assertThrows(ServiceException.class, () -> service.send(0xF0, 0x09, request("AABB"))).getCode());
         verifyNoInteractions(commandService);
     }
 
     @Test
     void f004MayNotBypassPhysicalBindingBusinessService() {
-        assertThrows(IllegalArgumentException.class, () -> service.send(0xF0, 0x04, request("01AABBCCDDEEFF")));
+        assertEquals(HOTEL_APP_GATEWAY_MQTT_COMMAND_347.getCode(),
+                assertThrows(ServiceException.class, () -> service.send(0xF0, 0x04, request("01AABBCCDDEEFF"))).getCode());
         verifyNoInteractions(commandService);
     }
 
     @Test
     void dangerousResetNeedsExplicitConfirmation() {
-        assertThrows(IllegalArgumentException.class, () -> service.send(0xF2, 0x11, request("01")));
+        assertEquals(HOTEL_APP_GATEWAY_MQTT_COMMAND_349.getCode(),
+                assertThrows(ServiceException.class, () -> service.send(0xF2, 0x11, request("01"))).getCode());
         verifyNoInteractions(commandService);
     }
 
     @Test
     void storeAuthorizationIsRequired() {
         when(permission.hasStorePermission(1L)).thenReturn(false);
-        assertThrows(IllegalArgumentException.class, () -> service.send(0xF1, 0x05, request("01")));
+        assertEquals(HOTEL_APP_GATEWAY_MQTT_COMMAND_352.getCode(),
+                assertThrows(ServiceException.class, () -> service.send(0xF1, 0x05, request("01"))).getCode());
         verifyNoInteractions(commandService);
     }
 }

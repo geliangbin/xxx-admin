@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 
 import java.util.Collection;
@@ -52,20 +58,20 @@ public final class ProtocolBitNumberUtils {
      */
     public static int parseRequiredOrdinal(String raw, int max) {
         if (StrUtil.isBlank(raw)) {
-            throw new IllegalArgumentException("协议角标不能为空");
+            throw exception(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_013);
         }
         String text = StrUtil.trim(raw).replace("0x", "").replace("0X", "");
         if (!text.matches("\\d+")) {
-            throw new IllegalArgumentException("协议角标必须是十进制数字");
+            throw exception(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_014);
         }
         int value;
         try {
             value = Integer.parseInt(text);
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("协议角标格式错误", ex);
+            throw exceptionWithCause(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_015, ex);
         }
         if (value < 1 || value > max) {
-            throw new IllegalArgumentException("协议角标超出范围 1~" + max);
+            throw exception(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_016, max);
         }
         return value;
     }
@@ -98,12 +104,12 @@ public final class ProtocolBitNumberUtils {
      */
     public static String toBitMaskHex(Collection<Integer> ordinals, int max, int hexWidth) {
         if (ordinals == null || ordinals.isEmpty()) {
-            throw new IllegalArgumentException("协议角标集合不能为空");
+            throw exception(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_017);
         }
         int mask = 0;
         for (Integer ordinal : ordinals) {
             if (ordinal == null || ordinal < 1 || ordinal > max) {
-                throw new IllegalArgumentException("协议角标超出范围 1~" + max);
+                throw exception(HOTEL_PROTOCOL_BIT_NUMBER_UTILS_016, max);
             }
             mask |= (1 << (ordinal - 1));
         }

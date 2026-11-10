@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
@@ -92,31 +96,29 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
                                                 RoomDeviceBindDO childBind, RoomDeviceBindDO gatewayBind,
                                                 Integer slotNo) {
         if (childDevice == null || gatewayDevice == null) {
-            throw new IllegalArgumentException("网关与门锁必须先入库后才能执行F0/04");
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_463);
         }
         if (!Objects.equals(gatewayDevice.getDeviceType(), DEVICE_TYPE_GATEWAY)) {
-            throw new IllegalArgumentException("gatewayMac对应设备不是网关(device_type=7): " + gatewayDevice.getDeviceMac());
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_464, gatewayDevice.getDeviceMac());
         }
         if (!Objects.equals(childDevice.getDeviceType(), DEVICE_TYPE_LOCK)) {
-            throw new IllegalArgumentException("targetMac对应设备不是门锁(device_type=1): " + childDevice.getDeviceMac());
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_465, childDevice.getDeviceMac());
         }
         if (slotNo == null || slotNo < 1 || slotNo > MAX_DIRECT_LOCK_SIZE) {
-            throw new IllegalArgumentException("F0/04 BLE直连门锁槽位必须为1~" + MAX_DIRECT_LOCK_SIZE + "，实际=" + slotNo);
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_466, MAX_DIRECT_LOCK_SIZE, slotNo);
         }
 
         SelfIotGatewayTopologyDO currentByChild = topologyMapper.selectActiveByChildDeviceId(childDevice.getId());
         if (currentByChild != null && currentByChild.getGatewayDeviceId() != null
                 && !Objects.equals(currentByChild.getGatewayDeviceId(), gatewayDevice.getId())) {
-            throw new IllegalStateException("该门锁已绑定其它网关，禁止重复绑定：childMac="
-                    + normalizeMac(childDevice.getDeviceMac()) + ", currentGatewayMac=" + currentByChild.getGatewayMac());
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_467, normalizeMac(childDevice.getDeviceMac()), currentByChild.getGatewayMac());
         }
 
         int directIndex = slotNo - 1;
         SelfIotGatewayTopologyDO currentBySlot = topologyMapper
                 .selectActiveByGatewayDeviceAndDirectIndex(gatewayDevice.getId(), directIndex);
         if (currentBySlot != null && !Objects.equals(currentBySlot.getChildDeviceId(), childDevice.getId())) {
-            throw new IllegalStateException("该网关槽位已被其它门锁占用：slot=" + slotNo
-                    + ", occupiedChildMac=" + currentBySlot.getChildMac());
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_468, slotNo, currentBySlot.getChildMac());
         }
 
         upsertTopology(childDevice, gatewayDevice, childBind, gatewayBind,
@@ -430,7 +432,7 @@ public class SelfIotGatewayTopologyServiceImpl implements SelfIotGatewayTopology
                 return i;
             }
         }
-        throw new IllegalStateException("当前网关F004直连门锁槽位已满，系统当前最多支持1~" + MAX_DIRECT_LOCK_SIZE + "号直连槽位");
+        throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_469, MAX_DIRECT_LOCK_SIZE);
     }
 
     private Integer firstInteger(Object... values) {

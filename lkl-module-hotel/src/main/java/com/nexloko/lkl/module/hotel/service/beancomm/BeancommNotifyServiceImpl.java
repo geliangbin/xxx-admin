@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.beancomm;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
@@ -162,17 +166,17 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         }
 
         if (StrUtil.isBlank(rawBody)) {
-            throw new IllegalArgumentException("RCU网关通知 rawBody 为空，无法验签");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_190);
         }
         if (StrUtil.isBlank(timestamp) || StrUtil.isBlank(appId) || StrUtil.isBlank(signature)) {
             log.warn("[BeancommCallback][verifySignature][签名头缺失][timestamp={}, appId={}, signaturePresent={}]",
                     timestamp, appId, StrUtil.isNotBlank(signature));
-            throw new IllegalArgumentException("RCU网关通知签名头缺失");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_191);
         }
         if (!StrUtil.equals(appId, beancommOpenProperties.getAppId())) {
             log.warn("[BeancommCallback][verifySignature][AppId不匹配][requestAppId={}, configAppId={}]",
                     appId, beancommOpenProperties.getAppId());
-            throw new IllegalArgumentException("RCU网关通知 AppId 不匹配");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_192);
         }
 
         long nowSecond = System.currentTimeMillis() / 1000L;
@@ -180,7 +184,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         try {
             requestSecond = Long.parseLong(timestamp);
         } catch (Exception e) {
-            throw new IllegalArgumentException("RCU网关通知 timestamp 格式错误");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_193);
         }
 
         int toleranceSeconds = beancommOpenProperties.getCallbackTimestampToleranceSeconds() == null
@@ -190,14 +194,14 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
         if (diffSeconds > toleranceSeconds) {
             log.warn("[BeancommCallback][verifySignature][timestamp超时][nowSecond={}, requestSecond={}, diffSeconds={}, toleranceSeconds={}]",
                     nowSecond, requestSecond, diffSeconds, toleranceSeconds);
-            throw new IllegalArgumentException("RCU网关通知 timestamp 超过允许范围");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_194);
         }
 
         String expected = DigestUtil.md5Hex(rawBody + timestamp + beancommOpenProperties.getSecret());
         if (!StrUtil.equalsIgnoreCase(expected, signature)) {
             log.warn("[BeancommCallback][verifySignature][签名错误][expected={}, actual={}, timestamp={}, appId={}]",
                     expected, signature, timestamp, appId);
-            throw new IllegalArgumentException("RCU网关通知签名错误");
+            throw exception(HOTEL_BEANCOMM_NOTIFY_195);
         }
 
         log.info("[BeancommCallback][verifySignature][验签通过][timestamp={}, appId={}, diffSeconds={}]",

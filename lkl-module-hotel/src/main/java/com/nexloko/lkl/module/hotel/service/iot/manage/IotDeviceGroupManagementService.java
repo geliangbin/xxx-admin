@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.service.iot.manage;
 
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -129,7 +131,7 @@ public class IotDeviceGroupManagementService {
           : mapper.selectById(id);
 
   if (data == null || Boolean.TRUE.equals(data.getDeleted())) {
-   throw new IllegalArgumentException("设备分组不存在");
+   throw exception(HOTEL_IOT_DEVICE_GROUP_MANAGEMENT_377);
   }
 
   return data;

@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.iot.gatewaylog;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
 import com.nexloko.lkl.framework.iot.core.MqttProtocolVersion;
@@ -25,7 +29,7 @@ public class GatewaySimulatedUplinkPublishService {
                           int qos, boolean retained, long timeoutSeconds, String simulationMode) throws Exception {
         String normalizedMode = "BUSINESS_FLOW".equalsIgnoreCase(simulationMode) ? "BUSINESS_FLOW" : "OBSERVE_ONLY";
         if (mqttTemplate.protocolVersion() != MqttProtocolVersion.MQTT_5_0) {
-            throw new IllegalStateException("生产模拟上报需要 MQTT 5 User Properties 关联模拟消息，当前客户端协议不支持");
+            throw exception(HOTEL_GATEWAY_SIMULATED_UPLINK_PUBLISH_213);
         }
         String ingestId = captureService.simulatedUp(topic, payload, frame, qos, retained, normalizedMode);
         try {

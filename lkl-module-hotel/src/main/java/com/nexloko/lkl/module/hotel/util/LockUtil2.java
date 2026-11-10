@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -180,7 +186,7 @@ public class LockUtil2 {
         String hex = cleanHex(value);
         int targetLen = byteLen * 2;
         if (hex.length() > targetLen) {
-            throw new IllegalArgumentException(fieldName + "长度超过" + byteLen + "字节，value=" + value);
+            throw exception(HOTEL_LOCK_UTIL2_024, fieldName, byteLen, value);
         }
         while (hex.length() < targetLen) {
             hex = "0" + hex;
@@ -212,7 +218,7 @@ public class LockUtil2 {
             return ACTIVATION_STORE_ID;
         }
         if (hex.length() != 12) {
-            throw new IllegalArgumentException("店标识必须是 6 字节/12位HEX，storeId=" + storeId);
+            throw exception(HOTEL_LOCK_UTIL2_025, storeId);
         }
         return hex;
     }
@@ -223,7 +229,7 @@ public class LockUtil2 {
     public static String normalizeDeviceMacHex(String deviceMac) {
         String hex = cleanHex(deviceMac);
         if (hex.length() != 12) {
-            throw new IllegalArgumentException("设备MAC必须是 6 字节/12位HEX，deviceMac=" + deviceMac);
+            throw exception(HOTEL_LOCK_UTIL2_026, deviceMac);
         }
         return hex;
     }
@@ -519,7 +525,7 @@ public class LockUtil2 {
         // 3. 最终格式：0xA3 + MD5结果的前15字节 = 16字节
 
         if (StrUtil.isBlank(cardUuid) || cardUuid.length() < 8) {
-            throw new IllegalArgumentException("A3升级卡指令需要有效的卡UUID（至少8位十六进制）");
+            throw exception(HOTEL_LOCK_UTIL2_027);
         }
 
         // 构建7字节数组：DFU + UUID
@@ -588,7 +594,7 @@ public class LockUtil2 {
         if (hmac.length > 5) {
             offset = offset % (hmac.length - 5);
         } else {
-            throw new IllegalArgumentException("hmac数组长度必须大于5");
+            throw exception(HOTEL_LOCK_UTIL2_028);
         }
 
         int binCode = ((hmac[offset] & 0x7f) << 24)
@@ -644,7 +650,7 @@ public class LockUtil2 {
         try {
             md5 = MessageDigest.getInstance("MD5");
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            throw exceptionWithCause(HOTEL_LOCK_UTIL2_029, e);
         }
         byte[] md5Bytes = md5.digest(all);
 

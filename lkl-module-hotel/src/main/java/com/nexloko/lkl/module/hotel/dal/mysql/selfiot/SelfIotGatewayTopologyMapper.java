@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.dal.mysql.selfiot;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -46,7 +50,7 @@ public interface SelfIotGatewayTopologyMapper
         List<SelfIotGatewayTopologyDO> rows = selectActiveRowsByChildForUpdate(childDeviceId);
         if (rows == null || rows.isEmpty()) return null;
         if (rows.size() > 1) {
-            throw new IllegalStateException("门锁存在多条有效网关拓扑，请先核对历史数据，禁止直接绑定/解绑：childDeviceId=" + childDeviceId);
+            throw exception(HOTEL_SELF_IOT_GATEWAY_TOPOLOGY_089, childDeviceId);
         }
         return rows.get(0);
     }

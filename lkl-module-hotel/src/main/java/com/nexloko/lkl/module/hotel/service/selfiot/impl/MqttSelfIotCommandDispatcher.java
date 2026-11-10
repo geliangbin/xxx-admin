@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.service.selfiot.impl;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.iot.core.LklMqttPublishRequest;
@@ -246,12 +250,10 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
             byte[] payload = LklHexUtils.fromHex(frameHex);
             LklGatewayMqttFrame frame = LklGatewayMqttFrameCodec.parseDownlink(payload);
             if (!gatewayMac.equals(frame.getGatewayMac())) {
-                throw new IllegalArgumentException("命令gatewayMac与frameHex内gatewayMac不一致: command="
-                        + gatewayMac + ", frame=" + frame.getGatewayMac());
+                throw exception(HOTEL_MQTT_SELF_IOT_COMMAND_DISPATCHER_459, gatewayMac, frame.getGatewayMac());
             }
             if (frame.getCommandId() != protocolCommandId) {
-                throw new IllegalArgumentException("命令protocolCommandId与frameHex内commandId不一致: command="
-                        + protocolCommandId + ", frame=" + frame.getCommandId());
+                throw exception(HOTEL_MQTT_SELF_IOT_COMMAND_DISPATCHER_460, protocolCommandId, frame.getCommandId());
             }
             return payload;
         }
@@ -264,7 +266,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
 
         if (StrUtil.isNotBlank(cmdTypeHex) && StrUtil.isNotBlank(cmdSubTypeHex)) {
             if (StrUtil.isNotBlank(contentHex) && contentText != null) {
-                throw new IllegalArgumentException("contentHex与contentText只能填写一个");
+                throw exception(HOTEL_MQTT_SELF_IOT_COMMAND_DISPATCHER_461);
             }
             byte[] content = StrUtil.isNotBlank(contentHex)
                     ? LklHexUtils.fromHex(contentHex)
@@ -293,7 +295,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
         String checkPasswordHex = firstText(payloadMap.get("checkPasswordHex"));
         String checksumHex = firstText(payloadMap.get("checksumHex"));
         if (StrUtil.isNotBlank(checkPasswordHex) || StrUtil.isNotBlank(checksumHex)) {
-            throw new IllegalArgumentException("新版MQTT下行协议已确认不需要checkPassword/checksum，请删除这两个字段后再下发");
+            throw exception(HOTEL_MQTT_SELF_IOT_COMMAND_DISPATCHER_462);
         }
     }
 

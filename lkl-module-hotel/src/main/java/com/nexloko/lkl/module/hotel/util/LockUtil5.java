@@ -1,5 +1,9 @@
 package com.nexloko.lkl.module.hotel.util;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -459,12 +463,12 @@ public class LockUtil5 {
 
         // 2. 校验长度
         if (hex.length() % 2 != 0) {
-            throw new IllegalArgumentException("十六进制字符串长度必须是偶数");
+            throw exception(HOTEL_LOCK_UTIL5_022);
         }
 
         // 3. 校验是否为合法16进制
         if (!hex.matches("[0-9A-Fa-f]+")) {
-            throw new IllegalArgumentException("包含非法十六进制字符");
+            throw exception(HOTEL_LOCK_UTIL5_023);
         }
 
         // 4. 转换

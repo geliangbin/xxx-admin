@@ -1,5 +1,11 @@
 package com.nexloko.lkl.module.hotel.service.roomdevicebind;
 
+import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
+
+import static com.nexloko.lkl.module.hotel.exception.HotelExceptionSupport.exceptionWithCause;
+
+import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -67,7 +73,7 @@ public class GatewayEmergencyUnbindService {
                 || !Objects.equals(prior.getChildDeviceId(), req.getChildDeviceId())
                 || !Objects.equals(prior.getSnapshotHash(), req.getSnapshot())
                 || (ROOM_CASCADE.equals(req.getMode()) && !Objects.equals(prior.getRoomId(), req.getRoomId()))) {
-            throw new IllegalStateException("请求ID已用于其他操作，不允许复用");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_141);
         }
         return outcome(prior.getChildCount(), prior.getRoomRouteCount(), req.getMode(), true);
     }
@@ -81,7 +87,7 @@ public class GatewayEmergencyUnbindService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> execute(GatewayEmergencyUnbindReqVO req) {
         if (req == null || req.getRequestId() == null || !req.getRequestId().matches("[0-9a-fA-F-]{36}")) {
-            throw new IllegalArgumentException("操作请求ID不合法");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_142);
         }
         // 重试幂等：原房间关系可能已经删除，查询审计前仍须校验调用者当前门店权限。
         if (req.getStoreId() != null && userStoreService.hasStorePermission(req.getStoreId())) {
@@ -92,17 +98,17 @@ public class GatewayEmergencyUnbindService {
         Snapshot before = snapshot(req.getStoreId(), req.getGatewayDeviceId(), req.getMode(),
                 req.getChildDeviceId(), req.getRoomId(), req.getPositionBindId(), false);
         if (!Objects.equals(before.fingerprint, req.getSnapshot())) {
-            throw new IllegalStateException("绑定关系已变化，请重新打开确认窗口并检查影响范围");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_143);
         }
 
         // Formal physical binding locks child rows first, then gateway row. Preserve the same order.
         for (Long id : before.targetIds) {
             if (deviceMapper.lockChildForPhysicalBinding(id) == null) {
-                throw new IllegalStateException("目标子设备已经删除，拒绝部分执行：" + id);
+                throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_144, id);
             }
         }
         if (deviceMapper.lockGatewayForPhysicalBinding(req.getGatewayDeviceId()) == null) {
-            throw new IllegalStateException("网关不存在，禁止强制解绑");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_145);
         }
         // ACK also changes command status before touching topology. Follow command -> topology order.
         // 位置级联必须覆盖尚未形成拓扑/路由的在途绑定命令，防止“残留指令”阻塞父网关解绑。
@@ -112,7 +118,7 @@ public class GatewayEmergencyUnbindService {
         Snapshot locked = snapshot(req.getStoreId(), req.getGatewayDeviceId(), req.getMode(),
                 req.getChildDeviceId(), req.getRoomId(), req.getPositionBindId(), true);
         if (!Objects.equals(before.fingerprint, locked.fingerprint)) {
-            throw new IllegalStateException("绑定关系正在变化，未进行任何修改；请刷新后重试");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_146);
         }
         Map<String, Object> priorAfterLock = previousResult(req);
         if (priorAfterLock != null) return priorAfterLock;
@@ -129,13 +135,13 @@ public class GatewayEmergencyUnbindService {
 
             if (topology != null) {
                 int changed = topologyMapper.logicDeleteByIdAndGateway(topology.getId(), locked.gatewayDeviceId, childId, operator);
-                if (changed != 1) throw new IllegalStateException("子设备拓扑关系变更，事务已回滚：" + childId);
+                if (changed != 1) throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_147, childId);
                 topologyCount += changed;
             }
             if (childBind != null) {
                 int changed = bindMapper.clearGatewayRelation(childBind.getId(),
                         childBind.getGatewayDeviceId(), childBind.getGatewayBindId());
-                if (changed != 1) throw new IllegalStateException("子设备房间路由变更，事务已回滚：" + childId);
+                if (changed != 1) throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_148, childId);
                 routeCount += changed;
             }
             saveChildAudit(locked, child, childBind, topology, req, operator);
@@ -173,7 +179,7 @@ public class GatewayEmergencyUnbindService {
         log.setOperatorName(operator);
         log.setCreateTime(LocalDateTime.now());
         if (emergencyUnbindLogMapper.insert(log) != 1) {
-            throw new IllegalStateException("强制解绑审计记录写入失败，事务已回滚");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_149);
         }
         return outcome(locked.targetIds.size(), routeCount, req.getMode(), false);
     }
@@ -241,41 +247,41 @@ public class GatewayEmergencyUnbindService {
     private Snapshot snapshot(Long storeId, Long gatewayId, String mode, Long childId, Long roomId,
                               Long positionBindId, boolean currentRead) {
         if (storeId == null || gatewayId == null || (!CHILD_ONLY.equals(mode) && !ROOM_CASCADE.equals(mode) && !POSITION_CASCADE.equals(mode))) {
-            throw new IllegalArgumentException("请提供门店、网关和有效操作模式");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_150);
         }
         if (userStoreService == null || !userStoreService.hasStorePermission(storeId)) {
-            throw new IllegalStateException("没有当前门店的访问权限");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_151);
         }
         DeviceDO gateway = deviceMapper.selectById(gatewayId);
         if (gateway == null || !Integer.valueOf(7).equals(gateway.getDeviceType())) {
-            throw new IllegalArgumentException("目标设备不是有效网关");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_152);
         }
         RoomDeviceBindDO gatewayBind;
         if (currentRead) {
             List<RoomDeviceBindDO> activeGatewayBinds = bindMapper.selectActiveGatewayRowsForUpdate(gatewayId);
             if (activeGatewayBinds.size() != 1) {
-                throw new IllegalStateException("网关不存在唯一有效的房间绑定，无法执行强制解绑");
+                throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_153);
             }
             gatewayBind = activeGatewayBinds.get(0);
         } else {
             gatewayBind = bindMapper.selectActiveByDeviceId(gatewayId);
         }
         if (gatewayBind == null || !Objects.equals(gatewayBind.getStoreId(), storeId)) {
-            throw new IllegalStateException("当前网关未绑定到所选门店的房间，不允许从该入口操作");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_154);
         }
         if (!Integer.valueOf(7).equals(gatewayBind.getDeviceType()) || !"GATEWAY".equals(gatewayBind.getBindRole())) {
-            throw new IllegalStateException("当前房间绑定并非网关，拒绝执行");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_155);
         }
         if (POSITION_CASCADE.equals(mode) &&
                 (positionBindId == null || !Objects.equals(positionBindId, gatewayBind.getId())
                         || (gatewayBind.getRoomId() != null && gatewayBind.getRoomId() != 0L))) {
-            throw new IllegalStateException("固定位置网关绑定已变化，请刷新列表后再操作");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_156);
         }
         if (ROOM_CASCADE.equals(mode) && (roomId == null || roomId <= 0L || !Objects.equals(roomId, gatewayBind.getRoomId()))) {
-            throw new IllegalStateException("房间网关关系已变化，请刷新统计后再操作");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_157);
         }
         if (CHILD_ONLY.equals(mode) && childId == null) {
-            throw new IllegalArgumentException("请指定需要解除的门锁设备ID");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_158);
         }
         List<SelfIotGatewayTopologyDO> allTopologies = currentRead
                 ? topologyMapper.selectGatewayChildrenForUpdate(gatewayId)
@@ -292,12 +298,12 @@ public class GatewayEmergencyUnbindService {
         // Detect cross-store and duplicate active rows before any mutation.
         for (SelfIotGatewayTopologyDO t : allTopologies) {
             if (!Objects.equals(t.getStoreId(), storeId) || t.getChildDeviceId() == null) {
-                throw new IllegalStateException("检测到跨门店或缺少子设备ID的有效拓扑，请先处理异常数据");
+                throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_159);
             }
         }
         for (RoomDeviceBindDO route : allRoutes) {
             if (!Objects.equals(route.getStoreId(), storeId) || route.getDeviceId() == null) {
-                throw new IllegalStateException("检测到跨门店或缺少子设备ID的关联路由，禁止批量解除");
+                throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_160);
             }
         }
         List<SelfIotGatewayTopologyDO> topologies = allTopologies.stream()
@@ -308,17 +314,17 @@ public class GatewayEmergencyUnbindService {
                 .collect(Collectors.toList());
         Set<Long> ids = new TreeSet<>();
         for (SelfIotGatewayTopologyDO t : topologies) {
-            if (!ids.add(t.getChildDeviceId())) throw new IllegalStateException("同一子设备存在重复有效拓扑，拒绝强制操作");
+            if (!ids.add(t.getChildDeviceId())) throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_161);
         }
         Set<Long> seenRoomRoutes = new HashSet<>();
         for (RoomDeviceBindDO r : routes) {
             if (!seenRoomRoutes.add(r.getDeviceId())) {
-                throw new IllegalStateException("同一子设备存在多条有效网关房间路由，拒绝强制操作");
+                throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_162);
             }
             ids.add(r.getDeviceId());
         }
         if (CHILD_ONLY.equals(mode) && !ids.contains(childId)) {
-            throw new IllegalStateException("当前网关已不存在此门锁的有效平台关系，请刷新页面");
+            throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_163);
         }
         // Fingerprint includes both sides of the relation; request is invalidated by concurrent rebind.
         String base = storeId + "|" + gatewayId + "|" + gatewayBind.getId() + ":" + gatewayBind.getRoomId()
@@ -338,7 +344,7 @@ public class GatewayEmergencyUnbindService {
 
     private void saveChildAudit(Snapshot snap, DeviceDO child, RoomDeviceBindDO route,
                                 SelfIotGatewayTopologyDO topology, GatewayEmergencyUnbindReqVO req, String operator) {
-        if (child == null) throw new IllegalStateException("子设备数据不存在，事务回滚");
+        if (child == null) throw exception(HOTEL_GATEWAY_EMERGENCY_UNBIND_164);
         DeviceBindRecordDO audit = new DeviceBindRecordDO();
         audit.setDeviceId(child.getId());
         audit.setDeviceMac(child.getDeviceMac());
@@ -381,7 +387,7 @@ public class GatewayEmergencyUnbindService {
             StringBuilder s = new StringBuilder();
             for (byte b : hash) s.append(String.format("%02x", b & 0xff));
             return s.toString();
-        } catch (Exception e) { throw new IllegalStateException("无法计算关系快照", e); }
+        } catch (Exception e) { throw exceptionWithCause(HOTEL_GATEWAY_EMERGENCY_UNBIND_165, e); }
     }
 
     private static class Snapshot {
