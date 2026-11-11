@@ -104,7 +104,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
      * C端必须等待真实 B1/B4 执行回包；超过等待窗口仍未收到，则本次网络开锁未确认，前端进入密码/蓝牙兜底。
      */
     private static final long RCU_A4_FIRST_ACK_WAIT_MILLIS = 8500L;
-    private static final long RCU_A4_C_CLIENT_ACK_WAIT_MILLIS = 6500L;
+    private static final long RCU_A4_C_CLIENT_ACK_WAIT_MILLIS = 2000L;
     /** 首次未收到 B1 时自动重发 A4 后，再等待 B1 的时间。 */
     private static final long RCU_A4_RETRY_ACK_WAIT_MILLIS = 3200L;
     /**
