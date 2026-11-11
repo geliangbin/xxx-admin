@@ -162,7 +162,7 @@ public class BeancommInternalDoorLockController {
                         return success(noAckCheckResp);
                     }
 
-                    log.info("【C端RCU远程开锁】A0/A4已下发且B1/B4暂未匹配，但状态复查确认链路仍在线，本次按已下发成功返回，不弹密码、不显示网络不可用，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
+                    log.info("【C端RCU远程开锁】A0/A4已下发但B1/B4未匹配；即使状态快照在线，C端也必须返回RESULT_UNKNOWN，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
                             reqVO.getStoreId(),
                             reqVO.getRoomId(),
                             reqVO.getOrderId(),
@@ -175,8 +175,9 @@ public class BeancommInternalDoorLockController {
                             failMessage,
                             respVO == null ? null : respVO.getStatus(),
                             respVO == null ? null : respVO.getPayload());
-                    markRcuAcceptedPending(respVO, failMessage);
-                    return success(respVO);
+                    // 在线快照不等于物理执行 ACK：无确认则结束等待、引导用户确认门锁。
+                    return success(buildRemoteNoAckResp(reqVO, bind,
+                            "开锁结果未确认，请核实门锁状态后使用备用开锁方式", respVO));
                 }
 
                 if (!Boolean.TRUE.equals(respVO.getSuccess())) {
@@ -394,39 +395,20 @@ public class BeancommInternalDoorLockController {
         payload.put("actualOffline", false);
         payload.put("remoteUnlockActuallyOffline", false);
         payload.put("deviceActuallyOffline", false);
-        payload.put("remoteUnlockNoAck", true);
-        payload.put("remoteUnlockAckTimeout", true);
-        payload.put("rcuAckReceived", false);
+        // 如果明确收到了失败回执，必须保留真实 received=true，不可伪造为无回执。
+        boolean ackReceived = sourceResp != null && sourceResp.getPayload() != null
+                && Boolean.TRUE.equals(sourceResp.getPayload().get("rcuAckReceived"));
+        payload.put("remoteUnlockNoAck", !ackReceived);
+        payload.put("remoteUnlockAckTimeout", !ackReceived);
+        payload.put("rcuAckReceived", ackReceived);
         payload.put("rcuAckSuccess", false);
+        payload.put("rcuAckPending", false);
+        payload.put("unlockState", ackReceived ? "EXECUTION_FAILED" : "RESULT_UNKNOWN");
         payload.put("remoteUnlockAvailable", false);
         payload.put("remoteUnlockUnavailableReason", respVO.getMessage());
         payload.put("message", respVO.getMessage());
         respVO.setPayload(payload);
         return respVO;
-    }
-
-    private void markRcuAcceptedPending(BeancommRemoteControlRespVO respVO, String message) {
-        if (respVO == null) {
-            return;
-        }
-        respVO.setSuccess(true);
-        respVO.setMessage("网络开锁指令已下发，请确认门锁是否已打开");
-        Map<String, Object> payload = respVO.getPayload();
-        if (payload == null) {
-            payload = new LinkedHashMap<>();
-            respVO.setPayload(payload);
-        }
-        payload.put("actualOffline", false);
-        payload.put("remoteUnlockActuallyOffline", false);
-        payload.put("deviceActuallyOffline", false);
-        payload.put("remoteUnlockAvailable", true);
-        // A0/A4 已经下发成功，但 B1/B4 只是异步物理日志，不能把它作为 C 端密码兜底触发条件。
-        payload.put("remoteUnlockNoAck", false);
-        payload.put("remoteUnlockAckTimeout", false);
-        payload.put("rcuAckReceived", true);
-        payload.put("rcuAckSuccess", true);
-        payload.put("rcuAckPending", true);
-        payload.put("rcuAckMessage", StrUtil.blankToDefault(message, "暂未收到B1/B4，但未确认设备离线"));
     }
 
     private BeancommRemoteControlRespVO doOpen(InternalDoorLockOpenReqVO reqVO, RoomDeviceBindDO bind, String command) {
