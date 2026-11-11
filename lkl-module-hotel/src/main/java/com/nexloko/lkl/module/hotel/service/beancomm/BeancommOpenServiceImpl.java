@@ -98,11 +98,7 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
     private static final int GATEWAY_TIME_SYNC_MAX_BYTES = 9;
     /** A0 对时和 A4 开锁之间预留时间，避免 RCU/门锁还在处理对时时，A4 紧跟着被丢弃。 */
     private static final long A0_TO_A4_INTERVAL_MILLIS = 1500L;
-    /** 首次 A4 下发后等待 B1 真实执行记录的时间。
-     *
-     * PC后台人工操作可以多等一会儿展示真实回包；C端住客网络开锁不能长时间卡住页面。
-     * C端必须等待真实 B1/B4 执行回包；超过等待窗口仍未收到，则本次网络开锁未确认，前端进入密码/蓝牙兜底。
-     */
+    /** PC 端可等待 B1；C 端只等 A4 /room/control code=0，B1/B4 异步入日志即可。 */
     private static final long RCU_A4_FIRST_ACK_WAIT_MILLIS = 8500L;
     private static final long RCU_A4_C_CLIENT_ACK_WAIT_MILLIS = 2000L;
     /** 首次未收到 B1 时自动重发 A4 后，再等待 B1 的时间。 */
@@ -343,7 +339,10 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         saveBeancommDownCommandLog(ctx, commandName, a4Command, openResp, targetName, commandTriggerTime,
                 reqVO.getPlatformSource(), reqVO.getUploadUser());
 
-        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
+        boolean cClientSubmissionOnly = LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU.equalsIgnoreCase(
+                StrUtil.trimToEmpty(reqVO.getPlatformSource()));
+        BeancommRcuOpenAckService.AckResult rcuAck = cClientSubmissionOnly ? null
+                : beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
         int retryCount = 0;
         BeancommOpenResponse<Object> retryResp = null;
         if (rcuAck == null && RCU_A4_MAX_RETRY_TIMES > 0) {
@@ -388,19 +387,27 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         responsePayload.put("retryBeancommResponse", retryResp);
         responsePayload.put("rcuAckWaitKey", rcuAckWaitKey);
         putRcuAckResult(responsePayload, rcuAck);
+        if (cClientSubmissionOnly) {
+            responsePayload.put("commandAccepted", true); // 已收到 A4 的 /room/control code=0
+            responsePayload.put("commandSent", true);
+            responsePayload.put("rcuAckPending", true); // B1/B4 异步记录，不参与 C 端页面完成条件
+        }
         responsePayload.put("changeMessage", changeMessage);
         respVO.setPayload(responsePayload);
         applyRcuAckResult(respVO, targetName, commandName, rcuAck, retryCount);
 
-        try {
-            BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
-            respVO.setStatus(latest.getStatus());
-            copyLatestPower(respVO, latest);
-            log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, status={}]",
-                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(latest.getStatus()));
-        } catch (Exception e) {
-            log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, error={}]",
-                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, e.getMessage(), e);
+        // C端发送前已经做过真实在线状态校验；发送后不再同步查询以免超出小程序等待时间。
+        if (!cClientSubmissionOnly) {
+            try {
+                BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
+                respVO.setStatus(latest.getStatus());
+                copyLatestPower(respVO, latest);
+                log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, status={}]",
+                        reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, JsonUtils.toJsonString(latest.getStatus()));
+            } catch (Exception e) {
+                log.info("[BeancommOpenService][controlPlugCardPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, plugCardMac={}, traceId={}, error={}]",
+                        reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac, traceId, e.getMessage(), e);
+            }
         }
         fillPowerFromRoom(ctx, respVO);
         return respVO;
@@ -547,7 +554,10 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         saveBeancommDownCommandLog(ctx, commandName, doorLockA4Command, openResp, "门锁模块直连透传", commandTriggerTime,
                 reqVO.getPlatformSource(), reqVO.getUploadUser());
 
-        BeancommRcuOpenAckService.AckResult rcuAck = beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
+        boolean cClientSubmissionOnly = LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU.equalsIgnoreCase(
+                StrUtil.trimToEmpty(reqVO.getPlatformSource()));
+        BeancommRcuOpenAckService.AckResult rcuAck = cClientSubmissionOnly ? null
+                : beancommRcuOpenAckService.awaitA4Ack(rcuAckWaitKey, getRcuAckWaitMillis(reqVO.getPlatformSource()));
         int retryCount = 0;
         BeancommOpenResponse<Object> retryResp = null;
         if (rcuAck == null && RCU_A4_MAX_RETRY_TIMES > 0) {
@@ -568,22 +578,30 @@ public class BeancommOpenServiceImpl implements BeancommOpenService {
         responsePayload.put("retryCount", retryCount);
         responsePayload.put("rcuAckWaitKey", rcuAckWaitKey);
         putRcuAckResult(responsePayload, rcuAck);
+        if (cClientSubmissionOnly) {
+            responsePayload.put("commandAccepted", true); // 已收到 A4 的 /room/control code=0
+            responsePayload.put("commandSent", true);
+            responsePayload.put("rcuAckPending", true); // B1/B4 异步记录，不参与 C 端页面完成条件
+        }
         respVO.setPayload(responsePayload);
         applyRcuAckResult(respVO, "门锁透传", commandName, rcuAck, retryCount);
 
         refreshRoomPowerFromRcuOpenResponse(ctx, openResp, respVO, responsePayload);
 
-        try {
-            BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
-            respVO.setStatus(latest.getStatus());
-            copyLatestPower(respVO, latest);
-            log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, power={}, status={}]",
-                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
-                    doorLockA4Command.messageId, respVO.getPowerText(), JsonUtils.toJsonString(latest.getStatus()));
-        } catch (Exception e) {
-            log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, error={}]",
-                    reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
-                    doorLockA4Command.messageId, e.getMessage(), e);
+        // C端发送前已经做过真实在线状态校验；发送后不再同步查询以免超出小程序等待时间。
+        if (!cClientSubmissionOnly) {
+            try {
+                BeancommRemoteControlRespVO latest = getDeviceStatus(reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), reqVO.getOrderId());
+                respVO.setStatus(latest.getStatus());
+                copyLatestPower(respVO, latest);
+                log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查成功][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, power={}, status={}]",
+                        reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
+                        doorLockA4Command.messageId, respVO.getPowerText(), JsonUtils.toJsonString(latest.getStatus()));
+            } catch (Exception e) {
+                log.info("[BeancommOpenService][controlDoorLockPassthrough][状态回查失败][storeId={}, roomId={}, bindId={}, command={}, commandName={}, mac={}, messageId={}, error={}]",
+                        reqVO.getStoreId(), ctx.room.getId(), ctx.bind.getId(), command, commandName, ctx.deviceMac,
+                        doorLockA4Command.messageId, e.getMessage(), e);
+            }
         }
         fillPowerFromRoom(ctx, respVO);
         return respVO;

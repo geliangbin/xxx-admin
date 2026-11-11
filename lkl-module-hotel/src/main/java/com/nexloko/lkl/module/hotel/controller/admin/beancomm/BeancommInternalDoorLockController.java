@@ -129,7 +129,10 @@ public class BeancommInternalDoorLockController {
                  * 说明：生产环境 B1/B4 可能延迟、丢失或日志匹配慢，但门锁实际已经动作。
                  * 如果把“未匹配到 B1/B4”直接返回 noAck，小程序就会出现“网络开锁成功后又弹密码框/网络不可用”。
                  */
-                if (isCClientRcu(reqVO.getPlatformSource()) && !isRcuAckSuccess(respVO)) {
+                // C端只以 A4 下发确认作为页面完成条件；实际 B1/B4 继续异步落日志。
+                // 只有下发失败或明确收到 B1 执行失败时才走失败分支。
+                if (isCClientRcu(reqVO.getPlatformSource())
+                        && (!Boolean.TRUE.equals(respVO.getSuccess()) || isRcuAckExplicitFailure(respVO))) {
                     String failMessage = getRcuAckFailMessage(respVO);
                     if (isRcuActuallyOffline(respVO)) {
                         log.warn("【C端RCU远程开锁】状态回查已确认设备真实离线，允许前端进入密码/蓝牙兜底，storeId={}, roomId={}, orderId={}, bindId={}, type={}, role={}, beancommMac={}, phone={}, reason={}, message={}, status={}, payload={}",
@@ -449,6 +452,14 @@ public class BeancommInternalDoorLockController {
         String value = StrUtil.trimToEmpty(platformSource);
         return StrUtil.isBlank(value)
                 || StrUtil.equalsIgnoreCase(value, LockLogPlatformConstants.PLATFORM_C_CLIENT_RCU);
+    }
+
+    private boolean isRcuAckExplicitFailure(BeancommRemoteControlRespVO respVO) {
+        if (respVO == null || respVO.getPayload() == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(respVO.getPayload().get("rcuAckReceived"))
+                && Boolean.FALSE.equals(respVO.getPayload().get("rcuAckSuccess"));
     }
 
     private boolean isRcuAckSuccess(BeancommRemoteControlRespVO respVO) {
