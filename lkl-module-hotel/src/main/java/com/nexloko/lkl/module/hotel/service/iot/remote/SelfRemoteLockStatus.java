@@ -4,6 +4,16 @@ import lombok.Data;
 public class SelfRemoteLockStatus {
     private String commandNo;
     private String state;
+    /** A4阶段/本次命令当前的执行阶段，用于前端安全降级。 */
+    private String phase;
+    /** 有 A4 持久化命令记录才为 true；并不代表门锁已执行。 */
+    private Boolean a4Submitted;
+    /** B0 与本次 A4 已唯一匹配、可确认设备执行结果。 */
+    private boolean executionConfirmed;
+    /** B0 已返回明确结果（含拒绝）。 */
+    private boolean terminal;
+    /** 内部桥接/提交状态无法确认时严禁自动重复下发 A4。 */
+    private boolean deliveryUnknown;
     private String message;
     /** 仅本轮B0失败时返回专用业务错误码；无回执时保持null，禁止把待确认当成失败。 */
     private Integer errorCode;

@@ -95,9 +95,29 @@ public class SelfInternalRemoteLockController {
             log.error("【C端自有开锁】幂等存储异常，拒绝下发", ex);
             return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getCode(), REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getMsg());
         }
+        // 用请求编号建立可恢复的查询索引。HTTP 超时后小程序通过 /status + requestId
+        // 找回本轮 commandNo，绝不把“没收到 HTTP 响应”当作未下发。
+        String lookupKey = requestLookupKey(req.getStoreId(), req.getRoomId(), req.getDeviceMac(), requestId);
+        try {
+            if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(
+                    lookupKey, "PROCESSING", Duration.ofMinutes(10)))) {
+                return CommonResult.error(REMOTE_UNLOCK_REQUEST_DUPLICATE.getCode(), REMOTE_UNLOCK_REQUEST_DUPLICATE.getMsg());
+            }
+        } catch (RuntimeException ex) {
+            log.error("【C端自有开锁】请求状态索引不可用；本次不下发", ex);
+            return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getCode(), REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getMsg());
+        }
         // unlockCore 内部在提交 A0/A4 前再次查询物理拓扑、MQTT会话及 BLE 在线。
         // 即使内部请求超时/抛异常，也保留幂等键直到过期，以防指令已发出而再次重复A4。
-        return CommonResult.success(service.unlockForInternal(req.getStoreId(), req.getRoomId(), lockDeviceId));
+        com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp submitted =
+                service.unlockForInternal(req.getStoreId(), req.getRoomId(), lockDeviceId, requestId);
+        try {
+            redis.opsForValue().set(lookupKey, "COMMAND:" + submitted.getCommandNo(), Duration.ofMinutes(10));
+        } catch (RuntimeException ex) {
+            // 此时 A4 可能已投递，严禁重试开锁。客户端仍可按已收到的 commandNo 查询。
+            log.error("【C端自有开锁】A4已提交但请求索引保存失败，commandNo={}", submitted.getCommandNo(), ex);
+        }
+        return CommonResult.success(submitted);
     }
 
     @PostMapping("/status")
@@ -105,11 +125,60 @@ public class SelfInternalRemoteLockController {
     public CommonResult<Object> status(@Valid @RequestBody RemoteLockReq req,
                                         HttpServletRequest request) {
         if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
-        if (req.getCommandNo() == null || req.getCommandNo().trim().isEmpty()
-                || req.getLockDeviceId() == null || req.getLockDeviceId() <= 0)
+        String mac = normalizeMac(req.getDeviceMac());
+        if (req.getStoreId() == null || req.getRoomId() == null || mac == null)
             return CommonResult.error(REMOTE_UNLOCK_COMMAND_NO_INVALID.getCode(), REMOTE_UNLOCK_COMMAND_NO_INVALID.getMsg());
-        return CommonResult.success(service.statusForInternal(req.getCommandNo(), req.getStoreId(),
-                req.getRoomId(), req.getLockDeviceId()));
+        String commandNo = req.getCommandNo() == null ? "" : req.getCommandNo().trim();
+        if (commandNo.isEmpty()) {
+            String requestId = req.getRequestId() == null ? "" : req.getRequestId().trim();
+            if (!requestId.matches("[A-Za-z0-9_-]{8,100}"))
+                return CommonResult.error(REMOTE_UNLOCK_REQUEST_ID_INVALID.getCode(), REMOTE_UNLOCK_REQUEST_ID_INVALID.getMsg());
+            String value = null;
+            try {
+                value = redis.opsForValue().get(requestLookupKey(req.getStoreId(), req.getRoomId(), mac, requestId));
+            } catch (RuntimeException ex) {
+                // Redis 暂时不可达时仍允许只读查询 DB 中已经持久化的命令；不允许重发 A4。
+                log.warn("【C端开锁结果】Redis索引查询失败，尝试只读数据库恢复", ex);
+            }
+            // Redis 仅负责快速定位；即使 Redis 重启或 HTTP 刚好在写回索引前断开，
+            // 仍可根据 h_self_iot_command.payload_json 的原始 requestId 恢复本轮命令。
+            if (value == null || !value.startsWith("COMMAND:")) {
+                String recovered = service.findInternalCommandNoByRequestId(
+                        req.getStoreId(), req.getRoomId(), mac, requestId);
+                if (recovered != null) {
+                    value = "COMMAND:" + recovered;
+                    try {
+                        redis.opsForValue().set(requestLookupKey(req.getStoreId(), req.getRoomId(), mac, requestId),
+                                value, Duration.ofMinutes(10));
+                    } catch (RuntimeException ignored) {
+                        // DB 已确认命令，无须依赖 Redis 才能返回结果。
+                    }
+                }
+            }
+            if (value == null) {
+                return CommonResult.error(REMOTE_UNLOCK_COMMAND_NOT_FOUND.getCode(), REMOTE_UNLOCK_COMMAND_NOT_FOUND.getMsg());
+            }
+            if (!value.startsWith("COMMAND:")) {
+                com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus pending =
+                        new com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus();
+                pending.setState("SUBMISSION_PENDING");
+                pending.setPhase("SUBMISSION_PENDING");
+                pending.setMessage("正在确认本次请求是否已生成A4；不能重复提交开锁");
+                pending.setDeliveryUnknown(true);
+                return CommonResult.success(pending);
+            }
+            commandNo = value.substring("COMMAND:".length());
+        }
+        // 不经过 /availability，当前 MQTT/BLE 状态变化不影响历史 B0 查询。
+        // service 还会严格比对原始命令的 storeId/roomId/deviceMac。
+        return CommonResult.success(service.statusForInternalByMac(commandNo, req.getStoreId(),
+                req.getRoomId(), mac));
+    }
+
+    private String requestLookupKey(Long storeId, Long roomId, String deviceMac, String requestId) {
+        // 完整 MAC + 有效请求编号 + 门店/房间隔离；不保存手机号、密码或蓝牙密钥。
+        return "lkl:remote:c:self:lookup:" + storeId + ":" + roomId + ":"
+                + normalizeMac(deviceMac) + ":" + requestId;
     }
 
     private Map<String, Object> resolve(RemoteLockReq req) {
