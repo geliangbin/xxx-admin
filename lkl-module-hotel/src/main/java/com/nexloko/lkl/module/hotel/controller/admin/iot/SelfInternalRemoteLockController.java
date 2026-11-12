@@ -171,8 +171,16 @@ public class SelfInternalRemoteLockController {
         }
         // 不经过 /availability，当前 MQTT/BLE 状态变化不影响历史 B0 查询。
         // service 还会严格比对原始命令的 storeId/roomId/deviceMac。
-        return CommonResult.success(service.statusForInternalByMac(commandNo, req.getStoreId(),
-                req.getRoomId(), mac));
+        com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus state =
+                service.statusForInternalByMac(commandNo, req.getStoreId(), req.getRoomId(), mac);
+        if (state.isTerminal()) {
+            log.info("[remoteUnlock][INTERNAL_STATUS][storeId={}, roomId={}, requestId={}, commandNo={}, state={}, executionConfirmed={}, resultCode={}, b1Nearby={}]",
+                    req.getStoreId(), req.getRoomId(), state.getRequestId(), state.getCommandNo(), state.getState(),
+                    state.isExecutionConfirmed(), state.getDeviceResultCode(), state.getNearbyB1Observed());
+        } else {
+            log.debug("[remoteUnlock][INTERNAL_STATUS_PENDING][commandNo={}, state={}]", commandNo, state.getState());
+        }
+        return CommonResult.success(state);
     }
 
     private String requestLookupKey(Long storeId, Long roomId, String deviceMac, String requestId) {

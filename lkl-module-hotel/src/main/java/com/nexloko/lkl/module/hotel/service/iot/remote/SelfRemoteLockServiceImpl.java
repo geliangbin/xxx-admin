@@ -726,6 +726,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         if (!(metaValue instanceof Map))
             return status;
         Map<String, Object> meta = (Map<String, Object>) metaValue;
+        if (meta.get("clientRequestId") instanceof String)
+            status.setRequestId((String) meta.get("clientRequestId"));
+        status.setGatewayProtocolCommandId(command.getProtocolCommandId());
         Object validUntil = meta.get("validUntilUtcSeconds");
         if (validUntil instanceof Number)
             status.setValidUntilUtcSeconds(((Number) validUntil).longValue());
@@ -738,6 +741,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         } catch (NumberFormatException ex) {
             return status;
         }
+        status.setBleSequenceHex(String.format("%06X", targetSeq));
         // 快路径：CommandAckMatcher 已在持久化事务中严格校验门锁MAC/A4/序号/时间窗。
         // 不再每次状态轮询扫描最近200条C4日志。原始日志仍在 h_self_iot_device_event 中。
         if ((Integer.valueOf(2).equals(command.getStatus()) || Integer.valueOf(3).equals(command.getStatus()))
@@ -769,6 +773,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                         }
                         status.setState(b0.getResultCode() == 1 ? "B0_EXECUTION_SUCCESS" : "B0_EXECUTION_FAILED");
                         status.setPhase("B0_MATCHED");
+                        status.setConfirmationSource("B0_A4_SEQUENCE_MAC_MATCHED");
                         status.setExecutionConfirmed(true);
                         status.setTerminal(true);
                         status.setMessage(b0.getResultCode() == 1
@@ -779,6 +784,10 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                             status.setErrorCode(b0.getResultCode() == 0xE5
                                     ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode()
                                     : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+                        addNearbyB1Observation(status, command);
+                        log.info("[remoteUnlock][B0_E2E_STATUS][commandNo={}, state={}, sequence={}, deviceResultCode={}, b1Nearby={}, b1Correlation={}]",
+                                commandNo, status.getState(), targetSeq, status.getDeviceResultCode(),
+                                status.getNearbyB1Observed(), status.getB1CorrelationLevel());
                         return status;
                     }
                 }
@@ -825,6 +834,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             }
             status.setState(reply.getResultCode() == 1 ? "B0_EXECUTION_SUCCESS" : "B0_EXECUTION_FAILED");
             status.setPhase("B0_MATCHED");
+            status.setConfirmationSource("B0_A4_SEQUENCE_MAC_MATCHED");
             status.setExecutionConfirmed(true);
             status.setTerminal(true);
             status.setMessage(reply.getResultCode() == 1
@@ -835,6 +845,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                 status.setErrorCode(reply.getResultCode() == 0xE5
                         ? REMOTE_UNLOCK_DEVICE_TIME_EXPIRED.getCode()
                         : REMOTE_UNLOCK_DEVICE_REJECTED.getCode());
+            addNearbyB1Observation(status, command);
+            log.info("[remoteUnlock][B0_E2E_STATUS_FALLBACK][commandNo={}, state={}, sequence={}, deviceResultCode={}, b1Nearby={}]",
+                    commandNo, status.getState(), targetSeq, status.getDeviceResultCode(), status.getNearbyB1Observed());
             return status;
         }
         // 回执未知时，不能把超时当作门锁明确拒绝；防止触发客户端盲目重发。
@@ -851,6 +864,49 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             status.setMessage("指令投递失败或设备拒绝，请检查命令结果和设备日志");
         }
         return status;
+    }
+
+    /**
+     * B1是独立的物理操作日志，不含A4指令序号。仅在B0已经被严格匹配后做一次轻量辅助查询。
+     * 这里的 B1 表示同锁同网关在本次开锁附近出现了B1，无法唯一证明该B1属于本次A4。
+     * 绝不能使用本结果从 NO_MATCHED_B0_YET 推进为 B0_EXECUTION_SUCCESS。
+     */
+    private void addNearbyB1Observation(SelfRemoteLockStatus status, SelfIotCommandDO command) {
+        status.setNearbyB1Observed(false);
+        status.setB1CorrelationLevel("NOT_CORRELATED_TO_A4");
+        if (!"B0_EXECUTION_SUCCESS".equals(status.getState())
+                || command.getCreateTime() == null || command.getGatewayMac() == null
+                || command.getDeviceMac() == null) return;
+        String lockMac = command.getDeviceMac().replace(":", "").replace("-", "").toUpperCase(Locale.ROOT);
+        if (!lockMac.matches("[0-9A-F]{12}")) return;
+        try {
+            LocalDateTime from = command.getSendTime() == null
+                    ? command.getCreateTime() : command.getSendTime();
+            // 限制30秒窗口且只取第一条；不扫描历史和其它锁的B1日志。
+            List<SelfIotDeviceEventDO> candidates = eventMapper.selectList(
+                    new LambdaQueryWrapper<SelfIotDeviceEventDO>()
+                            .eq(SelfIotDeviceEventDO::getGatewayMac, command.getGatewayMac())
+                            .eq(SelfIotDeviceEventDO::getLogType, "C4")
+                            .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                            .ge(SelfIotDeviceEventDO::getReceiveTime, from)
+                            .le(SelfIotDeviceEventDO::getReceiveTime, from.plusSeconds(30))
+                            .likeRight(SelfIotDeviceEventDO::getContentHex, lockMac + "B1")
+                            .eq(SelfIotDeviceEventDO::getDeleted, false)
+                            .orderByAsc(SelfIotDeviceEventDO::getId).last("LIMIT 1"));
+            if (candidates.isEmpty()) return;
+            SelfIotDeviceEventDO b1 = candidates.get(0);
+            // 6B MAC + 20B B1必须严格满足长度和报文前缀。
+            if (b1.getContentHex() == null || b1.getContentHex().length() != 52
+                    || !b1.getContentHex().regionMatches(true, 0, lockMac + "B1", 0, 14)) return;
+            status.setNearbyB1Observed(true);
+            status.setNearbyB1EventId(b1.getId());
+            if (b1.getReceiveTime() != null)
+                status.setNearbyB1ReceiveUtcSeconds(estimatedUtcAtReceive(b1.getReceiveTime()));
+            status.setB1CorrelationLevel("SAME_LOCK_GATEWAY_TIME_WINDOW_ONLY");
+        } catch (RuntimeException ex) {
+            // B1辅助证据查询故障不应阻断已经严格匹配的B0成功。
+            log.warn("[remoteUnlock][B1 auxiliary observation unavailable][commandNo={}]", command.getCommandNo(), ex);
+        }
     }
 
     private void requireStore(Long storeId) {

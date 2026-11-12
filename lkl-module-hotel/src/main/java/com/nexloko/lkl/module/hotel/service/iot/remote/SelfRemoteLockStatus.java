@@ -3,6 +3,11 @@ import lombok.Data;
 @Data
 public class SelfRemoteLockStatus {
     private String commandNo;
+    /** C端请求唯一关联键：仅用于回执追踪和幂等，不暴露凭证/密码。 */
+    private String requestId;
+    /** BLE 3字节指令号，示例 000336；不要与网关下行commandId混淆。 */
+    private String bleSequenceHex;
+    private Long gatewayProtocolCommandId;
     private String state;
     /** A4阶段/本次命令当前的执行阶段，用于前端安全降级。 */
     private String phase;
@@ -19,6 +24,13 @@ public class SelfRemoteLockStatus {
     private Integer errorCode;
     private String deviceResultCode;
     private Long b0EventId;
+    /** 本轮A4执行成功的证据仅取严格匹配的B0，不把B1作为A4 ACK。 */
+    private String confirmationSource;
+    /** B1属于物理操作记录，无A4序号，附近B1仅做辅助观测，绝不作为执行成功依据。 */
+    private Boolean nearbyB1Observed;
+    private Long nearbyB1EventId;
+    private Long nearbyB1ReceiveUtcSeconds;
+    private String b1CorrelationLevel;
     /** B0报文中的门锁UTC秒，原始设备值（不做+8转换）。 */
     private Long deviceUtcSeconds;
     /** 按B0接收时刻估算的UTC时间；仅用于时钟排障。 */
