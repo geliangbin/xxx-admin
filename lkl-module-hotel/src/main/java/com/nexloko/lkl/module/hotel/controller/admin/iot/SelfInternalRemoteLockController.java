@@ -1,6 +1,7 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfRemoteLockMapper;
 import com.nexloko.lkl.module.hotel.controller.admin.internal.LocalProfileApiBridgeAccess;
@@ -44,6 +45,9 @@ public class SelfInternalRemoteLockController {
     @Resource private SelfRemoteLockMapper mapper;
     @Resource private StringRedisTemplate redis;
     @Value("${lkl.internal.loopback-port:48080}") private int loopbackPort;
+    /** 超过此时间仍只有 PROCESSING 时返回结果不确定，绝不猜测 A4 未投递。 */
+    @Value("${lkl.self-iot.remote-unlock.request-lookup-pending-max-ms:20000}")
+    private long requestLookupPendingMaxMs;
 
     /** 最小化联通性探针：本机直连，无数据库查询，不会下发任何设备指令。 */
     @PostMapping("/ping")
@@ -100,7 +104,7 @@ public class SelfInternalRemoteLockController {
         String lookupKey = requestLookupKey(req.getStoreId(), req.getRoomId(), req.getDeviceMac(), requestId);
         try {
             if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(
-                    lookupKey, "PROCESSING", Duration.ofMinutes(10)))) {
+                    lookupKey, "PROCESSING:" + System.currentTimeMillis(), Duration.ofMinutes(10)))) {
                 return CommonResult.error(REMOTE_UNLOCK_REQUEST_DUPLICATE.getCode(), REMOTE_UNLOCK_REQUEST_DUPLICATE.getMsg());
             }
         } catch (RuntimeException ex) {
@@ -109,8 +113,25 @@ public class SelfInternalRemoteLockController {
         }
         // unlockCore 内部在提交 A0/A4 前再次查询物理拓扑、MQTT会话及 BLE 在线。
         // 即使内部请求超时/抛异常，也保留幂等键直到过期，以防指令已发出而再次重复A4。
-        com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp submitted =
-                service.unlockForInternal(req.getStoreId(), req.getRoomId(), lockDeviceId, requestId);
+        com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp submitted;
+        try {
+            submitted = service.unlockForInternal(req.getStoreId(), req.getRoomId(), lockDeviceId, requestId);
+        } catch (ServiceException ex) {
+            // 仅 A0 已确认失败的场景能证明 A4 尚未构造或下发，允许手机 BLE 安全自动回退。
+            // MQTT QoS1 PUBACK 并非门锁执行回包；A0 超时本身也不等于网关已离线。
+            if (isDefinitePreA4ClockFailure(ex.getCode())) {
+                writeLookupResult(lookupKey, "PRE_A4_FAILED:" + ex.getCode());
+                log.warn("[remoteUnlock][PRE_A4_TERMINAL][storeId={}, roomId={}, requestId={}, errorCode={}, a4Submitted=false, safeToAutoBle=true]",
+                        req.getStoreId(), req.getRoomId(), requestId, ex.getCode());
+                return CommonResult.success(buildPreA4Failure(requestId, ex.getCode()));
+            }
+            // 异常可能发生在命令保存或发布之后；禁止据此推断 A4 未投递。
+            writeLookupResult(lookupKey, "SUBMISSION_UNKNOWN");
+            throw ex;
+        } catch (RuntimeException ex) {
+            writeLookupResult(lookupKey, "SUBMISSION_UNKNOWN");
+            throw ex;
+        }
         try {
             redis.opsForValue().set(lookupKey, "COMMAND:" + submitted.getCommandNo(), Duration.ofMinutes(10));
         } catch (RuntimeException ex) {
@@ -158,13 +179,36 @@ public class SelfInternalRemoteLockController {
             if (value == null) {
                 return CommonResult.error(REMOTE_UNLOCK_COMMAND_NOT_FOUND.getCode(), REMOTE_UNLOCK_COMMAND_NOT_FOUND.getMsg());
             }
+            if (value.startsWith("PRE_A4_FAILED:")) {
+                Integer code = null;
+                try { code = Integer.valueOf(value.substring("PRE_A4_FAILED:".length())); }
+                catch (NumberFormatException ignored) { /* 不信任异常的Redis格式 */ }
+                if (code != null && isDefinitePreA4ClockFailure(code)) {
+                    return CommonResult.success(buildPreA4Failure(requestId, code));
+                }
+                // 记录格式不完整时禁止推测A4状态。
+                value = "SUBMISSION_UNKNOWN";
+            }
             if (!value.startsWith("COMMAND:")) {
                 com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus pending =
                         new com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus();
-                pending.setState("SUBMISSION_PENDING");
-                pending.setPhase("SUBMISSION_PENDING");
-                pending.setMessage("正在确认本次请求是否已生成A4；不能重复提交开锁");
+                pending.setRequestId(requestId);
+                pending.setA4Submitted(null);
+                pending.setSafeToAutoBle(false);
                 pending.setDeliveryUnknown(true);
+                boolean stale = "SUBMISSION_UNKNOWN".equals(value);
+                if (value.startsWith("PROCESSING:")) {
+                    try {
+                        long startedAt = Long.parseLong(value.substring("PROCESSING:".length()));
+                        stale = startedAt > 0 && System.currentTimeMillis() - startedAt
+                                >= Math.max(10000L, requestLookupPendingMaxMs);
+                    } catch (NumberFormatException ignored) { stale = true; }
+                }
+                pending.setState(stale ? "RESULT_UNKNOWN" : "SUBMISSION_PENDING");
+                pending.setPhase(stale ? "SUBMISSION_UNCERTAIN" : "SUBMISSION_PENDING");
+                pending.setTerminal(stale);
+                pending.setMessage(stale ? "本次请求的A4提交结果未知，请勿自动重复开锁"
+                        : "正在确认本次请求是否已生成A4；不能重复提交开锁");
                 return CommonResult.success(pending);
             }
             commandNo = value.substring("COMMAND:".length());
@@ -181,6 +225,43 @@ public class SelfInternalRemoteLockController {
             log.debug("[remoteUnlock][INTERNAL_STATUS_PENDING][commandNo={}, state={}]", commandNo, state.getState());
         }
         return CommonResult.success(state);
+    }
+
+    private boolean isDefinitePreA4ClockFailure(Integer errorCode) {
+        return errorCode != null && (errorCode.equals(REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT.getCode())
+                || errorCode.equals(REMOTE_UNLOCK_CLOCK_SYNC_FAILED.getCode())
+                || errorCode.equals(REMOTE_UNLOCK_CLOCK_DRIFT.getCode()));
+    }
+
+    private void writeLookupResult(String lookupKey, String value) {
+        try {
+            redis.opsForValue().set(lookupKey, value, Duration.ofMinutes(10));
+        } catch (RuntimeException ex) {
+            // 已失败的请求绝不重发；Redis 故障仍让 /open 返回已知的 A0 失败终态。
+            log.error("[remoteUnlock][LOOKUP_STATE_WRITE_FAILED][state={}]", value, ex);
+        }
+    }
+
+    private com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus buildPreA4Failure(
+            String requestId, int errorCode) {
+        com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus state =
+                new com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockStatus();
+        state.setRequestId(requestId);
+        state.setState(errorCode == REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT.getCode()
+                ? "A0_B0_TIMEOUT" : "PRE_A4_FAILED");
+        state.setPhase("PRE_A4_FAILED");
+        state.setA4Submitted(false);
+        state.setSafeToAutoBle(true);
+        state.setExecutionConfirmed(false);
+        state.setDeliveryUnknown(false);
+        state.setTerminal(true);
+        state.setErrorCode(errorCode);
+        state.setMessage(errorCode == REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT.getCode()
+                ? REMOTE_UNLOCK_CLOCK_SYNC_TIMEOUT.getMsg()
+                : errorCode == REMOTE_UNLOCK_CLOCK_DRIFT.getCode()
+                    ? REMOTE_UNLOCK_CLOCK_DRIFT.getMsg()
+                    : REMOTE_UNLOCK_CLOCK_SYNC_FAILED.getMsg());
+        return state;
     }
 
     private String requestLookupKey(Long storeId, Long roomId, String deviceMac, String requestId) {

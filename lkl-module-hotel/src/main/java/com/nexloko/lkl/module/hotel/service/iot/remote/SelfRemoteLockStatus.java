@@ -13,6 +13,8 @@ public class SelfRemoteLockStatus {
     private String phase;
     /** 有 A4 持久化命令记录才为 true；并不代表门锁已执行。 */
     private Boolean a4Submitted;
+    /** 仅A0已确定失败、A4确定未下发时允许自动切换手机BLE。 */
+    private Boolean safeToAutoBle;
     /** B0 与本次 A4 已唯一匹配、可确认设备执行结果。 */
     private boolean executionConfirmed;
     /** B0 已返回明确结果（含拒绝）。 */
