@@ -60,6 +60,9 @@ public class UplinkEventLogService {
     private RemoteUnlockAckRegistry remoteUnlockAckRegistry;
 
     @Resource
+    private com.nexloko.lkl.module.hotel.service.iot.remote.VerifiedBleClockCache verifiedBleClockCache;
+
+    @Resource
     private UplinkDeferredExecutor deferredExecutor;
 
     @Resource
@@ -166,6 +169,14 @@ public class UplinkEventLogService {
             });
         } else {
             updateRuntimeState(context, resolution);
+            // C5/01、C5/02 都是一次新的 BLE 链路代际；不能复用之前的 A0 对时凭据。
+            if (context.getLogType() != null && context.getLogType() == 0xC5
+                    && context.getLogSubType() != null
+                    && (context.getLogSubType() == 0x01 || context.getLogSubType() == 0x02)
+                    && resolution.topology != null) {
+                afterCommit(() -> verifiedBleClockCache.invalidate(context.getGatewayMac(),
+                        resolution.topology.getChildMac()));
+            }
             DeviceDO projectedDevice = resolution.device != null ? resolution.device : resolution.gatewayDevice;
             if (projectedDevice != null) {
                 projectionService.reportUplink(projectedDevice.getId(), context.getPayload(), resolveReportTime(context),
@@ -460,6 +471,9 @@ public class UplinkEventLogService {
                 continue;
             }
             int online = (stateMask & (1 << bit)) != 0 ? 1 : 0;
+            if (online == 0) {
+                afterCommit(() -> verifiedBleClockCache.invalidate(context.getGatewayMac(), child.getChildMac()));
+            }
             topologyMapper.updateRuntimeStatus(child.getId(), online, online, null, null,
                     context.getLogTypeHex() + "/" + context.getLogSubTypeHex(), context.getEventName(), json, reportTime);
             DeviceDO childDevice = deviceMapper.selectById(child.getChildDeviceId());

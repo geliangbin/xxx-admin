@@ -76,6 +76,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     private StringRedisTemplate redis;
     @Autowired
     private RemoteUnlockAckRegistry ackRegistry;
+    @Autowired
+    private VerifiedBleClockCache verifiedBleClockCache;
     /** 可选的运维紧急停用开关。无须配置门店/门锁额外协议表；默认启用。 */
     @Value("${lkl.self-iot.remote-unlock.enabled:true}")
     private boolean globallyEnabled;
@@ -89,8 +91,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     private long syncAckTimeoutMs;
     @Value("${lkl.self-iot.remote-unlock.max-clock-skew-seconds:20}")
     private long maxClockSkewSeconds;
-    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:960}")
-    private long lockAliveSeconds; // 5分钟状态心跳约3周期 + 缓冲
+    @Value("${lkl.self-iot.remote-unlock.ble-max-age-seconds:420}")
+    private long lockAliveSeconds; // C1/01 默认每5分钟，上限7分钟（可按真实设备抖动调整）
 
     @Override
     public Map<Long, SelfRemoteLockAvailability> listRoomAvailability(Long storeId, List<Long> roomIds) {
@@ -250,7 +252,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         if (auth == null || !Integer.valueOf(1).equals(auth.getAuthStatus()) || auth.getProductKey() == null)
             throw exception(REMOTE_UNLOCK_GATEWAY_AUTH_INVALID);
         requireGatewayProductMatchesDispatcher(auth.getProductKey());
-        requireGatewayOnline(auth.getProductKey(), selected.getGatewayMac());
+        GatewayOnlineGuardService.GatewayOnlineSnapshot gatewaySession =
+                requireGatewayOnline(auth.getProductKey(), selected.getGatewayMac());
         // 同一把锁设置短暂的服务端冷却窗口，防止浏览器多开/重复点击触发多条不可幂等开锁。
         Boolean acquired;
         try {
@@ -268,8 +271,17 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         if (unlockValidSeconds < 5 || unlockValidSeconds > 30) {
             throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         }
+        boolean reusedVerifiedClock = false;
         if (preSyncEnabled) {
-            syncBleClockAndAwaitB0(storeId, roomId, selected, storeMarker, emergency);
+            // 只信任曾经收到真实 A0/B0 成功回执的短期证明；任何 Redis/会话异常都回退原始对时流程。
+            reusedVerifiedClock = verifiedBleClockCache.isFresh(storeId, roomId,
+                    selected.getGatewayMac(), selected.getLockMac(), storeMarker, gatewaySession);
+            if (!reusedVerifiedClock) {
+                syncBleClockAndAwaitB0(storeId, roomId, selected, storeMarker, emergency);
+                // 只有 B0 成功且 UTC 偏差通过才到达此处，缓存有效期最长 5 分钟（默认 120 秒）。
+                verifiedBleClockCache.markVerified(storeId, roomId, selected.getGatewayMac(),
+                        selected.getLockMac(), storeMarker, gatewaySession);
+            }
         }
         long syncFinishedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos);
         // 复用 h_room.deviceNumber。使用单独 REQUIRES_NEW 事务完成原子序号递增与提交，
@@ -315,6 +327,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         metadata.put("issuedUtcSeconds", issuedUtc);
         metadata.put("validUntilUtcSeconds", issuedUtc + unlockValidSeconds);
         metadata.put("preSyncConfirmed", preSyncEnabled);
+        metadata.put("verifiedClockReused", reusedVerifiedClock);
         metadata.put("protocolProfile", "BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent;
@@ -338,8 +351,8 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         result.setProtocolCommandId(sent.getPersistedCommand().getProtocolCommandId());
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
         result.setMessage("开锁命令已提交，正在等待门锁B0执行回执；物理开门另以B1日志确认");
-        log.info("[remoteUnlock][LATENCY][gatewayMac={}, lockMac={}, commandNo={}, a0StageMs={}, a4SubmittedMs={}]",
-                selected.getGatewayMac(), selected.getLockMac(), result.getCommandNo(),
+        log.info("[remoteUnlock][LATENCY][gatewayMac={}, lockMac={}, commandNo={}, verifiedClockReused={}, a0StageMs={}, a4SubmittedMs={}]",
+                selected.getGatewayMac(), selected.getLockMac(), result.getCommandNo(), reusedVerifiedClock,
                 syncFinishedMs, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos));
         return result;
     }
@@ -564,9 +577,9 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     }
 
     /** 复用网关在线判定，但统一为正式远程开锁的安全错误码。 */
-    private void requireGatewayOnline(String productKey, String gatewayMac) {
+    private GatewayOnlineGuardService.GatewayOnlineSnapshot requireGatewayOnline(String productKey, String gatewayMac) {
         try {
-            onlineGuard.requireOnline(productKey, gatewayMac);
+            return onlineGuard.requireOnline(productKey, gatewayMac);
         } catch (ServiceException ex) {
             if (Objects.equals(ex.getCode(), IotMqttErrorCodeConstants.IOT_GATEWAY_OFFLINE.getCode()))
                 throw exception(REMOTE_UNLOCK_GATEWAY_OFFLINE);
