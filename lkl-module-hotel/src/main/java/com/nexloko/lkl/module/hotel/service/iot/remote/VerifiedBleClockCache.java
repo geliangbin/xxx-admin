@@ -38,7 +38,7 @@ public class VerifiedBleClockCache {
     private long maxClockSkewSeconds;
     @Value("${lkl.self-iot.remote-unlock.verified-clock-fast-path-enabled:true}")
     private boolean fastPathEnabled;
-    @Value("${lkl.self-iot.remote-unlock.verified-clock-ttl-seconds:120}")
+    @Value("${lkl.self-iot.remote-unlock.verified-clock-ttl-seconds:180}")
     private long ttlSeconds;
 
     private String key(String gatewayMac, String lockMac) {

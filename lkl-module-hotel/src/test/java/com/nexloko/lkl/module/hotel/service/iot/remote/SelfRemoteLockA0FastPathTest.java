@@ -29,6 +29,19 @@ class SelfRemoteLockA0FastPathTest {
         assertFalse(SelfRemoteLockServiceImpl.a0BrokerAccepted(command(0, "MQTT_NOT_READY")));
     }
 
+    @Test void a4DeliveryRequiresActualBrokerOrMatchedDeviceTerminal() {
+        assertTrue(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(1, "BROKER_ACCEPTED")));
+        assertTrue(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(2, "BLE_A4_01")));
+        // 设备明确拒绝也证明 A4 曾被门锁收到，不表示开锁成功。
+        assertTrue(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(3, "BLE_A4_E5")));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(null));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(0, "CREATED")));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(0, "DISPATCHING")));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(1, "CREATED")));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(3, "PUBLISH_FAILED")));
+        assertFalse(SelfRemoteLockServiceImpl.a4DeliveryConfirmed(command(2, "BLE_A0_01")));
+    }
+
     @Test void failureOrWrongAckCannotContinue() {
         assertFalse(SelfRemoteLockServiceImpl.a0BrokerAccepted(command(3, "PUBLISH_FAILED")));
         assertFalse(SelfRemoteLockServiceImpl.a0BrokerAccepted(command(3, "PUBLISH_RESULT_UNKNOWN")));

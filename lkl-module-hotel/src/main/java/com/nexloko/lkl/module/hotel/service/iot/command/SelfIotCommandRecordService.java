@@ -77,10 +77,23 @@ public class SelfIotCommandRecordService {
     private void dispatchAfterCommit(Long commandId) {
         if (commandId == null) return;
         Runnable task = () -> {
+            final long started = System.nanoTime();
+            SelfIotCommandDO committed = null;
             try {
-                SelfIotCommandDO committed = commandMapper.selectById(commandId);
+                committed = commandMapper.selectById(commandId);
+                final long readMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                 if (committed != null) gatewayLogCaptureService.commandRequested(committed);
-                deliveryService.dispatchById(commandId);
+                final long auditMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) - readMs;
+                boolean delivered = deliveryService.dispatchById(commandId);
+                final long totalMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                if (committed != null && ("remote_unlock_sync_clock".equals(committed.getAction())
+                        || "remote_normal_unlock".equals(committed.getAction())
+                        || "remote_emergency_unlock".equals(committed.getAction()))) {
+                    log.info("[remoteUnlock][OUTBOX_AFTER_COMMIT_LATENCY][commandNo={}, action={}, "
+                                    + "commandReadMs={}, mandatoryAuditMs={}, deliveryMs={}, totalMs={}, delivered={}]",
+                            committed.getCommandNo(), committed.getAction(), readMs, auditMs,
+                            totalMs - readMs - auditMs, totalMs, delivered);
+                }
             } catch (Exception ex) {
                 log.error("[SelfIotCommandRecord][事务后投递异常][commandId={}]，保留status=0由补偿Job处理", commandId, ex);
             }

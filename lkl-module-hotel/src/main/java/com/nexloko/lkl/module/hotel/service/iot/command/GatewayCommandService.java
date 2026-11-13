@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.service.selfiot.impl.SelfIotGatewayDispatchP
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayAuditContextResolver;
 import com.nexloko.lkl.module.hotel.service.selfiot.protocol.LklGatewayBleProtocol;
 import org.springframework.stereotype.Service;
+import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -39,6 +40,7 @@ import java.util.Objects;
  *
  * <p>本服务不负责门店权限、设备拓扑、在线状态等业务规则，这些规则仍由上层业务 Service 校验。</p>
  */
+@Slf4j
 @Service
 public class GatewayCommandService {
 
@@ -68,6 +70,7 @@ public class GatewayCommandService {
      * 提交显式协议命令。Debug动态指令与正式业务的明确F0/F1/F2/F3指令共用此入口。
      */
     public GatewayDynamicCommandResult submitDynamic(GatewayDynamicCommandRequest request) {
+        final long stageStartedNanos = System.nanoTime();
         requireRequest(request);
         String gatewayMac = normalizeMac(request.getGatewayMac());
 
@@ -152,7 +155,19 @@ public class GatewayCommandService {
         }
 
         SelfIotCommandDO command = buildCommand(request, gatewayMac, protocolCommandId, payload);
+        final long frameReadyMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - stageStartedNanos);
         SelfIotCommandDO persisted = commandRecordService.createAndDispatch(command);
+        if ("remote_unlock_sync_clock".equals(command.getAction())
+                || "remote_normal_unlock".equals(command.getAction())
+                || "remote_emergency_unlock".equals(command.getAction())) {
+            final long totalMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - stageStartedNanos);
+            log.info("[remoteUnlock][COMMAND_BUILD_DISPATCH_LATENCY][commandNo={}, action={}, "
+                            + "frameBuildMs={}, outboxAndDispatchMs={}, totalMs={}]",
+                    command.getCommandNo(), command.getAction(), frameReadyMs,
+                    totalMs - frameReadyMs, totalMs);
+        }
         return new GatewayDynamicCommandResult(command, persisted, frame);
     }
 
