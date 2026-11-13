@@ -161,6 +161,13 @@ public class UplinkEventLogService {
             // B0的电量、固件等遥测仍通过下面的后置任务处理，完整原始帧已持久化。
             afterCommit(() -> {
                 remoteUnlockAckRegistry.confirmAfterCommit(matchedCommandNo, context);
+                // 仅已匹配、真实成功的 A0/B0 可在后台缓存时钟凭据，下次开锁不重复 A0。
+                // 缓存失败不改变命令终态；BLE C5 断连/重连仍按原有逻辑失效。
+                com.nexloko.lkl.module.hotel.service.iot.remote.BleLockReplyCodec.B0 clockAck =
+                        matchedCommandNo == null ? null : BleRemoteCommandAckSupport.extractB0(context);
+                if (clockAck != null && clockAck.getInstruction() == 0xA0 && clockAck.getResultCode() == 1) {
+                    deferredExecutor.execute(() -> verifiedBleClockCache.confirmMatchedA0(matchedCommandNo, context));
+                }
                 long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - writeStartedNanos);
                 log.info("[remoteUnlock][C4_LATENCY][gatewayMac={}, logId={}, matchedCommandNo={}, ackPersistedMs={}]",
                         context.getGatewayMac(), context.getLogIdHex(), matchedCommandNo, elapsedMs);

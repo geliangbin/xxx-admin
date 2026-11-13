@@ -79,12 +79,15 @@ public class SelfInternalRemoteLockController {
     @Operation(summary = "C端门锁普通开锁，禁止应急开锁")
     public CommonResult<Object> open(@Valid @RequestBody RemoteLockReq req,
                                       HttpServletRequest request) {
+        final long openStartNanos = System.nanoTime();
         if (!isLocalBridgeRequest(request)) return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getCode(), REMOTE_UNLOCK_INTERNAL_UNAUTHORIZED.getMsg());
-        // 校验实体锁、房间、网关实时在线与门锁BLE心跳；不接受浏览器提供的网关地址。
-        Map<String, Object> available = resolve(req);
-        if (!Boolean.TRUE.equals(available.get("available")))
-            return CommonResult.error(REMOTE_UNLOCK_LOCK_UNAVAILABLE.getCode(), String.valueOf(available.get("message")));
-        Long lockDeviceId = (Long) available.get("lockDeviceId");
+        // 快速提交：只在这里做受信拓扑 MAC->设备ID 的唯一映射；绝不采信前端 lockDeviceId。
+        // 完整在线/心跳/授权检查由 unlockCore 紧贴 MQTT 下发前执行，避免这里
+        // resolve() -> readyRoomDevices() 和 unlockCore() 重复进行同一轮数据库/在线查询。
+        Long lockDeviceId = resolveTargetLockDeviceId(req);
+        if (lockDeviceId == null)
+            return CommonResult.error(REMOTE_UNLOCK_LOCK_UNAVAILABLE.getCode(), REMOTE_UNLOCK_LOCK_UNAVAILABLE.getMsg());
+        final long topologyMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - openStartNanos);
         // 同一用户点击网络重试/HTTP重试只能形成一次A4，Redis不可用时不冒险开锁。
         String requestId = req.getRequestId() == null ? "" : req.getRequestId().trim();
         if (!requestId.matches("[A-Za-z0-9_-]{8,100}"))
@@ -111,6 +114,7 @@ public class SelfInternalRemoteLockController {
             log.error("【C端自有开锁】请求状态索引不可用；本次不下发", ex);
             return CommonResult.error(REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getCode(), REMOTE_UNLOCK_INTERNAL_UNAVAILABLE.getMsg());
         }
+        final long idempotencyMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - openStartNanos);
         // unlockCore 内部在提交 A0/A4 前再次查询物理拓扑、MQTT会话及 BLE 在线。
         // 即使内部请求超时/抛异常，也保留幂等键直到过期，以防指令已发出而再次重复A4。
         com.nexloko.lkl.module.hotel.service.iot.remote.SelfRemoteLockSubmitResp submitted;
@@ -132,12 +136,18 @@ public class SelfInternalRemoteLockController {
             writeLookupResult(lookupKey, "SUBMISSION_UNKNOWN");
             throw ex;
         }
+        // 响应设备ID来自当前服务端唯一拓扑，不信任客户端传入值。
+        submitted.setLockDeviceId(lockDeviceId);
         try {
             redis.opsForValue().set(lookupKey, "COMMAND:" + submitted.getCommandNo(), Duration.ofMinutes(10));
         } catch (RuntimeException ex) {
             // 此时 A4 可能已投递，严禁重试开锁。客户端仍可按已收到的 commandNo 查询。
             log.error("【C端自有开锁】A4已提交但请求索引保存失败，commandNo={}", submitted.getCommandNo(), ex);
         }
+        log.info("[remoteUnlock][ADMIN_STAGE_LATENCY][requestId={}, storeId={}, roomId={}, topologyMs={}, idempotencyMs={}, totalMs={}, commandNo={}]",
+                requestId, req.getStoreId(), req.getRoomId(), topologyMs, idempotencyMs,
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - openStartNanos),
+                submitted.getCommandNo());
         return CommonResult.success(submitted);
     }
 
@@ -268,6 +278,22 @@ public class SelfInternalRemoteLockController {
         // 完整 MAC + 有效请求编号 + 门店/房间隔离；不保存手机号、密码或蓝牙密钥。
         return "lkl:remote:c:self:lookup:" + storeId + ":" + roomId + ":"
                 + normalizeMac(deviceMac) + ":" + requestId;
+    }
+
+    /** 只定位自有门锁，不证明在线；真实在线/物理绑定仍在 unlockCore 最终核验。 */
+    private Long resolveTargetLockDeviceId(RemoteLockReq req) {
+        if (req.getStoreId() == null || req.getStoreId() <= 0
+                || req.getRoomId() == null || req.getRoomId() <= 0) return null;
+        String lockMac = normalizeMac(req.getDeviceMac());
+        if (lockMac == null) return null;
+        Long found = null;
+        int matches = 0;
+        for (SelfRemoteLockView row : mapper.selectRoomCandidates(req.getStoreId(), req.getRoomId())) {
+            if (!lockMac.equals(normalizeMac(row.getLockMac()))) continue;
+            if (++matches > 1 || row.getLockDeviceId() == null) return null;
+            found = row.getLockDeviceId();
+        }
+        return matches == 1 ? found : null;
     }
 
     private Map<String, Object> resolve(RemoteLockReq req) {

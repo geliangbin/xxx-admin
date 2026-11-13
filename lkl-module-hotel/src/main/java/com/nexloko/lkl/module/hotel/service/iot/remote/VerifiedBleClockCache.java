@@ -1,5 +1,14 @@
 package com.nexloko.lkl.module.hotel.service.iot.remote;
 
+import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
+import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkEventContext;
+import com.nexloko.lkl.module.hotel.service.iot.remote.BleLockReplyCodec;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import java.time.Instant;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService.GatewayOnlineSnapshot;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,6 +31,11 @@ import java.util.Locale;
 @Component
 public class VerifiedBleClockCache {
     @Resource private StringRedisTemplate redis;
+    @Resource private SelfIotCommandMapper commandMapper;
+    @Resource private StoreMapper storeMapper;
+    @Resource private GatewayOnlineGuardService onlineGuard;
+    @Value("${lkl.self-iot.remote-unlock.max-clock-skew-seconds:20}")
+    private long maxClockSkewSeconds;
     @Value("${lkl.self-iot.remote-unlock.verified-clock-fast-path-enabled:true}")
     private boolean fastPathEnabled;
     @Value("${lkl.self-iot.remote-unlock.verified-clock-ttl-seconds:120}")
@@ -65,6 +79,45 @@ public class VerifiedBleClockCache {
                     Duration.ofSeconds(Math.max(1L, Math.min(300L, ttlSeconds))));
         } catch (RuntimeException e) {
             log.warn("[remoteUnlock][verified A0 proof write unavailable][gatewayMac={}, lockMac={}]", gatewayMac, lockMac);
+        }
+    }
+
+    /**
+     * A0快速模式的异步补证：B0 经过命令匹配并事务提交后，才可写入对时凭据。
+     * 拒绝 A4、无关联 B0、失败码、时钟偏差、网关会话重建和过期消息。
+     * 在独立投影线程执行，绝不阻塞 MQTT 入站事务或 A4 回执处理。
+     */
+    public void confirmMatchedA0(String commandNo, UplinkEventContext context) {
+        if (!fastPathEnabled || commandNo == null || context == null) return;
+        try {
+            BleLockReplyCodec.B0 b0 = BleRemoteCommandAckSupport.extractB0(context);
+            if (b0 == null || b0.getInstruction() != 0xA0 || b0.getResultCode() != 1
+                    || b0.getDeviceUtcSeconds() <= 0) return;
+            SelfIotCommandDO command = commandMapper.selectByCommandNo(commandNo);
+            if (command == null || !"remote_unlock_sync_clock".equals(command.getAction())
+                    || !Integer.valueOf(2).equals(command.getStatus())
+                    || !"BLE_A0_01".equalsIgnoreCase(command.getResultCode())
+                    || command.getStoreId() == null || command.getRoomId() == null
+                    || !BleRemoteCommandAckSupport.matches(command, context)) return;
+            long skewSeconds = Math.abs(Instant.now().getEpochSecond() - b0.getDeviceUtcSeconds());
+            if (skewSeconds > Math.max(5L, maxClockSkewSeconds)) {
+                log.warn("[remoteUnlock][A0_CACHE_SKIPPED_CLOCK_DRIFT][commandNo={}, skewSeconds={}]",
+                        commandNo, skewSeconds);
+                return;
+            }
+            StoreDO store = storeMapper.selectByIdAndDeletedFalse(command.getStoreId());
+            if (store == null || store.getCode() == null
+                    || !store.getCode().trim().matches("(?i)[0-9a-f]{12}")) return;
+            GatewayOnlineSnapshot session = onlineGuard.query(context.getProductKey(), command.getGatewayMac());
+            if (!session.isOnline() || session.getConnectedAt() == null || command.getCreateTime() == null
+                    || session.getConnectedAt().isAfter(command.getCreateTime().plusSeconds(1))) return;
+            markVerified(command.getStoreId(), command.getRoomId(), command.getGatewayMac(),
+                    command.getDeviceMac(), store.getCode().trim().toUpperCase(Locale.ROOT), session);
+            log.info("[remoteUnlock][A0_CLOCK_PROOF_CACHED][commandNo={}, gatewayMac={}, lockMac={}, ttlSeconds={}]",
+                    commandNo, command.getGatewayMac(), command.getDeviceMac(), ttlSeconds);
+        } catch (RuntimeException ex) {
+            // 缓存只是性能优化；异常不得影响已完成的 B0 事务与原始日志。
+            log.warn("[remoteUnlock][A0_CLOCK_PROOF_SKIPPED][commandNo={}]", commandNo, ex);
         }
     }
 
