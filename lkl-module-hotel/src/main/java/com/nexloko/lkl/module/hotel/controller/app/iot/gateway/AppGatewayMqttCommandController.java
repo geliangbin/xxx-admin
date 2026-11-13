@@ -29,8 +29,8 @@ import static com.nexloko.lkl.framework.common.pojo.CommonResult.success;
 @PreAuthorize("isAuthenticated()")
 public class AppGatewayMqttCommandController {
 
-
-    @Resource private AppGatewayMqttCommandService service;
+    @Resource
+    private AppGatewayMqttCommandService service;
 
     @PostMapping("/f0/01")
     @Operation(summary = "F0/01 WiFi名称")
@@ -287,7 +287,8 @@ public class AppGatewayMqttCommandController {
     }
 
     @PostMapping("/f3/01")
-    @PreAuthorize("isAuthenticated() && @ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
+    // @PreAuthorize("isAuthenticated() &&
+    // @ss.hasAnyPermissions('iot:device:update','hotel:device:update')")
     @Operation(summary = "F3/01 BLE门锁透传（额外设备控制权限）")
     public CommonResult<SelfIotMqttCommandRespVO> f301(@Valid @RequestBody AppGatewayCommandReqVO req) {
         return success(service.send(0xF3, 0x01, req));
