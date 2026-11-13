@@ -158,8 +158,11 @@ lkl:
       enabled: ${LKL_SELF_REMOTE_UNLOCK_ENABLED:true}
       # BLE A4 是真正UTC时间戳，不是网关F1/0A使用的UTC+8编码。
       valid-seconds: ${LKL_SELF_REMOTE_UNLOCK_VALID_SECONDS:30}
-      # 安全优先：A0未得到门锁B0成功回执，则禁止发送本次A4。
+      # 是否在开锁前向门锁发送A0对时，默认开启。
       pre-sync-enabled: ${LKL_SELF_REMOTE_UNLOCK_PRE_SYNC_ENABLED:true}
+      # false: A0发布到MQTT Broker后立即发A4，不等A0的B0；true: 回退到旧模式，等待A0 B0验证。
+      # 请先确认网关固件保证同一门锁的A0/A4按序执行；不保证顺序时应设为true。
+      sync-await-b0-enabled: ${LKL_SELF_REMOTE_UNLOCK_SYNC_AWAIT_B0_ENABLED:false}
       sync-ack-timeout-ms: ${LKL_SELF_REMOTE_UNLOCK_SYNC_ACK_TIMEOUT_MS:6000}
       max-clock-skew-seconds: ${LKL_SELF_REMOTE_UNLOCK_MAX_CLOCK_SKEW_SECONDS:20}
   info:

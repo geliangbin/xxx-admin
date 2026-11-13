@@ -84,9 +84,12 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
     /** A4有效期最长30s（与BLE codec的约束一致）；须在A0完成后即时构造，不能预先缓存A4。 */
     @Value("${lkl.self-iot.remote-unlock.valid-seconds:30}")
     private int unlockValidSeconds;
-    /** 上线前先验证网关能够将A0/B0透传：对时失败时绝不继续下发A4。 */
+    /** 是否先下发 A0 对时；仍然执行，不直接跳过。 */
     @Value("${lkl.self-iot.remote-unlock.pre-sync-enabled:true}")
     private boolean preSyncEnabled;
+    /** false=只等待A0 MQTT Broker接收，立即发A4；true=原有A0/B0严格等待流程。 */
+    @Value("${lkl.self-iot.remote-unlock.sync-await-b0-enabled:false}")
+    private boolean syncAwaitB0Enabled;
     @Value("${lkl.self-iot.remote-unlock.sync-ack-timeout-ms:6000}")
     private long syncAckTimeoutMs;
     @Value("${lkl.self-iot.remote-unlock.max-clock-skew-seconds:20}")
@@ -274,21 +277,28 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         }
         if (!Boolean.TRUE.equals(acquired))
             throw exception(REMOTE_UNLOCK_TOO_FREQUENT);
-        // 检查标准UTC，严禁复用网关F1/0A需要的北京时间编码。A0先得到真正的B0确认，
-        // 再生成本轮A4，避免A4在网关BLE建连/排队期间已过期。
+        // A0对时使用真正UTC；快速模式仅等待A0发布到Broker，不等待A0的B0回执。
+        // A4必须在A0已被Broker接受后生成，仍独立等待A4对应B0确认实际执行结果。
         if (unlockValidSeconds < 5 || unlockValidSeconds > 30) {
             throw exception(REMOTE_UNLOCK_PROTOCOL_INVALID);
         }
         boolean reusedVerifiedClock = false;
+        boolean a0ConfirmedByB0 = false;
+        String a0CommandNo = null;
         if (preSyncEnabled) {
-            // 只信任曾经收到真实 A0/B0 成功回执的短期证明；任何 Redis/会话异常都回退原始对时流程。
+            // 只复用曾经真实B0确认过的时钟凭据；快速提交的A0绝不冒充已验证时钟。
             reusedVerifiedClock = verifiedBleClockCache.isFresh(storeId, roomId,
                     selected.getGatewayMac(), selected.getLockMac(), storeMarker, gatewaySession);
+            a0ConfirmedByB0 = reusedVerifiedClock;
             if (!reusedVerifiedClock) {
-                syncBleClockAndAwaitB0(storeId, roomId, selected, storeMarker, emergency);
-                // 只有 B0 成功且 UTC 偏差通过才到达此处，缓存有效期最长 5 分钟（默认 120 秒）。
-                verifiedBleClockCache.markVerified(storeId, roomId, selected.getGatewayMac(),
-                        selected.getLockMac(), storeMarker, gatewaySession);
+                a0CommandNo = syncBleClock(storeId, roomId, selected, storeMarker,
+                        emergency, syncAwaitB0Enabled);
+                if (syncAwaitB0Enabled) {
+                    // 严格模式：A0 B0成功及UTC漂移校验完成后，才允许写缓存。
+                    verifiedBleClockCache.markVerified(storeId, roomId, selected.getGatewayMac(),
+                            selected.getLockMac(), storeMarker, gatewaySession);
+                    a0ConfirmedByB0 = true;
+                }
             }
         }
         long syncFinishedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos);
@@ -335,8 +345,12 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         metadata.put("validSeconds", unlockValidSeconds);
         metadata.put("issuedUtcSeconds", issuedUtc);
         metadata.put("validUntilUtcSeconds", issuedUtc + unlockValidSeconds);
-        metadata.put("preSyncConfirmed", preSyncEnabled);
+        metadata.put("preSyncConfirmed", a0ConfirmedByB0);
         metadata.put("verifiedClockReused", reusedVerifiedClock);
+        metadata.put("a0AckWaitSkipped", preSyncEnabled && !reusedVerifiedClock && !syncAwaitB0Enabled);
+        metadata.put("a0CommandNo", a0CommandNo);
+        metadata.put("a0SyncMode", !preSyncEnabled ? "DISABLED" : reusedVerifiedClock
+                ? "VERIFIED_CLOCK_REUSED" : syncAwaitB0Enabled ? "WAIT_B0" : "BROKER_ONLY");
         metadata.put("protocolProfile", "BLE_A4_20B_F3_01");
         req.setBusinessMetadata(metadata);
         GatewayDynamicCommandResult sent;
@@ -360,18 +374,21 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         result.setProtocolCommandId(sent.getPersistedCommand().getProtocolCommandId());
         result.setState("SUBMITTED_NOT_PHYSICAL_SUCCESS");
         result.setMessage("开锁命令已提交，正在等待门锁B0执行回执；物理开门另以B1日志确认");
-        log.info("[remoteUnlock][LATENCY][gatewayMac={}, lockMac={}, commandNo={}, verifiedClockReused={}, a0StageMs={}, a4SubmittedMs={}]",
-                selected.getGatewayMac(), selected.getLockMac(), result.getCommandNo(), reusedVerifiedClock,
+        log.info("[remoteUnlock][LATENCY_FAST_A0][gatewayMac={}, lockMac={}, commandNo={}, a0CommandNo={}, "
+                        + "verifiedClockReused={}, a0ConfirmedByB0={}, syncAwaitB0={}, a0StageMs={}, a4SubmittedMs={}]",
+                selected.getGatewayMac(), selected.getLockMac(), result.getCommandNo(), a0CommandNo,
+                reusedVerifiedClock, a0ConfirmedByB0, syncAwaitB0Enabled,
                 syncFinishedMs, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unlockStartedNanos));
         return result;
     }
 
     /**
      * A0 只对准门锁UTC，网关F1/0A的UTC+8是另一套线协议，二者不能混用。
-     * 同一次用户点击最多发送一条A0+一条A4，A0未确认就不发A4。
+     * 同一次点击最多下发一次A0和一次A4。waitB0=false时，仅等待本轮A0的Broker投递结果。
+     * 注意：Broker接受不代表门锁时间已设置，必须确认设备固件对同主题指令按序处理。
      */
-    private void syncBleClockAndAwaitB0(Long storeId, Long roomId, SelfRemoteLockView selected,
-            String storeMarker, boolean emergency) {
+    private String syncBleClock(Long storeId, Long roomId, SelfRemoteLockView selected,
+            String storeMarker, boolean emergency, boolean waitB0) {
         final String seqHex = sequenceService.nextSequenceHex(storeId, roomId);
         final long seq;
         try {
@@ -397,14 +414,20 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCmdSubTypeHex("01");
         req.setContentHex(selected.getLockMac() + BleA4UnlockCodec.hex(a0));
         req.setExpireSeconds(15);
-        req.setResultMsg("A0对时已投递，等待目标门锁B0确认");
+        req.setResultMsg(waitB0 ? "A0对时已投递，等待目标门锁B0确认" : "A0对时已投递，B0结果异步记录");
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("bleSequence", seq);
         metadata.put("syncUtcSeconds", syncUtc);
         metadata.put("purpose", "PRE_REMOTE_UNLOCK_TIME_SYNC");
         metadata.put("emergency", emergency);
+        metadata.put("a0WaitB0", waitB0);
         req.setBusinessMetadata(metadata);
-        // 发布之前订阅本轮A0。这样极快设备回包也不会先于注册而丢失唤醒。
+        if (!waitB0) {
+            // 同步提交至Dispatcher，并从DB验证发布结果；不能只相信submitDynamic非空。
+            // A0的C4/B0仍通过原命令匹配器独立落库，绝不拿它当A4成功回执。
+            return submitBleClockWithoutB0Wait(req, selected, seqHex);
+        }
+        // 严格模式：发布前订阅本轮A0；历史行为不变。
         CompletableFuture<RemoteUnlockAckRegistry.Ack> signal;
         try {
             signal = ackRegistry.register(selected.getGatewayMac(), selected.getLockMac(), 0xA0, seq);
@@ -481,7 +504,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
                         selected.getGatewayMac(), selected.getLockMac(), seqHex,
                         TimeUnit.NANOSECONDS
                                 .toMillis(System.nanoTime() - (deadline - TimeUnit.MILLISECONDS.toNanos(timeout))));
-                return;
+                return commandNo;
             }
             log.warn("[remoteUnlock][A0 B0 timeout][gatewayMac={}, lockMac={}, seq={}, timeoutMs={}]",
                     selected.getGatewayMac(), selected.getLockMac(), seqHex, timeout);
@@ -489,6 +512,62 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         } finally {
             ackRegistry.unregister(selected.getGatewayMac(), selected.getLockMac(), 0xA0, seq, signal);
         }
+    }
+
+    /**
+     * A0快速通道：只检查Broker已接收（或已提前收到A0成功B0），不等待门锁B0。
+     * 重要：submitDynamic会先落库再由afterCommit进行Broker投递；发布失败通常只反映在DB，
+     * 不会从submitDynamic抛出，因此必须再次查询持久化命令的真正发布状态。
+     */
+    private String submitBleClockWithoutB0Wait(GatewayDynamicCommandRequest request,
+            SelfRemoteLockView selected, String seqHex) {
+        GatewayDynamicCommandResult submitted;
+        try {
+            submitted = commandService.submitDynamic(request);
+        } catch (RuntimeException ex) {
+            log.error("[remoteUnlock][A0_FAST_SUBMIT_UNCERTAIN][gatewayMac={}, lockMac={}]",
+                    selected.getGatewayMac(), selected.getLockMac(), ex);
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        if (submitted == null || submitted.getPersistedCommand() == null
+                || submitted.getPersistedCommand().getCommandNo() == null) {
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        String commandNo = submitted.getPersistedCommand().getCommandNo();
+        final SelfIotCommandDO stored;
+        try {
+            stored = commandMapper.selectByCommandNo(commandNo);
+        } catch (RuntimeException ex) {
+            log.error("[remoteUnlock][A0_FAST_STATUS_READ_UNCERTAIN][commandNo={}]", commandNo, ex);
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        if (!a0BrokerAccepted(stored)) {
+            log.warn("[remoteUnlock][A0_FAST_PUBLISH_NOT_CONFIRMED][gatewayMac={}, lockMac={}, "
+                            + "commandNo={}, status={}, resultCode={}]",
+                    selected.getGatewayMac(), selected.getLockMac(), commandNo,
+                    stored == null ? null : stored.getStatus(), stored == null ? null : stored.getResultCode());
+            if (stored != null && Integer.valueOf(3).equals(stored.getStatus())
+                    && stored.getResultCode() != null && stored.getResultCode().startsWith("BLE_A0_")) {
+                throw exception(REMOTE_UNLOCK_CLOCK_SYNC_FAILED);
+            }
+            // 包括MQTT失败、发布结果未知、投递还在pending：不继续发A4，防止乱序/误开锁。
+            throw exception(REMOTE_UNLOCK_SUBMIT_UNCERTAIN);
+        }
+        log.info("[remoteUnlock][A0_FAST_BROKER_ACCEPTED][gatewayMac={}, lockMac={}, seq={}, "
+                        + "a0CommandNo={}, status={}, resultCode={}, waitB0=false]",
+                selected.getGatewayMac(), selected.getLockMac(), seqHex, commandNo,
+                stored.getStatus(), stored.getResultCode());
+        return commandNo;
+    }
+
+    /** 必须是真实发布到Broker或已收到本轮A0成功B0；仅有持久化/处理中状态不算成功。 */
+    static boolean a0BrokerAccepted(SelfIotCommandDO stored) {
+        if (stored == null || stored.getStatus() == null) return false;
+        if (Integer.valueOf(1).equals(stored.getStatus())) {
+            return "BROKER_ACCEPTED".equals(stored.getResultCode());
+        }
+        return Integer.valueOf(2).equals(stored.getStatus())
+                && "BLE_A0_01".equalsIgnoreCase(stored.getResultCode());
     }
 
     /** DB中receive_time是LocalDateTime；使用同一JVM本地钟的年龄差，避免服务器时区重复+8小时。 */
