@@ -3,7 +3,7 @@ spring:
     name: lkl-server
 
   profiles:
-    active: dev
+    active: test
 
   main:
     allow-circular-references: true # 允许循环依赖
@@ -165,6 +165,10 @@ lkl:
       sync-await-b0-enabled: ${LKL_SELF_REMOTE_UNLOCK_SYNC_AWAIT_B0_ENABLED:false}
       sync-ack-timeout-ms: ${LKL_SELF_REMOTE_UNLOCK_SYNC_ACK_TIMEOUT_MS:6000}
       max-clock-skew-seconds: ${LKL_SELF_REMOTE_UNLOCK_MAX_CLOCK_SKEW_SECONDS:20}
+      # 仅复用门锁A0/B0真实成功并且会话未变化的短期时钟凭据，C5断连/重连失效。
+      # 建议先在测试环境验证固件不会在无C5事件时重启/丢时钟，再逐步从120调至180。
+      verified-clock-fast-path-enabled: ${LKL_SELF_REMOTE_UNLOCK_VERIFIED_CLOCK_FAST_PATH_ENABLED:true}
+      verified-clock-ttl-seconds: ${LKL_SELF_REMOTE_UNLOCK_VERIFIED_CLOCK_TTL_SECONDS:180}
   info:
     version: 1.0.0
     base-package: com.nexloko.lkl
