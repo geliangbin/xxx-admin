@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>这里描述的是 lkl-server 自己到 EMQX 的连接，不是网关/门锁设备在 EMQX 客户端列表中的在线状态。</p>
  */
-public class LklMqtt5ConnectionState {
+public class   LklMqtt5ConnectionState {
 
     private final LklMqtt5Properties properties;
     private final AtomicBoolean ready;

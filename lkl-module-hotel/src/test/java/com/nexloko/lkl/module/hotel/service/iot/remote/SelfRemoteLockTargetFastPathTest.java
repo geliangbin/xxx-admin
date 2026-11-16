@@ -44,25 +44,25 @@ class SelfRemoteLockTargetFastPathTest {
     @Test
     void selectsOnlyRequestedLiveLockAndDoesNotReadOtherServices() {
         SelfRemoteLockView target = device(100L, 1, LocalDateTime.now());
-        when(mapper.selectRoomCandidates(47L, 1223L)).thenReturn(Arrays.asList(
+        when(mapper.selectUnlockTargetCandidates(47L, 1223L, 100L)).thenReturn(Arrays.asList(
                 device(101L, 0, LocalDateTime.now().minusMinutes(15)), target));
         assertSame(target, lookup());
-        verify(mapper, times(1)).selectRoomCandidates(47L, 1223L);
+        verify(mapper, times(1)).selectUnlockTargetCandidates(47L, 1223L, 100L);
     }
 
     @Test
     void rejectsDuplicatePhysicalTopology() {
-        when(mapper.selectRoomCandidates(47L, 1223L)).thenReturn(Arrays.asList(
+        when(mapper.selectUnlockTargetCandidates(47L, 1223L, 100L)).thenReturn(Arrays.asList(
                 device(100L, 1, LocalDateTime.now()), device(100L, 1, LocalDateTime.now())));
         assertThrows(ServiceException.class, this::lookup);
     }
 
     @Test
     void refusesOfflineOrStaleBle() {
-        when(mapper.selectRoomCandidates(47L, 1223L)).thenReturn(
+        when(mapper.selectUnlockTargetCandidates(47L, 1223L, 100L)).thenReturn(
                 Collections.singletonList(device(100L, 0, LocalDateTime.now())));
         assertThrows(ServiceException.class, this::lookup);
-        when(mapper.selectRoomCandidates(47L, 1223L)).thenReturn(
+        when(mapper.selectUnlockTargetCandidates(47L, 1223L, 100L)).thenReturn(
                 Collections.singletonList(device(100L, 1, LocalDateTime.now().minusMinutes(9))));
         assertThrows(ServiceException.class, this::lookup);
     }
@@ -71,7 +71,7 @@ class SelfRemoteLockTargetFastPathTest {
     void refusesBadGatewayMac() {
         SelfRemoteLockView malformed = device(100L, 1, LocalDateTime.now());
         malformed.setGatewayMac("BAD");
-        when(mapper.selectRoomCandidates(47L, 1223L)).thenReturn(Collections.singletonList(malformed));
+        when(mapper.selectUnlockTargetCandidates(47L, 1223L, 100L)).thenReturn(Collections.singletonList(malformed));
         assertThrows(ServiceException.class, this::lookup);
     }
 }

@@ -398,7 +398,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      */
     private SelfRemoteLockView selectUnlockTarget(Long storeId, Long roomId, Long lockDeviceId) {
         SelfRemoteLockView found = null;
-        for (SelfRemoteLockView row : selfRemoteLockMapper.selectRoomCandidates(storeId, roomId)) {
+        for (SelfRemoteLockView row : selfRemoteLockMapper.selectUnlockTargetCandidates(storeId, roomId, lockDeviceId)) {
             if (!Objects.equals(row.getLockDeviceId(), lockDeviceId)) continue;
             if (found != null) throw exception(REMOTE_UNLOCK_DUPLICATE_TOPOLOGY);
             found = row;
@@ -692,7 +692,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      * readyRoomDevices 已做实时检查，这里仅用于失败时给出稳定、可处理的错误码。
      */
     private ErrorCode resolveUnavailableLock(Long storeId, Long roomId, Long lockDeviceId) {
-        for (SelfRemoteLockView row : selfRemoteLockMapper.selectRoomCandidates(storeId, roomId)) {
+        for (SelfRemoteLockView row : selfRemoteLockMapper.selectUnlockTargetCandidates(storeId, roomId, lockDeviceId)) {
             if (!Objects.equals(row.getLockDeviceId(), lockDeviceId))
                 continue;
             if (!Integer.valueOf(1).equals(row.getLockOnline()) || row.getLockLastSeenTime() == null

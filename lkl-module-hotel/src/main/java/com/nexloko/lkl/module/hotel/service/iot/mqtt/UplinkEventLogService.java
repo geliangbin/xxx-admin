@@ -101,6 +101,7 @@ public class UplinkEventLogService {
         final long writeStartedNanos = System.nanoTime();
 
         DeviceResolution resolution = resolveDevice(context);
+        final long resolutionReadyNanos = System.nanoTime();
         String beforeAckJson = JsonUtils.toJsonString(context.toSafeLogMap());
 
         if (!Boolean.TRUE.equals(context.getTopicGatewayMacMatched())) {
@@ -118,6 +119,8 @@ public class UplinkEventLogService {
             return;
         }
 
+        final long authorizedNanos = System.nanoTime();
+
         // 服务端无法替设备提高 MQTT QoS：识别 QoS0 的关键B0并告警，要求网关固件
         // 将 C4/01 发布改为 QoS1。保留接收与持久化，不因为告警丢弃真实设备结果。
         if (BleRemoteCommandAckSupport.extractB0(context) != null
@@ -132,9 +135,11 @@ public class UplinkEventLogService {
         String matchedCommandNo = commandAckMatcher.match(context, beforeAckJson);
         context.setCommandAckMatched(matchedCommandNo != null);
         context.setMatchedCommandNo(matchedCommandNo);
+        final long ackMatchedNanos = System.nanoTime();
 
         SelfIotDeviceEventDO event = persistEvent(context, resolution, resolveEventType(context),
                 context.getLogTypeHex() + "/" + context.getLogSubTypeHex());
+        final long eventPersistedNanos = System.nanoTime();
         if (event == null) {
             afterCommit(() -> gatewayLogCaptureService.upResult(context.getAuditIngestId(),
                     context, null, resolution.storeId, resolution.roomId,
@@ -171,6 +176,20 @@ public class UplinkEventLogService {
                 long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - writeStartedNanos);
                 log.info("[remoteUnlock][C4_LATENCY][gatewayMac={}, logId={}, matchedCommandNo={}, ackPersistedMs={}]",
                         context.getGatewayMac(), context.getLogIdHex(), matchedCommandNo, elapsedMs);
+                // 计时边界：从 write() 进入到该 afterCommit 回调执行；最后一段还包含
+                // JDBC 提交和此前注册的审计回调，不能误当作纯数据库 COMMIT 时间。
+                if (BleRemoteCommandAckSupport.extractB0(context) != null) {
+                    log.info("[remoteUnlock][B0_UPLINK_STAGE_LATENCY][gatewayMac={}, logId={}, "
+                                    + "commandNo={}, resolveMs={}, authPrepareMs={}, matcherMs={}, "
+                                    + "eventPersistMs={}, persistToCallbackMs={}, totalMs={}]",
+                            context.getGatewayMac(), context.getLogIdHex(), matchedCommandNo,
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(resolutionReadyNanos - writeStartedNanos),
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(authorizedNanos - resolutionReadyNanos),
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(ackMatchedNanos - authorizedNanos),
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(eventPersistedNanos - ackMatchedNanos),
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - eventPersistedNanos),
+                            elapsedMs);
+                }
                 deferredExecutor.execute(() -> lockLogProjectionService.projectSafely(eventMapper.selectById(event.getId())));
                 deferredExecutor.execute(() -> projectPeripheralState(context, resolution));
             });
@@ -629,7 +648,8 @@ public class UplinkEventLogService {
     private DeviceResolution resolveDevice(UplinkEventContext context) {
         DeviceResolution result = new DeviceResolution();
         result.gatewayDevice = deviceMapper.selectByDeviceMac(context.getGatewayMac());
-        result.gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(context.getGatewayMac());
+        // BLE子设备上行在命中真实拓扑时不需要网关房间绑定查询，降低B0热路径SQL次数。
+        // 网关本身事件仍在下面按原逻辑查询gatewayBind，不改变认证或房间归属。
 
         String childMac = resolveChildMac(context);
         if (childMac != null && !Objects.equals(childMac, context.getGatewayMac())) {
@@ -650,6 +670,7 @@ public class UplinkEventLogService {
             return result;
         }
 
+        result.gatewayBind = roomDeviceBindMapper.selectActiveByDeviceMac(context.getGatewayMac());
         result.device = result.gatewayDevice;
         result.bind = result.gatewayBind;
         result.deviceMac = context.getGatewayMac();

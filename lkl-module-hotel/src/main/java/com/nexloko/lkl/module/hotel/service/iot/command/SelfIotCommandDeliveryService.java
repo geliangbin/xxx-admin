@@ -49,7 +49,22 @@ public class SelfIotCommandDeliveryService {
     public boolean dispatchById(Long commandId) {
         if (commandId == null) return false;
         SelfIotCommandDO command = commandMapper.selectById(commandId);
-        if (command == null || Boolean.TRUE.equals(command.getDeleted()) || !Integer.valueOf(0).equals(command.getStatus())) {
+        return dispatchKnownCommitted(command);
+    }
+
+    /**
+     * 新创建的命令已在原事务成功提交：无需在 afterCommit 立即 SELECT 一次。
+     * 所有是否可投递的判定仍以 claimForDelivery 的数据库 CAS 为准，
+     * 不能用传入对象绕过多实例竞争、撤销/超时检查或重复投递防护。
+     * 定时补偿仍走 dispatchById 读取数据库的原有路径。
+     */
+    public boolean dispatchCommitted(SelfIotCommandDO committedCommand) {
+        return dispatchKnownCommitted(committedCommand);
+    }
+
+    private boolean dispatchKnownCommitted(SelfIotCommandDO command) {
+        if (command == null || command.getId() == null
+                || Boolean.TRUE.equals(command.getDeleted()) || !Integer.valueOf(0).equals(command.getStatus())) {
             return false;
         }
         LocalDateTime now = LocalDateTime.now();

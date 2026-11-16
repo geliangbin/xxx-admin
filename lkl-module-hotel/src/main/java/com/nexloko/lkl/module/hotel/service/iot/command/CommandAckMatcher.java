@@ -375,11 +375,11 @@ public class CommandAckMatcher {
         String[] actions = b0.getInstruction() == 0xA0
                 ? new String[]{"remote_unlock_sync_clock"}
                 : new String[]{"remote_normal_unlock", "remote_emergency_unlock"};
-        List<SelfIotCommandDO> pending = new ArrayList<>();
-        for (String action : actions) {
-            pending.addAll(mapper.selectPendingByGatewayMacAndAction(
-                    context.getGatewayMac(), action, LocalDateTime.now(), 50));
-        }
+        // 读取一次同网关候选集，避免普通/应急分别执行 SQL。
+        // 仍由 filterExpected 严格校验目标MAC、原始A4序号、设备时间窗及完整报文。
+        List<SelfIotCommandDO> pending = mapper.selectPendingRemoteByGatewayAndActions(
+                context.getGatewayMac(), java.util.Arrays.asList(actions), LocalDateTime.now(),
+                actions.length == 1 ? 50 : 100);
         List<SelfIotCommandDO> matching = filterExpected(pending, context);
         if (matching.size() == 1) return matching.get(0);
         if (matching.size() > 1) {
@@ -388,11 +388,9 @@ public class CommandAckMatcher {
             return null;
         }
         // 设备 QoS1 重传与多消费者并发：已终态的同一回执允许只读关联，不能覆盖结果。
-        List<SelfIotCommandDO> terminal = new ArrayList<>();
-        for (String action : actions) {
-            terminal.addAll(mapper.selectRecentTerminalByGatewayMacAndAction(
-                    context.getGatewayMac(), action, LocalDateTime.now(), 50));
-        }
+        List<SelfIotCommandDO> terminal = mapper.selectRecentTerminalRemoteByGatewayAndActions(
+                context.getGatewayMac(), java.util.Arrays.asList(actions), LocalDateTime.now(),
+                actions.length == 1 ? 50 : 100);
         String expectedCode = BleRemoteCommandAckSupport.resultCode(b0);
         List<SelfIotCommandDO> repeated = filterExpected(terminal, context).stream()
                 .filter(candidate -> isSameTerminalAck(candidate, expectedCode))

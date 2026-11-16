@@ -70,32 +70,33 @@ public class SelfIotCommandRecordService {
 
         commandMapper.insert(command);
         projectionService.recordCommand(command);
-        dispatchAfterCommit(command.getId());
+        dispatchAfterCommit(command);
         return command;
     }
 
-    private void dispatchAfterCommit(Long commandId) {
-        if (commandId == null) return;
+    private void dispatchAfterCommit(SelfIotCommandDO committedCommand) {
+        if (committedCommand == null || committedCommand.getId() == null) return;
+        final Long commandId = committedCommand.getId();
         Runnable task = () -> {
             final long started = System.nanoTime();
-            SelfIotCommandDO committed = null;
             try {
-                committed = commandMapper.selectById(commandId);
-                final long readMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                if (committed != null) gatewayLogCaptureService.commandRequested(committed);
-                final long auditMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) - readMs;
-                boolean delivered = deliveryService.dispatchById(commandId);
+                // 保存、投影均已提交，无须再次 SELECT ById；Mongo审计仍必须先于投递。
+                // 失败依旧由 status=0 命令补偿任务处理，严格不采用异步盲目重投。
+                gatewayLogCaptureService.commandRequested(committedCommand);
+                final long auditMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                boolean delivered = deliveryService.dispatchCommitted(committedCommand);
                 final long totalMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                if (committed != null && ("remote_unlock_sync_clock".equals(committed.getAction())
-                        || "remote_normal_unlock".equals(committed.getAction())
-                        || "remote_emergency_unlock".equals(committed.getAction()))) {
+                if ("remote_unlock_sync_clock".equals(committedCommand.getAction())
+                        || "remote_normal_unlock".equals(committedCommand.getAction())
+                        || "remote_emergency_unlock".equals(committedCommand.getAction())) {
                     log.info("[remoteUnlock][OUTBOX_AFTER_COMMIT_LATENCY][commandNo={}, action={}, "
-                                    + "commandReadMs={}, mandatoryAuditMs={}, deliveryMs={}, totalMs={}, delivered={}]",
-                            committed.getCommandNo(), committed.getAction(), readMs, auditMs,
-                            totalMs - readMs - auditMs, totalMs, delivered);
+                                    + "commandReadMs=0, mandatoryAuditMs={}, deliveryMs={}, totalMs={}, delivered={}, "
+                                    + "source=COMMITTED_SNAPSHOT_CAS_GUARDED]",
+                            committedCommand.getCommandNo(), committedCommand.getAction(), auditMs,
+                            totalMs - auditMs, totalMs, delivered);
                 }
             } catch (Exception ex) {
-                log.error("[SelfIotCommandRecord][事务后投递异常][commandId={}]，保留status=0由补偿Job处理", commandId, ex);
+                log.error("[SelfIotCommandRecord][事务后投递异常][commandId={}]，保留状态由补偿Job处理", commandId, ex);
             }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()

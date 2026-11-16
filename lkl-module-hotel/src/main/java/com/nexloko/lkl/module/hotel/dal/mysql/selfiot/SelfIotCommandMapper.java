@@ -177,6 +177,45 @@ public interface SelfIotCommandMapper extends BaseMapperX<SelfIotCommandDO> {
     }
 
     /**
+     * A4 B0 回执只查询一次普通/应急命令候选，减少两次同网关索引查询；
+     * 严格的 lockMac + BLE sequence + A4 帧签名匹配仍由 Matcher 完成。
+     * 结果不按 action 分组，最多100条，且出现多候选时必须 fail-close。
+     */
+    default List<SelfIotCommandDO> selectPendingRemoteByGatewayAndActions(
+            String gatewayMac, Collection<String> actions, LocalDateTime now, int limit) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || actions == null || actions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .in(SelfIotCommandDO::getAction, actions)
+                .in(SelfIotCommandDO::getStatus, 0, 1)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, effectiveNow))
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
+    }
+
+    default List<SelfIotCommandDO> selectRecentTerminalRemoteByGatewayAndActions(
+            String gatewayMac, Collection<String> actions, LocalDateTime now, int limit) {
+        if (gatewayMac == null || gatewayMac.trim().isEmpty() || actions == null || actions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        return selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
+                .eq(SelfIotCommandDO::getGatewayMac, normalizeMac(gatewayMac))
+                .in(SelfIotCommandDO::getAction, actions)
+                .in(SelfIotCommandDO::getStatus, 2, 3)
+                .eq(SelfIotCommandDO::getDeleted, false)
+                .and(wrapper -> wrapper.isNull(SelfIotCommandDO::getExpireTime)
+                        .or().ge(SelfIotCommandDO::getExpireTime, effectiveNow.minusSeconds(30)))
+                .orderByDesc(SelfIotCommandDO::getId)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
+    }
+
+    /**
      * 查询 F0/04 异步事件可能对应的最近终态命令。
      *
      * <p>C5/01、C5/02 的 event logId 不保证等于下行 commandId。并发消费者中某个实例已经
