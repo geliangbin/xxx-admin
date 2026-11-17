@@ -161,6 +161,9 @@ public interface WriteCardService {
      */
     JSONObject productionCard(ProductionCardReqVO reqVO);
 
+    /** PC-specific single-room issuance, separate from the legacy shared entry. */
+    JSONObject productionCardForPc(ProductionCardReqVO reqVO);
+
 
     /**
      * 回传本地发卡器真实写卡结果。

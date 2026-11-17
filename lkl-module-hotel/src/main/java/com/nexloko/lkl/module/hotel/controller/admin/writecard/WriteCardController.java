@@ -215,6 +215,12 @@ public class WriteCardController {
         return success(writeCardService.productionCard(reqVO));
     }
 
+    @PostMapping("/production/pc")
+    @Operation(summary = "PC制单房卡（目标绑定及隔离校验）")
+    public CommonResult<JSONObject> productionPcCard(@Valid @RequestBody ProductionCardReqVO reqVO) {
+        return success(writeCardService.productionCardForPc(reqVO));
+    }
+
     @PostMapping("/production/write-result")
     @Operation(summary = "制卡结果回传", description = "前端调用本地发卡器后，将真实写卡成功/失败结果回传后台")
     //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
