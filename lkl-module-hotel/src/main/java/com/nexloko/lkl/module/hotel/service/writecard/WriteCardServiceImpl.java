@@ -187,9 +187,6 @@ public class WriteCardServiceImpl implements WriteCardService {
     private RoomDeviceBindMapper roomDeviceBindMapper;
 
     @Resource
-    private com.nexloko.lkl.module.hotel.service.writecard.pc.PcRoomCardIsolationService pcRoomCardIsolationService;
-
-    @Resource
     private BuildMapper buildMapper;
 
     @Resource
@@ -754,29 +751,6 @@ public class WriteCardServiceImpl implements WriteCardService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public JSONObject productionCard(ProductionCardReqVO reqVO) {
-        return productionCardInternal(reqVO, false);
-    }
-
-    /** PC-only route. No request parameter can disable its isolation checks. */
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public JSONObject productionCardForPc(ProductionCardReqVO reqVO) {
-        if (reqVO == null) {
-            throw exception(PRODUCTION_CARD_REQ_EMPTY);
-        }
-        if (!"制作房卡".equals(StrUtil.trim(reqVO.getCardType()))
-                || !("普通卡".equals(StrUtil.trim(reqVO.getPermission()))
-                    || "应急卡".equals(StrUtil.trim(reqVO.getPermission())))) {
-            throw com.nexloko.lkl.module.hotel.service.writecard.pc.PcRoomCardPolicy.invalid("PC单房卡类型或权限错误");
-        }
-        String strategy = StrUtil.trim(reqVO.getBaseId());
-        if (!"是".equals(strategy) && !"否".equals(strategy)) {
-            throw com.nexloko.lkl.module.hotel.service.writecard .pc.PcRoomCardPolicy.invalid("PC制卡baseId策略仅允许是/否");
-        }
-        return productionCardInternal(reqVO, true);
-    }
-
-    private JSONObject productionCardInternal(ProductionCardReqVO reqVO, boolean pcOnly) {
         validateProductionCardReqVO(reqVO);
 
         Long storeId = reqVO.getStoreId();
@@ -834,9 +808,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             throw exception(PRODUCTION_CARD_ROOM_DEVICE_EMPTY);
         }
         // 兼容后续 buildProductionCardCommand 里继续使用 room.getDeviceId() 构建门锁 MAC。
-        room.setDeviceId(pcOnly
-                ? com.nexloko.lkl.module.hotel.service.writecard.pc.PcRoomCardPolicy.mac(masterLock.getDeviceMac())
-                : masterLock.getDeviceMac());
+        room.setDeviceId(masterLock.getDeviceMac());
 
         /*
          * 6. 校验门店编码
@@ -889,23 +861,6 @@ public class WriteCardServiceImpl implements WriteCardService {
                 baseId);
 
         String cmdStr = buildProductionCardCommand(roomId, room, store, order, baseId, functionMode);
-        if (pcOnly) {
-            // The legacy allocator persists the number but does not advance the in-memory room.
-            // Seed the PC retry allocator with the just-issued number so collision retries progress.
-            room.setDeviceNumber(cmdStr.substring(2, 8));
-            try {
-                cmdStr = pcRoomCardIsolationService.protect(store, roomId, room.getDeviceId(), cmdStr, () -> {
-                    String next = nextMessageCode(store.getId(), roomId, room);
-                    room.setDeviceNumber(next);
-                    return next;
-                });
-            } catch (ServiceException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                log.error("[PC制卡隔离校验失败][storeId={}, roomId={}]", storeId, roomId, ex);
-                throw exception(PRODUCTION_CARD_CMD_BUILD_ERROR);
-            }
-        }
 
         log.info("[制房卡][A4指令生成完成][storeId={}, storeCode={}, roomId={}, orderId={}, cmd={}]",
                 storeId,
@@ -923,17 +878,6 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 3. 300000...
          */
         JSONObject writeCardJson = buildWriteCardJson(cmdStr, store);
-        if (pcOnly) {
-            JSONObject context = new JSONObject();
-            context.put("storeId", String.valueOf(storeId));
-            context.put("roomId", String.valueOf(roomId));
-            context.put("orderId", String.valueOf(orderId));
-            context.put("cardNumber", cardNumber);
-            context.put("targetMac", room.getDeviceId());
-            context.put("functionMode", functionMode);
-            context.put("command", cmdStr);
-            writeCardJson.put("roomCardContext", context);
-        }
 
         /*
          * 13. 保存制卡记录
