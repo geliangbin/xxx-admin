@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
@@ -38,6 +39,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
@@ -162,6 +164,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
 
     // ==================== 新增 ====================
 
@@ -1962,6 +1967,33 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         return buildRoomStatusRespList(storeId, joinList);
     }
 
+    /** 选择最近状态记录，避免历史重复记录覆盖新电量。 */
+    private static SelfIotDeviceStatusDO newerDeviceStatus(SelfIotDeviceStatusDO a, SelfIotDeviceStatusDO b) {
+        LocalDateTime aTime = a.getLastReportTime() == null ? a.getUpdateTime() : a.getLastReportTime();
+        LocalDateTime bTime = b.getLastReportTime() == null ? b.getUpdateTime() : b.getLastReportTime();
+        if (aTime == null) return b;
+        if (bTime == null) return a;
+        return bTime.isAfter(aTime) ? b : a;
+    }
+
+    /** 只接受 BLE 协议允许的 0-100 百分比；255、负数和大于100均视为未知。 */
+    private Integer resolveRoomPower(SelfIotDeviceStatusDO status, DeviceDO device, String roomPower) {
+        Integer value = normalizeRoomPower(status == null ? null : status.getPower());
+        if (value != null) return value;
+        value = normalizeRoomPower(device == null ? null : device.getPower());
+        if (value != null) return value;
+        try {
+            return normalizeRoomPower(roomPower == null || roomPower.trim().isEmpty()
+                    ? null : Integer.valueOf(roomPower.trim()));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private Integer normalizeRoomPower(Integer power) {
+        return power == null || power < 0 || power > 100 ? null : power;
+    }
+
     @Override
     public PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO) {
         if (pageReqVO == null || pageReqVO.getStoreId() == null) {
@@ -2036,6 +2068,28 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 .selectActiveMasterLocksByRoomIds(storeId, roomIds).stream()
                 .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
 
+        // 当前页主门锁设备ID：一次性批量查询设备表和最近状态表，避免逐房间 N+1 查询。
+        Set<Long> masterDeviceIds = masterLockMap.values().stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, DeviceDO> masterDeviceMap = Collections.emptyMap();
+        Map<Long, SelfIotDeviceStatusDO> masterStatusMap = Collections.emptyMap();
+        if (!masterDeviceIds.isEmpty()) {
+            masterDeviceMap = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                            .in(DeviceDO::getId, masterDeviceIds)
+                            .eq(DeviceDO::getDeleted, false))
+                    .stream().collect(Collectors.toMap(DeviceDO::getId, device -> device, (a, b) -> a));
+            List<SelfIotDeviceStatusDO> statuses = selfIotDeviceStatusMapper.selectList(
+                    new LambdaQueryWrapper<SelfIotDeviceStatusDO>()
+                            .in(SelfIotDeviceStatusDO::getDeviceId, masterDeviceIds)
+                            .eq(SelfIotDeviceStatusDO::getDeleted, false));
+            masterStatusMap = statuses.stream()
+                    .filter(status -> status.getDeviceId() != null)
+                    .collect(Collectors.toMap(SelfIotDeviceStatusDO::getDeviceId, status -> status,
+                            RoomServiceImpl::newerDeviceStatus));
+        }
+
         // 仅分页需要这一步：按当前页的门锁 MAC 一次性获取硬件/固件版本。
         Map<String, DeviceDO> pageDeviceVersions = Collections.emptyMap();
         if (hydratePageDeviceVersions && !masterLockMap.isEmpty()) {
@@ -2084,8 +2138,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
             respVO.setCleanState(item.getCleanState());
 
-            // power 为 null 或空字符串时返回 "0"
-            respVO.setPower(StrUtil.blankToDefault(item.getPower(), "0"));
+            // 电量优先级：最近一次设备状态上报 > 设备表 > 房间冗余字段。
+            // BLE 协议 0xFF/255 为未知电量；无有效数据时返回 null，不能伪装成 0%。
+            DeviceDO masterDevice = masterLock == null ? null : masterDeviceMap.get(masterLock.getDeviceId());
+            SelfIotDeviceStatusDO masterStatus = masterLock == null ? null : masterStatusMap.get(masterLock.getDeviceId());
+            Integer effectivePower = resolveRoomPower(masterStatus, masterDevice, item.getPower());
+            respVO.setPower(effectivePower == null ? null : String.valueOf(effectivePower));
 
             // ---------------------------
             // 设备版本信息
