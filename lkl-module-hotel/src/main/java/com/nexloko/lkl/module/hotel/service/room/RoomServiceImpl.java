@@ -2171,20 +2171,15 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
 
             // ---------------------------
-            // 入住状态
+            // 入住状态（以当前有效入住单为唯一权威来源）
             //
-            // 规则：
-            // 1. 如果有关联的入住中订单，说明当前房间正在入住，返回 1
-            // 2. 如果没有入住中订单，但房间自身 liveStatus 有值，则使用房间自身状态
-            // 3. 如果都没有，则默认返回 2
+            // 不能在没有 status=1 的有效入住单时回退使用 h_room.live_status：
+            // live_status 是冗余缓存字段，历史退房、人工修数或旧版本业务可能使其残留为 1，
+            // 一旦回退该字段，就会把“无有效订单”的空房再次显示成在住。
+            // 当前 SQL 已按 store_id、room_id、status=1、deleted=false 关联有效订单。
+            // 因此：有有效订单=1；没有有效订单=2。
             // ---------------------------
-            if (item.getLiveOrderId() != null) {
-                respVO.setLiveStatus(1);
-            } else if (item.getLiveStatus() != null) {
-                respVO.setLiveStatus(item.getLiveStatus());
-            } else {
-                respVO.setLiveStatus(2);
-            }
+            respVO.setLiveStatus(item.getLiveOrderId() != null ? 1 : 2);
 
             // ---------------------------
             // storeVO

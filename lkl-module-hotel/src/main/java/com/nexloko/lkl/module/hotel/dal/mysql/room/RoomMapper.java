@@ -814,20 +814,15 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
     /**
-     * 最后一位客人离店后，将房间改为脏房
-     * <p>
-     * 注意：
-     * 这里只更新 clean_state = 脏房
-     * 如果你的房态展示还依赖 liveStatus，请在这里顺手一并更新
+     * 兼容旧调用的退房房态更新方法。
+     * 新业务优先使用带 storeId 的四参数重载；此方法同样必须清除在住标记。
      */
     default int markRoomDirty(Long roomId, LocalDateTime now, String operator) {
         RoomDO update = new RoomDO();
         update.setCleanState("脏房");
-        update.setUpdater(SecurityFrameworkUtils.getLoginUsername());
+        update.setLiveStatus(2);
+        update.setUpdater(operator);
         update.setUpdateTime(now);
-
-        // 如果你的 Room 实体里有 liveStatus，并且退房后要改为空房，可以在这里加：
-        // update.setLiveStatus(0);
 
         return this.update(update, Wrappers.<RoomDO>lambdaUpdate()
                 .eq(RoomDO::getId, roomId)
