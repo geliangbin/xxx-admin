@@ -17,7 +17,7 @@ public class UnifiedLockLogExportVO {
     private String deviceMac;
     @ExcelProperty("记录时间")
     private String observedAt;
-    @ExcelProperty("协议代码")
+    @ExcelProperty("指令代码")
     private String commandCode;
     @ExcelProperty("指令名称")
     private String commandName;

@@ -10,7 +10,6 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogWindow
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.service.log.LockLogProtocolDecoder;
 import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogProtocol;
-import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
 import org.bson.BsonType;
 import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
@@ -537,7 +536,7 @@ public class UnifiedLockLogRepository {
         UnifiedLockLogRespVO.Frame send = group.getSend();
         if (send.getMessageId() == null || !send.getMessageId().equals(reply.getMessageId())) return false;
         String raw = reply.getRawHex();
-        if ("B0".equals(reply.getCmd())) return raw != null && raw.length() >= 38 && raw.substring(2, 4).equals(send.getCmd())
+        if ("B0".equals(reply.getCmd())) return raw != null && raw.length() >= 38 && raw.substring(2, 4).equalsIgnoreCase(send.getCmd())
                 && raw.substring(26, 38).equalsIgnoreCase(group.getDeviceMac());
         if ("B2".equals(reply.getCmd())) return UnifiedLockLogProtocol.matchesConfigurationReply(send.getRawHex(), raw);
         return "B4".equals(reply.getCmd()) && "GATEWAY".equals(group.getTransport());
@@ -683,6 +682,7 @@ public class UnifiedLockLogRepository {
         row.setSend(frame(doc.get("send", Document.class), includeLabels));
         UnifiedLockLogRespVO.Frame reply = frame(doc.get("reply", Document.class), includeLabels);
         UnifiedLockLogRespVO.Frame configReply = frame(doc.get("reply_b2", Document.class), includeLabels);
+        if (includeLabels) fillPairedReplyName(row, reply);
         row.setReply(reply == null ? configReply : reply);
         if (reply != null && configReply != null) row.setAdditionalReplies(List.of(configReply));
         setPairStatus(row);
@@ -730,7 +730,7 @@ public class UnifiedLockLogRepository {
         // header or a complete identifiable reply may supply an authoritative sequence/code.
         String storedCmd = header.substring(0, Math.min(header.length(), 2));
         boolean packet = code != null && ((storedCmd.length() == 2 && code.startsWith(storedCmd))
-                || isCompleteReply(wire));
+                || UnifiedLockLogProtocol.isCompleteReply(wire));
         String cmd = packet ? wire.substring(0, 2) : storedCmd;
         frame.setCmd(cmd);
         frame.setCommandCode(packet && code.length() > 2 ? code : legacyCode(cmd, header, log));
@@ -749,17 +749,6 @@ public class UnifiedLockLogRepository {
         setPairStatus(row);
     }
 
-    private boolean isCompleteReply(String wire) {
-        if (wire == null || wire.length() < 2) return false;
-        return switch (wire.substring(0, 2)) {
-            case "B0" -> wire.length() == 38 || wire.length() == 40;
-            case "B1", "B3", "B5" -> wire.length() == 40;
-            case "B2" -> wire.length() == 32 || (wire.length() == 18 && wire.startsWith("B2A2"));
-            case "B4" -> wire.length() == 22;
-            default -> false;
-        };
-    }
-
     private String legacyCode(String cmd, String header, LogDO log) {
         if (header.startsWith(cmd) && header.matches("[AB][0-9A-F]{3}")) return header;
         String mode = switch (cmd) {
@@ -772,10 +761,19 @@ public class UnifiedLockLogRepository {
     }
 
     private void fillProtocolLabels(UnifiedLockLogRespVO.Frame frame, LogDO log) {
-        var result = LockLogViewConverter.convert(log, null, null);
-        frame.setCommandName(result.getCmdName());
+        String code = Objects.toString(frame.getCommandCode(), frame.getCmd());
+        frame.setCommandName(LockLogProtocolDecoder.displayCommandName(code, frame.getRawHex(), log));
+        var result = LockLogProtocolDecoder.decode(log);
         frame.setResultCode(result.getExecuteResultCode());
         frame.setResultName(result.getExecuteResultName());
+    }
+
+    private void fillPairedReplyName(UnifiedLockLogRespVO group, UnifiedLockLogRespVO.Frame reply) {
+        UnifiedLockLogRespVO.Frame send = group.getSend();
+        if (send == null || reply == null || send.getCommandName() == null) return;
+        if (("B0".equals(reply.getCmd()) || "B4".equals(reply.getCmd())) && verifiedReply(group, reply)) {
+            reply.setCommandName(send.getCommandName() + "执行回包");
+        }
     }
 
     private void setPairStatus(UnifiedLockLogRespVO row) {

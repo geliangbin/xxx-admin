@@ -145,6 +145,17 @@ public final class UnifiedLockLogProtocol {
         return hex.length() == 38 || hex.length() == 40;
     }
 
+    public static boolean isCompleteReply(String hex) {
+        if (hex == null || hex.length() < 2) return false;
+        return switch (hex.substring(0, 2)) {
+            case "B0" -> isFullB0(hex);
+            case "B1", "B3", "B5" -> hex.length() == 40;
+            case "B2" -> hex.length() == 32 || (hex.length() == 18 && hex.startsWith("B2A2"));
+            case "B4" -> hex.length() == 22;
+            default -> false;
+        };
+    }
+
     private static boolean isCompleteDownlink(String hex, String cmd) {
         return switch (cmd) {
             case "A0" -> hex.length() == 24;
