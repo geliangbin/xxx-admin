@@ -45,6 +45,30 @@ public final class GatewayAuditContextResolver {
         return result;
     }
 
+    /**
+     * 门锁日志的业务来源由已授权的路由确定。HTTP 客户端传入的渠道标记不能覆盖路由。
+     * 无 Servlet 请求的重试使用命令创建时保存的服务端渠道。
+     */
+    public static String lockLogSource(Map<?, ?> audit) {
+        if (audit == null || "FACTORY".equals(audit.get("sourceChannel"))) return null;
+        Object value = audit.get("requestUri");
+        if (value != null) {
+            String uri = String.valueOf(value).toLowerCase(Locale.ROOT);
+            if (uri.contains("/internal/factory-")) return null;
+            if (uri.contains("/admin-api/internal/self-iot/remote-lock/")
+                    || uri.contains("/admin-api/internal/beancomm/door-lock/")) return "C";
+            if (uri.contains("/app-api/hotel/")) return "B";
+            if (uri.contains("/admin-api/")) return "PC";
+            return null;
+        }
+        return switch (String.valueOf(audit.get("sourceChannel"))) {
+            case "C_APP" -> "C";
+            case "B_APP" -> "B";
+            case "PC", "PC_DEBUG" -> "PC";
+            default -> null;
+        };
+    }
+
     private static HttpServletRequest currentRequest() {
         RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
         if (!(attributes instanceof ServletRequestAttributes)) return null;

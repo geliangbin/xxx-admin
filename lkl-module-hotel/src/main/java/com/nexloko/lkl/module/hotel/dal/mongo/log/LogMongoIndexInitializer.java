@@ -7,6 +7,8 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
@@ -66,6 +68,53 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                 .unique()
                 .sparse()
                 .named("uk_lock_log_mysql_id"));
+
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .named("idx_lock_log_unified_store_time"));
+
+        // Both branches of the store_id/storeId compatibility filter need an index.
+        ensureIndex(new Index()
+                .on("storeId", Sort.Direction.ASC)
+                .on("createTime", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .named("idx_lock_log_legacy_store_time"));
+
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("log_kind", Sort.Direction.ASC)
+                .on("source_client", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .partial(PartialIndexFilter.of(Criteria.where("log_kind").exists(true)))
+                .named("idx_lock_log_kind_source_time"));
+
+        for (String frame : new String[]{"send", "reply", "reply_b2"}) {
+            ensureIndex(new Index()
+                    .on("store_id", Sort.Direction.ASC)
+                    .on(frame + ".prefixes", Sort.Direction.ASC)
+                    .on(frame + ".observed_at", Sort.Direction.DESC)
+                    .partial(PartialIndexFilter.of(Criteria.where(frame + ".prefixes").exists(true)))
+                    .named("idx_lock_log_" + frame + "_prefix"));
+        }
+
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("deviceMac", Sort.Direction.ASC)
+                .on("exchange_id", Sort.Direction.ASC)
+                .on("send.observed_at", Sort.Direction.DESC)
+                .partial(PartialIndexFilter.of(Criteria.where("exchange_id").exists(true)))
+                .named("idx_lock_log_gateway_exchange"));
+
+        ensureIndex(new Index()
+                .on("physical_alert", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.ASC)
+                .partial(PartialIndexFilter.of(Criteria.where("physical_alert").is(true)))
+                .named("idx_lock_log_physical_alert_retry"));
     }
 
     private void ensureIndex(Index index) {

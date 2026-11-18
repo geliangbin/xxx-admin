@@ -235,6 +235,25 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
                 .last("LIMIT 1"));
     }
 
+    default List<DeviceDO> selectActiveByIdsOrMacs(Collection<Long> ids, Collection<String> normalizedMacs) {
+        if (ids.isEmpty() && normalizedMacs.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<DeviceDO> query = new LambdaQueryWrapper<DeviceDO>()
+                .select(DeviceDO::getId, DeviceDO::getDeviceMac, DeviceDO::getDeviceType,
+                        DeviceDO::getHardwareVersion, DeviceDO::getFirmwareVersion,
+                        DeviceDO::getPower, DeviceDO::getLastBroadcast, DeviceDO::getLastBroadcastTime)
+                .eq(DeviceDO::getDeleted, false);
+        if (ids.isEmpty()) {
+            query.in(DeviceDO::getDeviceMac, normalizedMacs);
+        } else if (normalizedMacs.isEmpty()) {
+            query.in(DeviceDO::getId, ids);
+        } else {
+            query.and(identity -> identity.in(DeviceDO::getId, ids).or().in(DeviceDO::getDeviceMac, normalizedMacs));
+        }
+        return selectList(query);
+    }
+
     default int updateBindStatus(Long deviceId, Integer bindStatus, String updater) {
         if (deviceId == null || bindStatus == null) {
             return 0;

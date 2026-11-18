@@ -9,6 +9,7 @@ import cn.hutool.extra.qrcode.QrConfig;
 import cn.hutool.json.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LockLogEventReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
@@ -25,10 +26,13 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.LockB0SourceEnum;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
@@ -42,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -68,6 +73,9 @@ public class AppLockServiceImpl implements AppLockService {
     private LogService logService;
 
     @Resource
+    private UnifiedLockLogService unifiedLockLogService;
+
+    @Resource
     private LogMongoRepository logMongoRepository;
 
     @Resource
@@ -92,6 +100,18 @@ public class AppLockServiceImpl implements AppLockService {
     @Override
     public LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone,
             String content, String platformSource) {
+        return reportLockReply(roomId, storeId, storeCode, deviceMac, phone, content, platformSource, false);
+    }
+
+    @Override
+    public LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone,
+            String content, boolean unifiedLog) {
+        return reportLockReply(roomId, storeId, storeCode, deviceMac, phone, content,
+                LockLogPlatformConstants.PLATFORM_B_CLIENT, unifiedLog);
+    }
+
+    private LockReplyRespVO reportLockReply(Long roomId, Long storeId, String storeCode, String deviceMac, String phone,
+            String content, String platformSource, boolean unifiedLog) {
         log.info("【AppLockService】上报门锁回包: roomId={}, storeId={}, deviceMac={}, content={}, phone={}, platformSource={}",
                 roomId, storeId, deviceMac, content, phone, platformSource);
 
@@ -134,13 +154,13 @@ public class AppLockServiceImpl implements AppLockService {
         try {
             switch (cmd) {
                 case "B0":
-                    return processB0Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
+                    return processB0Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource, unifiedLog);
                 case "B1":
-                    return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
+                    return processB1Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource, unifiedLog);
                 case "B2":
-                    return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
+                    return processB2Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource, unifiedLog);
                 case "B3":
-                    return processB3Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource);
+                    return processB3Reply(hex, deviceMac, room, finalStoreId, phone, storeCode, platformSource, unifiedLog);
                 default:
                     return LockReplyRespVO.builder()
                             .resMsg("未知回包类型")
@@ -188,6 +208,29 @@ public class AppLockServiceImpl implements AppLockService {
             throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
         Long storeId = room.getStoreId();
+
+        // 发布过的 B 端同样可用完整、可验证的实际广播进入统一服务。
+        String rawHex = StrUtil.trimToNull(reqVO.getRawData());
+        if (LockBroadcastSnapshotService.isFactoryBroadcast(rawHex)) {
+            return LockReplyRespVO.builder().success(true).resMsg("已跳过工厂测试广播").build();
+        }
+        if (DeviceTypeEnum.isDoorLock(bind.getDeviceType())
+                && LockBroadcastSnapshotService.isVerifiedBroadcast(rawHex, deviceMac)) {
+            LockLogEventReqVO event = new LockLogEventReqVO();
+            event.setEventId(UUID.randomUUID().toString());
+            event.setMac(deviceMac);
+            event.setStoreId(storeId);
+            event.setRoomId(room.getId());
+            event.setRawHex(rawHex);
+            event.setObservedAt(System.currentTimeMillis());
+            event.setEntrypoint("legacyBroadcast");
+            try {
+                unifiedLockLogService.recordFromB(event, true);
+                return LockReplyRespVO.builder().success(true).resMsg("广播电量已更新").build();
+            } catch (RuntimeException ex) {
+                log.warn("【AppLockService】旧版广播上报暂未写入统一服务: storeId={}, mac={}", storeId, deviceMac, ex);
+            }
+        }
 
         Integer power = reqVO.getPower();
         if (power == null) {
@@ -240,7 +283,7 @@ public class AppLockServiceImpl implements AppLockService {
      * </ul>
      */
     private LockReplyRespVO processB0Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone,
-            String storeCode, String platformSource) {
+            String storeCode, String platformSource, boolean unifiedLog) {
         if (hex.length() < 38) {
             return LockReplyRespVO.builder()
                     .resMsg("B0回包长度不足")
@@ -272,7 +315,7 @@ public class AppLockServiceImpl implements AppLockService {
             updateLockPower(storeId, reportDeviceMac, powerDecimal, "B端B0回包-" + cmd);
         }
 
-        // A0 对时回包只作为电量/状态数据使用，不作为业务日志展示，避免页面出现一堆“门锁对时回包”。
+        // 旧版本小程序的 A0 对时回包仍沿用原业务规则，统一接口记录新版本实际收到的 A0 回包。
         if (CODE_A0.equalsIgnoreCase(cmd)) {
             log.info("【AppLockService】B端A0对时B0回包已更新电量并忽略入库: messageId={}, deviceMac={}, power={}", message,
                     reportDeviceMac, powerDecimal);
@@ -280,6 +323,10 @@ public class AppLockServiceImpl implements AppLockService {
                     .resMsg("A0对时回包已用于更新电量")
                     .success(true)
                     .build();
+        }
+
+        if (unifiedLog) {
+            return LockReplyRespVO.builder().resMsg(executeResultText).success(isB0SuccessCode(executeResult)).build();
         }
 
         if (room == null && StrUtil.isNotBlank(reportDeviceMac)) {
@@ -363,7 +410,7 @@ public class AppLockServiceImpl implements AppLockService {
      * </p>
      */
     private LockReplyRespVO processB1Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone,
-            String storeCode, String platformSource) {
+            String storeCode, String platformSource, boolean unifiedLog) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         B1Fields fields = parseB1Fields(hex);
@@ -378,6 +425,10 @@ public class AppLockServiceImpl implements AppLockService {
                     .resMsg("B1物理记录缺少真实门锁MAC，已忽略")
                     .success(true)
                     .build();
+        }
+
+        if (unifiedLog) {
+            return LockReplyRespVO.builder().resMsg(executeResultText).success(isSuccess).build();
         }
 
         log.info("【AppLockService】B1解析: content={}, deviceMac={}, physical={}({}), operation={}({}), result={}({})",
@@ -524,11 +575,15 @@ public class AppLockServiceImpl implements AppLockService {
      * 处理B2回包（上传配置信息回包）
      */
     private LockReplyRespVO processB2Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone,
-            String storeCode, String platformSource) {
+            String storeCode, String platformSource, boolean unifiedLog) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         String executeResultText = "B2配置信息上传回包";
         boolean isSuccess = true;
+
+        if (unifiedLog) {
+            return LockReplyRespVO.builder().resMsg(executeResultText).success(isSuccess).build();
+        }
 
         log.info("【AppLockService】B2解析: content={}, messageId={}, deviceMac={}", hex, messageId, reportDeviceMac);
 
@@ -600,11 +655,15 @@ public class AppLockServiceImpl implements AppLockService {
      * 处理B3回包（上传凭证值回包）
      */
     private LockReplyRespVO processB3Reply(String hex, String deviceMac, RoomDO room, Long storeId, String phone,
-            String storeCode, String platformSource) {
+            String storeCode, String platformSource, boolean unifiedLog) {
         String messageId = extractMessageIdFromReply(hex);
         String reportDeviceMac = resolveBClientReplyDeviceMac(room, storeId, deviceMac);
         String executeResultText = "B3凭证值上传回包";
         boolean isSuccess = true;
+
+        if (unifiedLog) {
+            return LockReplyRespVO.builder().resMsg(executeResultText).success(isSuccess).build();
+        }
 
         log.info("【AppLockService】B3解析: content={}, messageId={}, deviceMac={}", hex, messageId, reportDeviceMac);
 
@@ -1037,7 +1096,6 @@ public class AppLockServiceImpl implements AppLockService {
         try {
             int deviceRows = deviceMapper.update(null, new LambdaUpdateWrapper<DeviceDO>()
                     .set(DeviceDO::getPower, power)
-                    .set(DeviceDO::getLastBroadcastTime, LocalDateTime.now())
                     .eq(DeviceDO::getDeviceMac, mac)
                     .eq(DeviceDO::getDeleted, false));
             log.info("【AppLockService】【updateLockPower】设备电量更新: scene={}, mac={}, power={}, rows={}", scene, mac, power,
@@ -1254,6 +1312,21 @@ public class AppLockServiceImpl implements AppLockService {
             String content, String functionMode,
             String building, String floor, String baseId, Integer validSeconds, String platformSource)
             throws Exception {
+        return getLockCommand(code, macValue, storeId, storeCode, phone, content, functionMode, building, floor,
+                baseId, validSeconds, platformSource, false);
+    }
+
+    @Override
+    public LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone,
+            String content, String functionMode, String building, String floor, String baseId, Integer validSeconds,
+            boolean unifiedLog) throws Exception {
+        return getLockCommand(code, macValue, storeId, storeCode, phone, content, functionMode, building, floor,
+                baseId, validSeconds, LockLogPlatformConstants.PLATFORM_B_CLIENT, unifiedLog);
+    }
+
+    private LockCmdRespVO getLockCommand(String code, String macValue, Long storeId, String storeCode, String phone,
+            String content, String functionMode, String building, String floor, String baseId, Integer validSeconds,
+            String platformSource, boolean unifiedLog) throws Exception {
         log.info("【AppLockService】生成门锁指令: code={}, macValue={}, storeId={}, storeCode={}, platformSource={}",
                 code, macValue, storeId, storeCode, platformSource);
 
@@ -1299,7 +1372,7 @@ public class AppLockServiceImpl implements AppLockService {
                         bleFunctionMode,
                         "OpenAPI下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode
                                 + "，下发指令=" + command);
-            } else {
+            } else if (!unifiedLog) {
                 saveBClientDownCommandLog(CODE_A4, command, messageIdForA4, storeId, storeCode, macValue, phone,
                         bleFunctionMode,
                         "B端小程序下发A4蓝牙开锁指令：指令=A4，序号=" + messageIdForA4 + "，MAC=" + macValue + "，功能模式=" + bleFunctionMode
@@ -1331,7 +1404,7 @@ public class AppLockServiceImpl implements AppLockService {
                 saveOpenApiDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
                         null,
                         "OpenAPI下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
-            } else {
+            } else if (!unifiedLog) {
                 saveBClientDownCommandLog(CODE_A0, command, messageId, storeId, storeCode, macValue, phone,
                         null,
                         "B端小程序下发A0对时指令：指令=A0，序号=" + messageId + "，MAC=" + macValue + "，下发指令=" + command);
@@ -1353,10 +1426,12 @@ public class AppLockServiceImpl implements AppLockService {
             } else {
                 int validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 3;
                 command = LockUtil2.cmdA1(CODE_A1, storeIdHex, macValue, messageId, functionMode, validSec);
-                saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
-                        functionMode,
-                        "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令="
-                                + command);
+                if (!unifiedLog) {
+                    saveBClientDownCommandLog(CODE_A1, command, messageId, storeId, storeCode, macValue, phone,
+                            functionMode,
+                            "B端小程序下发A1功能指令：指令=A1，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令="
+                                    + command);
+                }
             }
             return LockCmdRespVO.builder()
                     .command(codeUpper)
@@ -1374,10 +1449,12 @@ public class AppLockServiceImpl implements AppLockService {
             } else {
                 Integer validSec = validSeconds != null && validSeconds > 0 ? validSeconds : 3;
                 command = buildA2Command(storeCode, macValue, content, functionMode, messageId, validSec);
-                saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
-                        functionMode,
-                        "B端小程序下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令="
-                                + command);
+                if (!unifiedLog) {
+                    saveBClientDownCommandLog(CODE_A2, command, messageId, storeId, storeCode, macValue, phone,
+                            functionMode,
+                            "B端小程序下发A2指令：指令=A2，序号=" + messageId + "，MAC=" + macValue + "，功能模式=" + functionMode + "，下发指令="
+                                    + command);
+                }
             }
             return LockCmdRespVO.builder()
                     .command(codeUpper)

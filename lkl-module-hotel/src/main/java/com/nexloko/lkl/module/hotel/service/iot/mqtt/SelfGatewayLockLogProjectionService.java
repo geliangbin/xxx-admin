@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
@@ -64,6 +65,8 @@ public class SelfGatewayLockLogProjectionService {
     @Resource private StoreMapper storeMapper;
     @Resource private MongoTemplate mongoTemplate;
     @Resource private AlertEventService alertEventService;
+    @Resource private SelfGatewayExchangeAuditService exchangeAuditService;
+    @Resource private UnifiedLockLogService unifiedLockLogService;
 
     /** Missing binding/master data must NOT be reported as a MongoDB write failure. */
     private static final class AssociationPendingException extends RuntimeException {
@@ -104,7 +107,7 @@ public class SelfGatewayLockLogProjectionService {
         return value == null ? "unknown" : value.substring(0, Math.min(240, value.length()));
     }
 
-    /** 1 projected, 2 not a B0/B1 log, 3 rejected malformed/untrusted report. */
+    /** 1 projected, 2 unsupported frame, 3 rejected malformed/untrusted report. */
     private int project(SelfIotDeviceEventDO event) {
         GatewayBleLockLogDecoder.Parsed decoded;
         try {
@@ -166,6 +169,17 @@ public class SelfGatewayLockLogProjectionService {
             return 3;
         }
         final Date received = date(event.getReceiveTime() == null ? LocalDateTime.now(CHINA) : event.getReceiveTime());
+        if (("B0".equals(decoded.cmd) || "B2".equals(decoded.cmd))
+                && exchangeAuditService.recordReply(event, tenantId, storeId, topology.getChildDeviceId(),
+                        room.getNum(), decoded.lockMac, decoded.rawBleHex)) {
+            return STATUS_DONE;
+        }
+        if (!"B1".equals(decoded.cmd)) {
+            unifiedLockLogService.recordGatewayEvent(tenantId, storeId, topology.getChildDeviceId(),
+                    room.getNum(), decoded.lockMac, "UNKNOWN", "mqtt-event-" + event.getId(),
+                    decoded.rawBleHex, received.toInstant());
+            return STATUS_DONE;
+        }
         final Date occurred = decoded.eventTime == null ? null : date(decoded.eventTime);
         Query query = Query.query(Criteria.where("gateway_uplink_event_id").is(event.getId()));
         Update u = new Update();
@@ -179,7 +193,7 @@ public class SelfGatewayLockLogProjectionService {
         u.setOnInsert("room", room.getNum());
         u.setOnInsert("type", 2);
         u.setOnInsert("cmd", decoded.cmd);
-        u.setOnInsert("sendCmd", "B0".equals(decoded.cmd) ? String.format("%02X",decoded.instruction) : null);
+        u.setOnInsert("sendCmd", null);
         u.setOnInsert("messageId", String.valueOf(decoded.sequence));
         u.setOnInsert("recordMessageId", String.valueOf(decoded.sequence));
         u.setOnInsert("log_scene", "SELF_GATEWAY");

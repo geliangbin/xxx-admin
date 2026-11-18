@@ -90,7 +90,8 @@ public class AppLockController {
                     reqVO.getBuilding(),
                     reqVO.getFloor(),
                     reqVO.getBaseId(),
-                    reqVO.getValidSeconds()
+                    reqVO.getValidSeconds(),
+                    Boolean.TRUE.equals(reqVO.getUnifiedLog())
             );
             return success(respVO);
         } catch (ServiceException e) {
@@ -136,7 +137,8 @@ public class AppLockController {
                 reqVO.getStoreCode(),
                 reqVO.getDeviceMac(),
                 phone,
-                reqVO.getContent()
+                reqVO.getContent(),
+                Boolean.TRUE.equals(reqVO.getUnifiedLog())
         );
         return success(respVO);
     }

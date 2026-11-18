@@ -281,7 +281,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
             a0ConfirmedByB0 = reusedVerifiedClock;
             if (!reusedVerifiedClock) {
                 a0CommandNo = syncBleClock(storeId, roomId, selected, storeMarker,
-                        emergency, syncAwaitB0Enabled);
+                        emergency, syncAwaitB0Enabled, internal);
                 if (syncAwaitB0Enabled) {
                     // 严格模式：A0 B0成功及UTC漂移校验完成后，才允许写缓存。
                     verifiedBleClockCache.markVerified(storeId, roomId, selected.getGatewayMac(),
@@ -318,6 +318,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCommandName(emergency ? "门锁-应急开门" : "门锁-普通开门");
         req.setAction(emergency ? "remote_emergency_unlock" : "remote_normal_unlock");
         req.setSourceType("BUSINESS");
+        if (internal) req.setSourceChannel("C_APP");
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(fullContent);
@@ -424,7 +425,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
      * 注意：Broker接受不代表门锁时间已设置，必须确认设备固件对同主题指令按序处理。
      */
     private String syncBleClock(Long storeId, Long roomId, SelfRemoteLockView selected,
-            String storeMarker, boolean emergency, boolean waitB0) {
+            String storeMarker, boolean emergency, boolean waitB0, boolean internal) {
         final String seqHex = sequenceService.nextSequenceHex(storeId, roomId);
         final long seq;
         try {
@@ -446,6 +447,7 @@ public class SelfRemoteLockServiceImpl implements SelfRemoteLockService {
         req.setCommandName("门锁-开锁前A0对时");
         req.setAction("remote_unlock_sync_clock");
         req.setSourceType("BUSINESS");
+        if (internal) req.setSourceChannel("C_APP");
         req.setCmdTypeHex("F3");
         req.setCmdSubTypeHex("01");
         req.setContentHex(selected.getLockMac() + BleA4UnlockCodec.hex(a0));

@@ -10,7 +10,7 @@ import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Locale;
 
-/** Pure byte-level parser. C4/01 content = 6-byte child MAC + exact B0(19B)/B1(20B). */
+/** Pure byte-level parser. C4/01 content = 6-byte child MAC + validated B-series lock frames. */
 public final class GatewayBleLockLogDecoder {
     private static final ZoneId CHINA = ZoneId.of("Asia/Shanghai");
     private GatewayBleLockLogDecoder() {}
@@ -38,7 +38,12 @@ public final class GatewayBleLockLogDecoder {
                     ble[8] & 255, ble[14] & 255, ble[9] & 255, ble[10] & 255,
                     unsigned24(ble, 11), hex(Arrays.copyOfRange(ble, 15, 19)));
         }
-        // Other BLE replies are not B0/B1 business logs; caller is allowed to ignore them.
+        // B2 echoes the A2 command sequence. B3's stored credential sequence is not a reply key.
+        if ((type == 0xB2 && ble.length == 16) || (type == 0xB3 && ble.length == 20)) {
+            return new Parsed(lockMac, type == 0xB2 ? "B2" : "B3", hex(ble), -1, -1,
+                    -1, -1, -1, -1, null, -1, -1, -1, -1, -1, "");
+        }
+        // Vendor-specific uplinks remain handled by the existing gateway event path.
         return null;
     }
 

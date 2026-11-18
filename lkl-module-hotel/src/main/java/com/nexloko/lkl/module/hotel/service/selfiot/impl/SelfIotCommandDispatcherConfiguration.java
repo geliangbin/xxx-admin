@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.iot.core.LklMqttTemplate;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.SelfGatewayExchangeAuditService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -27,7 +28,8 @@ public class SelfIotCommandDispatcherConfiguration {
     public SelfIotCommandDispatcher commandDispatcher(SelfIotGatewayDispatchProperties properties,
                                                       ObjectProvider<LklMqttTemplate> mqttTemplateProvider,
                                                       GatewayOnlineGuardService gatewayOnlineGuardService,
-                                                      GatewayLogCaptureService gatewayLogCaptureService) {
+                                                      GatewayLogCaptureService gatewayLogCaptureService,
+                                                      SelfGatewayExchangeAuditService exchangeAuditService) {
         boolean enabled = properties != null && Boolean.TRUE.equals(properties.getEnabled());
         if (!enabled) {
             log.info("[SelfIotCommandDispatcherConfiguration][启用Noop下发][enabled=false，仅落库不真实下发]");
@@ -43,7 +45,8 @@ public class SelfIotCommandDispatcherConfiguration {
             }
             log.info("[SelfIotCommandDispatcherConfiguration][启用MQTT真实下发][productKey={}, qos={}, publishTimeoutMillis={}]",
                     properties.getProductKey(), properties.getMqttQos(), properties.getMqttPublishTimeoutMillis());
-            return new MqttSelfIotCommandDispatcher(properties, mqttTemplate, gatewayOnlineGuardService, gatewayLogCaptureService);
+            return new MqttSelfIotCommandDispatcher(properties, mqttTemplate, gatewayOnlineGuardService,
+                    gatewayLogCaptureService, exchangeAuditService);
         }
 
         log.info("[SelfIotCommandDispatcherConfiguration][启用HTTP真实下发][baseUrl={}, commandPath={}]",

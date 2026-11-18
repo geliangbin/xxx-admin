@@ -8,6 +8,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.nexloko.lkl.framework.common.util.json.JsonUtils;
 import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
+import com.nexloko.lkl.framework.tenant.core.util.TenantUtils;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.module.hotel.config.BeancommOpenProperties;
@@ -20,6 +21,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMappe
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.UplinkDeferredExecutor;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommCallbackResponseDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommDeviceNotifyDTO;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +38,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * RCU网关设备状态 / 透传回包通知处理。
@@ -74,6 +79,8 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
 
     @Resource
     private LogService logService;
+    @Resource private UnifiedLockLogService unifiedLockLogService;
+    @Resource private UplinkDeferredExecutor deferredExecutor;
 
     @Resource
     private StoreMapper storeMapper;
@@ -261,7 +268,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
      * <p>B4 + messageId(3B) + result(1B) + battery(1B) + firmware(1B) + utc(4B)</p>
      */
     private void parseB4AndLog(BeancommDeviceNotifyDTO notifyDTO, String hex) {
-        if (hex.length() != 22) {
+        if (!hex.matches("B4[0-9A-F]{20}")) {
             log.warn("[BeancommCallback][B4][长度异常][hotelId={}, roomUuid={}, roomNo={}, type={}, mac={}, rawHex={}, hexLength={}, bytes={}]",
                     notifyDTO.getHotelId(), notifyDTO.getRoomUuid(), notifyDTO.getRoomNo(), notifyDTO.getType(), notifyDTO.getMac(),
                     hex, hex.length(), hex.length() / 2);
@@ -270,6 +277,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
             return;
         }
 
+        Instant received = Instant.now();
         String cmd = hex.substring(0, 2);
         String messageId = hex.substring(2, 8);
         String resultCode = hex.substring(8, 10);
@@ -292,8 +300,56 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
 
         updateRoomPowerFromB4(notifyDTO, battery, eventUtcHex, hex);
 
-        saveBeancommPassthroughLog(notifyDTO, cmd, "A4", messageId, resultName, battery + "%", firmwareVersion,
-                utcHexToBeijingLocalDateTime(eventUtcHex), hex, description);
+        Runnable saveLegacy = () -> saveBeancommPassthroughLog(notifyDTO, cmd, "A4", messageId,
+                resultName, battery + "%", firmwareVersion, utcHexToBeijingLocalDateTime(eventUtcHex),
+                hex, description);
+        if (!Boolean.TRUE.equals(beancommOpenProperties.getCallbackVerifySignature())) {
+            saveLegacy.run();
+            return;
+        }
+        deferredExecutor.execute(() -> projectB4(notifyDTO, messageId, hex, received, saveLegacy, false));
+    }
+
+    private void projectB4(BeancommDeviceNotifyDTO notifyDTO, String messageId, String rawHex,
+                           Instant received, Runnable saveLegacy, boolean finalAttempt) {
+        try {
+            BeancommRoomContext context = resolveRoomContext(notifyDTO);
+            if (context.tenantId != null && context.storeId != null && context.roomId != null) {
+                RoomDeviceBindDO lock = TenantUtils.executeIgnore(() ->
+                        selectBestDoorLockBindForCallbackLog(context.storeId, context.roomId));
+                String lockMac = cleanHex(macFromBind(lock));
+                if (lockMac != null && lockMac.matches("[0-9A-F]{12}")) {
+                    String eventId = "rcu-b4-" + DigestUtil.sha256Hex(rawHex);
+                    String exchangePrefix = "rcu-a4-" + messageId + "-";
+                    if (finalAttempt) {
+                        unifiedLockLogService.recordGatewayReplyToExchange(context.tenantId, context.storeId,
+                                lock.getDeviceId(), context.roomNo, lockMac, exchangePrefix, eventId, rawHex, received);
+                    } else if (!unifiedLockLogService.tryRecordGatewayReplyToExchange(context.tenantId, context.storeId,
+                            lock.getDeviceId(), context.roomNo, lockMac, exchangePrefix, eventId, rawHex, received)) {
+                        retryB4AfterDownlink(notifyDTO, messageId, rawHex, received, saveLegacy);
+                    }
+                    return;
+                }
+            }
+        } catch (RuntimeException ex) {
+            if (!finalAttempt) {
+                retryB4AfterDownlink(notifyDTO, messageId, rawHex, received, saveLegacy);
+                return;
+            }
+            log.warn("[门锁日志][RCU 回包投影失败，保留兼容日志][消息号={}]", messageId, ex);
+        }
+        saveLegacy.run();
+    }
+
+    private void retryB4AfterDownlink(BeancommDeviceNotifyDTO notifyDTO, String messageId, String rawHex,
+                                      Instant received, Runnable saveLegacy) {
+        // 回包可能先于翼数 HTTP 完成。短路尝试失败时，等原 HTTP 期满后再决定是否独立入库。
+        Integer configuredTimeout = beancommOpenProperties.getReadTimeoutMillis();
+        long timeout = configuredTimeout == null ? 10_000 : Math.max(1000, configuredTimeout);
+        long elapsed = Instant.now().toEpochMilli() - received.toEpochMilli();
+        long delay = Math.max(0, timeout + 500 - elapsed);
+        CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, deferredExecutor::execute)
+                .execute(() -> projectB4(notifyDTO, messageId, rawHex, received, saveLegacy, true));
     }
 
     /**

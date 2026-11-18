@@ -65,6 +65,9 @@ public class RoomRespVO {
     @Schema(description = "是否已绑定主门锁")
     private Boolean hasMasterLock;
 
+    @Schema(description = "当前主门锁版本、电量和最近广播时间")
+    private LockBroadcastRespVO lockBroadcast;
+
     @Schema(description = "干净房，脏房")
     @ExcelProperty("干净房，脏房")
     private String cleanState;

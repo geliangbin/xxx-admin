@@ -28,7 +28,9 @@ import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
 
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -41,6 +43,9 @@ public class RoomController {
 
     @Resource
     private RoomService roomService;
+
+    @Resource
+    private DeviceMapper deviceMapper;
 
     @PostMapping("/create")
     @Operation(summary = "创建房间")
@@ -146,7 +151,9 @@ public class RoomController {
     public CommonResult<RoomRespVO> getRoom(@RequestParam("id") Long id,
                                             @RequestParam("storeId") Long storeId) {
         RoomDO room = roomService.getRoom(id, storeId);
-        return success(BeanUtils.toBean(room, RoomRespVO.class));
+        RoomRespVO response = BeanUtils.toBean(room, RoomRespVO.class);
+        addLockBroadcasts(Collections.singletonList(response));
+        return success(response);
     }
 
 
@@ -187,7 +194,43 @@ public class RoomController {
     @Operation(summary = "获得房间分页")
     public CommonResult<PageResult<RoomRespVO>> getRoomPage(@Valid RoomPageReqVO pageReqVO) {
         PageResult<RoomDO> pageResult = roomService.getRoomPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, RoomRespVO.class));
+        PageResult<RoomRespVO> response = BeanUtils.toBean(pageResult, RoomRespVO.class);
+        addLockBroadcasts(response.getList());
+        return success(response);
+    }
+
+    private void addLockBroadcasts(List<RoomRespVO> rooms) {
+        if (rooms == null || rooms.isEmpty()) {
+            return;
+        }
+        Set<Long> deviceIds = new HashSet<>();
+        Set<String> deviceMacs = new HashSet<>();
+        for (RoomRespVO room : rooms) {
+            if (room.getMasterLockDeviceId() != null) {
+                deviceIds.add(room.getMasterLockDeviceId());
+            }
+            String mac = DeviceMapper.normalizeMac(room.getMasterLockDeviceMac());
+            if (mac != null && !mac.isEmpty()) {
+                deviceMacs.add(mac);
+            }
+        }
+        Map<Long, DeviceDO> byId = new HashMap<>();
+        Map<String, DeviceDO> byMac = new HashMap<>();
+        for (DeviceDO device : deviceMapper.selectActiveByIdsOrMacs(deviceIds, deviceMacs)) {
+            byId.put(device.getId(), device);
+            String mac = DeviceMapper.normalizeMac(device.getDeviceMac());
+            if (mac != null && !mac.isEmpty()) {
+                byMac.put(mac, device);
+            }
+        }
+        for (RoomRespVO room : rooms) {
+            String mac = DeviceMapper.normalizeMac(room.getMasterLockDeviceMac());
+            DeviceDO device = byId.get(room.getMasterLockDeviceId());
+            if (device == null || (mac != null && !mac.equals(DeviceMapper.normalizeMac(device.getDeviceMac())))) {
+                device = byMac.get(mac);
+            }
+            room.setLockBroadcast(LockBroadcastRespVO.fromDevice(device));
+        }
     }
 
     @GetMapping("/export-excel")
