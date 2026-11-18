@@ -320,7 +320,7 @@ public class BeancommNotifyServiceImpl implements BeancommNotifyService {
                 String lockMac = cleanHex(macFromBind(lock));
                 if (lockMac != null && lockMac.matches("[0-9A-F]{12}")) {
                     String eventId = "rcu-b4-" + DigestUtil.sha256Hex(rawHex);
-                    String exchangePrefix = "rcu-a4-" + messageId + "-";
+                    String exchangePrefix = "rcu-";
                     if (finalAttempt) {
                         unifiedLockLogService.recordGatewayReplyToExchange(context.tenantId, context.storeId,
                                 lock.getDeviceId(), context.roomNo, lockMac, exchangePrefix, eventId, rawHex, received);

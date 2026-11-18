@@ -92,7 +92,45 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                 .partial(PartialIndexFilter.of(Criteria.where("log_kind").exists(true)))
                 .named("idx_lock_log_kind_source_time"));
 
+        // The default queries do not constrain source_client. Keep their sort keys adjacent.
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("log_kind", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .named("idx_lock_log_store_kind_time_id"));
+
+        // Imports may mix snake_case timestamps with camelCase store IDs, and vice versa.
+        ensureIndex(new Index()
+                .on("storeId", Sort.Direction.ASC)
+                .on("log_kind", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .named("idx_lock_log_legacy_store_kind_time_id"));
+
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("createTime", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .partial(PartialIndexFilter.of(Criteria.where("createTime").exists(true)))
+                .named("idx_lock_log_store_legacy_time_id"));
+
         for (String frame : new String[]{"send", "reply", "reply_b2"}) {
+            // A reply can arrive after the creation date of its exchange.
+            String observedAt = frame + ".observed_at";
+            ensureIndex(new Index()
+                    .on("store_id", Sort.Direction.ASC)
+                    .on("log_kind", Sort.Direction.ASC)
+                    .on(observedAt, Sort.Direction.DESC)
+                    .partial(PartialIndexFilter.of(Criteria.where(observedAt).exists(true)))
+                    .named("idx_lock_log_store_" + frame + "_observed_at"));
+
+            ensureIndex(new Index()
+                    .on("store_id", Sort.Direction.ASC)
+                    .on(frame + ".message_id", Sort.Direction.ASC)
+                    .on(frame + ".observed_at", Sort.Direction.DESC)
+                    .partial(PartialIndexFilter.of(Criteria.where(frame + ".message_id").exists(true)))
+                    .named("idx_lock_log_" + frame + "_message_time"));
             ensureIndex(new Index()
                     .on("store_id", Sort.Direction.ASC)
                     .on(frame + ".prefixes", Sort.Direction.ASC)

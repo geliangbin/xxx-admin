@@ -14,6 +14,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogProtocol;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayAuditContextResolver;
 import com.nexloko.lkl.module.hotel.service.iot.command.BleRemoteCommandAckSupport;
 import lombok.extern.slf4j.Slf4j;
@@ -91,23 +92,23 @@ public class SelfGatewayExchangeAuditService {
         LocalDateTime received = event.getReceiveTime() == null ? LocalDateTime.now(CHINA) : event.getReceiveTime();
         SelfIotCommandDO command = commandMapper.selectByCommandNo(event.getMatchedCommandNo());
         if (!BleRemoteCommandAckSupport.isRemoteAction(command)
-                || !matches(command, event, storeId, mac, signature, received)) {
-            command = findSingleEcho(event, storeId, mac, signature, received);
+                || !matches(command, event, storeId, mac, signature, replyHex, received)) {
+            command = findSingleEcho(event, storeId, mac, signature, replyHex, received);
         }
         if (command == null) return false;
         Frame frame = frame(command);
-        if (frame == null || !matchesConfigurationReply(frame.hex(), replyHex)) return false;
+        if (frame == null) return false;
         LocalDateTime sent = command.getSendTime() == null ? command.getCreateTime() : command.getSendTime();
         // 包含经验证的原下行报文，可兼容 B0 早于 Broker 确认和投影先于下发审计的情况。
         logs.recordGatewayExchange(tenantId, storeId, lockId, room, mac, frame.source(),
                 exchangeId(command), "SEND", frame.hex(), instant(sent));
         logs.recordGatewayExchange(tenantId, storeId, lockId, room, mac, frame.source(),
-                exchangeId(command), "REPLY", replyHex, instant(received));
+                exchangeId(command), "mqtt-event-" + event.getId(), "REPLY", replyHex, instant(received));
         return true;
     }
 
     private SelfIotCommandDO findSingleEcho(SelfIotDeviceEventDO event, Long storeId, String mac,
-                                          String signature, LocalDateTime received) {
+                                          String signature, String replyHex, LocalDateTime received) {
         List<SelfIotCommandDO> candidates = commandMapper.selectList(new LambdaQueryWrapper<SelfIotCommandDO>()
                 .eq(SelfIotCommandDO::getGatewayMac, event.getGatewayMac())
                 .and(q -> q.eq(SelfIotCommandDO::getStoreId, storeId).or().isNull(SelfIotCommandDO::getStoreId))
@@ -122,7 +123,7 @@ public class SelfGatewayExchangeAuditService {
         if (candidates.size() >= MAX_CANDIDATES) return null;
         SelfIotCommandDO matched = null;
         for (SelfIotCommandDO candidate : candidates) {
-            if (!matches(candidate, event, storeId, mac, signature, received)) continue;
+            if (!matches(candidate, event, storeId, mac, signature, replyHex, received)) continue;
             if (matched != null) return null;
             matched = candidate;
         }
@@ -130,7 +131,7 @@ public class SelfGatewayExchangeAuditService {
     }
 
     private boolean matches(SelfIotCommandDO command, SelfIotDeviceEventDO event, Long storeId,
-                            String mac, String signature, LocalDateTime received) {
+                            String mac, String signature, String replyHex, LocalDateTime received) {
         if (command == null || command.getCreateTime() == null || command.getCommandNo() == null
                 || (command.getStoreId() != null && !Objects.equals(storeId, command.getStoreId()))
                 || !event.getGatewayMac().equalsIgnoreCase(command.getGatewayMac())
@@ -139,7 +140,8 @@ public class SelfGatewayExchangeAuditService {
             return false;
         }
         Frame frame = frame(command);
-        return frame != null && frame.mac().equals(mac) && signature.equals(sendSignature(frame.hex()));
+        return frame != null && frame.mac().equals(mac) && signature.equals(sendSignature(frame.hex()))
+                && UnifiedLockLogProtocol.matchesConfigurationReply(frame.hex(), replyHex);
     }
 
     static String sendSignature(String hex) {
@@ -152,11 +154,6 @@ public class SelfGatewayExchangeAuditService {
             default -> -1;
         };
         return hex.length() == length ? hex.substring(0, 8) : null;
-    }
-
-    private static boolean matchesConfigurationReply(String send, String reply) {
-        return !reply.startsWith("B2") || (send.length() == 38 && reply.length() == 32
-                && send.substring(16, 18).equals("0C") && send.substring(18, 20).equals(reply.substring(18, 20)));
     }
 
     static String replySignature(String hex) {

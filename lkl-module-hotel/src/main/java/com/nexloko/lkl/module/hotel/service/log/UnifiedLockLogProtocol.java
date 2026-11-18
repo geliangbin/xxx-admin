@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-final class UnifiedLockLogProtocol {
+public final class UnifiedLockLogProtocol {
 
     static final ZoneId CHINA_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Pattern MAC = Pattern.compile("[0-9A-F]{12}");
@@ -40,50 +40,86 @@ final class UnifiedLockLogProtocol {
         return hex.length() >= start + 2 ? hex.substring(start, start + 2) : null;
     }
 
+    // Manufacturer data can include a vendor prefix. Both documented layouts end in the lock MAC.
+    static String broadcastFrame(String hex) {
+        if (hex == null || hex.length() < 38) return null;
+        for (int length : new int[] {50, 40, 38}) {
+            int start = hex.length() - length;
+            if (start < 0) continue;
+            String frame = hex.substring(start);
+            if ((frame.startsWith("0000") || frame.startsWith("0001") || frame.startsWith("FFF"))
+                    && "20".equals(byteAt(frame, 2))) return frame;
+        }
+        // Preserve older length variants already accepted when there is no manufacturer prefix.
+        return "20".equals(byteAt(hex, 2))
+                && (hex.startsWith("0000") || hex.startsWith("0001") || hex.startsWith("FFF")) ? hex : null;
+    }
+
     static boolean isFactoryBroadcast(String hex) {
-        return hex.length() >= 6 && hex.startsWith("FFF") && "20".equals(byteAt(hex, 2));
+        String frame = broadcastFrame(hex);
+        return (frame != null && frame.startsWith("FFF"))
+                || (hex != null && hex.startsWith("FFF") && "20".equals(byteAt(hex, 2)));
     }
 
     // Protocol 0x20: format variants keep these bytes fixed and end in the embedded device MAC.
     static Broadcast broadcast(String hex, String mac) {
-        if (hex.length() < 38 || !"20".equals(byteAt(hex, 2)) || !hex.endsWith(mac)) {
-            return null;
-        }
-        int power = Integer.parseInt(byteAt(hex, 6), 16);
-        return new Broadcast(byteAt(hex, 2), byteAt(hex, 3), byteAt(hex, 4), power <= 100 ? power : null);
+        String frame = broadcastFrame(hex);
+        if (frame == null || frame.startsWith("FFF") || mac == null || !frame.endsWith(mac)) return null;
+        int power = Integer.parseInt(byteAt(frame, 6), 16);
+        return new Broadcast(byteAt(frame, 2), byteAt(frame, 3), byteAt(frame, 4), power <= 100 ? power : null);
     }
 
-    static String commandCode(String hex) {
+    /** Compact RCU frames place their mode at a different offset from full BLE frames. */
+    public static String commandCode(String value) {
+        String hex = packet(value);
+        if (hex == null) return null;
         String cmd = hex.substring(0, 2);
         String mode = switch (cmd) {
-            case "A1", "A2", "B1" -> byteAt(hex, 8);
+            case "A1" -> hex.length() == 26 ? byteAt(hex, 8) : null;
+            case "A2" -> hex.length() == 38 ? byteAt(hex, 8) : hex.length() == 24 ? byteAt(hex, 4) : null;
             case "A4" -> hex.length() == 40 ? byteAt(hex, 15) : hex.length() == 20 ? byteAt(hex, 8) : null;
-            case "B0" -> byteAt(hex, 1);
-            case "B2" -> hex.length() == 32 ? byteAt(hex, 9) : null;
-            
+            case "B0" -> isFullB0(hex) ? byteAt(hex, 1) : null;
+            case "B1" -> hex.length() == 40 ? byteAt(hex, 8) : null;
+            case "B2" -> hex.length() == 32 ? byteAt(hex, 9)
+                    : hex.length() == 18 && "A2".equals(byteAt(hex, 1)) ? byteAt(hex, 2) : null;
             default -> null;
         };
         return mode == null ? cmd : cmd + mode;
     }
 
-    static String sequence(String hex) {
+    /** Three-byte command sequence encoded in the packet, never a lock's local history index. */
+    public static String sequence(String value) {
+        String hex = packet(value);
+        if (hex == null) return null;
         String cmd = hex.substring(0, 2);
-        if (cmd.startsWith("A") && hex.length() >= 8) {
+        if (isCompleteDownlink(hex, cmd) || isRcuCommand(hex) || ("B4".equals(cmd) && hex.length() == 22)) {
             return hex.substring(2, 8);
         }
-        if ("B4".equals(cmd) && hex.length() == 22) {
-            return hex.substring(2, 8);
-        }
-        if ("B0".equals(cmd) && hex.length() >= 10) {
+        if ("B0".equals(cmd) && isFullB0(hex)) {
             return hex.substring(4, 10);
         }
-        if ("B1".equals(cmd) && hex.length() >= 16) {
-            return hex.substring(10, 16);
+        if (("B1".equals(cmd) || "B5".equals(cmd)) && hex.length() == 40
+                && "15".equals(byteAt(hex, 14)) && "00".equals(byteAt(hex, 15))) {
+            // For a Bluetooth unlock only, the four-byte content carries the original command ID.
+            return hex.substring(32, 38);
         }
-        if ("B2".equals(cmd) && hex.length() == 32) {
+        if ("B2".equals(cmd) && hex.length() == 32 && "A2".equals(byteAt(hex, 5))) {
             return hex.substring(12, 18);
         }
         return null;
+    }
+
+    static boolean isRcuCommand(String hex) {
+        return hex != null && ((hex.startsWith("A0") && hex.length() == 18)
+                || (hex.startsWith("A2") && hex.length() == 24)
+                || (hex.startsWith("A4") && hex.length() == 20));
+    }
+
+    public static boolean matchesConfigurationReply(String send, String reply) {
+        if (!reply.startsWith("B2")) return true;
+        // A2/0C content is six bytes, left padded. The requested item is its last byte.
+        return send.startsWith("A2") && send.length() == 38 && "0C".equals(byteAt(send, 8))
+                && reply.length() == 32 && byteAt(send, 14).equals(byteAt(reply, 9));
     }
 
     static String bleCorrelation(String hex, String mac, boolean send) {
@@ -146,6 +182,6 @@ final class UnifiedLockLogProtocol {
         return result;
     }
 
-    record Broadcast(String protocol, String hardware, String firmware, Integer power) {
+    public record Broadcast(String protocol, String hardware, String firmware, Integer power) {
     }
 }

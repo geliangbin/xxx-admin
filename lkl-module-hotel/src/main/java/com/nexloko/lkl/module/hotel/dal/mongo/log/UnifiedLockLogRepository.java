@@ -8,7 +8,9 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogPageRe
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.service.log.LockLogProtocolDecoder;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogProtocol;
 import com.nexloko.lkl.module.hotel.service.liveorder.convert.LockLogViewConverter;
+import org.bson.BsonType;
 import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
@@ -16,6 +18,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.data.util.CloseableIterator;
 import org.springframework.stereotype.Repository;
 
 import javax.annotation.Resource;
@@ -30,6 +33,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.regex.Pattern;
 
 import static com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository.COLLECTION_NAME;
@@ -45,6 +49,8 @@ public class UnifiedLockLogRepository {
     private static final List<String> BLE_SOURCES = List.of("B_CLIENT", "C_CLIENT", "BLUETOOTH_TEST");
     private static final List<String> FACTORY_SOURCES = List.of("FACTORY_TEST", "FACTORY", "LOCK_FACTORY_TEST");
     private static final Pattern LEGACY_BROADCAST = Pattern.compile("^(ADV|ADVERTISE|BROADCAST|广播)$", Pattern.CASE_INSENSITIVE);
+
+    private static final Sort PAGE_SORT = Sort.by(Sort.Order.desc("create_time"), Sort.Order.desc("_id"));
 
     @Resource
     private MongoTemplate mongoTemplate;
@@ -92,13 +98,13 @@ public class UnifiedLockLogRepository {
         return update;
     }
 
-    public Document findGatewaySend(Long tenantId, Long storeId, String mac, String exchangeId, Date receivedAt) {
+    public Document findGatewaySend(Long tenantId, Long storeId, String mac, String exchangeId, String serial, Date receivedAt) {
         if (exchangeId == null || exchangeId.isBlank()) {
             return null;
         }
         Criteria criteria = Criteria.where("tenant_id").is(tenantId).and("store_id").is(storeId)
                 .and("deviceMac").is(mac).and("transport").is("GATEWAY")
-                .and("deleted").ne(true).and("send").exists(true);
+                .and("deleted").ne(true).and("send.message_id").is(serial);
         if (exchangeId.endsWith("-")) {
             criteria.and("exchange_id").regex("^" + Pattern.quote(exchangeId));
         } else {
@@ -150,30 +156,86 @@ public class UnifiedLockLogRepository {
         if (stores.isEmpty()) {
             return new PageResult<>(List.of(), 0L);
         }
-        Criteria filters = search(req, tenantId, stores, prefix);
-        long total = mongoTemplate.count(Query.query(filters), COLLECTION_NAME);
-        if (total == 0 || (exportLimit > 0 && total > exportLimit)) {
-            return new PageResult<>(List.of(), total);
+        if ("BROADCAST".equals(req.getLogKind())) {
+            return broadcastPage(req, tenantId, stores, exportLimit);
         }
-        Query query = Query.query(filters).with(Sort.by(Sort.Order.desc("create_time"),
-                Sort.Order.desc("_id")));
-        if (!PageParam.PAGE_SIZE_NONE.equals(req.getPageSize())) {
-            query.skip((long) (req.getPageNo() - 1) * req.getPageSize()).limit(req.getPageSize());
-        } else if (exportLimit > 0) {
-            query.limit(exportLimit);
+        Criteria currentScope = scope(req, tenantId, stores, false);
+        Criteria historicalScope = scope(req, tenantId, stores);
+        Criteria currentQuery = currentCriteria(req, prefix);
+        boolean exchangeFilters = hasExchangeFilters(req, prefix);
+        List<Criteria> databaseBranches = new ArrayList<>();
+        databaseBranches.add(all(currentScope, currentQuery));
+        // An import may have tenantId or storeId instead of the canonical fields.
+        databaseBranches.add(all(historicalScope, currentQuery,
+                any(Criteria.where("tenant_id").ne(tenantId), Criteria.where("store_id").nin(stores))));
+        if (req.getLogKind() == null && !exchangeFilters) {
+            databaseBranches.add(all(historicalScope, legacyCriteria(req, true)));
         }
-        List<UnifiedLockLogRespVO> rows = mongoTemplate.find(query, Document.class, COLLECTION_NAME)
-                .stream().map(this::toView).toList();
-        return new PageResult<>(rows, total);
+
+        Criteria oldExchange = oldExchangeCriteria(req);
+        List<Criteria> wireBranches = new ArrayList<>();
+        if (!exchangeFilters) {
+            // A legacy frame or an old unpaired document yields exactly one row.
+            databaseBranches.add(all(historicalScope, oldExchange,
+                    any(Criteria.where("send").exists(false), replyPresence(false))));
+            wireBranches.add(all(historicalScope, oldExchange, Criteria.where("send").exists(true), replyPresence(true)));
+            Criteria legacyExchange = all(historicalScope, legacyCriteria(req, false, false));
+            if (hasRange(req)) {
+                Criteria primaryTime = timeRange("create_time", req.getCreateTime());
+                Criteria aliasTime = timeRange("createTime", req.getCreateTime());
+                databaseBranches.add(all(legacyExchange, primaryTime));
+                databaseBranches.add(all(legacyExchange, Criteria.where("create_time").exists(false), aliasTime));
+                // Imports with a textual or numeric primary timestamp and a BSON date
+                // in createTime still require the decoder to check the primary value.
+                wireBranches.add(all(legacyExchange, aliasTime, new Criteria().norOperator(
+                        Criteria.where("create_time").is(null), Criteria.where("create_time").type(BsonType.DATE_TIME.getValue()))));
+            } else {
+                databaseBranches.add(legacyExchange);
+            }
+        } else {
+            wireBranches.add(all(historicalScope, oldExchange));
+            // Legacy single-frame documents cannot satisfy a paired or two-sided query.
+            if (!"PAIRED".equals(req.getPairStatus())
+                    && (req.getSendCommandPrefix() == null || req.getReplyCommandPrefix() == null)) {
+                wireBranches.add(all(historicalScope, legacyCriteria(req, false)));
+            }
+        }
+        return exchangePage(req, prefix, databaseBranches, wireBranches, exportLimit);
     }
 
-    private Criteria search(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores, String prefix) {
+    private PageResult<UnifiedLockLogRespVO> broadcastPage(UnifiedLockLogPageReqVO req, Long tenantId,
+                                                          Collection<Long> stores, int exportLimit) {
+        Criteria scope = scope(req, tenantId, stores);
+        Criteria primaryTime = hasRange(req) ? timeRange("create_time", req.getCreateTime())
+                : Criteria.where("create_time").exists(true);
+        Criteria legacy = all(scope, legacyCriteria(req, true, false));
+        Criteria legacyPrimary = all(legacy, primaryTime);
+        Criteria legacyFallback = all(legacy, new Criteria().norOperator(primaryTime));
+        if (hasRange(req)) {
+            legacyFallback = all(legacyFallback, timeRange("createTime", req.getCreateTime()));
+        }
+        return new BroadcastLockLogReader(mongoTemplate, this.legacy).page(req, List.of(
+                new BroadcastLockLogReader.Branch(all(scope, currentCriteria(req, null)), "create_time", false),
+                new BroadcastLockLogReader.Branch(legacyPrimary, "create_time", true),
+                new BroadcastLockLogReader.Branch(legacyFallback, "createTime", true)), exportLimit, this::toView);
+    }
+
+    private Criteria scope(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores) {
+        return scope(req, tenant, stores, true);
+    }
+
+    private Criteria scope(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores, boolean aliases) {
         List<Criteria> filters = new ArrayList<>();
         filters.add(Criteria.where("deleted").ne(true));
-        filters.add(any(Criteria.where("tenant_id").is(tenant), Criteria.where("tenantId").is(tenant),
-                // IDs in h_store are globally unique. Pre-migration documents may have no tenant field.
-                all(Criteria.where("tenant_id").is(null), Criteria.where("tenantId").is(null))));
-        filters.add(any(Criteria.where("store_id").in(stores), Criteria.where("storeId").in(stores)));
+        if (aliases) {
+            filters.add(any(Criteria.where("tenant_id").is(tenant), Criteria.where("tenantId").is(tenant),
+                    // IDs in h_store are globally unique. Pre-migration documents may have no tenant field.
+                    all(Criteria.where("tenant_id").is(null), Criteria.where("tenantId").is(null))));
+            filters.add(any(Criteria.where("store_id").in(stores), Criteria.where("storeId").in(stores)));
+        } else {
+            filters.add(Criteria.where("tenant_id").is(tenant));
+            filters.add(Criteria.where("store_id").in(stores));
+        }
         if (hasText(req.getRoom())) {
             String room = req.getRoom().trim();
             filters.add(Boolean.TRUE.equals(req.getRoomExact()) ? Criteria.where("room").is(room)
@@ -186,7 +248,7 @@ public class UnifiedLockLogRepository {
                 String endpoint = mac.length() == 12 ? "$" : "";
                 Criteria currentMac = mac.length() == 12 ? Criteria.where("deviceMac").is(mac)
                         : Criteria.where("deviceMac").regex("^" + mac);
-                filters.add(any(currentMac,
+                filters.add(!aliases ? currentMac : any(currentMac,
                         all(Criteria.where("log_kind").exists(false),
                                 any(Criteria.where("deviceMac").regex("^" + legacyMac + endpoint, "i"),
                                         Criteria.where("device_mac").regex("^" + legacyMac + endpoint, "i")))));
@@ -194,44 +256,72 @@ public class UnifiedLockLogRepository {
                 filters.add(Criteria.where("deviceMac").is(mac));
             }
         }
-        filters.add(any(currentCriteria(req, prefix), legacyCriteria(req, prefix)));
         return all(filters.toArray(Criteria[]::new));
     }
 
     private Criteria currentCriteria(UnifiedLockLogPageReqVO req, String prefix) {
-        List<Criteria> filters = new ArrayList<>();
-        filters.add(Criteria.where("log_kind").in("BROADCAST", "EXCHANGE"));
-        if (req.getLogKind() != null) filters.add(Criteria.where("log_kind").is(req.getLogKind()));
-        if (req.getSourceClient() != null) filters.add(Criteria.where("source_client").is(req.getSourceClient()));
-        if (req.getTransport() != null) filters.add(Criteria.where("transport").is(req.getTransport()));
-        boolean exchange = !"BROADCAST".equals(req.getLogKind());
-        LocalDateTime[] range = req.getCreateTime();
-        boolean hasRange = range != null && range.length > 0 && Arrays.stream(range).anyMatch(Objects::nonNull);
-        if (exchange) {
-            if ("SEND".equals(req.getMatchSide())) filters.add(Criteria.where("send").exists(true));
-            if ("REPLY".equals(req.getMatchSide())) filters.add(replyPresence(true));
+        List<Criteria> alternatives = new ArrayList<>();
+        if (!"BROADCAST".equals(req.getLogKind())) {
+            List<Criteria> filters = currentMetadata(req, "EXCHANGE");
+            filters.add(Criteria.where("query_version").is(2));
+            if (req.getSendCommandPrefix() != null) filters.add(Criteria.where("send.prefixes").is(req.getSendCommandPrefix()));
+            if (req.getReplyCommandPrefix() != null) filters.add(any(
+                    Criteria.where("reply.prefixes").is(req.getReplyCommandPrefix()),
+                    Criteria.where("reply_b2.prefixes").is(req.getReplyCommandPrefix())));
+            if (req.getMessageId() != null) filters.add(any(Criteria.where("send.message_id").is(req.getMessageId()),
+                    Criteria.where("reply.message_id").is(req.getMessageId()), Criteria.where("reply_b2.message_id").is(req.getMessageId())));
             switch (Objects.toString(req.getPairStatus(), "")) {
                 case "PAIRED" -> filters.add(all(Criteria.where("send").exists(true), replyPresence(true)));
                 case "NO_REPLY" -> filters.add(all(Criteria.where("send").exists(true), replyPresence(false)));
                 case "UNMATCHED_REPLY" -> filters.add(all(Criteria.where("send").exists(false), replyPresence(true)));
                 default -> { }
             }
-            if (prefix != null || (hasRange && "EXCHANGE".equals(req.getLogKind()))) {
-                Criteria send = frameCriteria("send", prefix, range, hasRange);
-                Criteria reply = any(frameCriteria("reply", prefix, range, hasRange),
-                        frameCriteria("reply_b2", prefix, range, hasRange));
-                filters.add("SEND".equals(req.getMatchSide()) ? send
-                        : "REPLY".equals(req.getMatchSide()) ? reply : any(send, reply));
-            } else if (hasRange) {
-                filters.add(timeRange("create_time", range));
-            }
-        } else if (hasRange) {
-            filters.add(timeRange("create_time", range));
+            filters.add(hitSide(req, prefix));
+            alternatives.add(all(filters.toArray(Criteria[]::new)));
         }
-        if (!"EXCHANGE".equals(req.getLogKind())) {
+        if (!"EXCHANGE".equals(req.getLogKind()) && ("BROADCAST".equals(req.getLogKind()) || !hasExchangeFilters(req, prefix))) {
+            List<Criteria> filters = currentMetadata(req, "BROADCAST");
+            if (hasRange(req)) filters.add(timeRange("create_time", req.getCreateTime()));
             addBroadcastFilters(filters, req, false);
+            alternatives.add(all(filters.toArray(Criteria[]::new)));
         }
+        return any(alternatives.toArray(Criteria[]::new));
+    }
+
+    private boolean hasExchangeFilters(UnifiedLockLogPageReqVO req, String prefix) {
+        return prefix != null || req.getSendCommandPrefix() != null || req.getReplyCommandPrefix() != null
+                || req.getMessageId() != null || req.getPairStatus() != null
+                || "SEND".equals(req.getMatchSide()) || "REPLY".equals(req.getMatchSide());
+    }
+
+    private boolean hasRange(UnifiedLockLogPageReqVO req) {
+        return req.getCreateTime() != null && Arrays.stream(req.getCreateTime()).anyMatch(Objects::nonNull);
+    }
+
+    private List<Criteria> currentMetadata(UnifiedLockLogPageReqVO req, String kind) {
+        List<Criteria> filters = new ArrayList<>();
+        filters.add(Criteria.where("log_kind").is(kind));
+        if (req.getSourceClient() != null) filters.add(Criteria.where("source_client").is(req.getSourceClient()));
+        if (req.getTransport() != null) filters.add(Criteria.where("transport").is(req.getTransport()));
+        return filters;
+    }
+
+    private Criteria oldExchangeCriteria(UnifiedLockLogPageReqVO req) {
+        List<Criteria> filters = currentMetadata(req, "EXCHANGE");
+        filters.add(Criteria.where("query_version").ne(2));
+        filters.add(hitSide(req, null));
         return all(filters.toArray(Criteria[]::new));
+    }
+
+    private Criteria hitSide(UnifiedLockLogPageReqVO req, String prefix) {
+        List<Criteria> choices = new ArrayList<>();
+        for (String side : List.of("send", "reply", "reply_b2")) {
+            if (("SEND".equals(req.getMatchSide()) && !"send".equals(side))
+                    || ("REPLY".equals(req.getMatchSide()) && "send".equals(side))) continue;
+            Criteria hit = prefix == null ? Criteria.where(side).exists(true) : Criteria.where(side + ".prefixes").is(prefix);
+            choices.add(hasRange(req) ? all(hit, timeRange(side + ".observed_at", req.getCreateTime())) : hit);
+        }
+        return any(choices.toArray(Criteria[]::new));
     }
 
     private Criteria replyPresence(boolean present) {
@@ -240,21 +330,17 @@ public class UnifiedLockLogRepository {
         return present ? any(regular, config) : all(regular, config);
     }
 
-    private Criteria frameCriteria(String side, String prefix, LocalDateTime[] range, boolean hasRange) {
-        if (prefix == null) {
-            return timeRange(side + ".observed_at", range);
-        }
-        Criteria prefixCriteria = Criteria.where(side + ".prefixes").is(prefix);
-        return hasRange ? all(prefixCriteria, timeRange(side + ".observed_at", range)) : prefixCriteria;
+    private Criteria legacyCriteria(UnifiedLockLogPageReqVO req, boolean broadcast) {
+        return legacyCriteria(req, broadcast, true);
     }
 
-    private Criteria legacyCriteria(UnifiedLockLogPageReqVO req, String prefix) {
+    private Criteria legacyCriteria(UnifiedLockLogPageReqVO req, boolean broadcast, boolean includeDate) {
         List<Criteria> filters = new ArrayList<>();
         filters.add(Criteria.where("log_kind").exists(false));
-        LocalDateTime[] range = req.getCreateTime();
-        if (range != null && range.length > 0 && Arrays.stream(range).anyMatch(Objects::nonNull)) {
-            filters.add(any(timeRange("create_time", range), timeRange("createTime", range)));
-        }
+        filters.add(Criteria.where("log_kind").is(null));
+        filters.add(broadcast ? Criteria.where("cmd").regex(LEGACY_BROADCAST) : Criteria.where("cmd").not().regex(LEGACY_BROADCAST));
+        if (includeDate && hasRange(req)) filters.add(any(timeRange("create_time", req.getCreateTime()),
+                timeRange("createTime", req.getCreateTime())));
         for (String name : List.of("platform_source", "platformSource", "log_scene", "logScene")) {
             filters.add(Criteria.where(name).nin(FACTORY_SOURCES));
         }
@@ -269,55 +355,180 @@ public class UnifiedLockLogRepository {
                 List<String> known = new ArrayList<>(B_SOURCES);
                 known.addAll(C_SOURCES);
                 known.addAll(PC_SOURCES);
-                filters.add(Criteria.where("platform_source").nin(known));
-                filters.add(Criteria.where("platformSource").nin(known));
-                filters.add(Criteria.where("log_scene").nin(known));
-                filters.add(Criteria.where("logScene").nin(known));
+                for (String field : List.of("platform_source", "platformSource", "log_scene", "logScene"))
+                    filters.add(Criteria.where(field).nin(known));
             } else {
                 filters.add(platform(sources));
             }
         }
-        if (req.getTransport() != null) {
-            filters.add(platform("GATEWAY".equals(req.getTransport()) ? GATEWAY_SOURCES : BLE_SOURCES));
-        }
-        if ("BROADCAST".equals(req.getLogKind())) {
-            filters.add(Criteria.where("cmd").regex(LEGACY_BROADCAST));
-            addBroadcastFilters(filters, req, true);
-        } else {
-            if ("EXCHANGE".equals(req.getLogKind())) {
-                filters.add(Criteria.where("cmd").not().regex(LEGACY_BROADCAST));
-            }
-            if ("PAIRED".equals(req.getPairStatus())) {
-                filters.add(Criteria.where("log_kind").exists(true)); // Legacy correlation was not persisted.
-            }
-            if ("SEND".equals(req.getMatchSide()) || "NO_REPLY".equals(req.getPairStatus())) {
-                filters.add(Criteria.where("type").is(1));
-                filters.add(Criteria.where("cmd").not().regex(LEGACY_BROADCAST));
-            }
-            if ("REPLY".equals(req.getMatchSide()) || "UNMATCHED_REPLY".equals(req.getPairStatus())) {
-                filters.add(Criteria.where("type").is(2));
-                filters.add(Criteria.where("cmd").not().regex(LEGACY_BROADCAST));
-            }
-            if (prefix != null) {
-                String family = prefix.substring(0, Math.min(2, prefix.length()));
-                List<Criteria> hits = new ArrayList<>();
-                hits.add(Criteria.where("cmd").regex("^" + prefix, "i"));
-                if (prefix.length() > 2) {
-                    String subcode = prefix.substring(2);
-                    if ("B0".equals(family)) {
-                        String echoed = "^(?:0x)?" + subcode;
-                        hits.add(all(Criteria.where("cmd").is(family),
-                                any(Criteria.where("sendCmd").regex(echoed, "i"), Criteria.where("send_cmd").regex(echoed, "i"),
-                                        Criteria.where("contentStr").regex("^B0" + subcode, "i"))));
-                    }
-                    hits.add(all(Criteria.where("cmd").is(family),
-                            any(Criteria.where("functionMode").regex("^(?:0x)?" + subcode, "i"),
-                                    Criteria.where("function_mode").regex("^(?:0x)?" + subcode, "i"))));
-                }
-                filters.add(any(hits.toArray(Criteria[]::new)));
-            }
-        }
+        if (req.getTransport() != null) filters.add(platform("GATEWAY".equals(req.getTransport()) ? GATEWAY_SOURCES : BLE_SOURCES));
+        if (broadcast) addBroadcastFilters(filters, req, true);
         return all(filters.toArray(Criteria[]::new));
+    }
+
+    private PageResult<UnifiedLockLogRespVO> exchangePage(UnifiedLockLogPageReqVO req, String prefix,
+                                                          List<Criteria> databaseBranches, List<Criteria> wireBranches,
+                                                          int exportLimit) {
+        long total = 0;
+        List<ExchangeBranch> matched = new ArrayList<>();
+        for (Criteria criteria : databaseBranches) {
+            Query query = Query.query(criteria);
+            if (exportLimit > 0) query.limit((int) (exportLimit - total + 1));
+            long count = mongoTemplate.count(query, COLLECTION_NAME);
+            if (count > 0) matched.add(new ExchangeBranch(criteria, false));
+            total += count;
+            if (exportLimit > 0 && total > exportLimit) return new PageResult<>(List.of(), total);
+        }
+
+        // Count just the documents with old wire formats, without sorting or decoding display labels.
+        for (Criteria criteria : wireBranches) {
+            long count = countCompatible(req, prefix, criteria, total, exportLimit);
+            if (count > 0) matched.add(new ExchangeBranch(criteria, true));
+            total += count;
+            if (exportLimit > 0 && total > exportLimit) return new PageResult<>(List.of(), total);
+        }
+
+        boolean paginated = !PageParam.PAGE_SIZE_NONE.equals(req.getPageSize());
+        long offset = paginated ? (req.getPageNo() - 1L) * req.getPageSize() : 0;
+        if (offset >= total) return new PageResult<>(List.of(), total);
+
+        int size = paginated ? req.getPageSize() : (exportLimit > 0 ? exportLimit : Integer.MAX_VALUE);
+        if (matched.size() == 1 && !matched.get(0).wireCheck()) {
+            Query query = Query.query(matched.get(0).criteria()).with(PAGE_SORT).skip(offset).limit(size);
+            return new PageResult<>(mongoTemplate.find(query, Document.class, COLLECTION_NAME)
+                    .stream().map(this::toView).toList(), total);
+        }
+        return new PageResult<>(mergeExchangePage(req, prefix, matched, offset, size), total);
+    }
+
+    private long countCompatible(UnifiedLockLogPageReqVO req, String prefix, Criteria filters, long direct,
+                                  int exportLimit) {
+        long count = 0;
+        try (var docs = mongoTemplate.stream(Query.query(filters), Document.class, COLLECTION_NAME)) {
+            while (docs.hasNext()) {
+                for (UnifiedLockLogRespVO group : historicalGroups(docs.next(), false)) {
+                    if (matchesGroup(group, req, prefix)) count++;
+                    if (exportLimit > 0 && direct + count > exportLimit) return count;
+                }
+            }
+        }
+        return count;
+    }
+
+    private List<UnifiedLockLogRespVO> mergeExchangePage(UnifiedLockLogPageReqVO req, String prefix,
+                                                         List<ExchangeBranch> branches, long offset, int size) {
+        PriorityQueue<ExchangeHead> heads = new PriorityQueue<>((left, right) -> comparePageKeys(right.doc(), left.doc()));
+        List<CloseableIterator<Document>> cursors = new ArrayList<>();
+        List<UnifiedLockLogRespVO> rows = new ArrayList<>();
+        try {
+            for (ExchangeBranch branch : branches) {
+                Query query = Query.query(branch.criteria()).with(PAGE_SORT).cursorBatchSize(Math.min(size, 128));
+                long maximum = offset + size;
+                if (!branch.wireCheck() && maximum <= Integer.MAX_VALUE) query.limit((int) maximum);
+                CloseableIterator<Document> docs = mongoTemplate.stream(query, Document.class, COLLECTION_NAME);
+                cursors.add(docs);
+                if (docs.hasNext()) heads.add(new ExchangeHead(branch, docs, docs.next()));
+            }
+
+            long seen = 0;
+            while (!heads.isEmpty() && rows.size() < size) {
+                ExchangeHead head = heads.remove();
+                if (head.branch().wireCheck()) {
+                    for (UnifiedLockLogRespVO group : historicalGroups(head.doc(), true)) {
+                        if (rows.size() == size) break;
+                        if (matchesGroup(group, req, prefix) && seen++ >= offset) rows.add(group);
+                    }
+                } else if (seen++ >= offset) {
+                    rows.add(toView(head.doc()));
+                }
+                if (rows.size() < size && head.docs().hasNext()) {
+                    heads.add(new ExchangeHead(head.branch(), head.docs(), head.docs().next()));
+                }
+            }
+            return rows;
+        } finally {
+            cursors.forEach(CloseableIterator::close);
+        }
+    }
+
+    private int comparePageKeys(Document left, Document right) {
+        int byTime = BroadcastLockLogReader.compareValue(left.get("create_time"), right.get("create_time"));
+        return byTime == 0 ? BroadcastLockLogReader.compareValue(left.get("_id"), right.get("_id")) : byTime;
+    }
+
+    private record ExchangeBranch(Criteria criteria, boolean wireCheck) { }
+
+    private record ExchangeHead(ExchangeBranch branch, CloseableIterator<Document> docs, Document doc) { }
+
+    private List<UnifiedLockLogRespVO> historicalGroups(Document doc, boolean includeLabels) {
+        UnifiedLockLogRespVO group = toView(doc, includeLabels);
+        if (group.getSend() == null || group.getReply() == null) return List.of(group);
+        List<UnifiedLockLogRespVO.Frame> replies = new ArrayList<>();
+        replies.add(group.getReply());
+        if (group.getAdditionalReplies() != null) replies.addAll(group.getAdditionalReplies());
+        group.setReply(null);
+        group.setAdditionalReplies(null);
+        List<UnifiedLockLogRespVO> groups = new ArrayList<>();
+        groups.add(group);
+        for (UnifiedLockLogRespVO.Frame reply : replies) {
+            if (verifiedReply(group, reply)) {
+                if (group.getReply() == null) group.setReply(reply);
+                else group.setAdditionalReplies(List.of(reply));
+            } else {
+                UnifiedLockLogRespVO solo = new UnifiedLockLogRespVO();
+                solo.setId(group.getId());
+                solo.setStoreId(group.getStoreId());
+                solo.setDeviceMac(group.getDeviceMac());
+                solo.setRoom(group.getRoom());
+                solo.setSourceClient(group.getSourceClient());
+                solo.setTransport(group.getTransport());
+                solo.setLogKind("EXCHANGE");
+                solo.setObservedAt(reply.getObservedAt());
+                solo.setReply(reply);
+                setPairStatus(solo);
+                groups.add(solo);
+            }
+        }
+        setPairStatus(group);
+        return groups;
+    }
+
+    private boolean verifiedReply(UnifiedLockLogRespVO group, UnifiedLockLogRespVO.Frame reply) {
+        UnifiedLockLogRespVO.Frame send = group.getSend();
+        if (send.getMessageId() == null || !send.getMessageId().equals(reply.getMessageId())) return false;
+        String raw = reply.getRawHex();
+        if ("B0".equals(reply.getCmd())) return raw != null && raw.length() >= 38 && raw.substring(2, 4).equals(send.getCmd())
+                && raw.substring(26, 38).equalsIgnoreCase(group.getDeviceMac());
+        if ("B2".equals(reply.getCmd())) return UnifiedLockLogProtocol.matchesConfigurationReply(send.getRawHex(), raw);
+        return "B4".equals(reply.getCmd()) && "GATEWAY".equals(group.getTransport());
+    }
+
+    private boolean matchesGroup(UnifiedLockLogRespVO row, UnifiedLockLogPageReqVO req, String prefix) {
+        if (req.getPairStatus() != null && !req.getPairStatus().equals(row.getPairStatus())) return false;
+        UnifiedLockLogRespVO.Frame send = row.getSend();
+        List<UnifiedLockLogRespVO.Frame> replies = new ArrayList<>();
+        if (row.getReply() != null) replies.add(row.getReply());
+        if (row.getAdditionalReplies() != null) replies.addAll(row.getAdditionalReplies());
+        if (req.getSendCommandPrefix() != null && !matchesCode(send, req.getSendCommandPrefix())) return false;
+        if (req.getReplyCommandPrefix() != null && replies.stream().noneMatch(r -> matchesCode(r, req.getReplyCommandPrefix()))) return false;
+        String serial = req.getMessageId();
+        if (serial != null && !(send != null && serial.equals(send.getMessageId()))
+                && replies.stream().noneMatch(r -> serial.equals(r.getMessageId()))) return false;
+        return (!"REPLY".equals(req.getMatchSide()) && frameHit(send, req, prefix))
+                || (!"SEND".equals(req.getMatchSide()) && replies.stream().anyMatch(r -> frameHit(r, req, prefix)));
+    }
+
+    private boolean matchesCode(UnifiedLockLogRespVO.Frame frame, String prefix) {
+        return frame != null && frame.getCommandCode() != null && frame.getCommandCode().startsWith(prefix);
+    }
+
+    private boolean frameHit(UnifiedLockLogRespVO.Frame frame, UnifiedLockLogPageReqVO req, String prefix) {
+        if (frame == null || (prefix != null && !matchesCode(frame, prefix))) return false;
+        if (!hasRange(req)) return true;
+        LocalDateTime at = frame.getObservedAt();
+        LocalDateTime[] range = req.getCreateTime();
+        return at != null && (range[0] == null || !at.isBefore(range[0]))
+                && (range.length < 2 || range[1] == null || at.isBefore(range[1].plusSeconds(1)));
     }
 
     private void addBroadcastFilters(List<Criteria> filters, UnifiedLockLogPageReqVO req, boolean old) {
@@ -375,6 +586,10 @@ public class UnifiedLockLogRepository {
     }
 
     private UnifiedLockLogRespVO toView(Document doc) {
+        return toView(doc, true);
+    }
+
+    private UnifiedLockLogRespVO toView(Document doc, boolean includeLabels) {
         UnifiedLockLogRespVO row = new UnifiedLockLogRespVO();
         row.setId(Objects.toString(doc.get("_id"), ""));
         row.setStoreId(legacy.toLong(first(doc, "store_id", "storeId")));
@@ -383,7 +598,7 @@ public class UnifiedLockLogRepository {
         row.setObservedAt(legacy.toLocalDateTime(first(doc, "create_time", "createTime")));
         String kind = doc.getString("log_kind");
         if (kind == null) {
-            fillLegacy(row, legacy.toLogDO(doc));
+            fillLegacy(row, legacy.toLogDO(doc), includeLabels);
             return row;
         }
         row.setLogKind(kind);
@@ -398,31 +613,31 @@ public class UnifiedLockLogRepository {
         row.setEntrypoint(doc.getString("entrypoint"));
         row.setRawHex(doc.getString("raw_hex"));
         row.setExchangeId(doc.getString("exchange_id"));
-        row.setSend(frame(doc.get("send", Document.class)));
-        UnifiedLockLogRespVO.Frame reply = frame(doc.get("reply", Document.class));
-        UnifiedLockLogRespVO.Frame configReply = frame(doc.get("reply_b2", Document.class));
+        row.setSend(frame(doc.get("send", Document.class), includeLabels));
+        UnifiedLockLogRespVO.Frame reply = frame(doc.get("reply", Document.class), includeLabels);
+        UnifiedLockLogRespVO.Frame configReply = frame(doc.get("reply_b2", Document.class), includeLabels);
         row.setReply(reply == null ? configReply : reply);
         if (reply != null && configReply != null) row.setAdditionalReplies(List.of(configReply));
         setPairStatus(row);
         return row;
     }
 
-    private UnifiedLockLogRespVO.Frame frame(Document value) {
+    private UnifiedLockLogRespVO.Frame frame(Document value, boolean includeLabels) {
         if (value == null) return null;
         UnifiedLockLogRespVO.Frame frame = new UnifiedLockLogRespVO.Frame();
         frame.setCmd(value.getString("cmd"));
-        frame.setCommandCode(value.getString("command_code"));
+        frame.setCommandCode(UnifiedLockLogProtocol.commandCode(value.getString("raw_hex")));
         frame.setEventId(value.getString("event_id"));
-        frame.setMessageId(value.getString("message_id"));
+        frame.setMessageId(UnifiedLockLogProtocol.sequence(value.getString("raw_hex")));
         frame.setRawHex(value.getString("raw_hex"));
         frame.setObservedAt(legacy.toLocalDateTime(value.get("observed_at")));
         frame.setEntrypoint(value.getString("entrypoint"));
-        fillProtocolLabels(frame, LogDO.builder().cmd(frame.getCmd()).contentStr(frame.getRawHex())
+        if (includeLabels) fillProtocolLabels(frame, LogDO.builder().cmd(frame.getCmd()).contentStr(frame.getRawHex())
                 .type(frame.getCmd() != null && frame.getCmd().startsWith("A") ? 1 : 2).build());
         return frame;
     }
 
-    private void fillLegacy(UnifiedLockLogRespVO row, LogDO log) {
+    private void fillLegacy(UnifiedLockLogRespVO row, LogDO log, boolean includeLabels) {
         String platform = Objects.toString(log.getPlatformSource(), "");
         row.setSourceClient(B_SOURCES.contains(platform) ? "B" : C_SOURCES.contains(platform) ? "C"
                 : PC_SOURCES.contains(platform) ? "PC" : "UNKNOWN");
@@ -439,18 +654,54 @@ public class UnifiedLockLogRepository {
         }
         row.setLogKind("EXCHANGE");
         UnifiedLockLogRespVO.Frame frame = new UnifiedLockLogRespVO.Frame();
-        frame.setCmd(log.getCmd());
-        frame.setCommandCode(log.getCmd());
-        frame.setMessageId(log.getMessageId());
         frame.setObservedAt(log.getCreateTime());
         frame.setRawHex(LockLogProtocolDecoder.extractRawHex(log));
-        fillProtocolLabels(frame, log);
-        if (Integer.valueOf(1).equals(log.getType())) {
+        String header = Objects.toString(log.getCmd(), "").trim().toUpperCase(Locale.ROOT).replaceFirst("^0X", "");
+        String wire = frame.getRawHex();
+        String code = UnifiedLockLogProtocol.commandCode(wire);
+        // The legacy content field can contain just the data bytes. Only a matching packet
+        // header or a complete identifiable reply may supply an authoritative sequence/code.
+        String storedCmd = header.substring(0, Math.min(header.length(), 2));
+        boolean packet = code != null && ((storedCmd.length() == 2 && code.startsWith(storedCmd))
+                || isCompleteReply(wire));
+        String cmd = packet ? wire.substring(0, 2) : storedCmd;
+        frame.setCmd(cmd);
+        frame.setCommandCode(packet && code.length() > 2 ? code : legacyCode(cmd, header, log));
+        String id = packet ? UnifiedLockLogProtocol.sequence(wire) : null;
+        if (!packet && java.util.Set.of("A0", "A1", "A2", "A4", "B0", "B4").contains(cmd)) {
+            String stored = Objects.toString(log.getMessageId(), "").trim().toUpperCase(Locale.ROOT);
+            if (stored.matches("[0-9A-F]{6}")) id = stored;
+        }
+        frame.setMessageId(id);
+        if (includeLabels) fillProtocolLabels(frame, log);
+        if (cmd.startsWith("A") || (!cmd.startsWith("B") && Integer.valueOf(1).equals(log.getType()))) {
             row.setSend(frame);
         } else {
             row.setReply(frame);
         }
         setPairStatus(row);
+    }
+
+    private boolean isCompleteReply(String wire) {
+        if (wire == null || wire.length() < 2) return false;
+        return switch (wire.substring(0, 2)) {
+            case "B0" -> wire.length() == 38 || wire.length() == 40;
+            case "B1", "B3", "B5" -> wire.length() == 40;
+            case "B2" -> wire.length() == 32 || (wire.length() == 18 && wire.startsWith("B2A2"));
+            case "B4" -> wire.length() == 22;
+            default -> false;
+        };
+    }
+
+    private String legacyCode(String cmd, String header, LogDO log) {
+        if (header.startsWith(cmd) && header.matches("[AB][0-9A-F]{3}")) return header;
+        String mode = switch (cmd) {
+            case "A1", "A2", "A4", "B1", "B2" -> log.getFunctionMode();
+            case "B0" -> log.getSendCmd();
+            default -> null;
+        };
+        String hex = Objects.toString(mode, "").trim().toUpperCase(Locale.ROOT).replaceFirst("^0X", "");
+        return hex.matches("[0-9A-F]{2}") ? cmd + hex : cmd;
     }
 
     private void fillProtocolLabels(UnifiedLockLogRespVO.Frame frame, LogDO log) {

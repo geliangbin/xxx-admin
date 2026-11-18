@@ -102,12 +102,19 @@ public class UnifiedLockLogService {
 
     public void recordGatewayExchange(Long tenantId, Long storeId, Long deviceId, String room, String mac,
                                       String sourceClient, String exchangeId, String direction, String rawHex, Instant at) {
+        recordGatewayExchange(tenantId, storeId, deviceId, room, mac, sourceClient, exchangeId, exchangeId,
+                direction, rawHex, at);
+    }
+
+    public void recordGatewayExchange(Long tenantId, Long storeId, Long deviceId, String room, String mac,
+                                      String sourceClient, String exchangeId, String eventId, String direction,
+                                      String rawHex, Instant at) {
         if (tenantId == null || storeId == null || StrUtil.isBlank(exchangeId)) {
             throw exception(LOCK_PARAM_ERROR, "网关日志缺少可核验的门店或关联编号");
         }
         Target target = new Target(tenantId, storeId, null, deviceId, room, requireMac(mac), normalizeClient(sourceClient), GATEWAY);
         String hex = requireFrame(rawHex, direction);
-        storeFrame(target, exchangeId, exchangeId, "SEND".equals(direction), hex, at, null, null, null, null);
+        storeFrame(target, exchangeId, eventId, "SEND".equals(direction), hex, at, null, null, null, null);
     }
 
     public void recordGatewaySend(Long tenantId, Long storeId, Long deviceId, String room, String mac,
@@ -140,13 +147,18 @@ public class UnifiedLockLogService {
     public boolean tryRecordGatewayReplyToExchange(Long tenantId, Long storeId, Long deviceId, String room, String mac,
                                                    String exchangeId, String eventId, String rawHex, Instant at) {
         String address = requireMac(mac);
-        Document send = repository.findGatewaySend(tenantId, storeId, address, exchangeId, Date.from(at));
-        if (send == null) {
+        String reply = requireFrame(rawHex, "REPLY");
+        String serial = UnifiedLockLogProtocol.sequence(reply);
+        if (!reply.startsWith("B4") || serial == null) return false;
+        Document send = repository.findGatewaySend(tenantId, storeId, address, exchangeId, serial, Date.from(at));
+        Document sent = send == null ? null : send.get("send", Document.class);
+        String originalHex = sent == null ? null : sent.getString("raw_hex");
+        if (!UnifiedLockLogProtocol.isRcuCommand(originalHex) || !serial.equals(UnifiedLockLogProtocol.sequence(originalHex))) {
             return false;
         }
         Target target = new Target(tenantId, storeId, null, deviceId, room, address,
                 normalizeClient(send.getString("source_client")), GATEWAY);
-        storeFrame(target, send.getString("exchange_id"), eventId, false, requireFrame(rawHex, "REPLY"),
+        storeFrame(target, send.getString("exchange_id"), eventId, false, reply,
                 at, null, null, null, null);
         return true;
     }
@@ -154,12 +166,29 @@ public class UnifiedLockLogService {
     public PageResult<UnifiedLockLogRespVO> page(UnifiedLockLogPageReqVO req, int exportLimit) {
         validateRange(req.getPowerMin(), req.getPowerMax(), "电量");
         validateRange(req.getRssiMin(), req.getRssiMax(), "RSSI");
-        if (req.getCreateTime() != null && req.getCreateTime().length > 1) {
+        if (req.getCreateTime() == null || req.getCreateTime().length == 0) {
+            LocalDateTime start = java.time.LocalDate.now(UnifiedLockLogProtocol.CHINA_ZONE).atStartOfDay();
+            req.setCreateTime(new LocalDateTime[] {start, start.plusDays(1).minusSeconds(1)});
+        }
+        if (req.getCreateTime().length > 1) {
             validateRange(req.getCreateTime()[0], req.getCreateTime()[1], "时间");
         }
         String prefix = UnifiedLockLogProtocol.searchPrefix(req.getCommandPrefix());
         if (!BROADCAST.equals(req.getLogKind()) && StrUtil.isNotBlank(req.getCommandPrefix()) && prefix == null) {
             throw exception(LOCK_PARAM_ERROR, "协议指令请输入 A1、A10C、B0 或 A1xx 等十六进制前缀");
+        }
+        if (!BROADCAST.equals(req.getLogKind())) {
+            req.setSendCommandPrefix(sidePrefix(req.getSendCommandPrefix(), 'A'));
+            req.setReplyCommandPrefix(sidePrefix(req.getReplyCommandPrefix(), 'B'));
+            String serial = StrUtil.trimToNull(req.getMessageId());
+            if (serial != null) {
+                serial = serial.toUpperCase(java.util.Locale.ROOT).replaceFirst("^0X", "");
+                if (!serial.matches("[0-9A-F]{1,6}")) {
+                    throw exception(LOCK_PARAM_ERROR, "指令序号请输入 1 至 6 位十六进制字符");
+                }
+                serial = "0".repeat(6 - serial.length()) + serial;
+            }
+            req.setMessageId(serial);
         }
         Collection<Long> stores;
         if (req.getStoreId() != null) {
@@ -171,6 +200,16 @@ public class UnifiedLockLogService {
             stores = userStoreService.getLoginAuthorizedStoreIds();
         }
         return repository.page(req, TenantContextHolder.getTenantId(), stores, prefix, exportLimit);
+    }
+
+    private String sidePrefix(String input, char side) {
+        if (StrUtil.isBlank(input)) return null;
+        String prefix = UnifiedLockLogProtocol.searchPrefix(input);
+        if (prefix == null || prefix.charAt(0) != side || prefix.length() < 2) {
+            throw exception(LOCK_PARAM_ERROR, side == 'A' ? "下发指令请输入 A0、A2 或 A209 等前缀"
+                    : "回包消息请输入 B0、B1 或 B104 等前缀");
+        }
+        return prefix;
     }
 
     private Target resolveMobileTarget(LockLogEventReqVO req, String mac, String source) {
@@ -237,6 +276,18 @@ public class UnifiedLockLogService {
         storeFrame(target, group, eventId, send, hex, at, req.getEntrypoint(), phone, req.getExchangeId(), null);
     }
 
+    /** Called after the gateway processor has verified the gateway, topology, tenant and room. */
+    public void recordGatewayBroadcast(Long tenantId, Long storeId, Long roomId, Long deviceId, String room,
+                                       String mac, Long uplinkId, String rawHex, Integer rssi, Instant at) {
+        Target target = new Target(tenantId, storeId, roomId, deviceId, room, requireMac(mac), "UNKNOWN", GATEWAY);
+        LockLogEventReqVO req = new LockLogEventReqVO();
+        req.setRawHex(rawHex);
+        req.setEventId("mqtt-adv-" + uplinkId);
+        req.setRssi(rssi);
+        req.setEntrypoint("gatewayBroadcast");
+        TenantUtils.execute(tenantId, () -> recordBroadcast(req, target, at));
+    }
+
     private void recordBroadcast(LockLogEventReqVO req, Target target, Instant at) {
         String hex = UnifiedLockLogProtocol.packet(req.getRawHex());
         if (hex == null || StrUtil.isBlank(req.getEventId())) {
@@ -246,7 +297,7 @@ public class UnifiedLockLogService {
             return;
         }
         UnifiedLockLogProtocol.Broadcast fields = UnifiedLockLogProtocol.broadcast(hex, target.mac());
-        if ("20".equals(UnifiedLockLogProtocol.byteAt(hex, 2)) && hex.length() >= 38 && fields == null) {
+        if (UnifiedLockLogProtocol.broadcastFrame(hex) != null && fields == null) {
             throw exception(LOCK_PARAM_ERROR, "广播中的 MAC 与门锁不一致");
         }
         Document document = identity(target, BROADCAST, req.getEventId(), at)
@@ -284,6 +335,11 @@ public class UnifiedLockLogService {
                 .append("observed_at", date).append("entrypoint", entrypoint);
         Document legacyFields = new Document("cmd", cmd).append("type", send ? 1 : 2)
                 .append("contentStr", hex).append("messageId", frame.getString("message_id"));
+        if (("B1".equals(cmd) || "B5".equals(cmd)) && hex.length() == 40) {
+            // Legacy alert consumers still use the lock history sequence for deduplication.
+            String recordSequence = hex.substring(10, 16);
+            legacyFields.append("messageId", recordSequence).append("recordMessageId", recordSequence);
+        }
         if (send && StrUtil.isNotBlank(phone)) {
             legacyFields.append("phone", phone);
         }
@@ -368,6 +424,7 @@ public class UnifiedLockLogService {
                 .append("deviceMac", target.mac()).append("source_client", target.client())
                 .append("transport", target.transport()).append("platform_source", legacyPlatform(target))
                 .append("create_time", Date.from(at)).append("deleted", false);
+        if (EXCHANGE.equals(kind)) doc.put("query_version", 2);
         return doc;
     }
 

@@ -35,6 +35,12 @@ public class UnifiedLockLogPageReqVO extends PageParam {
     private String pairStatus;
     @Size(max = 8)
     private String commandPrefix;
+    @Size(max = 8)
+    private String sendCommandPrefix;
+    @Size(max = 8)
+    private String replyCommandPrefix;
+    @Size(max = 8)
+    private String messageId;
     @Size(max = 24)
     private String firmware;
     @Size(max = 24)

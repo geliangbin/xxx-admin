@@ -28,8 +28,12 @@ public class LockBroadcastSnapshotService {
     public static boolean isVerifiedBroadcast(String rawHex, String deviceMac) {
         String hex = UnifiedLockLogProtocol.packet(rawHex);
         String mac = UnifiedLockLogProtocol.mac(deviceMac);
-        return hex != null && mac != null && !UnifiedLockLogProtocol.isFactoryBroadcast(hex)
-                && UnifiedLockLogProtocol.broadcast(hex, mac) != null;
+        return UnifiedLockLogProtocol.broadcast(hex, mac) != null;
+    }
+
+    public static UnifiedLockLogProtocol.Broadcast broadcastFields(DeviceDO device) {
+        return device == null ? null : UnifiedLockLogProtocol.broadcast(
+                UnifiedLockLogProtocol.packet(device.getLastBroadcast()), UnifiedLockLogProtocol.mac(device.getDeviceMac()));
     }
 
     public static LocalDateTime observedTime(DeviceDO device) {
@@ -55,10 +59,12 @@ public class LockBroadcastSnapshotService {
                 .set(DeviceDO::getFirmwareVersion, firmware)
                 .set(power != null, DeviceDO::getPower, power)
                 .eq(DeviceDO::getId, deviceId)
+                .apply("REPLACE(REPLACE(REPLACE(UPPER(device_mac), ':', ''), '-', ''), ' ', '') = {0}", mac)
                 .eq(DeviceDO::getDeviceType, DeviceTypeEnum.DOOR_LOCK.getType())
                 .eq(DeviceDO::getDeleted, false)
                 .and(time -> time.isNull(DeviceDO::getLastBroadcastTime)
                         .or().lt(DeviceDO::getLastBroadcastTime, observedAt)
+                        .or().isNull(DeviceDO::getLastBroadcast)
                         .or().likeRight(DeviceDO::getLastBroadcast, "{")));
         if (changed == 1 && roomId != null && power != null) {
             roomMapper.update(null, new LambdaUpdateWrapper<RoomDO>()

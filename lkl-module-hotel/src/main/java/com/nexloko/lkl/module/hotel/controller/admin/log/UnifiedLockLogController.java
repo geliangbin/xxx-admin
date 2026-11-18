@@ -19,9 +19,10 @@ import javax.annotation.Resource;
 import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import java.io.IOException;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
 import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -34,7 +35,7 @@ import static com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.LOCK_PARAM_E
 public class UnifiedLockLogController {
 
     private static final int EXPORT_LIMIT = 10_000;
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     @Resource
     private UnifiedLockLogService lockLogs;
@@ -54,50 +55,70 @@ public class UnifiedLockLogController {
         if (page.getTotal() > EXPORT_LIMIT) {
             throw exception(LOCK_PARAM_ERROR, "本次导出超过 10000 行，请缩小时间或门店范围");
         }
-        ExcelUtils.write(response, "门锁日志.xlsx", "门锁日志", UnifiedLockLogExportVO.class,
-                page.getList().stream().map(this::exportRow).toList());
+        List<UnifiedLockLogExportVO> rows = new ArrayList<>();
+        for (UnifiedLockLogRespVO group : page.getList()) {
+            if ("BROADCAST".equals(group.getLogKind())) {
+                rows.add(exportRow(group, null, "广播"));
+            } else {
+                if (group.getSend() != null) rows.add(exportRow(group, group.getSend(), "下发"));
+                if (group.getReply() != null) rows.add(exportRow(group, group.getReply(), "上报"));
+                if (group.getAdditionalReplies() != null) {
+                    for (var reply : group.getAdditionalReplies()) rows.add(exportRow(group, reply, "上报"));
+                }
+            }
+            if (rows.size() > EXPORT_LIMIT) {
+                throw exception(LOCK_PARAM_ERROR, "本次导出超过 10000 行，请缩小时间或门店范围");
+            }
+        }
+        ExcelUtils.write(response, "门锁日志.xlsx", "门锁日志", UnifiedLockLogExportVO.class, rows);
     }
 
-    private UnifiedLockLogExportVO exportRow(UnifiedLockLogRespVO value) {
+    private UnifiedLockLogExportVO exportRow(UnifiedLockLogRespVO group, UnifiedLockLogRespVO.Frame frame,
+                                              String direction) {
         UnifiedLockLogExportVO row = new UnifiedLockLogExportVO();
-        row.setStoreId(value.getStoreId());
-        row.setRoom(value.getRoom());
-        row.setDeviceMac(value.getDeviceMac());
-        row.setLogKind("BROADCAST".equals(value.getLogKind()) ? "广播" : "指令交互");
-        row.setSourceClient(switch (value.getSourceClient()) {
+        row.setDirection(direction);
+        row.setMongoId(group.getId());
+        row.setStoreId(group.getStoreId());
+        row.setRoom(group.getRoom());
+        row.setDeviceMac(group.getDeviceMac());
+        row.setSourceClient(switch (Objects.toString(group.getSourceClient(), "")) {
             case "B" -> "B端";
             case "C" -> "C端";
             case "PC" -> "PC端";
             default -> "来源未知";
         });
-        row.setTransport(value.getTransport());
-        row.setObservedAt(format(value.getObservedAt()));
-        row.setExchangeId(value.getExchangeId());
-        row.setPairStatus(value.getPairStatus());
-        row.setBroadcastHex(value.getRawHex());
-        row.setFirmware(value.getFirmware());
-        row.setHardware(value.getHardware());
-        row.setPower(value.getPower());
-        row.setRssi(value.getRssi());
-        if (value.getSend() != null) {
-            row.setSendHex(value.getSend().getRawHex());
-            row.setSendCode(value.getSend().getCommandCode());
-            row.setSendTime(format(value.getSend().getObservedAt()));
-        }
-        if (value.getReply() != null) {
-            row.setReplyHex(value.getReply().getRawHex());
-            row.setReplyCode(value.getReply().getCommandCode());
-            row.setReplyTime(format(value.getReply().getObservedAt()));
-        }
-        if (value.getAdditionalReplies() != null) {
-            row.setAdditionalReplies(value.getAdditionalReplies().stream()
-                    .map(frame -> frame.getCommandCode() + " " + format(frame.getObservedAt()) + " " + frame.getRawHex())
-                    .collect(Collectors.joining("\n")));
+        row.setTransport(switch (Objects.toString(group.getTransport(), "")) {
+            case "BLE" -> "蓝牙直连";
+            case "GATEWAY" -> "网关";
+            default -> group.getTransport();
+        });
+        var at = frame == null ? group.getObservedAt() : frame.getObservedAt();
+        row.setObservedAt(at == null ? null : TIME.format(at));
+        if (frame == null) {
+            row.setRawHex(group.getRawHex());
+            row.setEntrypoint(group.getEntrypoint());
+            row.setScanSessionId(group.getScanSessionId());
+            row.setProtocol(group.getProtocol());
+            row.setFirmware(group.getFirmware());
+            row.setHardware(group.getHardware());
+            row.setPower(group.getPower());
+            row.setRssi(group.getRssi());
+        } else {
+            row.setMessageId(frame.getMessageId());
+            row.setCommandCode(Objects.toString(frame.getCommandCode(), frame.getCmd()));
+            row.setCommandName(frame.getCommandName());
+            row.setResultName(frame.getResultName());
+            row.setResultCode(frame.getResultCode());
+            row.setRawHex(frame.getRawHex());
+            row.setEntrypoint(frame.getEntrypoint());
+            row.setExchangeId(group.getExchangeId());
+            row.setPairStatus(switch (Objects.toString(group.getPairStatus(), "")) {
+                case "PAIRED" -> "已配对";
+                case "NO_REPLY" -> "未回包";
+                case "UNMATCHED_REPLY" -> "独立回包";
+                default -> null;
+            });
         }
         return row;
-    }
-
-    private String format(LocalDateTime time) {
-        return time == null ? null : time.format(TIME);
     }
 }

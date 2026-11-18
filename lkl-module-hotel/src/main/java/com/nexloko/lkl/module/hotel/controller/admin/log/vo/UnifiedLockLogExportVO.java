@@ -7,46 +7,50 @@ import lombok.Data;
 @Data
 @ExcelIgnoreUnannotated
 public class UnifiedLockLogExportVO {
-    @ExcelProperty("门店ID")
-    private Long storeId;
-    @ExcelProperty("房间")
+    @ExcelProperty("方向")
+    private String direction;
+    @ExcelProperty("指令序号")
+    private String messageId;
+    @ExcelProperty("房间号")
     private String room;
-    @ExcelProperty("门锁MAC")
+    @ExcelProperty("设备 MAC")
     private String deviceMac;
-    @ExcelProperty("类型")
-    private String logKind;
-    @ExcelProperty("来源")
-    private String sourceClient;
-    @ExcelProperty("传输")
-    private String transport;
     @ExcelProperty("记录时间")
     private String observedAt;
-    @ExcelProperty("关联编号")
-    private String exchangeId;
+    @ExcelProperty("协议代码")
+    private String commandCode;
+    @ExcelProperty("指令名称")
+    private String commandName;
     @ExcelProperty("配对状态")
     private String pairStatus;
-    @ExcelProperty("下发指令")
-    private String sendCode;
-    @ExcelProperty("下发时间")
-    private String sendTime;
-    @ExcelProperty("下发原文")
-    private String sendHex;
-    @ExcelProperty("回包指令")
-    private String replyCode;
-    @ExcelProperty("回包时间")
-    private String replyTime;
-    @ExcelProperty("回包原文")
-    private String replyHex;
-    @ExcelProperty("其他关联回包")
-    private String additionalReplies;
-    @ExcelProperty("广播原文")
-    private String broadcastHex;
-    @ExcelProperty("固件")
+    @ExcelProperty("执行结果")
+    private String resultName;
+    @ExcelProperty("结果码")
+    private String resultCode;
+    @ExcelProperty("原始报文")
+    private String rawHex;
+    @ExcelProperty("来源")
+    private String sourceClient;
+    @ExcelProperty("通道")
+    private String transport;
+    @ExcelProperty("MongoDB 主键 ID")
+    private String mongoId;
+    @ExcelProperty("关联编号")
+    private String exchangeId;
+    @ExcelProperty("扫描会话")
+    private String scanSessionId;
+    @ExcelProperty("入口")
+    private String entrypoint;
+    @ExcelProperty("协议版本")
+    private String protocol;
+    @ExcelProperty("固件版本")
     private String firmware;
-    @ExcelProperty("硬件")
+    @ExcelProperty("硬件版本")
     private String hardware;
     @ExcelProperty("电量(%)")
     private Integer power;
-    @ExcelProperty("RSSI")
+    @ExcelProperty("RSSI (dBm)")
     private Integer rssi;
+    @ExcelProperty("门店 ID")
+    private Long storeId;
 }

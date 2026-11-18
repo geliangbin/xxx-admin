@@ -25,9 +25,10 @@ public class LockBroadcastRespVO {
 
     private LockBroadcastRespVO(DeviceDO device) {
         this.deviceMac = device.getDeviceMac();
-        this.hardware = device.getHardwareVersion();
-        this.firmware = device.getFirmwareVersion();
-        this.power = device.getPower();
-        this.lastBroadcastTime = LockBroadcastSnapshotService.observedTime(device);
+        var fields = LockBroadcastSnapshotService.broadcastFields(device);
+        this.hardware = fields == null ? device.getHardwareVersion() : fields.hardware();
+        this.firmware = fields == null ? device.getFirmwareVersion() : fields.firmware();
+        this.power = fields == null ? device.getPower() : fields.power();
+        this.lastBroadcastTime = fields == null ? null : device.getLastBroadcastTime();
     }
 }

@@ -199,6 +199,22 @@ public class RoomController {
         return success(response);
     }
 
+    @GetMapping("/lock-broadcasts")
+    @Operation(summary = "批量读取房间已绑门锁的最新广播")
+    public CommonResult<Map<Long, List<LockBroadcastRespVO>>> getLockBroadcasts(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam("roomIds") @Size(min = 1, max = 200) List<Long> roomIds) {
+        List<RoomRespVO> targets = roomService.getBoundLockTargets(storeId, roomIds);
+        addLockBroadcasts(targets);
+        Map<Long, List<LockBroadcastRespVO>> result = new HashMap<>();
+        for (RoomRespVO row : targets) {
+            if (row.getLockBroadcast() != null) {
+                result.computeIfAbsent(row.getId(), key -> new ArrayList<>()).add(row.getLockBroadcast());
+            }
+        }
+        return success(result);
+    }
+
     private void addLockBroadcasts(List<RoomRespVO> rooms) {
         if (rooms == null || rooms.isEmpty()) {
             return;

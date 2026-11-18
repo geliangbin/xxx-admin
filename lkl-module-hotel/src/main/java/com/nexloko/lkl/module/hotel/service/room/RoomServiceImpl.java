@@ -2925,6 +2925,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     @Override
+    public List<RoomRespVO> getBoundLockTargets(Long storeId, Collection<Long> roomIds) {
+        requireStorePermission(storeId);
+        return roomMapper.selectBoundLockTargets(storeId, roomIds);
+    }
+
+    @Override
     public List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId) {
         requireStorePermission(storeId);
         // 1. 校验门店
@@ -3179,6 +3185,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     RoomDeviceBindDO mainLock = DeviceTypeEnum.isDoorLock(dt) ? mainLockByRoom.get(roomId) : null;
                     if (mainLock != null) {
                         String mac = normalizeDeviceMac(mainLock.getDeviceMac());
+                        roomVO.setMasterLockDeviceMac(mac);
                         DeviceDO device = deviceById.get(mainLock.getDeviceId());
                         if (device == null || (mac != null && !mac.equals(normalizeDeviceMac(device.getDeviceMac())))) {
                             device = deviceByMac.get(mac);
