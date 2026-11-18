@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LockLogEventReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogWindowRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
@@ -192,6 +193,16 @@ public class UnifiedLockLogService {
     }
 
     public PageResult<UnifiedLockLogRespVO> page(UnifiedLockLogPageReqVO req, int exportLimit) {
+        SearchScope scope = prepareSearch(req);
+        return repository.page(req, TenantContextHolder.getTenantId(), scope.stores(), scope.prefix(), exportLimit);
+    }
+
+    public UnifiedLockLogWindowRespVO window(UnifiedLockLogPageReqVO req) {
+        SearchScope scope = prepareSearch(req);
+        return repository.window(req, TenantContextHolder.getTenantId(), scope.stores(), scope.prefix());
+    }
+
+    private SearchScope prepareSearch(UnifiedLockLogPageReqVO req) {
         validateRange(req.getPowerMin(), req.getPowerMax(), "电量");
         validateRange(req.getRssiMin(), req.getRssiMax(), "RSSI");
         if (req.getCreateTime() == null || req.getCreateTime().length == 0) {
@@ -214,7 +225,9 @@ public class UnifiedLockLogService {
                 if (!serial.matches("[0-9A-F]{1,6}")) {
                     throw exception(LOCK_PARAM_ERROR, "指令序号请输入 1 至 6 位十六进制字符");
                 }
-                serial = "0".repeat(6 - serial.length()) + serial;
+                if (!Boolean.TRUE.equals(req.getFuzzy())) {
+                    serial = "0".repeat(6 - serial.length()) + serial;
+                }
             }
             req.setMessageId(serial);
         }
@@ -227,8 +240,10 @@ public class UnifiedLockLogService {
         } else {
             stores = userStoreService.getLoginAuthorizedStoreIds();
         }
-        return repository.page(req, TenantContextHolder.getTenantId(), stores, prefix, exportLimit);
+        return new SearchScope(stores, prefix);
     }
+
+    private record SearchScope(Collection<Long> stores, String prefix) { }
 
     private String sidePrefix(String input, char side) {
         if (StrUtil.isBlank(input)) return null;

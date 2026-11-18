@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogExportVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogWindowRespVO;
 import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -44,6 +45,12 @@ public class UnifiedLockLogController {
     @PreAuthorize("@ss.hasPermission('lock:log:query')")
     public CommonResult<PageResult<UnifiedLockLogRespVO>> page(@Valid UnifiedLockLogPageReqVO request) {
         return success(lockLogs.page(request, 0));
+    }
+
+    @GetMapping("/unified-window")
+    @PreAuthorize("@ss.hasPermission('lock:log:query')")
+    public CommonResult<UnifiedLockLogWindowRespVO> window(@Valid UnifiedLockLogPageReqVO request) {
+        return success(lockLogs.window(request));
     }
 
     @GetMapping("/unified-export-excel")

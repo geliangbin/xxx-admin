@@ -111,6 +111,15 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                 .on("_id", Sort.Direction.DESC)
                 .named("idx_lock_log_store_kind_time_id"));
 
+        // Narrow both the v2 list and the compatibility branch that reads older exchange formats.
+        ensureIndex(new Index()
+                .on("store_id", Sort.Direction.ASC)
+                .on("query_version", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .partial(PartialIndexFilter.of(Criteria.where("log_kind").is("EXCHANGE")))
+                .named("idx_lock_log_exchange_version_time"));
+
         // Imports may mix snake_case timestamps with camelCase store IDs, and vice versa.
         ensureIndex(new Index()
                 .on("storeId", Sort.Direction.ASC)

@@ -4,6 +4,7 @@ import com.nexloko.lkl.framework.common.pojo.PageParam;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogRespVO;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogWindowRespVO;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.springframework.data.domain.Sort;
@@ -39,6 +40,13 @@ final class BroadcastLockLogReader {
     BroadcastLockLogReader(MongoTemplate mongoTemplate, LogMongoRepository legacy) {
         this.mongoTemplate = mongoTemplate;
         this.legacy = legacy;
+    }
+
+    UnifiedLockLogWindowRespVO window(UnifiedLockLogPageReqVO req, List<Branch> branches,
+                                     Function<Document, UnifiedLockLogRespVO> toView) {
+        int size = req.getPageSize();
+        long offset = (req.getPageNo() - 1L) * size;
+        return UnifiedLockLogWindowRespVO.from(merge(branches, offset, size + 1, toView), size);
     }
 
     PageResult<UnifiedLockLogRespVO> page(UnifiedLockLogPageReqVO req, List<Branch> branches, int exportLimit,

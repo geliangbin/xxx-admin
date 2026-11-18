@@ -21,6 +21,8 @@ public class UnifiedLockLogPageReqVO extends PageParam {
     @Size(max = 50)
     private String room;
     private Boolean roomExact;
+    /** Opt in to substring matching for room, MAC, sequence and broadcast versions. */
+    private Boolean fuzzy;
     @Size(max = 24)
     private String deviceMac;
     @Pattern(regexp = "BROADCAST|EXCHANGE")
