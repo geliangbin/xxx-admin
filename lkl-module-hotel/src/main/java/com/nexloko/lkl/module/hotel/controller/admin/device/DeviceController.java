@@ -32,7 +32,8 @@ import com.nexloko.lkl.module.hotel.controller.app.device.vo.DeviceBindOptionRes
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.service.device.DeviceService;
-import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Observation;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 
 @Tag(name = "管理后台 - 设备管理")
@@ -43,6 +44,9 @@ public class DeviceController {
 
     @Resource
     private DeviceService deviceService;
+
+    @Resource
+    private LockBroadcastReadService lockBroadcastReadService;
 
     @Resource
     private RoomService roomService;
@@ -86,7 +90,9 @@ public class DeviceController {
     @PreAuthorize("@ss.hasPermission('hotel:device:query')")
     public CommonResult<DeviceRespVO> getDevice(@RequestParam("id") Long id) {
         DeviceDO device = deviceService.getDevice(id);
-        return success(toDeviceResponse(device));
+        Observation latest = device == null ? null
+                : lockBroadcastReadService.latestForDevices(List.of(device), null).get(device.getId());
+        return success(toDeviceResponse(device, latest));
     }
 
     @GetMapping("/page")
@@ -94,15 +100,23 @@ public class DeviceController {
     @PreAuthorize("@ss.hasPermission('hotel:device:query')")
     public CommonResult<PageResult<DeviceRespVO>> getDevicePage(@Valid DevicePageReqVO pageReqVO) {
         PageResult<DeviceDO> pageResult = deviceService.getDevicePage(pageReqVO);
+        var latest = lockBroadcastReadService.latestForDevices(pageResult.getList(), pageReqVO.getStoreId());
         List<DeviceRespVO> devices = pageResult.getList().stream()
-                .map(this::toDeviceResponse).collect(Collectors.toList());
+                .map(device -> toDeviceResponse(device, latest.get(device.getId()))).collect(Collectors.toList());
         return success(new PageResult<>(devices, pageResult.getTotal()));
     }
 
-    private DeviceRespVO toDeviceResponse(DeviceDO device) {
+    private DeviceRespVO toDeviceResponse(DeviceDO device, Observation latest) {
         DeviceRespVO response = BeanUtils.toBean(device, DeviceRespVO.class);
         if (device != null && DeviceTypeEnum.isDoorLock(device.getDeviceType())) {
-            response.setLastBroadcastTime(LockBroadcastSnapshotService.observedTime(device));
+            response.setLastBroadcastTime(latest == null ? null : latest.observedAt());
+            if (latest != null) {
+                response.setLastBroadcast(latest.rawHex());
+                response.setProtocolVersion(latest.protocol());
+                response.setHardwareVersion(latest.hardware());
+                response.setFirmwareVersion(latest.firmware());
+                response.setPower(latest.power());
+            }
         }
         return response;
     }

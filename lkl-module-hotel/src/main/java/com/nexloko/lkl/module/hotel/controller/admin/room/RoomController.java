@@ -1,5 +1,6 @@
 package com.nexloko.lkl.module.hotel.controller.admin.room;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.swagger.v3.oas.annotations.Parameters;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -30,7 +31,12 @@ import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Target;
 import com.nexloko.lkl.module.hotel.service.room.RoomService;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -46,6 +52,10 @@ public class RoomController {
 
     @Resource
     private DeviceMapper deviceMapper;
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
+    @Resource
+    private LockBroadcastReadService lockBroadcastReadService;
 
     @PostMapping("/create")
     @Operation(summary = "创建房间")
@@ -152,7 +162,7 @@ public class RoomController {
                                             @RequestParam("storeId") Long storeId) {
         RoomDO room = roomService.getRoom(id, storeId);
         RoomRespVO response = BeanUtils.toBean(room, RoomRespVO.class);
-        addLockBroadcasts(Collections.singletonList(response));
+        addLockBroadcasts(storeId, Collections.singletonList(response));
         return success(response);
     }
 
@@ -195,7 +205,7 @@ public class RoomController {
     public CommonResult<PageResult<RoomRespVO>> getRoomPage(@Valid RoomPageReqVO pageReqVO) {
         PageResult<RoomDO> pageResult = roomService.getRoomPage(pageReqVO);
         PageResult<RoomRespVO> response = BeanUtils.toBean(pageResult, RoomRespVO.class);
-        addLockBroadcasts(response.getList());
+        addLockBroadcasts(pageReqVO.getStoreId(), response.getList());
         return success(response);
     }
 
@@ -205,7 +215,7 @@ public class RoomController {
             @RequestParam("storeId") Long storeId,
             @RequestParam("roomIds") @Size(min = 1, max = 200) List<Long> roomIds) {
         List<RoomRespVO> targets = roomService.getBoundLockTargets(storeId, roomIds);
-        addLockBroadcasts(targets);
+        addLockBroadcasts(storeId, targets);
         Map<Long, List<LockBroadcastRespVO>> result = new HashMap<>();
         for (RoomRespVO row : targets) {
             if (row.getLockBroadcast() != null) {
@@ -215,19 +225,41 @@ public class RoomController {
         return success(result);
     }
 
-    private void addLockBroadcasts(List<RoomRespVO> rooms) {
+    private void addLockBroadcasts(Long storeId, List<RoomRespVO> rooms) {
         if (rooms == null || rooms.isEmpty()) {
             return;
         }
         Set<Long> deviceIds = new HashSet<>();
         Set<String> deviceMacs = new HashSet<>();
+        Set<Long> roomIds = new HashSet<>();
         for (RoomRespVO room : rooms) {
+            if (room == null) {
+                continue;
+            }
             if (room.getMasterLockDeviceId() != null) {
                 deviceIds.add(room.getMasterLockDeviceId());
+                roomIds.add(room.getId());
             }
             String mac = DeviceMapper.normalizeMac(room.getMasterLockDeviceMac());
             if (mac != null && !mac.isEmpty()) {
                 deviceMacs.add(mac);
+                roomIds.add(room.getId());
+            }
+        }
+        if (deviceIds.isEmpty() && deviceMacs.isEmpty()) {
+            return;
+        }
+        Map<Long, Map<String, RoomDeviceBindDO>> bindsByRoom = new HashMap<>();
+        if (!roomIds.isEmpty()) {
+            var query = new LambdaQueryWrapper<RoomDeviceBindDO>()
+                    .in(RoomDeviceBindDO::getRoomId, roomIds)
+                    .eq(RoomDeviceBindDO::getDeleted, false)
+                    .eq(RoomDeviceBindDO::getDeviceType, DeviceTypeEnum.DOOR_LOCK.getType())
+                    .and(scope -> scope.eq(RoomDeviceBindDO::getStoreId, storeId).or().isNull(RoomDeviceBindDO::getStoreId))
+                    .orderByDesc(RoomDeviceBindDO::getId);
+            for (RoomDeviceBindDO bind : roomDeviceBindMapper.selectList(query)) {
+                bindsByRoom.computeIfAbsent(bind.getRoomId(), ignored -> new HashMap<>())
+                        .putIfAbsent(DeviceMapper.normalizeMac(bind.getDeviceMac()), bind);
             }
         }
         Map<Long, DeviceDO> byId = new HashMap<>();
@@ -239,14 +271,23 @@ public class RoomController {
                 byMac.put(mac, device);
             }
         }
+        Map<RoomRespVO, Target> byRoom = new IdentityHashMap<>();
         for (RoomRespVO room : rooms) {
+            if (room == null) {
+                continue;
+            }
             String mac = DeviceMapper.normalizeMac(room.getMasterLockDeviceMac());
             DeviceDO device = byId.get(room.getMasterLockDeviceId());
             if (device == null || (mac != null && !mac.equals(DeviceMapper.normalizeMac(device.getDeviceMac())))) {
                 device = byMac.get(mac);
             }
-            room.setLockBroadcast(LockBroadcastRespVO.fromDevice(device));
+            String lockMac = mac == null && device != null ? DeviceMapper.normalizeMac(device.getDeviceMac()) : mac;
+            RoomDeviceBindDO bind = bindsByRoom.getOrDefault(room.getId(), Collections.emptyMap()).get(lockMac);
+            byRoom.put(room, new Target(storeId, room.getId(), room.getNum(), room.getNickNum(), bind, device));
         }
+        var latest = lockBroadcastReadService.latest(byRoom.values());
+        byRoom.forEach((room, target) ->
+                room.setLockBroadcast(LockBroadcastRespVO.fromLatest(target.device(), latest.get(target))));
     }
 
     @GetMapping("/export-excel")

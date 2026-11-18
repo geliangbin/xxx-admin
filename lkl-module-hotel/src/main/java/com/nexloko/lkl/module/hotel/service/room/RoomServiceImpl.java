@@ -46,6 +46,8 @@ import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Target;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -164,6 +166,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private LockBroadcastReadService lockBroadcastReadService;
 
     @Resource
     private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
@@ -3109,6 +3114,21 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             roomSet.add(b.getRoomId());
         }
 
+        Map<Long, Target> lockTargets = new HashMap<>();
+        for (RoomDO room : allRooms) {
+            RoomDeviceBindDO bind = mainLockByRoom.get(room.getId());
+            if (bind == null || (bind.getStoreId() != null && !Objects.equals(storeId, bind.getStoreId()))) {
+                continue;
+            }
+            String mac = normalizeDeviceMac(bind.getDeviceMac());
+            DeviceDO device = deviceById.get(bind.getDeviceId());
+            if (device == null || (mac != null && !mac.equals(normalizeDeviceMac(device.getDeviceMac())))) {
+                device = deviceByMac.get(mac);
+            }
+            lockTargets.put(room.getId(), new Target(storeId, room.getId(), room.getNum(), room.getNickNum(), bind, device));
+        }
+        var latestBroadcasts = lockBroadcastReadService.latest(lockTargets.values());
+
         // 5. 组装 5 个设备类型统计：门锁 / 取电开关 / 网关 / 蓝牙485模块 / 干接点模块
         Integer[] types = {1, 4, 7, 5, 2};
         List<DeviceBindStatRespVO> result = new ArrayList<>();
@@ -3186,11 +3206,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                     if (mainLock != null) {
                         String mac = normalizeDeviceMac(mainLock.getDeviceMac());
                         roomVO.setMasterLockDeviceMac(mac);
-                        DeviceDO device = deviceById.get(mainLock.getDeviceId());
-                        if (device == null || (mac != null && !mac.equals(normalizeDeviceMac(device.getDeviceMac())))) {
-                            device = deviceByMac.get(mac);
+                        Target target = lockTargets.get(roomId);
+                        if (target != null) {
+                            roomVO.setLockBroadcast(LockBroadcastRespVO.fromLatest(target.device(), latestBroadcasts.get(target)));
                         }
-                        roomVO.setLockBroadcast(LockBroadcastRespVO.fromDevice(device));
                     }
                     boundRooms.add(roomVO);
                 } else {

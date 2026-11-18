@@ -1,5 +1,7 @@
 package com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LockBroadcastTimeSerializer;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -52,6 +54,10 @@ public class IotDeviceRespVO {
     private Integer power;
     /** 最近一次电量/状态上报时间。 */
     private LocalDateTime powerReportTime;
+    /** 最近一次可核验的门锁广播及该次广播的电量，仅门锁返回。 */
+    @JsonSerialize(using = LockBroadcastTimeSerializer.class)
+    private LocalDateTime lastBroadcastTime;
+    private Integer broadcastPower;
     /** 兼容旧页面的通用固件版本字段。 */
     private String firmwareVersion;
     /** WiFi 固件版本：网关返回，非网关一般为空。 */

@@ -1,8 +1,10 @@
 package com.nexloko.lkl.module.hotel.controller.admin.room.vo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LockBroadcastTimeSerializer;
 import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
-import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Observation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 
@@ -16,19 +18,19 @@ public class LockBroadcastRespVO {
     private final String hardware;
     private final String firmware;
     private final Integer power;
+    @JsonSerialize(using = LockBroadcastTimeSerializer.class)
     private final LocalDateTime lastBroadcastTime;
 
-    public static LockBroadcastRespVO fromDevice(DeviceDO device) {
+    public static LockBroadcastRespVO fromLatest(DeviceDO device, Observation observation) {
         return device != null && DeviceTypeEnum.isDoorLock(device.getDeviceType())
-                ? new LockBroadcastRespVO(device) : null;
+                ? new LockBroadcastRespVO(device, observation) : null;
     }
 
-    private LockBroadcastRespVO(DeviceDO device) {
+    private LockBroadcastRespVO(DeviceDO device, Observation observation) {
         this.deviceMac = device.getDeviceMac();
-        var fields = LockBroadcastSnapshotService.broadcastFields(device);
-        this.hardware = fields == null ? device.getHardwareVersion() : fields.hardware();
-        this.firmware = fields == null ? device.getFirmwareVersion() : fields.firmware();
-        this.power = fields == null ? device.getPower() : fields.power();
-        this.lastBroadcastTime = fields == null ? null : device.getLastBroadcastTime();
+        this.hardware = observation == null ? device.getHardwareVersion() : observation.hardware();
+        this.firmware = observation == null ? device.getFirmwareVersion() : observation.firmware();
+        this.power = observation == null ? device.getPower() : observation.power();
+        this.lastBroadcastTime = observation == null ? null : observation.observedAt();
     }
 }

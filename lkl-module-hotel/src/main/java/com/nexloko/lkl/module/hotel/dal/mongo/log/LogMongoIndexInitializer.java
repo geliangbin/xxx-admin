@@ -75,6 +75,17 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                 .on("_id", Sort.Direction.DESC)
                 .named("idx_lock_log_unified_store_time"));
 
+        // Current broadcast observations are read in store/MAC batches by inventory and room pages.
+        ensureIndex(new Index()
+                .on("tenant_id", Sort.Direction.ASC)
+                .on("store_id", Sort.Direction.ASC)
+                .on("deviceMac", Sort.Direction.ASC)
+                .on("log_kind", Sort.Direction.ASC)
+                .on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC)
+                .partial(PartialIndexFilter.of(Criteria.where("log_kind").is("BROADCAST")))
+                .named("idx_lock_log_broadcast_snapshot"));
+
         // Both branches of the store_id/storeId compatibility filter need an index.
         ensureIndex(new Index()
                 .on("storeId", Sort.Direction.ASC)

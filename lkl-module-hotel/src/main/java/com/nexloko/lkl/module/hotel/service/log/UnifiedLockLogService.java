@@ -18,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
@@ -98,6 +99,33 @@ public class UnifiedLockLogService {
             Target target = resolveMobileTarget(req, mac, "C");
             recordMobile(req, target, broadcast, req.getOperatorPhone());
         });
+    }
+
+    public void projectLegacyProfileBroadcast(LogDO saved) {
+        if (saved == null || saved.getStoreId() == null || saved.getDeviceId() == null
+                || saved.getCreateTime() == null || !Integer.valueOf(2).equals(saved.getType())
+                || !StrUtil.equalsIgnoreCase(saved.getCmd(), "broadcast")
+                || !LockLogPlatformConstants.PLATFORM_C_CLIENT.equals(saved.getPlatformSource())
+                || StrUtil.equalsIgnoreCase(saved.getLogScene(), LockLogPlatformConstants.LOG_SCENE_FACTORY_TEST)) {
+            return;
+        }
+        String hex = UnifiedLockLogProtocol.packet(saved.getContentStr());
+        if (hex == null) {
+            hex = UnifiedLockLogProtocol.packet(saved.getContent());
+        }
+        String mac = UnifiedLockLogProtocol.mac(saved.getDeviceMac());
+        if (UnifiedLockLogProtocol.broadcast(hex, mac) == null) {
+            return;
+        }
+        StoreDO store = storeMapper.selectById(saved.getStoreId());
+        if (store == null || store.getTenantId() == null || Boolean.TRUE.equals(store.getDeleted())
+                || (saved.getTenantId() != null && !saved.getTenantId().equals(store.getTenantId().longValue()))) {
+            return;
+        }
+        // 旧 C 端桥接的 deviceId 存放房间 ID。快照服务会再次核对当前房间门锁绑定。
+        String verifiedHex = hex;
+        TenantUtils.execute(store.getTenantId().longValue(),
+                () -> snapshotService.update(store.getId(), saved.getDeviceId(), mac, verifiedHex, saved.getCreateTime()));
     }
 
     public void recordGatewayExchange(Long tenantId, Long storeId, Long deviceId, String room, String mac,
@@ -315,8 +343,7 @@ public class UnifiedLockLogService {
         }
         if (fields != null && target.roomId() != null) {
             LocalDateTime atBeijing = LocalDateTime.ofInstant(saved.getDate("create_time").toInstant(), UnifiedLockLogProtocol.CHINA_ZONE);
-            snapshotService.update(target.storeId(), target.roomId(), target.deviceId(), target.mac(), hex, atBeijing,
-                    fields.protocol(), fields.hardware(), fields.firmware(), fields.power());
+            snapshotService.update(target.storeId(), target.roomId(), target.mac(), hex, atBeijing);
         }
     }
 

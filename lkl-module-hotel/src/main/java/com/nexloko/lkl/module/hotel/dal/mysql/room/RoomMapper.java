@@ -45,6 +45,8 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         }
         MPJLambdaWrapper<RoomDO> query = new MPJLambdaWrapper<RoomDO>()
                 .selectAs(RoomDO::getId, RoomRespVO::getId)
+                .selectAs(RoomDO::getNum, RoomRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomRespVO::getNickNum)
                 .selectAs(RoomDeviceBindDO::getDeviceId, RoomRespVO::getMasterLockDeviceId)
                 .selectAs(RoomDeviceBindDO::getDeviceMac, RoomRespVO::getMasterLockDeviceMac)
                 .innerJoin(RoomDeviceBindDO.class, on -> on.eq(RoomDeviceBindDO::getRoomId, RoomDO::getId))
