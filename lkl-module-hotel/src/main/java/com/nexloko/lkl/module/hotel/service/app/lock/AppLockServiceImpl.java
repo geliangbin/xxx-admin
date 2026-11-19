@@ -214,7 +214,8 @@ public class AppLockServiceImpl implements AppLockService {
         if (LockBroadcastSnapshotService.isFactoryBroadcast(rawHex)) {
             return LockReplyRespVO.builder().success(true).resMsg("已跳过工厂测试广播").build();
         }
-        if (DeviceTypeEnum.isDoorLock(bind.getDeviceType())
+        // 新 B 端已按真实扫描事件上报统一日志，旧电量接口不再重复投影广播。
+        if (!Boolean.TRUE.equals(reqVO.getUnifiedLog()) && DeviceTypeEnum.isDoorLock(bind.getDeviceType())
                 && LockBroadcastSnapshotService.isVerifiedBroadcast(rawHex, deviceMac)) {
             LockLogEventReqVO event = new LockLogEventReqVO();
             event.setEventId(UUID.randomUUID().toString());
