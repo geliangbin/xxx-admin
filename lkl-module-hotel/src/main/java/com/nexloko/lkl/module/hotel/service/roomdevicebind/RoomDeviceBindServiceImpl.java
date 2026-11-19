@@ -31,6 +31,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.GatewaySubTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.dao.DuplicateKeyException;
@@ -670,6 +671,9 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
 
     @Override
     public AppLockDetailRespVO getLockDetail(Long storeId, Long roomId) {
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
         RoomDeviceBindDO lockBind = roomDeviceBindMapper.selectMasterLockByRoomId(storeId, roomId);
         if (lockBind == null) {
             return null;
@@ -697,11 +701,16 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setBindTime(lockBind.getBindTime());
         respVO.setOperatorName(lockBind.getOperatorName());
         respVO.setFirmwareVersion(device.getFirmwareVersion());
+        respVO.setHardwareVersion(device.getHardwareVersion());
+        respVO.setLastBroadcastTime(LockBroadcastSnapshotService.observedTime(device));
         return respVO;
     }
 
     @Override
     public AppLockDetailRespVO getDeviceDetail(Long storeId, Long roomId, Long deviceType, String subType) {
+        if (!hasStorePermission(storeId)) {
+            throw exception(ROOM_STORE_PERMISSION_DENIED);
+        }
         if (deviceType == null) {
             return null;
         }
@@ -744,6 +753,10 @@ public class RoomDeviceBindServiceImpl implements RoomDeviceBindService {
         respVO.setBindRole(deviceBindDo.getBindRole());
         respVO.setLockStatus(device.getLockStatus());
         respVO.setFirmwareVersion(device.getFirmwareVersion());
+        respVO.setHardwareVersion(device.getHardwareVersion());
+        if (DeviceTypeEnum.isDoorLock(device.getDeviceType())) {
+            respVO.setLastBroadcastTime(LockBroadcastSnapshotService.observedTime(device));
+        }
         // 电量取room表
         respVO.setPower((Objects.isNull(roomDO) || StringUtils.isBlank(roomDO.getPower())) ? device.getPower()
                 : Integer.valueOf(roomDO.getPower()));

@@ -33,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
 import javax.annotation.Resource;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import java.time.Duration;
@@ -194,6 +196,11 @@ public class UplinkEventLogService {
                 deferredExecutor.execute(() -> projectPeripheralState(context, resolution));
             });
         } else {
+            if (SelfGatewayLockLogProjectionService.isBroadcastType(event.getLogType(), event.getLogSubType())
+                    && Objects.equals(event.getLockLogSyncStatus(), SelfGatewayLockLogProjectionService.STATUS_PENDING)) {
+                afterCommit(() -> deferredExecutor.execute(
+                        () -> lockLogProjectionService.projectSafely(eventMapper.selectById(event.getId()))));
+            }
             updateRuntimeState(context, resolution);
             // C5/01、C5/02 都是一次新的 BLE 链路代际；不能复用之前的 A0 对时凭据。
             if (context.getLogType() != null && context.getLogType() == 0xC5
@@ -272,9 +279,9 @@ public class UplinkEventLogService {
         event.setPayloadJson(JsonUtils.toJsonString(context.toPersistenceMap()));
         event.setReportTime(resolveReportTime(context));
         event.setReceiveTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
-        // Historical rows are not replayed implicitly. New C4/01 frames are compensatable.
-        event.setLockLogSyncStatus("C4".equalsIgnoreCase(context.getLogTypeHex())
-                && "01".equalsIgnoreCase(context.getLogSubTypeHex()) ? 0 : 2);
+        boolean needsProjection = !"invalid".equals(eventType) && (("C4".equalsIgnoreCase(context.getLogTypeHex())
+                && "01".equalsIgnoreCase(context.getLogSubTypeHex())) || isBoundLockBroadcast(context, resolution));
+        event.setLockLogSyncStatus(needsProjection ? 0 : 2);
         event.setDeleted(false);
         // 先精准查同会话、同流水号、同原始帧：正常重投不必让数据库抛出 DuplicateKeyException。
         // 必须在 ACK 匹配之后执行，保持命令状态收敛；C1/01 即使去重也继续由 NetworkEventProcessor 回复心跳。
@@ -446,6 +453,20 @@ public class UplinkEventLogService {
                 || Objects.equals(auth.getDeviceDbId(), resolution.gatewayDevice.getId());
     }
 
+    private boolean isBoundLockBroadcast(UplinkEventContext context, DeviceResolution resolution) {
+        if (!SelfGatewayLockLogProjectionService.isBroadcastType(context.getLogTypeHex(), context.getLogSubTypeHex())
+                || Boolean.TRUE.equals(context.getSimulated()) || Boolean.TRUE.equals(context.getMqttRetained())
+                || resolution.topology == null || resolution.device == null || resolution.roomId == null
+                || resolution.storeId == null || resolution.bind == null
+                || !Objects.equals(resolution.roomId, resolution.bind.getRoomId())
+                || !Objects.equals(resolution.storeId, resolution.bind.getStoreId())
+                || !DeviceTypeEnum.isDoorLock(resolution.device.getDeviceType())) return false;
+        Map<String, Object> data = context.getPayload();
+        return Boolean.TRUE.equals(data.get("found")) && !Boolean.FALSE.equals(data.get("configMarkerMatched"))
+                && LockBroadcastSnapshotService.isVerifiedBroadcast(
+                        textFromPayload(data, "broadcastHex"), resolution.deviceMac);
+    }
+
     private void updateRuntimeState(UplinkEventContext context, DeviceResolution resolution) {
         String json = JsonUtils.toJsonString(context.toSafeLogMap());
         LocalDateTime reportTime = resolveReportTime(context);
@@ -558,11 +579,13 @@ public class UplinkEventLogService {
         }
 
         // h_device 没有事件版本字段，因此只有 status CAS 成功后才同步展示字段。
-        if (onlineStatus != null) device.setOnlineStatus(onlineStatus);
-        if (power != null) device.setPower(power);
-        device.setUpdater("mqtt");
-        device.setUpdateTime(LocalDateTime.now());
-        deviceMapper.updateById(device);
+        deviceMapper.update(null, new LambdaUpdateWrapper<DeviceDO>()
+                .set(onlineStatus != null, DeviceDO::getOnlineStatus, onlineStatus)
+                .set(power != null, DeviceDO::getPower, power)
+                .set(DeviceDO::getUpdater, "mqtt")
+                .set(DeviceDO::getUpdateTime, LocalDateTime.now())
+                .eq(DeviceDO::getId, device.getId())
+                .eq(DeviceDO::getDeleted, false));
 
         if (power != null && bind != null && bind.getStoreId() != null) {
             try {

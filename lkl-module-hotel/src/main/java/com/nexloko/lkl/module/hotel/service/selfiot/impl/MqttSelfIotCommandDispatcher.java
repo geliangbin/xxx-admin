@@ -14,6 +14,7 @@ import com.nexloko.lkl.framework.iot.core.protocol.LklGatewayMqttFrameCodec;
 import com.nexloko.lkl.framework.iot.core.util.LklHexUtils;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.service.iot.mqtt.DownlinkCommandContext;
+import com.nexloko.lkl.module.hotel.service.iot.mqtt.SelfGatewayExchangeAuditService;
 import com.nexloko.lkl.module.hotel.service.iot.gatewaylog.GatewayLogCaptureService;
 import com.nexloko.lkl.module.hotel.service.iot.status.GatewayOnlineGuardService;
 import com.nexloko.lkl.module.hotel.service.selfiot.SelfIotCommandDispatcher;
@@ -22,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.Map;
@@ -41,15 +43,18 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
     private final LklMqttTemplate mqttTemplate;
     private final GatewayOnlineGuardService gatewayOnlineGuardService;
     private final GatewayLogCaptureService gatewayLogCaptureService;
+    private final SelfGatewayExchangeAuditService exchangeAuditService;
 
     public MqttSelfIotCommandDispatcher(SelfIotGatewayDispatchProperties properties,
                                         LklMqttTemplate mqttTemplate,
                                         GatewayOnlineGuardService gatewayOnlineGuardService,
-                                        GatewayLogCaptureService gatewayLogCaptureService) {
+                                        GatewayLogCaptureService gatewayLogCaptureService,
+                                        SelfGatewayExchangeAuditService exchangeAuditService) {
         this.properties = properties;
         this.mqttTemplate = mqttTemplate;
         this.gatewayOnlineGuardService = gatewayOnlineGuardService;
         this.gatewayLogCaptureService = gatewayLogCaptureService;
+        this.exchangeAuditService = exchangeAuditService;
     }
 
     @Override
@@ -178,6 +183,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
 
             // Per actual publish attempt (including retries), capture the exact final bytes.
             String auditIngestId = gatewayLogCaptureService.down(command, topic, payload, frame, qos);
+            Instant dispatchAt = Instant.now();
             try {
                 mqttTemplate.publish(request).get(timeout, TimeUnit.MILLISECONDS);
                 gatewayLogCaptureService.downResult(auditIngestId, "BROKER_ACCEPTED", null);
@@ -203,6 +209,7 @@ public class MqttSelfIotCommandDispatcher implements SelfIotCommandDispatcher {
                     topic
             );
 
+            exchangeAuditService.brokerAccepted(command, frame, dispatchAt);
             command.setResultCode("BROKER_ACCEPTED");
             command.setResultMsg("MQTT Broker已接受消息，等待设备业务回执");
             log.info("[SelfIotMqttDispatcher][dispatch][Broker已接受][messageExpirySeconds={}][下行结构化明细] {}",

@@ -42,4 +42,7 @@ public  class LockCmdReqVO {
 
     @Parameter(name = "validSeconds", description = "指令有效期秒数(A4开锁时使用)", example = "10")
     private Integer validSeconds;
+
+    @Schema(description = "客户端通过统一接口上报实际收发，旧接口仍返回原业务结果")
+    private Boolean unifiedLog;
 }

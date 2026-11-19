@@ -11,6 +11,7 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
@@ -36,6 +37,27 @@ import java.util.List;
 @Mapper
 public interface RoomMapper extends BaseMapperX<RoomDO> {
 
+
+    /** 以当前房间归属兼容历史绑定记录中缺失的 store_id；仅回读本次展示的房间。 */
+    default List<RoomRespVO> selectBoundLockTargets(Long storeId, Collection<Long> roomIds) {
+        if (storeId == null || CollUtil.isEmpty(roomIds)) {
+            return Collections.emptyList();
+        }
+        MPJLambdaWrapper<RoomDO> query = new MPJLambdaWrapper<RoomDO>()
+                .selectAs(RoomDO::getId, RoomRespVO::getId)
+                .selectAs(RoomDO::getNum, RoomRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomRespVO::getNickNum)
+                .selectAs(RoomDeviceBindDO::getDeviceId, RoomRespVO::getMasterLockDeviceId)
+                .selectAs(RoomDeviceBindDO::getDeviceMac, RoomRespVO::getMasterLockDeviceMac)
+                .innerJoin(RoomDeviceBindDO.class, on -> on.eq(RoomDeviceBindDO::getRoomId, RoomDO::getId))
+                .eq(RoomDO::getStoreId, storeId)
+                .in(RoomDO::getId, roomIds)
+                .eq(RoomDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeviceType, 1)
+                .and(w -> w.eq(RoomDeviceBindDO::getStoreId, storeId).or().isNull(RoomDeviceBindDO::getStoreId));
+        return selectJoinList(RoomRespVO.class, query);
+    }
 
     default Integer updateRoomDeviceNumber(String deviceNumber, Long id) {
         return update(null, new LambdaUpdateWrapper<RoomDO>()

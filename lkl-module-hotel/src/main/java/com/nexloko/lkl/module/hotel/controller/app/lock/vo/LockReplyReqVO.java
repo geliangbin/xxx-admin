@@ -30,4 +30,7 @@ public class LockReplyReqVO {
 
     @Parameter(name = "content", description = "蓝牙回包内容", example = "B1680F9AA30004F4FFFFFFBC04FF150000031501", required = true)
     private String content;
+
+    @Schema(description = "客户端通过统一接口上报实际收发，旧接口仍返回原业务结果")
+    private Boolean unifiedLog;
 }

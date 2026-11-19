@@ -32,6 +32,12 @@ public class DeviceBindRoomRespVO {
     @Schema(description = "已绑定设备硬件版本，多个用、分隔；未知则空", example = "11")
     private String hardwareVersion;
 
+    @Schema(description = "本行展示广播的主门锁 MAC")
+    private String masterLockDeviceMac;
+
+    @Schema(description = "当前主门锁版本、电量和最近广播时间，仅门锁类型返回")
+    private LockBroadcastRespVO lockBroadcast;
+
     @Schema(description = "当前网关的唯一设备ID，仅设备类型7有值")
     private Long gatewayDeviceId;
 

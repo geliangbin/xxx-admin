@@ -31,8 +31,11 @@ public final class LockLogProtocolDecoder {
 
     private static final Pattern HEX_PACKET_PATTERN = Pattern.compile("(?i)(?:0x)?([0-9a-f]{8,})");
     private static final Pattern RESULT_CODE_PATTERN = Pattern.compile("(?i)(?:执行结果|结果码)[^()（）]{0,40}[（(]([0-9a-f]{2})[)）]");
-    private static final Pattern PHYSICAL_CODE_PATTERN = Pattern.compile("(?i)(?:物理动作模式|物理动作)[^()（）]{0,40}[（(]([0-9a-f]{2})[)）]");
+    private static final Pattern PHYSICAL_CODE_PATTERN = Pattern.compile(
+            "(?i)(?:物理动作模式|物理动作)[^()（），,\\r\\n]{0,40}[（(](?:0x)?([0-9a-f]{2})[)）]");
     private static final Pattern OPERATION_CODE_PATTERN = Pattern.compile("(?i)(?:操作模式|功能模式)[^()（）]{0,50}[（(]([0-9a-f]{2})[)）]");
+    private static final Pattern PHYSICAL_OPERATION_CODE_PATTERN = Pattern.compile(
+            "(?i)操作模式[^()（），,\\r\\n]{0,40}[（(](?:0x)?([0-9a-f]{2})[)）]");
 
     private static final Map<String, CodeName> PHYSICAL_ACTIONS;
     private static final Map<String, CodeName> B1_OPERATION_MODES;
@@ -55,8 +58,8 @@ public final class LockLogProtocolDecoder {
         put(physical, "09", "LOW_POWER_40_ALARM", "低于40%电量报警");
         put(physical, "0A", "LOW_POWER_20_ALARM", "低于20%电量报警");
         put(physical, "0B", "FAKE_LOCK_ALARM", "假锁预警");
-        put(physical, "0C", "CLUTCH_DELAY_CLOSE", "离合延时暂时关闭");
-        put(physical, "0D", "CLUTCH_AUTO_CLOSE", "离合自动关闭");
+        put(physical, "0C", "CLUTCH_DELAY_CLOSE", "离合延时关闭电机");
+        put(physical, "0D", "CLUTCH_AUTO_CLOSE", "离合自动关闭电机");
         put(physical, "0E", "CLUTCH_OPEN", "离合电机开启");
         put(physical, "0F", "DOOR_MAGNET_OPEN", "门磁开关舌-开");
         put(physical, "10", "DOOR_MAGNET_CLOSE", "门磁开关舌-关");
@@ -185,6 +188,111 @@ public final class LockLogProtocolDecoder {
     }
 
     private LockLogProtocolDecoder() {
+    }
+
+    /**
+     * 统一门锁日志列表和导出使用的指令名称。指令代码后缀按各自指令头解释，
+     * B1/B5 的操作模式从物理记录单独读取，B0 的功能模式由已核验的配对下发补充。
+     */
+    public static String displayCommandName(String commandCode, String rawHex, LogDO log) {
+        String head = normalizeCommand(commandCode);
+        if (head == null) return null;
+        String suffix = commandCode.length() == 4 ? normalizeHexByte(commandCode.substring(2)) : null;
+        String hex = UnifiedLockLogProtocol.packet(rawHex);
+        if (hex != null && !hex.startsWith(head)) hex = null;
+        return switch (head) {
+            case "A0", "A3" -> downlinkName(head);
+            case "A1", "A2", "A4" -> downlinkModeName(head, suffix, hex);
+            case "B0" -> executionReplyName(suffix);
+            case "B1", "B5" -> physicalRecordName(head, suffix, hex, log);
+            case "B2" -> configUploadName(suffix, hex);
+            case "B3" -> credentialUploadName(hex != null && hex.length() == 40
+                    ? UnifiedLockLogProtocol.byteAt(hex, 11)
+                    : normalizeHexByte(log == null ? null : log.getFunctionMode()));
+            case "B4" -> "网关执行回包（原指令未记录）";
+            default -> "未知指令 " + commandCode;
+        };
+    }
+
+    private static String downlinkName(String head) {
+        return switch (head) {
+            case "A0" -> "门锁对时";
+            case "A1" -> "门锁功能指令";
+            case "A2" -> "门锁设置指令";
+            case "A3" -> "升级卡指令";
+            case "A4" -> "开锁";
+            default -> null;
+        };
+    }
+
+    private static String downlinkModeName(String head, String mode, String hex) {
+        String name = downlinkName(head);
+        if (mode == null) return name + "（模式未记录）";
+        Map<String, CodeName> modes = switch (head) {
+            case "A1" -> A1_FUNCTION_MODES;
+            case "A2" -> A2_SETTING_MODES;
+            default -> A4_FUNCTION_MODES;
+        };
+        if ("A4".equals(head) && hex != null && hex.length() == 20 && !isOneOf(mode, "0D", "0E")) {
+            return "翼数网关不支持的A4开锁模式 " + mode;
+        }
+        if ("A2".equals(head) && hex != null && hex.length() == 38) {
+            if ("04".equals(mode)) {
+                return "设置卡凭证" + optionalBracket(credentialModeName(UnifiedLockLogProtocol.byteAt(hex, 9)));
+            }
+            if ("0C".equals(mode)) {
+                return "查询配置" + optionalBracket(configItemName(UnifiedLockLogProtocol.byteAt(hex, 14)));
+            }
+        }
+        return modeName(modes, mode, name + "未知模式");
+    }
+
+    private static String executionReplyName(String originalHead) {
+        if (originalHead == null) return "执行回包（原指令未记录）";
+        String name = downlinkName(originalHead);
+        if (name == null) return "执行回包（未知原指令 " + originalHead + "）";
+        return name + "执行回包" + (isOneOf(originalHead, "A1", "A2", "A4") ? "（模式未记录）" : "");
+    }
+
+    private static String physicalRecordName(String head, String actionCode, String hex, LogDO log) {
+        String operationCode = null;
+        int length = hex == null ? 0 : hex.length();
+        boolean b5 = "B5".equals(head);
+        if (length == 40 || (b5 && length > 40)) {
+            actionCode = UnifiedLockLogProtocol.byteAt(hex, 8);
+            operationCode = UnifiedLockLogProtocol.byteAt(hex, 14);
+        } else if (b5 && length >= 24) {
+            actionCode = UnifiedLockLogProtocol.byteAt(hex, 5);
+            operationCode = UnifiedLockLogProtocol.byteAt(hex, 6);
+        } else if (log != null) {
+            String text = joinText(log.getDescription(), log.getContentStr());
+            actionCode = firstNotBlank(actionCode, normalizeHexByte(log.getFunctionMode()),
+                    extractCode(PHYSICAL_CODE_PATTERN, text));
+            operationCode = extractCode(PHYSICAL_OPERATION_CODE_PATTERN, text);
+        }
+
+        String action = "FF".equals(actionCode) ? null : modeName(PHYSICAL_ACTIONS, actionCode, "未知物理动作");
+        String operation = "FF".equals(operationCode) ? null : modeName(B1_OPERATION_MODES, operationCode, "未知操作模式");
+        if (action != null && operation != null) return operation + " · " + action;
+        return firstNotBlank(action, operation, "物理记录（动作与操作模式未标明）");
+    }
+
+    private static String configUploadName(String mode, String hex) {
+        if (hex != null && hex.length() == 32 && !"A2".equals(UnifiedLockLogProtocol.byteAt(hex, 5))) {
+            return "配置信息上传（原指令头异常）";
+        }
+        return "配置信息上传" + optionalBracket(mode == null ? "模式未记录" : configItemName(mode));
+    }
+
+    private static String configItemName(String mode) {
+        String name = modeName(A2_SETTING_MODES, mode, "未知模式");
+        return name != null && name.startsWith("设置") ? name.substring(2) : name;
+    }
+
+    private static String modeName(Map<String, CodeName> modes, String code, String unknown) {
+        if (code == null) return null;
+        CodeName entry = modes.get(code);
+        return entry == null ? unknown + " " + code : entry.name;
     }
 
     /**
@@ -406,21 +514,20 @@ public final class LockLogProtocolDecoder {
     private static String credentialUploadName(String modeCode) {
         String normalized = normalizeHexByte(modeCode);
         if (StrUtil.isBlank(normalized)) return "凭证信息上传";
-        int value;
-        try {
-            value = Integer.parseInt(normalized, 16);
-        } catch (NumberFormatException ignored) {
-            return "凭证信息上传（未知权限及凭证方式）";
-        }
+        return "凭证信息上传" + optionalBracket(credentialModeName(normalized));
+    }
+
+    private static String credentialModeName(String modeCode) {
+        int value = Integer.parseInt(modeCode, 16);
         String permission = (value & 0x80) != 0 ? "应急权限" : "普通权限";
-        int credentialType = value & 0x7F;
-        String typeName;
-        if (credentialType == 0x01) typeName = "身份证凭证";
-        else if (credentialType == 0x02) typeName = "M1卡凭证";
-        else if (credentialType == 0x04) typeName = "密码凭证";
-        else if (credentialType == 0x08) typeName = "二维码凭证";
-        else typeName = "未知凭证类型";
-        return "凭证信息上传：" + permission + " / " + typeName;
+        String typeName = switch (value & 0x7F) {
+            case 0x01 -> "身份证凭证";
+            case 0x02 -> "M1卡凭证";
+            case 0x04 -> "密码凭证";
+            case 0x08 -> "二维码凭证";
+            default -> "未知凭证类型 " + modeCode;
+        };
+        return permission + " / " + typeName;
     }
 
     private static void decodeA4(DecodeResult out, LogDO log, String rawHex, String text) {
@@ -648,16 +755,19 @@ public final class LockLogProtocolDecoder {
         // 因此不能“找到第一个就返回”，应从所有候选中选择最长且最像完整协议包的 HEX。
         String[] candidates = new String[]{log.getContentStr(), log.getDescription(), log.getSendCmd(), log.getContent()};
         String command = normalizeCommand(log.getCmd());
+        // 旧日志可能同时保留实际回包和原下发指令，type=2 时优先取完整回包。
+        boolean preferReply = Integer.valueOf(2).equals(log.getType())
+                && command != null && command.matches("[AB][0-9A-F]");
         String best = null;
+        int bestPriority = -1;
         for (String candidate : candidates) {
             String hex = extractFirstHex(candidate);
             if (StrUtil.isBlank(hex)) continue;
-            boolean startsWithCommand = StrUtil.isNotBlank(command) && hex.startsWith(command);
-            boolean bestStartsWithCommand = StrUtil.isNotBlank(best) && StrUtil.isNotBlank(command) && best.startsWith(command);
-            if (best == null
-                    || startsWithCommand && !bestStartsWithCommand
-                    || startsWithCommand == bestStartsWithCommand && hex.length() > best.length()) {
+            int priority = preferReply && UnifiedLockLogProtocol.isCompleteReply(hex) ? 2 : 0;
+            if (StrUtil.isNotBlank(command) && hex.startsWith(command)) priority++;
+            if (priority > bestPriority || (priority == bestPriority && hex.length() > best.length())) {
                 best = hex;
+                bestPriority = priority;
             }
         }
         return best;
@@ -710,6 +820,8 @@ public final class LockLogProtocolDecoder {
 
     private static String physicalCodeFromName(String text) {
         if (StrUtil.isBlank(text)) return null;
+        if (StrUtil.containsIgnoreCase(text, "离合延时暂时关闭")) return "0C";
+        if (StrUtil.containsIgnoreCase(text, "离合自动关闭")) return "0D";
         for (Map.Entry<String, CodeName> entry : PHYSICAL_ACTIONS.entrySet()) {
             if (StrUtil.containsIgnoreCase(text, entry.getValue().name)) return entry.getKey();
         }

@@ -16,6 +16,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
+import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommDeviceNotifyDTO;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommOpenResponse;
 import com.nexloko.lkl.module.infra.dal.dataobject.job.JobDO;
@@ -738,10 +740,12 @@ public class BeancommDeviceOnlineStatusServiceImpl implements BeancommDeviceOnli
             return;
         }
 
+        boolean isDoorLock = DeviceTypeEnum.isDoorLock(device.getDeviceType())
+                || RoomDeviceBindRoleEnum.isMasterLock(bind.getBindRole());
         UpdateWrapper<DeviceDO> deviceUpdate = new UpdateWrapper<DeviceDO>()
                 .set(onlineStatus != null, "online_status", onlineStatus)
-                .set(StrUtil.isNotBlank(statusJson), "last_broadcast", statusJson)
-                .set("last_broadcast_time", now)
+                .set(!isDoorLock && StrUtil.isNotBlank(statusJson), "last_broadcast", statusJson)
+                .set(!isDoorLock, "last_broadcast_time", now)
                 .set("update_time", now)
                 .eq("id", device.getId())
                 .eq("deleted", false);
