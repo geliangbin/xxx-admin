@@ -17,6 +17,9 @@ import static com.nexloko.lkl.framework.common.util.date.DateUtils.FORMAT_YEAR_M
 @EqualsAndHashCode(callSuper = true)
 public class UnifiedLockLogPageReqVO extends PageParam {
 
+    /** Optional page-route capability; absent/false keeps the normal page response. */
+    private Boolean countOnly;
+
     private Long storeId;
     @Size(max = 50)
     private String room;

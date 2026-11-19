@@ -44,6 +44,11 @@ public class UnifiedLockLogController {
     @GetMapping("/unified-page")
     @PreAuthorize("@ss.hasPermission('lock:log:query')")
     public CommonResult<PageResult<UnifiedLockLogRespVO>> page(@Valid UnifiedLockLogPageReqVO request) {
+        // Keep the established route usable during rolling upgrades. Older clients
+        // receive the normal page; count-only requests reuse the exact same policy.
+        if (Boolean.TRUE.equals(request.getCountOnly())) {
+            return success(new PageResult<>(List.of(), lockLogs.count(request)));
+        }
         return success(lockLogs.page(request, 0));
     }
 
