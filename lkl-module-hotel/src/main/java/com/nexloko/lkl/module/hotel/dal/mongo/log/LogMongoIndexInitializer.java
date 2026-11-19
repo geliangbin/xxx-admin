@@ -159,6 +159,21 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                     .named("idx_lock_log_" + frame + "_prefix"));
         }
 
+        // Prefix equality must be followed by the LIST sort keys. observed_at is a separate
+        // range predicate and cannot stand in front of create_time/_id in this index.
+        // One array per index: combining send.prefixes and reply.prefixes is illegal in MongoDB.
+        for (String storeField : new String[]{"store_id", "storeId"}) {
+            for (String frame : new String[]{"send", "reply", "reply_b2"}) {
+                ensureIndex(new Index().on(storeField, Sort.Direction.ASC)
+                        .on("log_kind", Sort.Direction.ASC)
+                        .on(frame + ".prefixes", Sort.Direction.ASC)
+                        .on("create_time", Sort.Direction.DESC).on("_id", Sort.Direction.DESC)
+                        .partial(PartialIndexFilter.of(Criteria.where("log_kind").is("EXCHANGE")
+                                .and(frame + ".prefixes").exists(true)))
+                        .named("idx_lock_log_" + storeField + "_" + frame + "_prefix_sort"));
+            }
+        }
+
         // Bound compatibility scans by store, kind and the actual legacy timestamp.
         for (String storeField : new String[]{"store_id", "storeId"}) {
             ensureIndex(new Index().on(storeField, Sort.Direction.ASC)
