@@ -1,11 +1,22 @@
 package com.nexloko.lkl.module.hotel.service.lockinstalllog;
 
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLatestRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLogReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallSummaryRespVO;
 
 public interface LockInstallLogService {
 
     void reportLockInstallLog(LockInstallLogReqVO reqVO);
+
+    /**
+     * 获取最近一次门锁安装调试记录（按门店 + 房间 + MAC 精确匹配），用于页面回显。
+     *
+     * @param storeId     门店ID
+     * @param roomNickNum 房间号
+     * @param deviceMac   门锁MAC
+     * @return 回显结果；无历史记录时 hasRecord=false
+     */
+    LockInstallLatestRespVO getLatestInstallLog(Long storeId, String roomNickNum, String deviceMac);
 
     /**
      * 获取门店门锁安装调试汇总。

@@ -8,6 +8,7 @@ import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLatestRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLogReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallSummaryRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.lockinstalllog.LockInstallLogDO;
@@ -118,6 +119,37 @@ public class LockInstallLogServiceImpl implements LockInstallLogService {
         log.info("【上报门锁安装日志】写入成功: roomNickNum={}, testItemsCount={}, operator={}",
                 reqVO.getRoomNickNum(), reqVO.getTestItems().size(), operatorNickname);
 
+    }
+
+    @Override
+    public LockInstallLatestRespVO getLatestInstallLog(Long storeId, String roomNickNum, String deviceMac) {
+        LockInstallLatestRespVO resp = new LockInstallLatestRespVO();
+        resp.setHasRecord(false);
+        LockInstallLogDO logDO = lockInstallLogMongoRepository.selectLatestByStoreRoomMac(storeId, roomNickNum, deviceMac);
+        if (logDO == null) {
+            return resp;
+        }
+        resp.setHasRecord(true);
+        resp.setCreateTime(logDO.getCreateTime() == null ? null : logDO.getCreateTime().format(DATE_TIME_FORMATTER));
+        resp.setOperatorNickname(logDO.getOperatorNickname());
+        List<LockInstallLatestRespVO.TestItem> items = new ArrayList<>();
+        if (StrUtil.isNotBlank(logDO.getTestItemsJson())) {
+            try {
+                JSONArray arr = JSONUtil.parseArray(logDO.getTestItemsJson());
+                for (Object o : arr) {
+                    JSONObject obj = (JSONObject) o;
+                    items.add(new LockInstallLatestRespVO.TestItem(
+                            obj.getStr("tabType"),
+                            obj.getStr("testItem"),
+                            obj.getStr("testResult"),
+                            obj.getStr("testTime")));
+                }
+            } catch (Exception e) {
+                log.warn("【安装调试回显】解析 testItemsJson 失败: json={}", logDO.getTestItemsJson(), e);
+            }
+        }
+        resp.setTestItems(items);
+        return resp;
     }
 
     @Override
