@@ -164,6 +164,15 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
         // One array per index: combining send.prefixes and reply.prefixes is illegal in MongoDB.
         for (String storeField : new String[]{"store_id", "storeId"}) {
             for (String frame : new String[]{"send", "reply", "reply_b2"}) {
+                // Sequence equality and list ordering must share one compound index.
+                // The older message_time index orders by observed_at, not create_time/_id.
+                ensureIndex(new Index().on(storeField, Sort.Direction.ASC)
+                        .on("log_kind", Sort.Direction.ASC)
+                        .on(frame + ".message_id", Sort.Direction.ASC)
+                        .on("create_time", Sort.Direction.DESC).on("_id", Sort.Direction.DESC)
+                        .partial(PartialIndexFilter.of(Criteria.where("log_kind").is("EXCHANGE")
+                                .and(frame + ".message_id").exists(true)))
+                        .named("idx_lock_log_" + storeField + "_" + frame + "_sequence_sort"));
                 ensureIndex(new Index().on(storeField, Sort.Direction.ASC)
                         .on("log_kind", Sort.Direction.ASC)
                         .on(frame + ".prefixes", Sort.Direction.ASC)

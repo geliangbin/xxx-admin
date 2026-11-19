@@ -59,4 +59,29 @@ class UnifiedLockLogSearchTest {
         req.setCreateTime(new LocalDateTime[]{LocalDateTime.parse("2026-11-20T00:00:00"),LocalDateTime.parse("2026-11-19T23:59:59")});
         assertThrows(RuntimeException.class,()->service.count(req)); verifyNoInteractions(repository);
     }
+
+    @Test
+    void completeSequenceKeepsLeadingZerosEvenWhenOtherFieldsUseFuzzySearch() {
+        UnifiedLockLogPageReqVO req = new UnifiedLockLogPageReqVO(); req.setStoreId(7L);
+        req.setFuzzy(true); req.setMessageId(" 001321 ");
+        service.count(req); assertEquals("001321", req.getMessageId());
+        verify(repository).count(eq(req), eq(1L), eq(List.of(7L)), isNull());
+    }
+
+    @Test
+    void shortSequenceIsPaddedOnlyInExactModeAndHexInputIsNormalized() {
+        UnifiedLockLogPageReqVO exact = new UnifiedLockLogPageReqVO(); exact.setStoreId(7L);
+        exact.setMessageId("0x13ab"); service.count(exact); assertEquals("0013AB", exact.getMessageId());
+        UnifiedLockLogPageReqVO partial = new UnifiedLockLogPageReqVO(); partial.setStoreId(7L);
+        partial.setFuzzy(true); partial.setMessageId("13ab"); service.count(partial); assertEquals("13AB", partial.getMessageId());
+    }
+
+    @Test
+    void invalidSequenceIsRejectedBeforeAnyDatabaseQuery() {
+        for (String value : List.of("0013210", "12G321", "13-21")) {
+            UnifiedLockLogPageReqVO req = new UnifiedLockLogPageReqVO(); req.setStoreId(7L); req.setMessageId(value);
+            assertThrows(RuntimeException.class, () -> service.count(req));
+        }
+        verifyNoInteractions(repository);
+    }
 }

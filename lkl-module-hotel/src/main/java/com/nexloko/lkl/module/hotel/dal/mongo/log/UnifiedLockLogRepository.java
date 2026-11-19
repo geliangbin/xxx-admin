@@ -215,9 +215,22 @@ public class UnifiedLockLogRepository {
         List<ExchangeBranch> branches = new ArrayList<>();
         boolean exchangeFilters = hasExchangeFilters(req, prefix);
         boolean commandFilters = prefix != null || req.getSendCommandPrefix() != null || req.getReplyCommandPrefix() != null;
+        boolean serialFilter = req.getMessageId() != null;
         boolean exchangeOnly = "EXCHANGE".equals(req.getLogKind());
         for (Criteria scope : scopes(req, tenantId, stores)) {
-            if (req.getReplyCommandPrefix() == null) {
+            if (serialFilter) {
+                // Each arm starts with one sequence predicate and uses its own sort index.
+                // Keep the arms disjoint: a paired send/reply is one business group.
+                for (String serialSide : List.of("send", "reply", "reply_b2")) {
+                    if (req.getReplyCommandPrefix() == null) {
+                        branches.add(new ExchangeBranch(all(scope, currentCriteria(req, prefix, null, serialSide)), false, true));
+                    } else {
+                        for (String replySide : List.of("reply", "reply_b2")) {
+                            branches.add(new ExchangeBranch(all(scope, currentCriteria(req, prefix, replySide, serialSide)), false, true));
+                        }
+                    }
+                }
+            } else if (req.getReplyCommandPrefix() == null) {
                 addTimedExchangeBranches(branches, req, all(scope, currentCriteria(req, prefix)), false, exchangeOnly);
             } else {
                 // Disjoint reply arms each have a single prefix equality and a usable sort index.
@@ -251,7 +264,7 @@ public class UnifiedLockLogRepository {
             } else {
                 // hitSide already enforces the actual frame time. With a selective wire predicate,
                 // keep one compatibility cursor instead of repeating the same scan for four dates.
-                if (commandFilters) branches.add(new ExchangeBranch(oldExchange, true, true));
+                if (commandFilters || serialFilter) branches.add(new ExchangeBranch(oldExchange, true, true));
                 else addTimedExchangeBranches(branches, req, oldExchange, true, true);
                 if (!"PAIRED".equals(req.getPairStatus())
                         && (req.getSendCommandPrefix() == null || req.getReplyCommandPrefix() == null)) {
@@ -262,7 +275,7 @@ public class UnifiedLockLogRepository {
         }
         // Do not union selective command branches back into one large OR: that hides their
         // independent prefix bounds and makes sparse/empty searches scan the entire store again.
-        return commandFilters ? branches : compactExchangeBranches(branches);
+        return commandFilters || serialFilter ? branches : compactExchangeBranches(branches);
     }
 
     private List<ExchangeBranch> compactExchangeBranches(List<ExchangeBranch> branches) {
@@ -363,6 +376,10 @@ public class UnifiedLockLogRepository {
     }
 
     private Criteria currentCriteria(UnifiedLockLogPageReqVO req, String prefix, String replySide) {
+        return currentCriteria(req, prefix, replySide, null);
+    }
+
+    private Criteria currentCriteria(UnifiedLockLogPageReqVO req, String prefix, String replySide, String serialSide) {
         List<Criteria> alternatives = new ArrayList<>();
         if (!"BROADCAST".equals(req.getLogKind())) {
             List<Criteria> filters = currentMetadata(req, "EXCHANGE");
@@ -373,8 +390,18 @@ public class UnifiedLockLogRepository {
                 filters.add(Criteria.where(side + ".prefixes").is(req.getReplyCommandPrefix()));
                 if ("reply_b2".equals(side)) filters.add(Criteria.where("reply.prefixes").ne(req.getReplyCommandPrefix()));
             }
-            if (req.getMessageId() != null) filters.add(any(serialCriteria("send.message_id", req),
-                    serialCriteria("reply.message_id", req), serialCriteria("reply_b2.message_id", req)));
+            if (req.getMessageId() != null) {
+                if (serialSide == null) {
+                    filters.add(any(serialCriteria("send.message_id", req), serialCriteria("reply.message_id", req),
+                            serialCriteria("reply_b2.message_id", req)));
+                } else {
+                    filters.add(serialCriteria(serialSide + ".message_id", req));
+                    for (String previous : List.of("send", "reply", "reply_b2")) {
+                        if (previous.equals(serialSide)) break;
+                        filters.add(new Criteria().norOperator(serialCriteria(previous + ".message_id", req)));
+                    }
+                }
+            }
             switch (Objects.toString(req.getPairStatus(), "")) {
                 case "PAIRED" -> filters.add(all(Criteria.where("send").exists(true), replyPresence(true)));
                 case "NO_REPLY" -> filters.add(all(Criteria.where("send").exists(true), replyPresence(false)));
@@ -420,6 +447,7 @@ public class UnifiedLockLogRepository {
 
     private Criteria historicalCommandCriteria(UnifiedLockLogPageReqVO req, String prefix) {
         List<Criteria> filters = new ArrayList<>();
+        if (req.getMessageId() != null) filters.add(UnifiedLockLogSequenceCriteria.frames(req.getMessageId(), partialSerial(req)));
         if (req.getSendCommandPrefix() != null)
             filters.add(UnifiedLockLogCommandCriteria.frame("send", req.getSendCommandPrefix()));
         if (req.getReplyCommandPrefix() != null) filters.add(any(
@@ -439,6 +467,7 @@ public class UnifiedLockLogRepository {
 
     private Criteria legacyCommandCriteria(UnifiedLockLogPageReqVO req, String prefix) {
         List<Criteria> filters = new ArrayList<>();
+        if (req.getMessageId() != null) filters.add(UnifiedLockLogSequenceCriteria.legacy(req.getMessageId(), partialSerial(req)));
         for (String code : new String[]{req.getSendCommandPrefix(), req.getReplyCommandPrefix(), prefix}) {
             if (code != null) filters.add(UnifiedLockLogCommandCriteria.legacy(code));
         }
