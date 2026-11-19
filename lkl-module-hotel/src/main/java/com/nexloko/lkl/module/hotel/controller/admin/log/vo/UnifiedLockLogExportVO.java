@@ -45,7 +45,7 @@ public class UnifiedLockLogExportVO {
     private String protocol;
     @ExcelProperty("固件版本")
     private String firmware;
-    @ExcelProperty("硬件版本")
+    @ExcelProperty("硬件型号")
     private String hardware;
     @ExcelProperty("电量(%)")
     private Integer power;

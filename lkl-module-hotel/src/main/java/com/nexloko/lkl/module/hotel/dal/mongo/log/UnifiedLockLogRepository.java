@@ -10,9 +10,11 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.UnifiedLockLogWindow
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.service.log.LockLogProtocolDecoder;
 import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogProtocol;
+import com.nexloko.lkl.module.hotel.service.log.LockLogTenantPolicy;
 import org.bson.BsonType;
 import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -62,6 +64,12 @@ public class UnifiedLockLogRepository {
     private MongoTemplate mongoTemplate;
     @Resource
     private LogMongoRepository legacy;
+    @Resource
+    private LockLogTenantPolicy tenantPolicy;
+    @Value("${lkl.lock-log.query-max-time-ms:5000}")
+    private long queryMaxTimeMs = 5000;
+    @Value("${lkl.lock-log.count-max-time-ms:15000}")
+    private long countMaxTimeMs = 15000;
 
     public Document insertBroadcast(Document document) {
         try {
@@ -163,7 +171,7 @@ public class UnifiedLockLogRepository {
             return new PageResult<>(List.of(), 0L);
         }
         if ("BROADCAST".equals(req.getLogKind())) {
-            return new BroadcastLockLogReader(mongoTemplate, legacy)
+            return new BroadcastLockLogReader(mongoTemplate, legacy, queryMaxTimeMs, countMaxTimeMs)
                     .page(req, broadcastBranches(req, tenantId, stores), exportLimit, this::toView);
         }
         return exchangePage(req, prefix, exchangeBranches(req, tenantId, stores, prefix), exportLimit);
@@ -175,7 +183,7 @@ public class UnifiedLockLogRepository {
             return new UnifiedLockLogWindowRespVO(List.of(), false);
         }
         if ("BROADCAST".equals(req.getLogKind())) {
-            return new BroadcastLockLogReader(mongoTemplate, legacy)
+            return new BroadcastLockLogReader(mongoTemplate, legacy, queryMaxTimeMs, countMaxTimeMs)
                     .window(req, broadcastBranches(req, tenantId, stores), this::toView);
         }
         int size = req.getPageSize();
@@ -184,88 +192,127 @@ public class UnifiedLockLogRepository {
                 exchangeBranches(req, tenantId, stores, prefix), offset, size + 1), size);
     }
 
+    /** Accurate business-group count; never reads or renders an extra page. */
+    public long count(UnifiedLockLogPageReqVO req, Long tenantId, Collection<Long> stores, String prefix) {
+        if (stores.isEmpty()) return 0L;
+        if ("BROADCAST".equals(req.getLogKind())) {
+            return new BroadcastLockLogReader(mongoTemplate, legacy, queryMaxTimeMs, countMaxTimeMs)
+                    .count(broadcastBranches(req, tenantId, stores));
+        }
+        long total = 0;
+        for (ExchangeBranch branch : exchangeBranches(req, tenantId, stores, prefix)) {
+            total += countBranch(req, prefix, branch, total, 0);
+        }
+        return total;
+    }
+
     private List<ExchangeBranch> exchangeBranches(UnifiedLockLogPageReqVO req, Long tenantId,
                                                   Collection<Long> stores, String prefix) {
-        Criteria currentScope = scope(req, tenantId, stores, false);
-        Criteria historicalScope = scope(req, tenantId, stores);
-        Criteria currentQuery = currentCriteria(req, prefix);
-        boolean exchangeFilters = hasExchangeFilters(req, prefix);
-        boolean unifiedExchangeOnly = "EXCHANGE".equals(req.getLogKind());
         List<ExchangeBranch> branches = new ArrayList<>();
-        branches.add(new ExchangeBranch(all(currentScope, currentQuery), false, unifiedExchangeOnly));
-        // An import may have tenantId or storeId instead of the canonical fields.
-        branches.add(new ExchangeBranch(all(historicalScope, currentQuery,
-                any(Criteria.where("tenant_id").ne(tenantId), Criteria.where("store_id").nin(stores))),
-                false, unifiedExchangeOnly));
-        if (req.getLogKind() == null && !exchangeFilters) {
-            branches.add(new ExchangeBranch(all(historicalScope, legacyCriteria(req, true)), false, false));
-        }
-
-        Criteria oldExchange = oldExchangeCriteria(req);
-        List<Criteria> wireBranches = new ArrayList<>();
-        if (!exchangeFilters) {
-            // A legacy frame or an old unpaired document yields exactly one row.
-            branches.add(new ExchangeBranch(all(historicalScope, oldExchange,
-                    any(Criteria.where("send").exists(false), replyPresence(false))), false, true));
-            wireBranches.add(all(historicalScope, oldExchange, Criteria.where("send").exists(true), replyPresence(true)));
-            Criteria legacyExchange = all(historicalScope, legacyCriteria(req, false, false));
-            if (hasRange(req)) {
-                Criteria primaryTime = timeRange("create_time", req.getCreateTime());
-                Criteria aliasTime = timeRange("createTime", req.getCreateTime());
-                branches.add(new ExchangeBranch(all(legacyExchange, primaryTime), false, false));
-                branches.add(new ExchangeBranch(all(legacyExchange,
-                        Criteria.where("create_time").exists(false), aliasTime), false, false));
-                // Imports with a textual or numeric primary timestamp and a BSON date
-                // in createTime still require the decoder to check the primary value.
-                wireBranches.add(all(legacyExchange, aliasTime, new Criteria().norOperator(
-                        Criteria.where("create_time").is(null), Criteria.where("create_time").type(BsonType.DATE_TIME.getValue()))));
+        boolean exchangeFilters = hasExchangeFilters(req, prefix);
+        boolean exchangeOnly = "EXCHANGE".equals(req.getLogKind());
+        for (Criteria scope : scopes(req, tenantId, stores)) {
+            addTimedExchangeBranches(branches, req, all(scope, currentCriteria(req, prefix)), false, exchangeOnly);
+            if (req.getLogKind() == null && !exchangeFilters) {
+                branches.add(new ExchangeBranch(all(scope, legacyCriteria(req, true)), false, false));
+            }
+            Criteria oldExchange = all(scope, oldExchangeCriteria(req));
+            if (!exchangeFilters) {
+                addTimedExchangeBranches(branches, req, all(oldExchange,
+                        any(Criteria.where("send").exists(false), replyPresence(false))), false, true);
+                addTimedExchangeBranches(branches, req, all(oldExchange,
+                        Criteria.where("send").exists(true), replyPresence(true)), true, true);
+                Criteria legacyExchange = all(scope, legacyCriteria(req, false, false));
+                if (hasRange(req)) {
+                    branches.add(new ExchangeBranch(all(legacyExchange,
+                            timeRange("create_time", req.getCreateTime())), false, false));
+                    branches.add(new ExchangeBranch(all(legacyExchange,
+                            Criteria.where("create_time").exists(false), timeRange("createTime", req.getCreateTime())), false, false));
+                    branches.add(new ExchangeBranch(all(legacyExchange, timeRange("createTime", req.getCreateTime()),
+                            new Criteria().norOperator(Criteria.where("create_time").is(null),
+                                    Criteria.where("create_time").type(BsonType.DATE_TIME.getValue()))), true, false));
+                } else {
+                    branches.add(new ExchangeBranch(legacyExchange, false, false));
+                }
             } else {
-                branches.add(new ExchangeBranch(legacyExchange, false, false));
-            }
-        } else {
-            wireBranches.add(all(historicalScope, oldExchange));
-            // Legacy single-frame documents cannot satisfy a paired or two-sided query.
-            if (!"PAIRED".equals(req.getPairStatus())
-                    && (req.getSendCommandPrefix() == null || req.getReplyCommandPrefix() == null)) {
-                wireBranches.add(all(historicalScope, legacyCriteria(req, false)));
+                addTimedExchangeBranches(branches, req, oldExchange, true, true);
+                if (!"PAIRED".equals(req.getPairStatus())
+                        && (req.getSendCommandPrefix() == null || req.getReplyCommandPrefix() == null)) {
+                    branches.add(new ExchangeBranch(all(scope, legacyCriteria(req, false)), true, false));
+                }
             }
         }
-        wireBranches.forEach(criteria -> branches.add(new ExchangeBranch(criteria, true, false)));
-        return branches;
+        return compactExchangeBranches(branches);
+    }
+
+    private List<ExchangeBranch> compactExchangeBranches(List<ExchangeBranch> branches) {
+        if (branches.size() <= 1) return branches;
+        // Keep the indexed canonical head first. Union disjoint compatibility
+        // predicates on the server instead of opening a cursor for every variant.
+        List<ExchangeBranch> compact = new ArrayList<>();
+        compact.add(branches.get(0));
+        for (boolean wire : List.of(false, true)) {
+            List<Criteria> rest = branches.subList(1, branches.size()).stream()
+                    .filter(branch -> branch.wireCheck() == wire).map(ExchangeBranch::criteria).toList();
+            if (!rest.isEmpty()) compact.add(new ExchangeBranch(any(rest.toArray(Criteria[]::new)), wire, false));
+        }
+        return compact;
+    }
+
+    private void addTimedExchangeBranches(List<ExchangeBranch> branches, UnifiedLockLogPageReqVO req,
+                                          Criteria criteria, boolean wireCheck, boolean exchangeOnly) {
+        if (!exchangeOnly || !hasRange(req)) {
+            branches.add(new ExchangeBranch(criteria, wireCheck, exchangeOnly));
+            return;
+        }
+        // The common path has a bounded create_time scan and can use the stable sort index.
+        Criteria time = timeRange("create_time", req.getCreateTime());
+        branches.add(new ExchangeBranch(all(criteria, time), wireCheck, true));
+        // A send/reply may arrive out of order or span the range boundary. Keep these
+        // disjoint branches and constrain EACH to one frame-time index, never drop them.
+        List<Criteria> previousHits = new ArrayList<>();
+        for (String side : List.of("send", "reply", "reply_b2")) {
+            if (("SEND".equals(req.getMatchSide()) && !"send".equals(side))
+                    || ("REPLY".equals(req.getMatchSide()) && "send".equals(side))) continue;
+            Criteria hit = all(Criteria.where(side).exists(true), timeRange(side + ".observed_at", req.getCreateTime()));
+            List<Criteria> filters = new ArrayList<>(List.of(criteria, new Criteria().norOperator(time), hit));
+            if (!previousHits.isEmpty()) filters.add(new Criteria().norOperator(previousHits.toArray(Criteria[]::new)));
+            branches.add(new ExchangeBranch(all(filters.toArray(Criteria[]::new)), wireCheck, true));
+            previousHits.add(hit);
+        }
     }
 
     private List<BroadcastLockLogReader.Branch> broadcastBranches(UnifiedLockLogPageReqVO req, Long tenantId,
                                                                   Collection<Long> stores) {
-        Criteria scope = scope(req, tenantId, stores);
+        List<BroadcastLockLogReader.Branch> branches = new ArrayList<>();
         Criteria primaryTime = hasRange(req) ? timeRange("create_time", req.getCreateTime())
                 : Criteria.where("create_time").exists(true);
-        Criteria legacy = all(scope, legacyCriteria(req, true, false));
-        Criteria legacyPrimary = all(legacy, primaryTime);
-        Criteria legacyFallback = all(legacy, new Criteria().norOperator(primaryTime));
-        if (hasRange(req)) {
-            legacyFallback = all(legacyFallback, timeRange("createTime", req.getCreateTime()));
+        for (Criteria scope : scopes(req, tenantId, stores)) {
+            Criteria legacy = all(scope, legacyCriteria(req, true, false));
+            branches.add(new BroadcastLockLogReader.Branch(all(scope, currentCriteria(req, null)), "create_time", false));
+            branches.add(new BroadcastLockLogReader.Branch(all(legacy, primaryTime), "create_time", true));
+            Criteria fallback = all(legacy, new Criteria().norOperator(primaryTime));
+            if (hasRange(req)) fallback = all(fallback, timeRange("createTime", req.getCreateTime()));
+            branches.add(new BroadcastLockLogReader.Branch(fallback, "createTime", true));
         }
-        return List.of(
-                new BroadcastLockLogReader.Branch(all(scope, currentCriteria(req, null)), "create_time", false),
-                new BroadcastLockLogReader.Branch(legacyPrimary, "create_time", true),
-                new BroadcastLockLogReader.Branch(legacyFallback, "createTime", true));
+        if (branches.size() <= 1) return branches;
+        List<BroadcastLockLogReader.Branch> compact = new ArrayList<>();
+        compact.add(branches.get(0));
+        for (String field : List.of("create_time", "createTime")) {
+            List<Criteria> rest = branches.subList(1, branches.size()).stream()
+                    .filter(branch -> field.equals(branch.dateField())).map(BroadcastLockLogReader.Branch::criteria).toList();
+            if (!rest.isEmpty()) compact.add(new BroadcastLockLogReader.Branch(any(rest.toArray(Criteria[]::new)), field, true));
+        }
+        return compact;
     }
 
-    private Criteria scope(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores) {
-        return scope(req, tenant, stores, true);
-    }
-
-    private Criteria scope(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores, boolean aliases) {
+    /** Disjoint store branches allow each store/time index to be bounded independently. */
+    private List<Criteria> scopes(UnifiedLockLogPageReqVO req, Long tenant, Collection<Long> stores) {
         List<Criteria> filters = new ArrayList<>();
         filters.add(Criteria.where("deleted").ne(true));
-        if (aliases) {
+        if (tenantPolicy.isEnabled()) {
             filters.add(any(Criteria.where("tenant_id").is(tenant), Criteria.where("tenantId").is(tenant),
-                    // IDs in h_store are globally unique. Pre-migration documents may have no tenant field.
                     all(Criteria.where("tenant_id").is(null), Criteria.where("tenantId").is(null))));
-            filters.add(any(Criteria.where("store_id").in(stores), Criteria.where("storeId").in(stores)));
-        } else {
-            filters.add(Criteria.where("tenant_id").is(tenant));
-            filters.add(Criteria.where("store_id").in(stores));
         }
         if (hasText(req.getRoom())) {
             String room = req.getRoom().trim();
@@ -281,15 +328,14 @@ public class UnifiedLockLogRepository {
                 String endpoint = fullMac ? "$" : "";
                 Criteria currentMac = fullMac ? Criteria.where("deviceMac").is(mac)
                         : Criteria.where("deviceMac").regex(start + mac);
-                filters.add(!aliases ? currentMac : any(currentMac,
-                        all(Criteria.where("log_kind").exists(false),
-                                any(Criteria.where("deviceMac").regex(start + legacyMac + endpoint, "i"),
-                                        Criteria.where("device_mac").regex(start + legacyMac + endpoint, "i")))));
-            } else {
-                filters.add(Criteria.where("deviceMac").is(mac));
-            }
+                filters.add(any(currentMac, all(Criteria.where("log_kind").exists(false),
+                        any(Criteria.where("deviceMac").regex(start + legacyMac + endpoint, "i"),
+                                Criteria.where("device_mac").regex(start + legacyMac + endpoint, "i")))));
+            } else filters.add(Criteria.where("deviceMac").is(mac));
         }
-        return all(filters.toArray(Criteria[]::new));
+        Criteria common = all(filters.toArray(Criteria[]::new));
+        return List.of(all(common, Criteria.where("store_id").in(stores)),
+                all(common, Criteria.where("storeId").in(stores), Criteria.where("store_id").nin(stores)));
     }
 
     private Criteria currentCriteria(UnifiedLockLogPageReqVO req, String prefix) {
@@ -404,14 +450,7 @@ public class UnifiedLockLogRepository {
         long total = 0;
         List<ExchangeBranch> matched = new ArrayList<>();
         for (ExchangeBranch branch : branches) {
-            long count;
-            if (branch.wireCheck()) {
-                count = countCompatible(req, prefix, branch.criteria(), total, exportLimit);
-            } else {
-                Query query = Query.query(branch.criteria());
-                if (exportLimit > 0) query.limit((int) (exportLimit - total + 1));
-                count = mongoTemplate.count(query, COLLECTION_NAME);
-            }
+            long count = countBranch(req, prefix, branch, total, exportLimit);
             if (count > 0) matched.add(branch);
             total += count;
             if (exportLimit > 0 && total > exportLimit) return new PageResult<>(List.of(), total);
@@ -430,16 +469,26 @@ public class UnifiedLockLogRepository {
         return new PageResult<>(mergeExchangePage(req, prefix, matched, offset, size), total);
     }
 
+    private long countBranch(UnifiedLockLogPageReqVO req, String prefix, ExchangeBranch branch,
+                              long previous, int exportLimit) {
+        if (branch.wireCheck()) return countCompatible(req, prefix, branch, previous, exportLimit);
+        Query query = Query.query(branch.criteria()).maxTimeMsec(countMaxTimeMs);
+        if (exportLimit > 0) query.limit((int) (exportLimit - previous + 1));
+        return mongoTemplate.count(query, COLLECTION_NAME);
+    }
+
     private Query exchangeReadQuery(ExchangeBranch branch) {
-        Query query = Query.query(branch.criteria()).with(PAGE_SORT);
+        Query query = Query.query(branch.criteria()).with(PAGE_SORT).maxTimeMsec(queryMaxTimeMs);
         if (branch.projectUnifiedFields()) UNIFIED_EXCHANGE_FIELDS.forEach(query.fields()::include);
         return query;
     }
 
-    private long countCompatible(UnifiedLockLogPageReqVO req, String prefix, Criteria filters, long direct,
+    private long countCompatible(UnifiedLockLogPageReqVO req, String prefix, ExchangeBranch branch, long direct,
                                   int exportLimit) {
         long count = 0;
-        try (var docs = mongoTemplate.stream(Query.query(filters), Document.class, COLLECTION_NAME)) {
+        Query query = Query.query(branch.criteria()).maxTimeMsec(countMaxTimeMs).cursorBatchSize(256);
+        if (branch.projectUnifiedFields()) UNIFIED_EXCHANGE_FIELDS.forEach(query.fields()::include);
+        try (var docs = mongoTemplate.stream(query, Document.class, COLLECTION_NAME)) {
             while (docs.hasNext()) {
                 for (UnifiedLockLogRespVO group : historicalGroups(docs.next(), false)) {
                     if (matchesGroup(group, req, prefix)) count++;
@@ -452,12 +501,20 @@ public class UnifiedLockLogRepository {
 
     private List<UnifiedLockLogRespVO> mergeExchangePage(UnifiedLockLogPageReqVO req, String prefix,
                                                          List<ExchangeBranch> branches, long offset, int size) {
+        return mergeExchangePage(req, prefix, branches, offset, size, true);
+    }
+
+    private List<UnifiedLockLogRespVO> mergeExchangePage(UnifiedLockLogPageReqVO req, String prefix,
+                                                         List<ExchangeBranch> branches, long offset, int size,
+                                                         boolean useFloor) {
         PriorityQueue<ExchangeHead> heads = new PriorityQueue<>((left, right) -> comparePageKeys(right.doc(), left.doc()));
         List<CloseableIterator<Document>> cursors = new ArrayList<>();
         List<UnifiedLockLogRespVO> rows = new ArrayList<>();
+        Date floor = useFloor ? exchangePageFloor(branches, offset + size) : null;
         try {
             for (ExchangeBranch branch : branches) {
                 Query query = exchangeReadQuery(branch).cursorBatchSize(Math.min(size, 128));
+                if (floor != null) query.addCriteria(Criteria.where("create_time").gte(floor));
                 long maximum = offset + size;
                 if (!branch.wireCheck() && maximum <= Integer.MAX_VALUE) query.limit((int) maximum);
                 CloseableIterator<Document> docs = mongoTemplate.stream(query, Document.class, COLLECTION_NAME);
@@ -484,10 +541,31 @@ public class UnifiedLockLogRepository {
                     heads.add(new ExchangeHead(head.branch(), head.docs(), head.docs().next()));
                 }
             }
-            return rows;
         } finally {
             cursors.forEach(CloseableIterator::close);
         }
+        // Replies/deletions may change a filter between probe and read. Retry once
+        // without the bound when the candidates no longer fill the requested window.
+        if (floor != null && rows.size() < size) return mergeExchangePage(req, prefix, branches, offset, size, false);
+        return rows;
+    }
+
+    /**
+     * If the first disjoint branch already supplies K groups, the global top K
+     * cannot contain a record older than its Kth key. Probe only sort keys, cap
+     * memory, and push that inclusive date bound into every remaining branch.
+     * Equal-time IDs are retained so BSON ID types and split groups remain correct.
+     */
+    private Date exchangePageFloor(List<ExchangeBranch> branches, long needed) {
+        if (branches.isEmpty() || needed < 1 || needed > 2000) return null;
+        ExchangeBranch first = branches.get(0);
+        if (first.wireCheck() || !first.projectUnifiedFields()) return null;
+        Query probe = Query.query(first.criteria()).with(PAGE_SORT).limit((int) needed).maxTimeMsec(queryMaxTimeMs);
+        probe.fields().include("_id").include("create_time");
+        List<Document> keys = mongoTemplate.find(probe, Document.class, COLLECTION_NAME);
+        if (keys.size() < needed) return null;
+        Object value = keys.get(keys.size() - 1).get("create_time");
+        return value instanceof Date date ? date : null;
     }
 
     private int comparePageKeys(Document left, Document right) {

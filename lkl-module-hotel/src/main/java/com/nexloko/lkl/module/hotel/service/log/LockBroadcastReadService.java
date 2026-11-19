@@ -37,6 +37,8 @@ public class LockBroadcastReadService {
     private RoomDeviceBindMapper bindMapper;
     @Resource
     private UserStoreService userStoreService;
+    @Resource
+    private LockLogTenantPolicy tenantPolicy;
 
     public record Target(Long storeId, Long roomId, String roomNum, String roomNickNum,
                          RoomDeviceBindDO binding, DeviceDO device) {
@@ -70,8 +72,8 @@ public class LockBroadcastReadService {
         Map<Long, Long> tenants = new HashMap<>();
         if (!storeIds.isEmpty()) {
             for (StoreDO store : storeMapper.selectBatchIds(storeIds)) {
-                if (store.getTenantId() != null) {
-                    tenants.put(store.getId(), store.getTenantId().longValue());
+                if (store.getTenantId() != null || !tenantPolicy.isEnabled()) {
+                    tenants.put(store.getId(), tenantPolicy.storageTenantId(store.getTenantId()));
                 }
             }
         }

@@ -159,6 +159,27 @@ public class LogMongoIndexInitializer implements ApplicationRunner {
                     .named("idx_lock_log_" + frame + "_prefix"));
         }
 
+        // Bound compatibility scans by store, kind and the actual legacy timestamp.
+        for (String storeField : new String[]{"store_id", "storeId"}) {
+            ensureIndex(new Index().on(storeField, Sort.Direction.ASC)
+                    .on("log_kind", Sort.Direction.ASC).on("createTime", Sort.Direction.DESC)
+                    .on("_id", Sort.Direction.DESC)
+                    .partial(PartialIndexFilter.of(Criteria.where("createTime").exists(true)))
+                    .named("idx_lock_log_" + storeField + "_kind_alias_time"));
+        }
+        // Imported storeId records need the same frame-time path as canonical stores.
+        for (String frame : new String[]{"send", "reply", "reply_b2"}) {
+            String at = frame + ".observed_at";
+            ensureIndex(new Index().on("storeId", Sort.Direction.ASC).on("log_kind", Sort.Direction.ASC)
+                    .on(at, Sort.Direction.DESC)
+                    .partial(PartialIndexFilter.of(Criteria.where(at).exists(true)))
+                    .named("idx_lock_log_alias_" + frame + "_observed_at"));
+        }
+        // An unconstrained tenant prefix cannot support the no-tenant source query sort.
+        ensureIndex(new Index().on("store_id", Sort.Direction.ASC).on("log_kind", Sort.Direction.ASC)
+                .on("source_client", Sort.Direction.ASC).on("create_time", Sort.Direction.DESC)
+                .on("_id", Sort.Direction.DESC).named("idx_lock_log_store_kind_source_time_id"));
+
         ensureIndex(new Index()
                 .on("tenant_id", Sort.Direction.ASC)
                 .on("store_id", Sort.Direction.ASC)

@@ -53,6 +53,12 @@ public class UnifiedLockLogController {
         return success(lockLogs.window(request));
     }
 
+    @GetMapping("/unified-count")
+    @PreAuthorize("@ss.hasPermission('lock:log:query')")
+    public CommonResult<Long> count(@Valid UnifiedLockLogPageReqVO request) {
+        return success(lockLogs.count(request));
+    }
+
     @GetMapping("/unified-export-excel")
     @PreAuthorize("@ss.hasPermission('lock:log:export')")
     @ApiAccessLog(operateType = EXPORT)

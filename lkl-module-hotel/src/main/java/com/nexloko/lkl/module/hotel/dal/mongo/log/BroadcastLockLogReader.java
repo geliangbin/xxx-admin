@@ -36,10 +36,23 @@ final class BroadcastLockLogReader {
 
     private final MongoTemplate mongoTemplate;
     private final LogMongoRepository legacy;
+    private final long queryMaxTimeMs;
+    private final long countMaxTimeMs;
 
-    BroadcastLockLogReader(MongoTemplate mongoTemplate, LogMongoRepository legacy) {
+    BroadcastLockLogReader(MongoTemplate mongoTemplate, LogMongoRepository legacy,
+                           long queryMaxTimeMs, long countMaxTimeMs) {
         this.mongoTemplate = mongoTemplate;
         this.legacy = legacy;
+        this.queryMaxTimeMs = queryMaxTimeMs;
+        this.countMaxTimeMs = countMaxTimeMs;
+    }
+
+    long count(List<Branch> branches) {
+        long total = 0;
+        for (Branch branch : branches) {
+            total += mongoTemplate.count(Query.query(branch.criteria()).maxTimeMsec(countMaxTimeMs), COLLECTION_NAME);
+        }
+        return total;
     }
 
     UnifiedLockLogWindowRespVO window(UnifiedLockLogPageReqVO req, List<Branch> branches,
@@ -54,7 +67,7 @@ final class BroadcastLockLogReader {
         long total = 0;
         List<Branch> matching = new ArrayList<>();
         for (Branch branch : branches) {
-            Query countQuery = Query.query(branch.criteria());
+            Query countQuery = Query.query(branch.criteria()).maxTimeMsec(countMaxTimeMs);
             if (exportLimit > 0) {
                 countQuery.limit((int) (exportLimit - total + 1));
             }
@@ -85,21 +98,29 @@ final class BroadcastLockLogReader {
     }
 
     private Query readQuery(Branch branch) {
-        Query query = Query.query(branch.criteria())
+        Query query = Query.query(branch.criteria()).maxTimeMsec(queryMaxTimeMs)
                 .with(Sort.by(Sort.Order.desc(branch.dateField()), Sort.Order.desc("_id")));
         DISPLAY_FIELDS.forEach(query.fields()::include);
-        (branch.legacy() ? LEGACY_FIELDS : CURRENT_FIELDS).forEach(query.fields()::include);
+        CURRENT_FIELDS.forEach(query.fields()::include);
+        if (branch.legacy()) LEGACY_FIELDS.forEach(query.fields()::include);
         return query;
     }
 
     private List<UnifiedLockLogRespVO> merge(List<Branch> branches, long offset, int size,
                                              Function<Document, UnifiedLockLogRespVO> toView) {
+        return merge(branches, offset, size, toView, true);
+    }
+
+    private List<UnifiedLockLogRespVO> merge(List<Branch> branches, long offset, int size,
+                                             Function<Document, UnifiedLockLogRespVO> toView, boolean useFloor) {
         PriorityQueue<Head> heads = new PriorityQueue<>((left, right) -> compare(right, left));
         List<CloseableIterator<Document>> cursors = new ArrayList<>();
         List<UnifiedLockLogRespVO> rows = new ArrayList<>();
+        Date floor = useFloor ? pageFloor(branches, offset + size) : null;
         try {
             for (Branch branch : branches) {
                 Query query = readQuery(branch).cursorBatchSize(Math.min(128, size));
+                if (floor != null) query.addCriteria(Criteria.where(branch.dateField()).gte(floor));
                 long branchLimit = offset + size;
                 if (branchLimit <= Integer.MAX_VALUE) {
                     query.limit((int) branchLimit);
@@ -120,10 +141,23 @@ final class BroadcastLockLogReader {
                     heads.add(new Head(head.branch(), head.cursor(), head.cursor().next()));
                 }
             }
-            return rows;
         } finally {
             cursors.forEach(CloseableIterator::close);
         }
+        if (floor != null && rows.size() < size) return merge(branches, offset, size, toView, false);
+        return rows;
+    }
+
+    private Date pageFloor(List<Branch> branches, long needed) {
+        if (branches.isEmpty() || needed < 1 || needed > 2000) return null;
+        Branch first = branches.get(0);
+        Query probe = Query.query(first.criteria()).with(Sort.by(Sort.Order.desc(first.dateField()), Sort.Order.desc("_id")))
+                .limit((int) needed).maxTimeMsec(queryMaxTimeMs);
+        probe.fields().include("_id").include(first.dateField());
+        List<Document> keys = mongoTemplate.find(probe, Document.class, COLLECTION_NAME);
+        if (keys.size() < needed) return null;
+        Object value = keys.get(keys.size() - 1).get(first.dateField());
+        return value instanceof Date date ? date : null;
     }
 
     private UnifiedLockLogRespVO render(Branch branch, Document doc, Function<Document, UnifiedLockLogRespVO> toView) {

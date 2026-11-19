@@ -4,6 +4,7 @@ import com.mongodb.MongoException;
 import com.mongodb.client.MongoCursor;
 import lombok.extern.slf4j.Slf4j;
 import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Observation;
+import com.nexloko.lkl.module.hotel.service.log.LockLogTenantPolicy;
 import org.bson.BsonType;
 import org.bson.Document;
 import org.springframework.dao.DataAccessException;
@@ -48,6 +49,8 @@ public class LatestLockBroadcastRepository {
     private MongoTemplate mongoTemplate;
     @Resource
     private LogMongoRepository legacy;
+    @Resource
+    private LockLogTenantPolicy tenantPolicy;
 
     public record Key(Long tenantId, Long storeId, Long roomId, String roomNum, String roomNickNum, String mac,
                       LocalDateTime boundAt, LocalDateTime snapshotAt) {
@@ -83,12 +86,17 @@ public class LatestLockBroadcastRepository {
             byMac.computeIfAbsent(key.mac(), ignored -> new ArrayList<>()).add(key);
             List<Criteria> identity = new ArrayList<>();
             if (branch == ReadBranch.CURRENT) {
-                identity.add(Criteria.where("tenant_id").is(key.tenantId()).and("store_id").is(key.storeId())
+                identity.add(Criteria.where("store_id").is(key.storeId())
                         .and("deviceMac").is(key.mac()).and("room_id").is(key.roomId()));
+                if (tenantPolicy.isEnabled()) {
+                    identity.add(Criteria.where("tenant_id").is(key.tenantId()));
+                }
             } else {
                 identity.add(any(Criteria.where("store_id").is(key.storeId()), Criteria.where("storeId").is(key.storeId())));
-                identity.add(any(Criteria.where("tenant_id").is(key.tenantId()), Criteria.where("tenantId").is(key.tenantId()),
-                        all(Criteria.where("tenant_id").is(null), Criteria.where("tenantId").is(null))));
+                if (tenantPolicy.isEnabled()) {
+                    identity.add(any(Criteria.where("tenant_id").is(key.tenantId()), Criteria.where("tenantId").is(key.tenantId()),
+                            all(Criteria.where("tenant_id").is(null), Criteria.where("tenantId").is(null))));
+                }
                 identity.add(macCriteria(key.mac()));
                 identity.add(roomCriteria(key));
             }
@@ -146,7 +154,8 @@ public class LatestLockBroadcastRepository {
         Long tenant = legacy.toLong(first(doc, "tenant_id", "tenantId"));
         Long store = legacy.toLong(first(doc, "store_id", "storeId"));
         Long room = legacy.toLong(first(doc, "room_id", "roomId"));
-        if (!Objects.equals(store, key.storeId()) || (tenant != null && !tenant.equals(key.tenantId()))) {
+        if (!Objects.equals(store, key.storeId())
+                || (tenantPolicy.isEnabled() && tenant != null && !tenant.equals(key.tenantId()))) {
             return false;
         }
         if (room != null && !room.equals(key.roomId())) {

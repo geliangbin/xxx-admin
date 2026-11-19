@@ -3,7 +3,6 @@ package com.nexloko.lkl.module.hotel.service.log;
 import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
 import com.nexloko.lkl.framework.tenant.core.util.TenantUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LockLogEventReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
@@ -75,6 +74,8 @@ public class UnifiedLockLogService {
     private LockBroadcastSnapshotService snapshotService;
     @Resource
     private AlertEventService alertEventService;
+    @Resource
+    private LockLogTenantPolicy tenantPolicy;
 
     public void recordFromB(LockLogEventReqVO req, boolean broadcast) {
         Long userId = SecurityFrameworkUtils.getLoginUserId();
@@ -194,20 +195,26 @@ public class UnifiedLockLogService {
 
     public PageResult<UnifiedLockLogRespVO> page(UnifiedLockLogPageReqVO req, int exportLimit) {
         SearchScope scope = prepareSearch(req);
-        return repository.page(req, TenantContextHolder.getTenantId(), scope.stores(), scope.prefix(), exportLimit);
+        return repository.page(req, tenantPolicy.queryTenantId(), scope.stores(), scope.prefix(), exportLimit);
     }
 
     public UnifiedLockLogWindowRespVO window(UnifiedLockLogPageReqVO req) {
         SearchScope scope = prepareSearch(req);
-        return repository.window(req, TenantContextHolder.getTenantId(), scope.stores(), scope.prefix());
+        return repository.window(req, tenantPolicy.queryTenantId(), scope.stores(), scope.prefix());
+    }
+
+    public long count(UnifiedLockLogPageReqVO req) {
+        SearchScope scope = prepareSearch(req);
+        return repository.count(req, tenantPolicy.queryTenantId(), scope.stores(), scope.prefix());
     }
 
     private SearchScope prepareSearch(UnifiedLockLogPageReqVO req) {
         validateRange(req.getPowerMin(), req.getPowerMax(), "电量");
         validateRange(req.getRssiMin(), req.getRssiMax(), "RSSI");
-        if (req.getCreateTime() == null || req.getCreateTime().length == 0) {
-            LocalDateTime start = java.time.LocalDate.now(UnifiedLockLogProtocol.CHINA_ZONE).atStartOfDay();
-            req.setCreateTime(new LocalDateTime[] {start, start.plusDays(1).minusSeconds(1)});
+        if (req.getCreateTime() == null || req.getCreateTime().length == 0
+                || java.util.Arrays.stream(req.getCreateTime()).allMatch(Objects::isNull)) {
+            LocalDateTime today = java.time.LocalDate.now(UnifiedLockLogProtocol.CHINA_ZONE).atStartOfDay();
+            req.setCreateTime(new LocalDateTime[] {today.minusDays(10), today.plusDays(1).minusSeconds(1)});
         }
         if (req.getCreateTime().length > 1) {
             validateRange(req.getCreateTime()[0], req.getCreateTime()[1], "时间");
@@ -266,14 +273,11 @@ public class UnifiedLockLogService {
             throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
         StoreDO store = storeMapper.selectById(storeId);
-        if (store == null || store.getTenantId() == null || Boolean.TRUE.equals(store.getDeleted())) {
+        if (store == null || Boolean.TRUE.equals(store.getDeleted())) {
             throw exception(SELF_IOT_STORE_FORBIDDEN);
         }
-        Long tenant = store.getTenantId().longValue();
-        Long sessionTenant = TenantContextHolder.getTenantId();
-        if (sessionTenant != null && !tenant.equals(sessionTenant)) {
-            throw exception(SELF_IOT_STORE_FORBIDDEN);
-        }
+        Long tenant = tenantPolicy.storageTenantId(store.getTenantId());
+        tenantPolicy.checkCurrentTenant(tenant);
         if (bind == null) {
             if (!"B".equals(source) || !isInstallation(req)) {
                 throw exception(SELF_IOT_STORE_FORBIDDEN);
@@ -356,6 +360,9 @@ public class UnifiedLockLogService {
         if (saved == null || !hex.equals(saved.getString("raw_hex")) || Boolean.TRUE.equals(saved.getBoolean("deleted"))) {
             throw exception(LOCK_PARAM_ERROR, "广播事件编号重复");
         }
+        log.info("统一门锁广播已入库: tenantEnabled={}, tenantId={}, sourceClient={}, storeId={}, roomId={}, mac={}, eventId={}, logId={}",
+                tenantPolicy.isEnabled(), target.tenantId(), target.client(), target.storeId(), target.roomId(),
+                target.mac(), req.getEventId(), saved.getString("_id"));
         if (fields != null && target.roomId() != null) {
             LocalDateTime atBeijing = LocalDateTime.ofInstant(saved.getDate("create_time").toInstant(), UnifiedLockLogProtocol.CHINA_ZONE);
             snapshotService.update(target.storeId(), target.roomId(), target.mac(), hex, atBeijing);
