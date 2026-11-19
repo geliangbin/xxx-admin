@@ -235,4 +235,19 @@ public class AppLockController {
             @RequestParam(value = "pageSize", defaultValue = "5") Integer pageSize) {
         return success(lockInstallLogService.getInstallSummary(storeId, keyword, pageNo, pageSize));
     }
+
+    @GetMapping("/lockInstallLatest")
+    @Operation(summary = "获取最近一次门锁安装调试记录", description = "按门店+房间+门锁MAC查询最近一次提交的安装调试结果，用于小程序进入页面时回显，允许修改后再次提交")
+    public CommonResult<LockInstallLatestRespVO> getLatestLockInstallLog(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "roomNickNum", required = false) String roomNickNum,
+            @RequestParam(value = "deviceMac", required = false) String deviceMac) {
+        if (storeId == null || storeId <= 0) {
+            throw exception(LOCK_STORE_ID_EMPTY);
+        }
+        if (StrUtil.isBlank(deviceMac)) {
+            throw exception(LOCK_MAC_EMPTY);
+        }
+        return success(lockInstallLogService.getLatestInstallLog(storeId, roomNickNum, deviceMac));
+    }
 }

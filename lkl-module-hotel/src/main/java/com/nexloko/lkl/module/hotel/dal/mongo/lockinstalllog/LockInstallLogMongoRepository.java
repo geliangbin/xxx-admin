@@ -100,4 +100,31 @@ public class LockInstallLogMongoRepository {
         }
         return map;
     }
+
+    /**
+     * 按门店 + 房间号 + 门锁 MAC 查询最近一次安装调试日志，用于小程序进入页面时回显。
+     * 三个条件同时生效，避免跨房间 / 跨门锁串数据；按 createTime、_id 倒序取最新一条。
+     *
+     * @param storeId     门店ID
+     * @param roomNickNum 房间号（展示房号 nickNum 或内部房号 num）
+     * @param deviceMac   门锁MAC
+     * @return 最近一条日志，不存在返回 null
+     */
+    public LockInstallLogDO selectLatestByStoreRoomMac(Long storeId, String roomNickNum, String deviceMac) {
+        Query query = new Query();
+        Criteria criteria = new Criteria();
+        if (storeId != null) {
+            criteria.and("storeId").is(storeId);
+        }
+        if (StrUtil.isNotBlank(roomNickNum)) {
+            criteria.and("roomNickNum").is(roomNickNum);
+        }
+        if (StrUtil.isNotBlank(deviceMac)) {
+            // MAC 统一按大写无分隔符精确匹配，避免大小写/分隔符差异导致查不到
+            criteria.and("deviceMac").is(deviceMac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase());
+        }
+        query.addCriteria(criteria);
+        query.with(Sort.by(Sort.Order.desc("createTime"), Sort.Order.desc("_id")));
+        return mongoTemplate.findOne(query, LockInstallLogDO.class);
+    }
 }
