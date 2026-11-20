@@ -784,7 +784,9 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
             wrapper.isNotNull(LiveOrderDO::getId)
                     .lt(LiveOrderDO::getLiveOutAt, LocalDateTime.now());
         }
-        wrapper.orderByAsc(RoomDO::getNickNum);
+        // 稳定排序：房间号升序 + id 兜底，避免同号房（跨楼栋/楼层）因无 tiebreaker 跨页顺序漂移。
+        // CAST 让纯数字房号按数值排（2 在 10 前）；nickNum 仅 room 表有，join 无歧义。
+        wrapper.orderByAsc("CAST(nickNum AS UNSIGNED)").orderByAsc(RoomDO::getId);
 
         return selectJoinPage(reqVO, RoomStatusJoinRespVO.class, wrapper);
     }

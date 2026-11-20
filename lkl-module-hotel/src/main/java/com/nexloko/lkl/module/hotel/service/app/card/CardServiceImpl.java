@@ -380,19 +380,10 @@ public class CardServiceImpl implements CardService {
             String crcStr = String.format("%02X", crc & 0xFF);
             String cmd = header + body + pwd + crcStr;
 
-            // 计算扇区新密码：MD5(店标识 + 卡UUID)，取最后6字节
-            String sectorPassword = "FFFFFFFFFFFF"; // 默认出厂密码 (12位)
-            try {
-                String storeCode = normalizeHex(store.getCode());
-                if (cardUuidForPwd != null && storeCode != null) {
-                    // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
-                    // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
-                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId,
-                    // storeCode, sectorPassword);
-                }
-            } catch (Exception e) {
-                log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
-            }
+            // 写卡扇区与扇区密码统一从门店配置读取，与 PC 端写卡器、门锁 A2-01/A2-02 使用同一数据源
+            int cardSector = CardWriteConfigUtil.resolveCardSector(store);
+            String sectorPassword = normalizeMifareKeyHex(CardWriteConfigUtil.resolveCardSectorPwd(store));
+            log.info("[开卡][{}] 门店写卡配置 sector={}, sectorPwd={}", traceId, cardSector, sectorPassword);
 
             log.info(
                     "[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
@@ -427,7 +418,7 @@ public class CardServiceImpl implements CardService {
             }
 
             WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
-            sectorDataVO.setSector(sector != null ? Integer.parseInt(sector) : 5);
+            sectorDataVO.setSector(cardSector);
             sectorDataVO.setData(blockDataList);
             sectorDataVO.setSectorPwd(sectorPassword);
 
@@ -746,6 +737,18 @@ public class CardServiceImpl implements CardService {
             hex = hex.substring(4);
         }
         return hex;
+    }
+
+    /**
+     * 将门店配置的扇区密码规范化为 MIFARE 6 字节密钥（12 位 HEX）。
+     * 历史配置可能是 16 位（发卡器 KeyA+KeyB 表示），统一取前 12 位，
+     * 与前端 nfcKeyConfig.normalizeKeyHex 口径保持一致；非法或空值回退默认密钥。
+     */
+    private String normalizeMifareKeyHex(String pwd) {
+        String hex = CardWriteConfigUtil.cleanHex(pwd);
+        return hex.length() >= 12
+                ? hex.substring(0, 12)
+                : CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD.substring(0, 12);
     }
 
     private List<String> buildCardNumberCandidates(String cardNumber) {
