@@ -5,10 +5,15 @@ import static com.nexloko.lkl.framework.common.exception.util.ServiceExceptionUt
 import static com.nexloko.lkl.module.hotel.enums.HotelExceptionErrorCodeConstants.*;
 
 import cn.hutool.core.util.IdUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.nexloko.lkl.framework.common.util.json.JsonUtils;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastSnapshotService;
+import java.time.Instant;
 import com.nexloko.lkl.module.hotel.dal.dataobject.iot.IotDeviceAuthDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
@@ -64,20 +69,28 @@ public class SelfGatewayLockLogProjectionService {
     @Resource private StoreMapper storeMapper;
     @Resource private MongoTemplate mongoTemplate;
     @Resource private AlertEventService alertEventService;
+    @Resource private SelfGatewayExchangeAuditService exchangeAuditService;
+    @Resource private UnifiedLockLogService unifiedLockLogService;
 
     /** Missing binding/master data must NOT be reported as a MongoDB write failure. */
     private static final class AssociationPendingException extends RuntimeException {
         AssociationPendingException(String message) { super(message); }
     }
 
+    static boolean isBroadcastType(String type, String subtype) {
+        return "C3".equalsIgnoreCase(type) && ("03".equalsIgnoreCase(subtype) || "05".equalsIgnoreCase(subtype));
+    }
+
     /** Called after MySQL commit; never fails an MQTT/remote-unlock ACK on a projection error. */
     public void projectSafely(SelfIotDeviceEventDO event) {
-        if (event == null || event.getId() == null || !"C4".equalsIgnoreCase(event.getLogType())
-                || !"01".equalsIgnoreCase(event.getLogSubType())) return;
+        if (event == null || event.getId() == null) return;
+        boolean broadcast = isBroadcastType(event.getLogType(), event.getLogSubType());
+        if (!broadcast && !("C4".equalsIgnoreCase(event.getLogType())
+                && "01".equalsIgnoreCase(event.getLogSubType()))) return;
         try {
             int result = project(event);
             mark(event.getId(), result, null);
-            if (result == STATUS_DONE) {
+            if (result == STATUS_DONE && !broadcast) {
                 alertSafely(event);
             } else {
                 markAlert(event.getId(), STATUS_IGNORED, null); // Not a B1 physical event.
@@ -104,18 +117,37 @@ public class SelfGatewayLockLogProjectionService {
         return value == null ? "unknown" : value.substring(0, Math.min(240, value.length()));
     }
 
-    /** 1 projected, 2 not a B0/B1 log, 3 rejected malformed/untrusted report. */
+    /** 1 projected, 2 unsupported frame, 3 rejected malformed/untrusted report. */
     private int project(SelfIotDeviceEventDO event) {
-        GatewayBleLockLogDecoder.Parsed decoded;
-        try {
-            decoded = GatewayBleLockLogDecoder.decode(event.getContentHex());
-        } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
-            log.warn("[门锁日志][协议非法，已隔离][eventId={}, reason={}]",event.getId(),ex.getMessage());
-            return 3;
+        boolean broadcast = isBroadcastType(event.getLogType(), event.getLogSubType());
+        GatewayBleLockLogDecoder.Parsed decoded = null;
+        JsonNode envelope = null;
+        String lockMac;
+        if (broadcast) {
+            if (!Boolean.TRUE.equals(event.getTopicGatewayMacMatched()) || "invalid".equals(event.getEventType())) {
+                return STATUS_REJECTED;
+            }
+            envelope = JsonUtils.parseTree(event.getPayloadJson());
+            if (envelope == null) return STATUS_REJECTED;
+            JsonNode scan = envelope.path("decoded");
+            lockMac = scan.path("childMac").asText(scan.path("deviceMac").asText());
+            if (!scan.path("found").asBoolean() || !scan.path("configMarkerMatched").asBoolean(true)
+                    || !lockMac.equalsIgnoreCase(event.getDeviceMac())
+                    || !LockBroadcastSnapshotService.isVerifiedBroadcast(scan.path("broadcastHex").asText(), lockMac)) {
+                return STATUS_REJECTED;
+            }
+        } else {
+            try {
+                decoded = GatewayBleLockLogDecoder.decode(event.getContentHex());
+            } catch (com.nexloko.lkl.framework.common.exception.ServiceException | IllegalArgumentException ex) {
+                log.warn("[门锁日志][协议非法，已隔离][eventId={}, reason={}]",event.getId(),ex.getMessage());
+                return STATUS_REJECTED;
+            }
+            if (decoded == null) return STATUS_IGNORED;
+            lockMac = decoded.lockMac;
         }
-        if (decoded == null) return 2;
         // Strictly refuse to attach a lock to an arbitrary gateway, even if its MAC exists in inventory.
-        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByGatewayChildMac(event.getGatewayMac(), decoded.lockMac);
+        SelfIotGatewayTopologyDO topology = topologyMapper.selectActiveByGatewayChildMac(event.getGatewayMac(), lockMac);
         if (topology == null || topology.getChildDeviceId() == null) {
             throw new AssociationPendingException("TOPOLOGY_MISSING:当前网关/门锁无有效拓扑或缺少子设备ID");
         }
@@ -166,6 +198,26 @@ public class SelfGatewayLockLogProjectionService {
             return 3;
         }
         final Date received = date(event.getReceiveTime() == null ? LocalDateTime.now(CHINA) : event.getReceiveTime());
+        if (broadcast) {
+            JsonNode scan = envelope.path("decoded");
+            String receivedAt = envelope.path("mqttReceivedAt").asText(null);
+            Instant observed = receivedAt == null ? received.toInstant() : Instant.parse(receivedAt);
+            unifiedLockLogService.recordGatewayBroadcast(tenantId, storeId, roomId, topology.getChildDeviceId(),
+                    room.getNum(), lockMac, event.getId(), scan.path("broadcastHex").asText(),
+                    scan.path("signalStrength").isNumber() ? scan.get("signalStrength").asInt() : null, observed);
+            return STATUS_DONE;
+        }
+        if (("B0".equals(decoded.cmd) || "B2".equals(decoded.cmd))
+                && exchangeAuditService.recordReply(event, tenantId, storeId, topology.getChildDeviceId(),
+                        room.getNum(), decoded.lockMac, decoded.rawBleHex)) {
+            return STATUS_DONE;
+        }
+        if (!"B1".equals(decoded.cmd)) {
+            unifiedLockLogService.recordGatewayEvent(tenantId, storeId, topology.getChildDeviceId(),
+                    room.getNum(), decoded.lockMac, "UNKNOWN", "mqtt-event-" + event.getId(),
+                    decoded.rawBleHex, received.toInstant());
+            return STATUS_DONE;
+        }
         final Date occurred = decoded.eventTime == null ? null : date(decoded.eventTime);
         Query query = Query.query(Criteria.where("gateway_uplink_event_id").is(event.getId()));
         Update u = new Update();
@@ -179,7 +231,7 @@ public class SelfGatewayLockLogProjectionService {
         u.setOnInsert("room", room.getNum());
         u.setOnInsert("type", 2);
         u.setOnInsert("cmd", decoded.cmd);
-        u.setOnInsert("sendCmd", "B0".equals(decoded.cmd) ? String.format("%02X",decoded.instruction) : null);
+        u.setOnInsert("sendCmd", null);
         u.setOnInsert("messageId", String.valueOf(decoded.sequence));
         u.setOnInsert("recordMessageId", String.valueOf(decoded.sequence));
         u.setOnInsert("log_scene", "SELF_GATEWAY");
@@ -322,6 +374,7 @@ public class SelfGatewayLockLogProjectionService {
 
         // Lane C: Mongo projection already succeeded; fly-room alert detection alone needs replay.
         List<SelfIotDeviceEventDO> alertPending = eventMapper.selectList(basePendingQuery()
+                .eq(SelfIotDeviceEventDO::getLogType, "C4")
                 .eq(SelfIotDeviceEventDO::getLockLogSyncStatus, STATUS_DONE)
                 .and(w -> w.isNull(SelfIotDeviceEventDO::getLockLogAlertStatus)
                         .or().eq(SelfIotDeviceEventDO::getLockLogAlertStatus, STATUS_PENDING)
@@ -334,8 +387,10 @@ public class SelfGatewayLockLogProjectionService {
 
     private LambdaQueryWrapper<SelfIotDeviceEventDO> basePendingQuery() {
         return new LambdaQueryWrapper<SelfIotDeviceEventDO>()
-                .eq(SelfIotDeviceEventDO::getLogType, "C4")
-                .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                .and(kind -> kind.eq(SelfIotDeviceEventDO::getLogType, "C4")
+                        .eq(SelfIotDeviceEventDO::getLogSubType, "01")
+                        .or(gateway -> gateway.eq(SelfIotDeviceEventDO::getLogType, "C3")
+                                .in(SelfIotDeviceEventDO::getLogSubType, "03", "05")))
                 .eq(SelfIotDeviceEventDO::getDeleted, false);
     }
 

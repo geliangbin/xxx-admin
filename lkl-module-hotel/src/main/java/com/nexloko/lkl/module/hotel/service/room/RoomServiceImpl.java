@@ -25,6 +25,7 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotGatewayTopologyDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotDeviceStatusDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.selfiot.SelfIotCommandDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomtype.RoomTypeDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
@@ -38,12 +39,15 @@ import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomtype.RoomTypeMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotCommandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.OperationType;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Target;
 import com.nexloko.lkl.module.hotel.service.operationlog.OperationLogService;
 import com.nexloko.lkl.module.hotel.service.roomdevicebind.RoomDeviceBindService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -162,6 +166,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private LockBroadcastReadService lockBroadcastReadService;
+
+    @Resource
+    private SelfIotDeviceStatusMapper selfIotDeviceStatusMapper;
 
     // ==================== 新增 ====================
 
@@ -1962,6 +1972,33 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         return buildRoomStatusRespList(storeId, joinList);
     }
 
+    /** 选择最近状态记录，避免历史重复记录覆盖新电量。 */
+    private static SelfIotDeviceStatusDO newerDeviceStatus(SelfIotDeviceStatusDO a, SelfIotDeviceStatusDO b) {
+        LocalDateTime aTime = a.getLastReportTime() == null ? a.getUpdateTime() : a.getLastReportTime();
+        LocalDateTime bTime = b.getLastReportTime() == null ? b.getUpdateTime() : b.getLastReportTime();
+        if (aTime == null) return b;
+        if (bTime == null) return a;
+        return bTime.isAfter(aTime) ? b : a;
+    }
+
+    /** 只接受 BLE 协议允许的 0-100 百分比；255、负数和大于100均视为未知。 */
+    private Integer resolveRoomPower(SelfIotDeviceStatusDO status, DeviceDO device, String roomPower) {
+        Integer value = normalizeRoomPower(status == null ? null : status.getPower());
+        if (value != null) return value;
+        value = normalizeRoomPower(device == null ? null : device.getPower());
+        if (value != null) return value;
+        try {
+            return normalizeRoomPower(roomPower == null || roomPower.trim().isEmpty()
+                    ? null : Integer.valueOf(roomPower.trim()));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private Integer normalizeRoomPower(Integer power) {
+        return power == null || power < 0 || power > 100 ? null : power;
+    }
+
     @Override
     public PageResult<RoomStatusRespVO> getRoomStatusPage(RoomStatusPageReqVO pageReqVO) {
         if (pageReqVO == null || pageReqVO.getStoreId() == null) {
@@ -2036,6 +2073,28 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 .selectActiveMasterLocksByRoomIds(storeId, roomIds).stream()
                 .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, item -> item, (a, b) -> a));
 
+        // 当前页主门锁设备ID：一次性批量查询设备表和最近状态表，避免逐房间 N+1 查询。
+        Set<Long> masterDeviceIds = masterLockMap.values().stream()
+                .map(RoomDeviceBindDO::getDeviceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, DeviceDO> masterDeviceMap = Collections.emptyMap();
+        Map<Long, SelfIotDeviceStatusDO> masterStatusMap = Collections.emptyMap();
+        if (!masterDeviceIds.isEmpty()) {
+            masterDeviceMap = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                            .in(DeviceDO::getId, masterDeviceIds)
+                            .eq(DeviceDO::getDeleted, false))
+                    .stream().collect(Collectors.toMap(DeviceDO::getId, device -> device, (a, b) -> a));
+            List<SelfIotDeviceStatusDO> statuses = selfIotDeviceStatusMapper.selectList(
+                    new LambdaQueryWrapper<SelfIotDeviceStatusDO>()
+                            .in(SelfIotDeviceStatusDO::getDeviceId, masterDeviceIds)
+                            .eq(SelfIotDeviceStatusDO::getDeleted, false));
+            masterStatusMap = statuses.stream()
+                    .filter(status -> status.getDeviceId() != null)
+                    .collect(Collectors.toMap(SelfIotDeviceStatusDO::getDeviceId, status -> status,
+                            RoomServiceImpl::newerDeviceStatus));
+        }
+
         // 仅分页需要这一步：按当前页的门锁 MAC 一次性获取硬件/固件版本。
         Map<String, DeviceDO> pageDeviceVersions = Collections.emptyMap();
         if (hydratePageDeviceVersions && !masterLockMap.isEmpty()) {
@@ -2084,8 +2143,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
             respVO.setCleanState(item.getCleanState());
 
-            // power 为 null 或空字符串时返回 "0"
-            respVO.setPower(StrUtil.blankToDefault(item.getPower(), "0"));
+            // 电量优先级：最近一次设备状态上报 > 设备表 > 房间冗余字段。
+            // BLE 协议 0xFF/255 为未知电量；无有效数据时返回 null，不能伪装成 0%。
+            DeviceDO masterDevice = masterLock == null ? null : masterDeviceMap.get(masterLock.getDeviceId());
+            SelfIotDeviceStatusDO masterStatus = masterLock == null ? null : masterStatusMap.get(masterLock.getDeviceId());
+            Integer effectivePower = resolveRoomPower(masterStatus, masterDevice, item.getPower());
+            respVO.setPower(effectivePower == null ? null : String.valueOf(effectivePower));
 
             // ---------------------------
             // 设备版本信息
@@ -2113,20 +2176,15 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
 
             // ---------------------------
-            // 入住状态
+            // 入住状态（以当前有效入住单为唯一权威来源）
             //
-            // 规则：
-            // 1. 如果有关联的入住中订单，说明当前房间正在入住，返回 1
-            // 2. 如果没有入住中订单，但房间自身 liveStatus 有值，则使用房间自身状态
-            // 3. 如果都没有，则默认返回 2
+            // 不能在没有 status=1 的有效入住单时回退使用 h_room.live_status：
+            // live_status 是冗余缓存字段，历史退房、人工修数或旧版本业务可能使其残留为 1，
+            // 一旦回退该字段，就会把“无有效订单”的空房再次显示成在住。
+            // 当前 SQL 已按 store_id、room_id、status=1、deleted=false 关联有效订单。
+            // 因此：有有效订单=1；没有有效订单=2。
             // ---------------------------
-            if (item.getLiveOrderId() != null) {
-                respVO.setLiveStatus(1);
-            } else if (item.getLiveStatus() != null) {
-                respVO.setLiveStatus(item.getLiveStatus());
-            } else {
-                respVO.setLiveStatus(2);
-            }
+            respVO.setLiveStatus(item.getLiveOrderId() != null ? 1 : 2);
 
             // ---------------------------
             // storeVO
@@ -2872,6 +2930,12 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
     }
 
     @Override
+    public List<RoomRespVO> getBoundLockTargets(Long storeId, Collection<Long> roomIds) {
+        requireStorePermission(storeId);
+        return roomMapper.selectBoundLockTargets(storeId, roomIds);
+    }
+
+    @Override
     public List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId) {
         requireStorePermission(storeId);
         // 1. 校验门店
@@ -2989,45 +3053,36 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             }
         }
 
-        // 4.1 预取全部已绑定设备的 hardware_version：取电开关(4)/网关(7) 用于推导子类型 BLE/WIFI，同时为所有类型展示「硬件版本」字段
+        // 一次读取设备快照，供门锁信息、硬件版本和 BLE/WIFI 子类型使用。
         Set<Long> needDeviceIds = new HashSet<>();
         Set<String> needDeviceMacs = new HashSet<>();
+        Map<Long, RoomDeviceBindDO> mainLockByRoom = new HashMap<>();
+        Comparator<RoomDeviceBindDO> primaryLockOrder = Comparator
+                .comparing((RoomDeviceBindDO b) -> !"MASTER_LOCK".equals(b.getBindRole()))
+                .thenComparing(b -> !Integer.valueOf(1).equals(b.getPrimaryFlag()))
+                .thenComparing(RoomDeviceBindDO::getPositionNo, Comparator.nullsLast(Comparator.naturalOrder()));
         for (RoomDeviceBindDO b : binds) {
             if (b.getDeviceType() == null || b.getRoomId() == null) {
                 continue;
             }
-            // 预取全部设备类型的 hardware_version，供已绑定列表展示「硬件版本」字段（未知则前端展示 -）
             if (b.getDeviceId() != null) {
                 needDeviceIds.add(b.getDeviceId());
             }
             if (b.getDeviceMac() != null) {
                 needDeviceMacs.add(normalizeDeviceMac(b.getDeviceMac()));
             }
-        }
-        Map<Long, String> deviceIdHwMap = new HashMap<>();
-        Map<String, String> deviceMacHwMap = new HashMap<>();
-        if (!needDeviceIds.isEmpty() || !needDeviceMacs.isEmpty()) {
-            // 按需求过滤已删除设备(deleted=false)，仅读取 hardware_version 用于子类型(BLE/WIFI)归类
-            LambdaQueryWrapperX<DeviceDO> devWrapper = new LambdaQueryWrapperX<DeviceDO>()
-                    .eq(DeviceDO::getDeleted, false);
-            if (!needDeviceIds.isEmpty() && !needDeviceMacs.isEmpty()) {
-                devWrapper.and(w -> w.in(DeviceDO::getId, needDeviceIds).or().in(DeviceDO::getDeviceMac, needDeviceMacs));
-            } else if (!needDeviceIds.isEmpty()) {
-                devWrapper.in(DeviceDO::getId, needDeviceIds);
-            } else {
-                devWrapper.in(DeviceDO::getDeviceMac, needDeviceMacs);
+            if (DeviceTypeEnum.isDoorLock(b.getDeviceType())) {
+                mainLockByRoom.merge(b.getRoomId(), b, (a, next) -> primaryLockOrder.compare(a, next) <= 0 ? a : next);
             }
-            log.info("[设备统计] 门店={} 待查设备 deviceIds={} macs={}", storeId, needDeviceIds.size(), needDeviceMacs.size());
-            List<DeviceDO> devList = deviceMapper.selectList(devWrapper);
-            log.info("[设备统计] 门店={} 命中设备数={} 样例(id:hw)={}", storeId, devList.size(),
-                    devList.stream().limit(5).map(d -> d.getId() + ":" + d.getHardwareVersion()).collect(Collectors.toList()));
-            for (DeviceDO d : devList) {
-                if (d.getId() != null) {
-                    deviceIdHwMap.put(d.getId(), d.getHardwareVersion());
-                }
-                if (d.getDeviceMac() != null) {
-                    deviceMacHwMap.put(normalizeDeviceMac(d.getDeviceMac()), d.getHardwareVersion());
-                }
+        }
+        Map<Long, DeviceDO> deviceById = new HashMap<>();
+        Map<String, DeviceDO> deviceByMac = new HashMap<>();
+        for (DeviceDO device : deviceMapper.selectActiveByIdsOrMacs(needDeviceIds, needDeviceMacs)) {
+            if (device.getId() != null) {
+                deviceById.put(device.getId(), device);
+            }
+            if (device.getDeviceMac() != null) {
+                deviceByMac.put(normalizeDeviceMac(device.getDeviceMac()), device);
             }
         }
         // 按 设备类型 -> 子类型(BLE/WIFI) -> 已绑定房间ID集合 聚合
@@ -3039,12 +3094,11 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             if (b.getDeviceType() != 4 && b.getDeviceType() != 7) {
                 continue;
             }
-            String hw = null;
-            if (b.getDeviceId() != null) {
-                hw = deviceIdHwMap.get(b.getDeviceId());
-            }
-            if (hw == null && b.getDeviceMac() != null) {
-                hw = deviceMacHwMap.get(normalizeDeviceMac(b.getDeviceMac()));
+            DeviceDO configured = deviceById.get(b.getDeviceId());
+            DeviceDO byMac = deviceByMac.get(normalizeDeviceMac(b.getDeviceMac()));
+            String hw = configured == null ? null : configured.getHardwareVersion();
+            if (hw == null && byMac != null) {
+                hw = byMac.getHardwareVersion();
             }
             // hardware_version 为空（设备未填版本 / 未注册 / 已软删）：不归入任何子类型，仅计入总已绑定数
             if (hw == null) {
@@ -3059,6 +3113,21 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             Set<Long> roomSet = subMap.computeIfAbsent(subType, k -> new HashSet<>());
             roomSet.add(b.getRoomId());
         }
+
+        Map<Long, Target> lockTargets = new HashMap<>();
+        for (RoomDO room : allRooms) {
+            RoomDeviceBindDO bind = mainLockByRoom.get(room.getId());
+            if (bind == null || (bind.getStoreId() != null && !Objects.equals(storeId, bind.getStoreId()))) {
+                continue;
+            }
+            String mac = normalizeDeviceMac(bind.getDeviceMac());
+            DeviceDO device = deviceById.get(bind.getDeviceId());
+            if (device == null || (mac != null && !mac.equals(normalizeDeviceMac(device.getDeviceMac())))) {
+                device = deviceByMac.get(mac);
+            }
+            lockTargets.put(room.getId(), new Target(storeId, room.getId(), room.getNum(), room.getNickNum(), bind, device));
+        }
+        var latestBroadcasts = lockBroadcastReadService.latest(lockTargets.values());
 
         // 5. 组装 5 个设备类型统计：门锁 / 取电开关 / 网关 / 蓝牙485模块 / 干接点模块
         Integer[] types = {1, 4, 7, 5, 2};
@@ -3125,13 +3194,23 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                             : Collections.singletonList(roomVO.getDeviceMac())) : macList;
                     if (displayMacs != null) {
                         for (String mac : displayMacs) {
-                            String hw = deviceMacHwMap.get(normalizeDeviceMac(mac));
+                            DeviceDO device = deviceByMac.get(normalizeDeviceMac(mac));
+                            String hw = device == null ? null : device.getHardwareVersion();
                             if (hw != null) {
                                 hwList.add(hw);
                             }
                         }
                     }
                     roomVO.setHardwareVersion(CollUtil.join(hwList, "、"));
+                    RoomDeviceBindDO mainLock = DeviceTypeEnum.isDoorLock(dt) ? mainLockByRoom.get(roomId) : null;
+                    if (mainLock != null) {
+                        String mac = normalizeDeviceMac(mainLock.getDeviceMac());
+                        roomVO.setMasterLockDeviceMac(mac);
+                        Target target = lockTargets.get(roomId);
+                        if (target != null) {
+                            roomVO.setLockBroadcast(LockBroadcastRespVO.fromLatest(target.device(), latestBroadcasts.get(target)));
+                        }
+                    }
                     boundRooms.add(roomVO);
                 } else {
                     unboundRooms.add(roomVO);
@@ -3251,8 +3330,16 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
         if (CollUtil.isEmpty(rooms)) {
             return;
         }
-        for (RoomDO room : rooms) {
-            fillMasterLockInfo(room);
+        Map<Long, List<RoomDO>> roomsByStore = rooms.stream()
+                .filter(room -> room != null && room.getStoreId() != null && room.getId() != null)
+                .collect(Collectors.groupingBy(RoomDO::getStoreId));
+        for (Map.Entry<Long, List<RoomDO>> entry : roomsByStore.entrySet()) {
+            List<Long> roomIds = entry.getValue().stream().map(RoomDO::getId).collect(Collectors.toList());
+            Map<Long, RoomDeviceBindDO> bindByRoom = roomDeviceBindMapper
+                    .selectActiveMasterLocksByRoomIds(entry.getKey(), roomIds).stream()
+                    .filter(bind -> Integer.valueOf(1).equals(bind.getPositionNo()))
+                    .collect(Collectors.toMap(RoomDeviceBindDO::getRoomId, bind -> bind, (a, b) -> a));
+            entry.getValue().forEach(room -> applyMasterLockInfo(room, bindByRoom.get(room.getId())));
         }
     }
 
@@ -3261,6 +3348,10 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             return;
         }
         RoomDeviceBindDO bind = roomDeviceBindMapper.selectMasterLockByRoomId(room.getStoreId(), room.getId());
+        applyMasterLockInfo(room, bind);
+    }
+
+    private void applyMasterLockInfo(RoomDO room, RoomDeviceBindDO bind) {
         if (bind == null) {
             room.setHasMasterLock(false);
             room.setDeviceId(null);

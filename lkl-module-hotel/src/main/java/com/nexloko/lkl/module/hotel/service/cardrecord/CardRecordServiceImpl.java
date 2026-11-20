@@ -199,8 +199,8 @@ public class CardRecordServiceImpl implements CardRecordService {
         Map<Long, LiveOrderDO> orderMap = buildOrderMap(list);
 
 
-        Map<Long, BuildDO> buildMap = build_buildFloorNameMap(list);
-        Map<Long, FloorDO> floorMap = buildFloorMap(list);
+        Map<Long, BuildDO> buildMap = build_buildFloorNameMap(list, roomMap);
+        Map<Long, FloorDO> floorMap = buildFloorMap(list, roomMap);
 
         for (CardRecordDO record : list) {
             if (record == null) {
@@ -209,31 +209,35 @@ public class CardRecordServiceImpl implements CardRecordService {
 
             String floorArr = record.getFloorArr();
             if (StrUtil.isNotBlank(floorArr)) {
-                String floorArrName = convertFloorArrToNames(floorArr, buildMap, floorMap);
+                String floorArrName = convertFloorArrToNames(floorArr, record.getStoreId(), buildMap, floorMap);
                 record.setFloorArrName(floorArrName);
             }
 
             String buildArr = record.getBuildArr();
             if (StrUtil.isNotBlank(buildArr)) {
-                String buildArrName = convertBuildArrToNames(buildArr, buildMap);
+                String buildArrName = convertBuildArrToNames(buildArr, record.getStoreId(), buildMap);
                 record.setBuildArrName(buildArrName);
             }
 
             record.setOperator(resolveOperator(record));
             RoomDO room = roomMap.get(record.getRoomId());
-            if (room != null && Objects.equals(room.getStoreId(), record.getStoreId())) {
+            if (record.getStoreId() != null && room != null
+                    && Objects.equals(room.getStoreId(), record.getStoreId())) {
                 record.setRoomNickNum(room.getNickNum());
                 record.setRoomNum(room.getNum());
                 record.setRoomNo(resolveRoomNo(room));
                 record.setRoomName(room.getName());
-                //房卡补充楼栋楼层信息
+                // 普通房卡通过所属楼栋/楼层取名称，不能用楼栋或楼层 ID 查询房间 Map。
                 if (StrUtil.isBlank(buildArr)) {
-                    Long buildId = room.getBuildId();
-                    record.setBuildArrName(roomMap.get(buildId) != null ? roomMap.get(buildId).getName() : null);
+                    BuildDO build = buildMap.get(room.getBuildId());
+                    record.setBuildArrName(build != null && Objects.equals(build.getStoreId(), record.getStoreId())
+                            ? build.getName() : null);
                 }
                 if (StrUtil.isBlank(floorArr)) {
-                    Long floorId = room.getFloorId();
-                    record.setFloorArrName(roomMap.get(floorId) != null ? roomMap.get(floorId).getName() : null);
+                    FloorDO floor = floorMap.get(room.getFloorId());
+                    record.setFloorArrName(floor != null && Objects.equals(floor.getStoreId(), record.getStoreId())
+                            && room.getBuildId() != null && Objects.equals(floor.getBuildId(), room.getBuildId())
+                            ? floor.getName() : null);
                 }
             }
 
@@ -248,9 +252,17 @@ public class CardRecordServiceImpl implements CardRecordService {
     }
 
 
-    private Map<Long, BuildDO> build_buildFloorNameMap(List<CardRecordDO> list) {
+    private Map<Long, BuildDO> build_buildFloorNameMap(List<CardRecordDO> list, Map<Long, RoomDO> roomMap) {
         Set<Long> buildIds = new HashSet<>();
         for (CardRecordDO record : list) {
+            if (record == null) {
+                continue;
+            }
+            RoomDO room = roomMap.get(record.getRoomId());
+            if (record.getStoreId() != null && room != null
+                    && Objects.equals(room.getStoreId(), record.getStoreId()) && room.getBuildId() != null) {
+                buildIds.add(room.getBuildId());
+            }
             String floorArr = record.getFloorArr();
             String buildArr = record.getBuildArr();
 
@@ -286,9 +298,17 @@ public class CardRecordServiceImpl implements CardRecordService {
         return builds.stream().collect(Collectors.toMap(BuildDO::getId, Function.identity()));
     }
 
-    private Map<Long, FloorDO> buildFloorMap(List<CardRecordDO> list) {
+    private Map<Long, FloorDO> buildFloorMap(List<CardRecordDO> list, Map<Long, RoomDO> roomMap) {
         Set<Long> floorIds = new HashSet<>();
         for (CardRecordDO record : list) {
+            if (record == null) {
+                continue;
+            }
+            RoomDO room = roomMap.get(record.getRoomId());
+            if (record.getStoreId() != null && room != null
+                    && Objects.equals(room.getStoreId(), record.getStoreId()) && room.getFloorId() != null) {
+                floorIds.add(room.getFloorId());
+            }
             String floorArr = record.getFloorArr();
             if (StrUtil.isNotBlank(floorArr)) {
                 for (String item : floorArr.split(",")) {
@@ -313,7 +333,8 @@ public class CardRecordServiceImpl implements CardRecordService {
         return floors.stream().collect(Collectors.toMap(FloorDO::getId, Function.identity()));
     }
 
-    private String convertFloorArrToNames(String floorArr, Map<Long, BuildDO> buildMap, Map<Long, FloorDO> floorMap) {
+    private String convertFloorArrToNames(String floorArr, Long storeId,
+                                          Map<Long, BuildDO> buildMap, Map<Long, FloorDO> floorMap) {
         if (StrUtil.isBlank(floorArr)) {
             return "";
         }
@@ -335,8 +356,11 @@ public class CardRecordServiceImpl implements CardRecordService {
                 BuildDO build = buildMap.get(buildId);
                 FloorDO floor = floorMap.get(floorId);
 
-                String buildName = build != null ? build.getName() : arr[0];
-                String floorName = floor != null ? floor.getName() : arr[1];
+                // 多门店导出共用映射时，每条记录仍只能解析本店且楼层归属匹配的名称。
+                String buildName = storeId != null && build != null && Objects.equals(build.getStoreId(), storeId)
+                        ? build.getName() : "楼栋 ID " + arr[0];
+                String floorName = storeId != null && floor != null && Objects.equals(floor.getStoreId(), storeId)
+                        && Objects.equals(floor.getBuildId(), buildId) ? floor.getName() : "楼层 ID " + arr[1];
 
                 names.add(buildName + "-" + floorName);
             } catch (Exception ignored) {
@@ -346,7 +370,7 @@ public class CardRecordServiceImpl implements CardRecordService {
         return String.join(",", names);
     }
 
-    private String convertBuildArrToNames(String buildArr, Map<Long, BuildDO> buildMap) {
+    private String convertBuildArrToNames(String buildArr, Long storeId, Map<Long, BuildDO> buildMap) {
         if (StrUtil.isBlank(buildArr)) {
             return "";
         }
@@ -359,9 +383,10 @@ public class CardRecordServiceImpl implements CardRecordService {
             try {
                 Long buildId = Long.parseLong(item);
                 BuildDO build = buildMap.get(buildId);
-                names.add(build != null ? build.getName() : item);
+                names.add(storeId != null && build != null && Objects.equals(build.getStoreId(), storeId)
+                        ? build.getName() : "楼栋 ID " + item);
             } catch (Exception ignored) {
-                names.add(item);
+                names.add("原始值：" + item);
             }
         }
 
@@ -375,6 +400,7 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     private Map<Long, RoomDO> buildRoomMap(List<CardRecordDO> list) {
         List<Long> roomIds = list.stream()
+                .filter(Objects::nonNull)
                 .map(CardRecordDO::getRoomId)
                 .filter(Objects::nonNull)
                 .distinct()
@@ -401,6 +427,7 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     private Map<Long, LiveOrderDO> buildOrderMap(List<CardRecordDO> list) {
         List<Long> orderIds = list.stream()
+                .filter(Objects::nonNull)
                 .map(CardRecordDO::getOrderId)
                 .filter(Objects::nonNull)
                 .distinct()

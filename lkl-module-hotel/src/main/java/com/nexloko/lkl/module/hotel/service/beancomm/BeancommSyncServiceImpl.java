@@ -22,6 +22,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.RoomDeviceBindRoleEnum;
 import com.nexloko.lkl.module.hotel.service.beancomm.dto.BeancommOpenResponse;
 import lombok.Data;
@@ -1236,10 +1237,12 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     device = deviceMapper.selectByDeviceMac(bind.getBeancommMac());
                 }
                 if (device != null) {
+                    boolean isDoorLock = DeviceTypeEnum.isDoorLock(device.getDeviceType())
+                            || RoomDeviceBindRoleEnum.isMasterLock(bind.getBindRole());
                     deviceMapper.update(null, new UpdateWrapper<DeviceDO>()
                             .set(localOnlineStatus != null, "online_status", localOnlineStatus)
-                            .set("last_broadcast", status.toString())
-                            .set("last_broadcast_time", now)
+                            .set(!isDoorLock, "last_broadcast", status.toString())
+                            .set(!isDoorLock, "last_broadcast_time", now)
                             .set("update_time", now)
                             .eq("id", device.getId())
                             .eq("deleted", false));
@@ -1404,7 +1407,9 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         }
 
         DeviceDO exists = deviceMapper.selectByDeviceMac(normalizedMac);
+        boolean isDoorLock = DeviceTypeEnum.isDoorLock(deviceType) || RoomDeviceBindRoleEnum.isMasterLock(bindRole);
         if (exists != null) {
+            boolean updateThirdPartySnapshot = !isDoorLock && !DeviceTypeEnum.isDoorLock(exists.getDeviceType());
             Integer onlineStatus = parseOnlineStatus(remoteDevice == null ? null : remoteDevice.getOnline());
             // 被同步绑定成功后，把设备管理表标记为已绑定，并按翼数最新原始类型、原始名称修正本地数据。
             // 再次执行设备全量同步时，会自动修复历史将 plug_card 错误映射为网关角色的数据。
@@ -1414,8 +1419,8 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
                     .set("product_name", productName)
                     .set("hardware_config", remoteDevice == null ? null : remoteDevice.getRawJson())
                     .set("function_desc", "翼数同步自动更新，绑定角色：" + resolveBindRoleName(bindRole))
-                    .set("last_broadcast", remoteDevice == null ? null : remoteDevice.getRawJson())
-                    .set("last_broadcast_time", now)
+                    .set(updateThirdPartySnapshot, "last_broadcast", remoteDevice == null ? null : remoteDevice.getRawJson())
+                    .set(updateThirdPartySnapshot, "last_broadcast_time", now)
                     .set("bind_status", 1)
                     .set(onlineStatus != null, "online_status", onlineStatus)
                     .set("updater", operator)
@@ -1443,8 +1448,10 @@ public class BeancommSyncServiceImpl implements BeancommSyncService {
         device.setLockStatus(null);
         device.setPower(null);
         device.setReadCardRegion(null);
-        device.setLastBroadcast(remoteDevice == null ? null : remoteDevice.getRawJson());
-        device.setLastBroadcastTime(now);
+        if (!isDoorLock) {
+            device.setLastBroadcast(remoteDevice == null ? null : remoteDevice.getRawJson());
+            device.setLastBroadcastTime(now);
+        }
         device.setLatestLockTestRecordId(null);
         device.setLatestFactoryTestRecordId(null);
         device.setTestStatus(1);

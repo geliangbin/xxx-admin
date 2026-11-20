@@ -756,7 +756,7 @@ public class LogMongoRepository {
         document.put(key, value);
     }
 
-    private LogDO toLogDO(Document document) {
+    LogDO toLogDO(Document document) {
         if (document == null) {
             return null;
         }
@@ -827,7 +827,7 @@ public class LogMongoRepository {
         return null;
     }
 
-    private Long toLong(Object value) {
+    Long toLong(Object value) {
         if (value == null) {
             return null;
         }
@@ -873,7 +873,7 @@ public class LogMongoRepository {
         return String.valueOf(value);
     }
 
-    private LocalDateTime toLocalDateTime(Object value) {
+    LocalDateTime toLocalDateTime(Object value) {
         if (value == null) {
             return null;
         }

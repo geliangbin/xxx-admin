@@ -49,4 +49,7 @@ public class LockBroadcastReqVO {
 
     @Parameter(name = "lockStatus", description = "锁体状态", example = "E0")
     private String lockStatus;
+
+    @Schema(description = "原始广播已由统一日志接口采集，仅保留旧接口的电量更新；旧客户端不传")
+    private Boolean unifiedLog;
 }

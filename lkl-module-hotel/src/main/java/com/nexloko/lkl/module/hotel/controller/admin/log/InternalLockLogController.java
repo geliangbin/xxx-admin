@@ -8,6 +8,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.log.vo.LogSaveReqVO;
 import com.nexloko.lkl.module.hotel.enums.log.LockLogPlatformConstants;
 import com.nexloko.lkl.module.hotel.service.beancomm.BeancommRcuOpenAckService;
 import com.nexloko.lkl.module.hotel.service.log.LogService;
+import com.nexloko.lkl.module.hotel.service.log.UnifiedLockLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +46,9 @@ public class InternalLockLogController {
     private LogService logService;
 
     @Resource
+    private UnifiedLockLogService unifiedLockLogService;
+
+    @Resource
     private BeancommRcuOpenAckService beancommRcuOpenAckService;
 
     /** dev/test/prod 仅允许同机访问内部日志接口，免 Token。 */
@@ -71,6 +75,16 @@ public class InternalLockLogController {
         }
         normalizeProfileLog(reqVO);
         Long id = logService.createLog(reqVO);
+        if (id != null && StrUtil.equalsIgnoreCase(reqVO.getCmd(), "broadcast")
+                && !StrUtil.equalsIgnoreCase(reqVO.getLogScene(), LockLogPlatformConstants.LOG_SCENE_FACTORY_TEST)) {
+            try {
+                unifiedLockLogService.projectLegacyProfileBroadcast(logService.getLog(id));
+            } catch (RuntimeException ex) {
+                // 日志已入库，避免要求旧客户端重发并产生重复 Mongo 记录。
+                log.warn("旧版 C 端门锁广播快照更新失败 logId={}, storeId={}, mac={}",
+                        id, reqVO.getStoreId(), reqVO.getDeviceMac(), ex);
+            }
+        }
         log.info("[createFromProfileApi][门锁日志已由lkl-admin统一入库并触发预警 logId={} storeId={} room={} cmd={} messageId={} deviceMac={}]",
                 id,
                 reqVO == null ? null : reqVO.getStoreId(),

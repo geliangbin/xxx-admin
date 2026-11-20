@@ -215,4 +215,6 @@ public interface RoomService {
      */
     List<DeviceBindStatRespVO> getDeviceBindStat(Long storeId);
 
+    List<RoomRespVO> getBoundLockTargets(Long storeId, Collection<Long> roomIds);
+
 }

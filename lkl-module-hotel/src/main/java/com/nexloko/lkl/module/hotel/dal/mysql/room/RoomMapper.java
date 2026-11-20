@@ -11,6 +11,7 @@ import com.nexloko.lkl.framework.mybatis.core.mapper.BaseMapperX;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
@@ -36,6 +37,27 @@ import java.util.List;
 @Mapper
 public interface RoomMapper extends BaseMapperX<RoomDO> {
 
+
+    /** 以当前房间归属兼容历史绑定记录中缺失的 store_id；仅回读本次展示的房间。 */
+    default List<RoomRespVO> selectBoundLockTargets(Long storeId, Collection<Long> roomIds) {
+        if (storeId == null || CollUtil.isEmpty(roomIds)) {
+            return Collections.emptyList();
+        }
+        MPJLambdaWrapper<RoomDO> query = new MPJLambdaWrapper<RoomDO>()
+                .selectAs(RoomDO::getId, RoomRespVO::getId)
+                .selectAs(RoomDO::getNum, RoomRespVO::getNum)
+                .selectAs(RoomDO::getNickNum, RoomRespVO::getNickNum)
+                .selectAs(RoomDeviceBindDO::getDeviceId, RoomRespVO::getMasterLockDeviceId)
+                .selectAs(RoomDeviceBindDO::getDeviceMac, RoomRespVO::getMasterLockDeviceMac)
+                .innerJoin(RoomDeviceBindDO.class, on -> on.eq(RoomDeviceBindDO::getRoomId, RoomDO::getId))
+                .eq(RoomDO::getStoreId, storeId)
+                .in(RoomDO::getId, roomIds)
+                .eq(RoomDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeleted, false)
+                .eq(RoomDeviceBindDO::getDeviceType, 1)
+                .and(w -> w.eq(RoomDeviceBindDO::getStoreId, storeId).or().isNull(RoomDeviceBindDO::getStoreId));
+        return selectJoinList(RoomRespVO.class, query);
+    }
 
     default Integer updateRoomDeviceNumber(String deviceNumber, Long id) {
         return update(null, new LambdaUpdateWrapper<RoomDO>()
@@ -816,20 +838,15 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
     }
 
     /**
-     * 最后一位客人离店后，将房间改为脏房
-     * <p>
-     * 注意：
-     * 这里只更新 clean_state = 脏房
-     * 如果你的房态展示还依赖 liveStatus，请在这里顺手一并更新
+     * 兼容旧调用的退房房态更新方法。
+     * 新业务优先使用带 storeId 的四参数重载；此方法同样必须清除在住标记。
      */
     default int markRoomDirty(Long roomId, LocalDateTime now, String operator) {
         RoomDO update = new RoomDO();
         update.setCleanState("脏房");
-        update.setUpdater(SecurityFrameworkUtils.getLoginUsername());
+        update.setLiveStatus(2);
+        update.setUpdater(operator);
         update.setUpdateTime(now);
-
-        // 如果你的 Room 实体里有 liveStatus，并且退房后要改为空房，可以在这里加：
-        // update.setLiveStatus(0);
 
         return this.update(update, Wrappers.<RoomDO>lambdaUpdate()
                 .eq(RoomDO::getId, roomId)

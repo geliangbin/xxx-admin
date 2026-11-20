@@ -51,6 +51,12 @@ public class AppLockDetailRespVO {
     @Schema(description = "固件版本", example = "V1.0.0")
     private String firmwareVersion;
 
+    @Schema(description = "硬件版本", example = "01")
+    private String hardwareVersion;
+
+    @Schema(description = "门锁最后一次可核验的蓝牙广播时间")
+    private LocalDateTime lastBroadcastTime;
+
     @Schema(description = "绑定Id", example = "1")
     private Long bindId;
 }

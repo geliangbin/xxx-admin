@@ -36,6 +36,8 @@ import com.nexloko.lkl.module.hotel.dal.mysql.iot.*;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService;
+import com.nexloko.lkl.module.hotel.service.log.LockBroadcastReadService.Observation;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotDeviceStatusMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.selfiot.SelfIotGatewayTopologyMapper;
 import com.nexloko.lkl.module.hotel.enums.DeviceTypeEnum;
@@ -69,6 +71,9 @@ public class IotDeviceManagementService {
 
     @Resource
     private DeviceMapper deviceMapper;
+
+    @Resource
+    private LockBroadcastReadService lockBroadcastReadService;
 
     @Resource
     private DeviceBindRecordMapper deviceBindRecordMapper;
@@ -194,14 +199,24 @@ public class IotDeviceManagementService {
         }
         PageResult<DeviceDO> page = deviceMapper.selectPage(req, wrapper);
 
-        return new PageResult<>(
-                respList(page.getList()),
-                page.getTotal()
-        );
+        List<IotDeviceRespVO> rows = respList(page.getList());
+        var latest = lockBroadcastReadService.latestForDevices(page.getList(), req.getStoreId());
+        rows.forEach(row -> applyLockBroadcast(row, latest.get(row.getId())));
+        return new PageResult<>(rows, page.getTotal());
     }
 
     public IotDeviceRespVO get(Long id) {
-        return resp(check(id));
+        DeviceDO device = check(id);
+        IotDeviceRespVO row = resp(device);
+        applyLockBroadcast(row, lockBroadcastReadService.latestForDevices(List.of(device), null).get(device.getId()));
+        return row;
+    }
+
+    private void applyLockBroadcast(IotDeviceRespVO row, Observation observation) {
+        if (observation != null) {
+            row.setLastBroadcastTime(observation.observedAt());
+            row.setBroadcastPower(observation.power());
+        }
     }
 
     /**
