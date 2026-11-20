@@ -17,6 +17,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.brand.BrandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.system.controller.admin.dept.vo.dept.DeptSaveReqVO;
@@ -58,6 +59,9 @@ public class StoreServiceImpl implements StoreService {
 
     @Resource
     private StoreMapper storeMapper;
+
+    @Resource
+    private CardSectorPasswordService cardSectorPasswordService;
 
     @Resource
     private BrandMapper brandMapper;
@@ -199,8 +203,8 @@ public class StoreServiceImpl implements StoreService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateStore(StoreSaveReqVO updateReqVO) {
-        StoreDO oldStore = validateStoreExists(updateReqVO.getId());
         validateCurrentUserCanAccessStore(updateReqVO.getId());
+        StoreDO oldStore = cardSectorPasswordService.lockStore(updateReqVO.getId());
         // 已关联的停用品牌允许继续保留；不允许改为其它停用品牌。
         boolean unchangedBrand = Objects.equals(oldStore.getBrandId(), updateReqVO.getBrandId());
         validateStoreBrand(updateReqVO.getBrandId(), unchangedBrand);
@@ -208,6 +212,8 @@ public class StoreServiceImpl implements StoreService {
         normalizeAndValidateStoreName(updateReqVO);
         normalizeAndValidateHotelImageLimit(updateReqVO);
         prepareCardWriteConfigForUpdate(updateReqVO, oldStore);
+        cardSectorPasswordService.verifyExpectedPassword(oldStore, updateReqVO.getCardSectorPwd(),
+                updateReqVO.getExpectedCardSectorPwd());
         validateStoreNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         buildStoreAddress(updateReqVO);
@@ -219,6 +225,10 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_UPDATE_FAILED);
         }
 
+        cardSectorPasswordService.synchronizeStorePassword(oldStore,
+                updateObj.getCardSectorPwd() == null ? CardWriteConfigUtil.resolveCardSectorPwd(oldStore)
+                        : updateObj.getCardSectorPwd(),
+                updateObj.getCardSector(), "STORE_CONFIG", null);
         syncDeptForUpdatedStore(oldStore, updateObj);
 
         log.info("[updateStore][门店修改成功并同步部门，storeId={}, storeName={}, oldDeptId={}]",
@@ -470,13 +480,17 @@ public class StoreServiceImpl implements StoreService {
 
         //assertCanManageStoreCardConfig();
 
-        StoreDO store = validateStoreExists(reqVO.getStoreId());
         validateCurrentUserCanAccessStore(reqVO.getStoreId());
+        StoreDO store = cardSectorPasswordService.lockStore(reqVO.getStoreId());
+        String requestedPassword = reqVO.getCardSectorPwd() == null
+                ? CardWriteConfigUtil.resolveCardSectorPwd(store) : reqVO.getCardSectorPwd();
+        cardSectorPasswordService.verifyExpectedPassword(store, requestedPassword,
+                reqVO.getExpectedCardSectorPwd());
 
         StoreDO updateObj = new StoreDO();
         updateObj.setId(store.getId());
         updateObj.setCardSector(CardWriteConfigUtil.normalizeCardSector(reqVO.getCardSector()));
-        updateObj.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(reqVO.getCardSectorPwd()));
+        updateObj.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(requestedPassword));
         updateObj.setBaseIdGeneral(normalizeOrGenerateBaseId(reqVO.getBaseIdGeneral(), store.getBaseIdGeneral()));
         updateObj.setBaseIdCustomer(normalizeOrGenerateBaseId(reqVO.getBaseIdCustomer(), store.getBaseIdCustomer()));
         updateObj.setBaseIdFloor(normalizeOrGenerateBaseId(reqVO.getBaseIdFloor(), store.getBaseIdFloor()));
@@ -486,6 +500,9 @@ public class StoreServiceImpl implements StoreService {
         if (rows <= 0) {
             throw exception(STORE_UPDATE_FAILED);
         }
+
+        cardSectorPasswordService.synchronizeStorePassword(store, updateObj.getCardSectorPwd(),
+                updateObj.getCardSector(), "STORE_CARD_CONFIG", null);
 
         log.info("[updateStoreCardConfig][门店写卡配置更新成功 storeId={}, cardSector={}, baseIdGeneral={}, baseIdCustomer={}, baseIdFloor={}, baseIdBuild={}]",
                 store.getId(), updateObj.getCardSector(), updateObj.getBaseIdGeneral(), updateObj.getBaseIdCustomer(),

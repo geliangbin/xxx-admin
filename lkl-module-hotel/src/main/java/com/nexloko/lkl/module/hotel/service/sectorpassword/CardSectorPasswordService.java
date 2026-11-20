@@ -1,0 +1,281 @@
+package com.nexloko.lkl.module.hotel.service.sectorpassword;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogRequestContext;
+import com.nexloko.lkl.framework.common.exception.ErrorCode;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
+import com.nexloko.lkl.framework.common.pojo.PageResult;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.*;
+import com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.writecard.WriteCardDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.sectorpassword.CardSectorPasswordLogMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.writecard.WriteCardMapper;
+import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
+import com.nexloko.lkl.module.system.api.user.AdminUserApi;
+import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.annotation.Resource;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import java.time.LocalDateTime;
+
+/** Store is the authoritative configuration. A database change never claims to change an absent physical card. */
+@Service
+public class CardSectorPasswordService {
+    @Resource private StoreMapper storeMapper;
+    @Resource private WriteCardMapper writeCardMapper;
+    @Resource private CardSectorPasswordLogMapper cardSectorPasswordLogMapper;
+    @Resource private UserStoreService userStoreService;
+    @Resource private AdminUserApi adminUserApi;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    public void requireStoreAccess(Long storeId) {
+        if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
+            throw failure(1, "无权访问该门店");
+        }
+    }
+
+    public StoreDO lockStore(Long storeId) {
+        requireStoreAccess(storeId);
+        StoreDO store = storeMapper.selectCardConfigForUpdate(storeId);
+        if (store == null) throw failure(2, "门店不存在");
+        // Never pass an invalid database key to a reader.
+        CardWriteConfigUtil.resolveCardSectorPwd(store);
+        return store;
+    }
+
+    /** Called inside the store update transaction after holding its row lock. */
+    @Transactional(rollbackFor = Exception.class)
+    public void synchronizeStorePassword(StoreDO oldStore, String newPassword, Integer newSector, String source, Long readerId) {
+        String password = CardWriteConfigUtil.normalizeSectorPwd(newPassword);
+        boolean changed = !Objects.equals(CardWriteConfigUtil.resolveCardSectorPwd(oldStore), password);
+        if (!changed) return;
+        CardSectorPasswordLogDO entry = newEntry(oldStore.getId(), readerId, source);
+        entry.setSector(newSector == null ? CardWriteConfigUtil.resolveCardSector(oldStore) : CardWriteConfigUtil.normalizeCardSector(newSector));
+        entry.setOldPassword(CardWriteConfigUtil.resolveCardSectorPwd(oldStore));
+        entry.setNewPassword(password);
+        entry.setStatus("SUCCESS");
+        entry.setMessage("门店唯一扇区密码已更新；所有发卡器下次操作读取此配置；已制卡片需逐张更新KeyA");
+        if (readerId != null) {
+            WriteCardDO reader = writeCardMapper.selectByIdAndStoreId(readerId, oldStore.getId());
+            if (reader != null) entry.setDeviceMac(reader.getDeviceMac());
+        }
+        cardSectorPasswordLogMapper.insert(entry);
+        OperateLogRequestContext.describe("SUCCESS", "修改门店唯一扇区密码并记录修改历史（操作日志不含密码）");
+    }
+
+    public void verifyExpectedPassword(StoreDO store, String newPassword, String expected) {
+        if (newPassword == null) return;
+        String current = CardWriteConfigUtil.resolveCardSectorPwd(store);
+        if (!current.equals(CardWriteConfigUtil.normalizeSectorPwd(newPassword))
+                && (expected == null || !current.equals(CardWriteConfigUtil.normalizeSectorPwd(expected)))) {
+            throw failure(4, "门店扇区密码已被修改或缺少原配置，请刷新表单后重试");
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateFromReader(WriteCardSectorPasswordReqVO req) {
+        StoreDO store = lockStore(req.getStoreId());
+        String current = CardWriteConfigUtil.resolveCardSectorPwd(store);
+        if (!current.equals(CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedCardSectorPwd()))) {
+            throw failure(4, "门店扇区密码已被修改，请刷新后重试");
+        }
+        String password = CardWriteConfigUtil.normalizeSectorPwd(req.getCardSectorPwd());
+        StoreDO update = new StoreDO();
+        update.setId(store.getId());
+        update.setCardSectorPwd(password);
+        if (storeMapper.updateById(update) <= 0) throw failure(8, "门店扇区密码保存失败");
+        synchronizeStorePassword(store, password, store.getCardSector(), "READER_CONFIG", null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
+        StoreDO store = lockStore(req.getStoreId());
+        WriteCardDO reader = resolveReader(req);
+        String oldPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
+        String newPassword = CardWriteConfigUtil.resolveCardSectorPwd(store);
+        if (oldPassword.equals(newPassword)) throw failure(9, "卡片旧密码与门店最新密码相同，无需修改");
+        int sector = CardWriteConfigUtil.resolveCardSector(store);
+        String commandId = String.format(Locale.ROOT, "%08X", RANDOM.nextInt());
+        String cardNumber = requireHex(req.getCardNumber(), 12);
+        if ("000000000000".equals(cardNumber) || "FFFFFFFFFFFF".equals(cardNumber)) {
+            throw failure(7, "未读取到有效实体卡UID，请重新放卡读卡");
+        }
+        CardSectorPasswordLogDO entry = newEntry(store.getId(), reader.getId(), "CARD_KEY_A");
+        entry.setDeviceMac(reader.getDeviceMac());
+        entry.setOldPassword(oldPassword);
+        entry.setNewPassword(newPassword);
+        entry.setSector(sector);
+        entry.setCardNumber(cardNumber);
+        entry.setOperationId(UUID.randomUUID().toString());
+        entry.setCommandId(commandId);
+        entry.setTargetDigest(digest(newPassword));
+        entry.setStatus("PENDING");
+        entry.setMessage("已生成改密参数，等待支持A203的本地驱动和实体卡回执");
+        cardSectorPasswordLogMapper.insert(entry);
+        WriteCardPasswordPrepareRespVO result = new WriteCardPasswordPrepareRespVO();
+        result.setOperationId(entry.getOperationId());
+        result.setCommandId(commandId);
+        result.setSector(sector);
+        result.setOldPassword(oldPassword);
+        result.setNewPassword(newPassword);
+        // USB documentation defines one CRC byte but no algorithm. The upgraded driver must append it.
+        result.setCommandBodyHex("B2A20301" + commandId + String.format(Locale.ROOT, "%02X", sector)
+                + oldPassword + newPassword);
+        return result;
+    }
+
+    /** Structurally validate device evidence. CRC correctness remains the upgraded driver's responsibility. */
+    @Transactional(rollbackFor = Exception.class)
+    public WriteCardPasswordResultRespVO recordCardResult(WriteCardPasswordResultReqVO req) {
+        requireStoreAccess(req.getStoreId());
+        CardSectorPasswordLogDO entry = cardSectorPasswordLogMapper.selectOperationForUpdate(req.getStoreId(), req.getOperationId());
+        if (entry == null) throw failure(5, "改密操作不存在，请重新发起");
+        if (!Objects.equals(entry.getOperatorId(), SecurityFrameworkUtils.getLoginUserId())) {
+            throw failure(1, "只能上报本人发起的改密操作");
+        }
+        String response = req.getResponseHex() == null ? "" : req.getResponseHex().trim().toUpperCase(Locale.ROOT);
+        String evidenceDigest = digest(response + ":" + Boolean.TRUE.equals(req.getDriverCrcVerified()) + ":" + Boolean.TRUE.equals(req.getNewPasswordReadVerified())
+                + ":" + req.getVerifiedCardUid() + ":" + req.getVerifiedSector());
+        if (!"PENDING".equals(entry.getStatus())) {
+            if (Objects.equals(evidenceDigest, entry.getResponseDigest())) return resultOf(entry);
+            throw failure(6, "该改密操作已完成，不允许覆盖原结果；请重新发起");
+        }
+        String status = "UNKNOWN";
+        String message;
+        if (response.isEmpty()) {
+            message = "驱动未返回实体卡回执；本次未确认卡片改密成功";
+        } else if (!response.matches("[0-9A-F]{128}") || !response.startsWith("B3A203")) {
+            message = "A203回执长度或命令类型错误，未确认改密成功";
+        } else if (!response.substring(8, 16).equals(entry.getCommandId())) {
+            message = "A203回执命令ID不匹配，未确认改密成功";
+        } else if (!Boolean.TRUE.equals(req.getDriverCrcVerified())) {
+            message = "驱动未确认USB回执CRC有效，未确认改密成功";
+        } else if (!"01".equals(response.substring(6, 8))) {
+            status = "FAILED";
+            message = "实体卡改密失败，设备结果码=" + response.substring(6, 8);
+        } else if (!response.substring(16, 28).equals(entry.getCardNumber())
+                || !response.substring(28, 30).equals(String.format(Locale.ROOT, "%02X", entry.getSector()))) {
+            message = "A203成功回执卡UID或扇区不匹配，未确认改密成功";
+        } else if (!Boolean.TRUE.equals(req.getNewPasswordReadVerified())
+                || !entry.getCardNumber().equalsIgnoreCase(req.getVerifiedCardUid())
+                || !Objects.equals(entry.getSector(), req.getVerifiedSector())) {
+            message = "驱动未完成对同一张卡同一扇区的新密码认证读回，未确认改密成功";
+        } else {
+            status = "SUCCESS";
+            message = "驱动确认USB CRC有效，A203回执匹配且新密码认证读回同一张卡同一扇区成功";
+            StoreDO current = storeMapper.selectCardConfigForUpdate(entry.getStoreId());
+            if (current == null || !Objects.equals(entry.getSector(), CardWriteConfigUtil.resolveCardSector(current))
+                    || !Objects.equals(digest(CardWriteConfigUtil.resolveCardSectorPwd(current)), entry.getTargetDigest())) {
+                status = "SUCCESS_STALE_CONFIG";
+                message = "卡片KeyA已更新，但门店配置期间再次变化，请按最新配置再次更新卡片";
+            }
+        }
+        entry.setStatus(status);
+        entry.setMessage(message);
+        entry.setResponseDigest(evidenceDigest);
+        cardSectorPasswordLogMapper.updateById(entry);
+        OperateLogRequestContext.describe(status, message);
+        return resultOf(entry);
+    }
+
+    private WriteCardPasswordResultRespVO resultOf(CardSectorPasswordLogDO entry) {
+        WriteCardPasswordResultRespVO result = new WriteCardPasswordResultRespVO();
+        result.setStatus(entry.getStatus());
+        result.setMessage(entry.getMessage());
+        return result;
+    }
+
+    public PageResult<CardSectorPasswordLogDO> getLogPage(WriteCardPasswordLogPageReqVO req) {
+        requireStoreAccess(req.getStoreId());
+        LambdaQueryWrapper<CardSectorPasswordLogDO> query = new LambdaQueryWrapper<CardSectorPasswordLogDO>()
+                .eq(CardSectorPasswordLogDO::getStoreId, req.getStoreId())
+                .eq(req.getSource() != null && !req.getSource().isEmpty(), CardSectorPasswordLogDO::getSource, req.getSource())
+                .eq(req.getOperatorId() != null, CardSectorPasswordLogDO::getOperatorId, req.getOperatorId())
+                .like(req.getOperatorName() != null && !req.getOperatorName().trim().isEmpty(), CardSectorPasswordLogDO::getOperatorName, req.getOperatorName())
+                .orderByDesc(CardSectorPasswordLogDO::getId);
+        // Match the displayed timeout state when filtering for UNKNOWN/PENDING.
+        LocalDateTime cutoff = LocalDateTime.now().minusMinutes(10);
+        if ("UNKNOWN".equals(req.getStatus())) {
+            query.and(q -> q.eq(CardSectorPasswordLogDO::getStatus, "UNKNOWN")
+                    .or(p -> p.eq(CardSectorPasswordLogDO::getStatus, "PENDING").lt(CardSectorPasswordLogDO::getCreateTime, cutoff)));
+        } else if ("PENDING".equals(req.getStatus())) {
+            query.eq(CardSectorPasswordLogDO::getStatus, "PENDING").ge(CardSectorPasswordLogDO::getCreateTime, cutoff);
+        } else if (req.getStatus() != null && !req.getStatus().isEmpty()) {
+            query.eq(CardSectorPasswordLogDO::getStatus, req.getStatus());
+        }
+        LocalDateTime[] range = req.getCreateTime();
+        if (range != null && range.length > 0 && range[0] != null) query.ge(CardSectorPasswordLogDO::getCreateTime, range[0]);
+        if (range != null && range.length > 1 && range[1] != null) query.le(CardSectorPasswordLogDO::getCreateTime, range[1]);
+        PageResult<CardSectorPasswordLogDO> result = cardSectorPasswordLogMapper.selectPage(req, query);
+        result.getList().forEach(entry -> {
+            if ("PENDING".equals(entry.getStatus()) && entry.getCreateTime() != null
+                    && entry.getCreateTime().isBefore(LocalDateTime.now().minusMinutes(10))) {
+                entry.setStatus("UNKNOWN");
+                entry.setMessage("超过10分钟未收到回执，实体卡状态未知，请现场核实；配置未因此变更");
+            }
+        });
+        return result;
+    }
+
+    private CardSectorPasswordLogDO newEntry(Long storeId, Long readerId, String source) {
+        CardSectorPasswordLogDO entry = new CardSectorPasswordLogDO();
+        entry.setStoreId(storeId);
+        entry.setWriteCardId(readerId);
+        entry.setSource(source);
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId == null) throw failure(1, "登录状态失效，请重新登录");
+        entry.setOperatorId(userId);
+        AdminUserRespDTO user = adminUserApi == null ? null : adminUserApi.getUser(userId);
+        String name = user == null ? null : user.getNickname();
+        if (name == null || name.trim().isEmpty()) name = user == null ? String.valueOf(userId) : user.getUsername();
+        entry.setOperatorName(name == null ? String.valueOf(userId) : name);
+        return entry;
+    }
+
+    private WriteCardDO resolveReader(WriteCardPasswordPrepareReqVO req) {
+        WriteCardDO reader = req.getId() == null ? null : writeCardMapper.selectByIdAndStoreId(req.getId(), req.getStoreId());
+        String deviceMac = req.getDeviceMac() == null ? "" : req.getDeviceMac().trim().toUpperCase(Locale.ROOT);
+        if (!deviceMac.isEmpty() && !deviceMac.matches("[0-9A-F]{12}")) throw failure(3, "发卡器MAC必须为12位HEX");
+        if (reader == null && req.getId() == null && !deviceMac.isEmpty()) {
+            java.util.List<WriteCardDO> matches = writeCardMapper.selectListByStoreIdAndDeviceMac(req.getStoreId(), deviceMac);
+            if (matches != null && matches.size() == 1) reader = matches.get(0);
+        }
+        if (reader == null || (!deviceMac.isEmpty() && !deviceMac.equalsIgnoreCase(reader.getDeviceMac()))) {
+            throw failure(3, "发卡器不存在、不属于该门店或与当前连接设备不一致，请同步设备后重试");
+        }
+        return reader;
+    }
+
+    private static String requireHex(String value, int length) {
+        String hex = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        if (!hex.matches("[0-9A-F]{" + length + "}")) throw failure(7, "卡片UID格式错误");
+        return hex;
+    }
+
+    private static String digest(String value) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : bytes) hex.append(String.format(Locale.ROOT, "%02X", b & 0xFF));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static ServiceException failure(int suffix, String message) {
+        return new ServiceException(new ErrorCode(1_002_098_600 + suffix, message));
+    }
+}

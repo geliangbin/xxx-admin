@@ -115,7 +115,12 @@ public class StoreSaveReqVO {
     private Integer cardSector;
 
     @Schema(description = "写卡扇区密码")
+    @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "扇区密码必须为12位HEX")
     private String cardSectorPwd;
+
+    @Schema(description = "表单打开时的原扇区密码；修改密码时用于并发校验")
+    @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "原配置密码必须为12位HEX")
+    private String expectedCardSectorPwd;
 
     @Schema(description = "通卡基准id")
     private String baseIdGeneral;
