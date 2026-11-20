@@ -158,6 +158,7 @@ public class CardServiceImpl implements CardService {
             String floor = trimToNull(roomExtension.getFloor());
             String reqBaseId = trimToNull(roomExtension.getBaseId());
             Integer validSeconds = roomExtension.getValidSeconds();
+            String sector = trimToNull(roomExtension.getSector());
 
             boolean isRoomCard = cardType == null || "ROOM_CARD".equals(cardType);
             boolean isFloorCard = "FLOOR_CARD".equals(cardType);
@@ -288,6 +289,7 @@ public class CardServiceImpl implements CardService {
             }
 
             String actualFunctionMode = determineFunctionMode(cardType, functionMode);
+            String cardUuidForPwd = normalizeCardUuidForPassword(rawCardNumber);
 
             String actualBaseId = reqBaseId;
             if (actualBaseId == null) {
@@ -378,6 +380,20 @@ public class CardServiceImpl implements CardService {
             String crcStr = String.format("%02X", crc & 0xFF);
             String cmd = header + body + pwd + crcStr;
 
+            // 计算扇区新密码：MD5(店标识 + 卡UUID)，取最后6字节
+            String sectorPassword = "FFFFFFFFFFFF"; // 默认出厂密码 (12位)
+            try {
+                String storeCode = normalizeHex(store.getCode());
+                if (cardUuidForPwd != null && storeCode != null) {
+                    // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
+                    // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
+                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId,
+                    // storeCode, sectorPassword);
+                }
+            } catch (Exception e) {
+                log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
+            }
+
             log.info(
                     "[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
                     traceId, cardType, actualFunctionMode, roomExtension1 != null ? roomExtension1.getId() : null,
@@ -403,8 +419,17 @@ public class CardServiceImpl implements CardService {
                     actualFunctionMode.contains("08") || actualFunctionMode.contains("09") ? "应急卡" : "普通卡");
             card.setUpdater(directCardWithoutApply ? "小程序NFC无续房申请制卡/开卡" : "小程序NFC开卡写卡");
 
-            // 每次制卡使用门店当前配置，业务数据块不写入KeyA。
-            WriteCardSectorDataVO sectorDataVO = buildCardSectorData(cmd, store);
+            List<String> blockDataList = new ArrayList<>();
+            if (cmd != null && cmd.length() == 40) {
+                blockDataList.add(cmd.substring(0, 32));
+                blockDataList.add(cmd.substring(32) + "000000000000000000000002");
+                blockDataList.add(LockUtil2.rightPadHex(sectorPassword, 32));
+            }
+
+            WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
+            sectorDataVO.setSector(sector != null ? Integer.parseInt(sector) : 5);
+            sectorDataVO.setData(blockDataList);
+            sectorDataVO.setSectorPwd(sectorPassword);
 
             DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
             respVO.setType("writecard");
@@ -1028,38 +1053,32 @@ public class CardServiceImpl implements CardService {
         return value == null || value.trim().length() == 0;
     }
 
-    /** PC与NFC端使用相同的三个业务块；扇区KeyA只放在认证字段sector_pwd。 */
-    private WriteCardSectorDataVO buildCardSectorData(String cmd, StoreDO store) {
-        if (cmd == null || !cmd.matches("(?i)[0-9a-f]{40}")) {
-            throw new IllegalArgumentException("A4制卡指令必须为20字节HEX");
-        }
-        if (store == null) {
-            throw exception(STORE_NOT_EXISTS);
-        }
-        String hex = cmd.toUpperCase(Locale.ROOT);
-        WriteCardSectorDataVO sector = new WriteCardSectorDataVO();
-        sector.setSector(CardWriteConfigUtil.resolveCardSector(store));
-        sector.setSectorPwd(CardWriteConfigUtil.resolveCardSectorPwd(store));
-        sector.setData(Arrays.asList(hex.substring(0, 32),
-                hex.substring(32) + "000000000000000000000002",
-                "30000000000000000000000000000003"));
-        return sector;
-    }
-
     private String buildCardContent(CardRecordDO cardRecord) {
         if (cardRecord == null || trimToNull(cardRecord.getCmd()) == null) {
             return null;
         }
         try {
-            StoreDO store = storeMapper.selectByIdAndDeletedFalse(cardRecord.getStoreId());
-            WriteCardSectorDataVO sector = buildCardSectorData(cardRecord.getCmd(), store);
-            JSONObject sectorObject = new JSONObject();
-            sectorObject.put("sector", sector.getSector());
-            sectorObject.put("data", sector.getData());
-            sectorObject.put("sector_pwd", sector.getSectorPwd());
             JSONObject jsonObject = new JSONObject();
             jsonObject.put("type", "writecard");
-            jsonObject.put("data", Collections.singletonList(sectorObject));
+
+            JSONArray dataArray = new JSONArray();
+            JSONObject sectorObject = new JSONObject();
+            sectorObject.put("sector", 5);
+
+            JSONArray cmdDataArray = new JSONArray();
+            String cmd = cardRecord.getCmd();
+            int cmdLen = cmd.length();
+
+            cmdDataArray.add(cmd.substring(0, Math.min(32, cmdLen)));
+            cmdDataArray.add(cmd.substring(Math.min(32, cmdLen), Math.min(64, cmdLen)));
+            cmdDataArray.add(cmd.substring(Math.min(64, cmdLen), Math.min(96, cmdLen)));
+
+            sectorObject.put("data", cmdDataArray);
+            sectorObject.put("sector_pwd", "FFFFFFFFFFFF");
+
+            dataArray.add(sectorObject);
+            jsonObject.put("data", dataArray);
+
             return jsonObject.toJSONString();
         } catch (Exception e) {
             log.warn("[开卡成功回调] 构建cardContent异常 cmd={}", cardRecord.getCmd(), e);

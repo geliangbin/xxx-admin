@@ -27,7 +27,7 @@ public final class CardWriteConfigUtil {
     public static final int DEFAULT_CARD_SECTOR = 5;
 
     /** 默认扇区密码，兼容历史本地发卡器参数。 */
-    public static final String DEFAULT_CARD_SECTOR_PWD = "FFFFFFFFFFFF";
+    public static final String DEFAULT_CARD_SECTOR_PWD = "FFFFFFFFFFFFFFFF";
 
     /** baseId 固定 4 字节 HEX，也就是 8 位十六进制。 */
     public static final int BASE_ID_HEX_LENGTH = 8;
@@ -63,15 +63,17 @@ public final class CardWriteConfigUtil {
     }
 
     /**
-     * USB / M1 KeyA 固定为6字节、12位HEX。仅兼容历史全F的16位出厂值，
-     * 不截断其它16位值，也不静默删除非法字符，避免把错误密码写入实体卡。
+     * 规范化扇区密码。
+     *
+     * <p>历史本地发卡器一直传 16 位 HEX：FFFFFFFFFFFFFFFF。为了兼容不同发卡器，
+     * 这里允许 12 位或 16 位 HEX；为空时使用默认值。</p>
      */
     public static String normalizeSectorPwd(String pwd) {
-        String hex = pwd == null ? "" : pwd.trim().toUpperCase(Locale.ROOT);
-        if (hex.isEmpty() || "FFFFFFFFFFFFFFFF".equals(hex)) {
+        String hex = cleanHex(pwd);
+        if (hex.length() == 0) {
             return DEFAULT_CARD_SECTOR_PWD;
         }
-        if (!hex.matches("[0-9A-F]{12}")) {
+        if (hex.length() != 12 && hex.length() != 16) {
             throw exception(HOTEL_CARD_WRITE_CONFIG_019);
         }
         return hex;

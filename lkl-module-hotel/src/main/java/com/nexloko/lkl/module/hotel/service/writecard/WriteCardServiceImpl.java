@@ -90,6 +90,16 @@ public class WriteCardServiceImpl implements WriteCardService {
     private static final String COMMAND_HEADER = "A4";
 
     /**
+     * 历史默认写卡扇区。真实写卡参数已统一通过 CardWriteConfigUtil 从 h_store 读取。
+     */
+    private static final Integer DEFAULT_CARD_SECTOR = 5;
+
+    /**
+     * 历史默认扇区密码。真实写卡参数已统一通过 CardWriteConfigUtil 从 h_store 读取。
+     */
+    private static final String DEFAULT_SECTOR_PWD = "FFFFFFFFFFFFFFFF";
+
+    /**
      * 第三段固定写卡命令
      */
     private static final String DEFAULT_END_COMMAND = "30000000000000000000000000000003";
@@ -103,6 +113,16 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 00000000000000000000000000000000
      */
     private static final String DELETE_CARD_EMPTY_BLOCK = "00000000000000000000000000000000";
+
+    /**
+     * 历史删卡默认写卡扇区。真实删卡扇区已改为读取 h_store.cardSector。
+     */
+    private static final Integer DELETE_CARD_DEFAULT_SECTOR = 5;
+
+    /**
+     * 历史默认扇区密码。真实删卡密码已改为读取 h_store.cardSectorPwd。
+     */
+    private static final String DEFAULT_SECTOR_PASSWORD = "FFFFFFFFFFFFFFFF";
 
     /**
      * 返回给本地写卡器的操作类型
@@ -143,6 +163,13 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 应急卡权限
      */
     private static final String CARD_FUNCTION_EMERGENCY = "03";
+
+    /**
+     * 写卡固定扇区
+     */
+    private static final Integer WRITE_CARD_SECTOR = 5;
+
+
 
     @Resource
     private CardRecordMapper hCardRecordMapper;
@@ -1395,6 +1422,43 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
 
         return newNumber;
+    }
+
+    /**
+     * 构造写卡 JSON
+     *
+     * 旧逻辑：
+     *
+     * cmd1 = cmdStr.substring(0, 32)
+     * cmd2 = cmdStr.substring(32)
+     *
+     * data:
+     * 1. cmd1
+     * 2. cmd2 + 000000000000000000000002
+     * 3. 30000000000000000000000000000003
+     */
+    private JSONObject buildWriteCardRoomJson(String cmdStr) {
+        String cmd1 = cmdStr.substring(0, 32);
+        String cmd2 = cmdStr.substring(32);
+
+        List<String> cmdList = new ArrayList<>();
+        cmdList.add(cmd1);
+        cmdList.add(cmd2 + "000000000000000000000002");
+        cmdList.add("30000000000000000000000000000003");
+
+        JSONObject sectorJson = new JSONObject();
+        sectorJson.put("sector", WRITE_CARD_SECTOR);
+        sectorJson.put("data", cmdList);
+        sectorJson.put("sector_pwd", DEFAULT_SECTOR_PASSWORD);
+
+        JSONArray dataArray = new JSONArray();
+        dataArray.add(sectorJson);
+
+        JSONObject result = new JSONObject();
+        result.put("type", "writecard");
+        result.put("data", dataArray);
+
+        return result;
     }
 
     /**

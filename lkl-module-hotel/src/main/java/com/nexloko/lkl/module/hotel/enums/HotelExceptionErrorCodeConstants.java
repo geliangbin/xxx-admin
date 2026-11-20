@@ -33,7 +33,7 @@ public interface HotelExceptionErrorCodeConstants {
     ErrorCode HOTEL_PROTOCOL_BIT_NUMBER_UTILS_017 = new ErrorCode(1_002_097_017, "协议角标集合不能为空");
     // HOTEL_CARD_WRITE_CONFIG
     ErrorCode HOTEL_CARD_WRITE_CONFIG_018 = new ErrorCode(1_002_097_018, "写卡扇区必须在 1 到 15 之间");
-    ErrorCode HOTEL_CARD_WRITE_CONFIG_019 = new ErrorCode(1_002_097_019, "写卡扇区密码必须是 12 位 HEX（6字节KeyA）");
+    ErrorCode HOTEL_CARD_WRITE_CONFIG_019 = new ErrorCode(1_002_097_019, "写卡扇区密码必须是 12 位或 16 位 HEX");
     ErrorCode HOTEL_CARD_WRITE_CONFIG_020 = new ErrorCode(1_002_097_020, "baseId 必须是 8 位 HEX");
     ErrorCode HOTEL_CARD_WRITE_CONFIG_021 = new ErrorCode(1_002_097_021, "生成卡片基准ID失败，请稍后重试");
     // HOTEL_LOCK_UTIL5
