@@ -21,6 +21,15 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface StoreMapper extends BaseMapperX<StoreDO> {
 
+    /** 配置修改与审计使用同一事务行锁，防止两个入口覆盖彼此的密码。 */
+    default StoreDO selectCardConfigForUpdate(Long storeId) {
+        return selectOne(new LambdaQueryWrapper<StoreDO>()
+                .eq(StoreDO::getId, storeId)
+                .eq(StoreDO::getDeleted, false)
+                .last("FOR UPDATE"));
+    }
+
+
     @Update("update h_store set baseIdCustomer=#{baseIdCustomer} where id=#{id}")
     Integer updateStoreBaseIdCustomer(@Param("baseIdCustomer") String baseIdCustomer, @Param("id") Long id);
 

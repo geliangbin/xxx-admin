@@ -45,6 +45,39 @@ public class WriteCardController {
     @Resource
     private WriteCardService writeCardService;
 
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
+
+    @PutMapping("/sector-password")
+    @Operation(summary = "从发卡器列表统一修改当前门店扇区密码并留存修改记录")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:write-card:update','hotel:store:update') || @ss.hasAnyRoles('super_admin','platform_admin','platform_staff')")
+    public CommonResult<Boolean> updateSectorPassword(@Valid @RequestBody WriteCardSectorPasswordReqVO reqVO) {
+        sectorPasswordService.updateFromReader(reqVO);
+        return success(true);
+    }
+
+    @PostMapping("/sector-password/prepare")
+    @Operation(summary = "按数据库最新密码生成实体卡KeyA修改参数")
+    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    public CommonResult<WriteCardPasswordPrepareRespVO> prepareSectorPassword(@Valid @RequestBody WriteCardPasswordPrepareReqVO reqVO) {
+        return success(sectorPasswordService.prepare(reqVO));
+    }
+
+    @PostMapping("/sector-password/result")
+    @Operation(summary = "保存实体卡KeyA改密真实回执和认证读回结果")
+    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    public CommonResult<WriteCardPasswordResultRespVO> saveSectorPasswordCardResult(@Valid @RequestBody WriteCardPasswordResultReqVO reqVO) {
+        return success(sectorPasswordService.recordCardResult(reqVO));
+    }
+
+    @GetMapping("/sector-password/log-page")
+    @Operation(summary = "分页查询门店扇区密码配置和实体卡改密历史")
+    @PreAuthorize("@ss.hasAnyPermissions('hotel:write-card:update','hotel:store:update') || @ss.hasAnyRoles('super_admin','platform_admin','platform_staff')")
+    public CommonResult<PageResult<com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO>> getSectorPasswordLogPage(
+            @Valid @ParameterObject WriteCardPasswordLogPageReqVO reqVO) {
+        return success(sectorPasswordService.getLogPage(reqVO));
+    }
+
         /**
          * 添加写卡器
          *
