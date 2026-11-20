@@ -25,6 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
@@ -39,6 +43,9 @@ public class CardSectorPasswordService {
     @Resource private UserStoreService userStoreService;
     @Resource private AdminUserApi adminUserApi;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int PHYSICAL_CARD_SECTOR = 5;
+    private static final int MAX_CANDIDATE_KEYS = 64;
+    private static final int HISTORY_ROW_BUDGET = 500;
 
     public void requireStoreAccess(Long storeId) {
         if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
@@ -53,6 +60,86 @@ public class CardSectorPasswordService {
         // Never pass an invalid database key to a reader.
         CardWriteConfigUtil.resolveCardSectorPwd(store);
         return store;
+    }
+
+    /**
+     * Return only keys already known to this store. The reader must authenticate each candidate
+     * with A20203 against the same UID before reporting a current password. The 48-byte USB
+     * payload is card data, never a readable KeyA. Failed/unknown/pending operations are retained
+     * because a lost reply may still follow a physical change.
+     */
+    @Transactional(readOnly = true)
+    public WriteCardPasswordReadContextRespVO readContext(Long storeId, String cardNumber) {
+        requireStoreAccess(storeId);
+        StoreDO store = storeMapper.selectById(storeId);
+        if (store == null) throw failure(2, "门店不存在");
+        requirePhysicalCardSector(store);
+        String cardUid = cardNumber == null || cardNumber.trim().isEmpty() ? null : requireCardUid(cardNumber);
+        Set<String> passwords = new LinkedHashSet<>();
+        passwords.add(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        passwords.add(CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD);
+        boolean truncated = false;
+        int remainingRows = HISTORY_ROW_BUDGET;
+        if (cardUid != null) {
+            int cardLimit = HISTORY_ROW_BUDGET / 2;
+            List<CardSectorPasswordLogDO> cardHistory = cardSectorPasswordLogMapper.selectList(
+                    new LambdaQueryWrapper<CardSectorPasswordLogDO>()
+                            .select(CardSectorPasswordLogDO::getNewPassword, CardSectorPasswordLogDO::getOldPassword)
+                            .eq(CardSectorPasswordLogDO::getStoreId, storeId)
+                            .eq(CardSectorPasswordLogDO::getSector, PHYSICAL_CARD_SECTOR)
+                            .eq(CardSectorPasswordLogDO::getCardNumber, cardUid)
+                            .orderByDesc(CardSectorPasswordLogDO::getId).last("LIMIT " + (cardLimit + 1)));
+            truncated |= addHistoryCandidates(passwords, cardHistory, cardLimit);
+            remainingRows -= Math.min(cardHistory.size(), cardLimit);
+        }
+        // Configuration rows can contain an old sector-5 key even if a concurrent sector change
+        // recorded the *new* sector on that row. Keep both keys from those configuration sources.
+        LambdaQueryWrapper<CardSectorPasswordLogDO> query = new LambdaQueryWrapper<CardSectorPasswordLogDO>()
+                .select(CardSectorPasswordLogDO::getNewPassword, CardSectorPasswordLogDO::getOldPassword)
+                .eq(CardSectorPasswordLogDO::getStoreId, storeId)
+                .and(q -> q.eq(CardSectorPasswordLogDO::getSector, PHYSICAL_CARD_SECTOR)
+                        .or().in(CardSectorPasswordLogDO::getSource, "STORE_CONFIG", "STORE_CARD_CONFIG", "READER_CONFIG"))
+                .orderByDesc(CardSectorPasswordLogDO::getId);
+        if (cardUid != null) {
+            query.and(q -> q.isNull(CardSectorPasswordLogDO::getCardNumber)
+                    .or().ne(CardSectorPasswordLogDO::getCardNumber, cardUid));
+        }
+        List<CardSectorPasswordLogDO> storeHistory = cardSectorPasswordLogMapper.selectList(query.last("LIMIT " + (remainingRows + 1)));
+        truncated |= addHistoryCandidates(passwords, storeHistory, remainingRows);
+        WriteCardPasswordReadContextRespVO result = new WriteCardPasswordReadContextRespVO();
+        result.setStoreId(storeId);
+        result.setSector(PHYSICAL_CARD_SECTOR);
+        result.setNewPassword(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        result.setCandidatePasswords(new ArrayList<>(passwords));
+        result.setHistoryTruncated(truncated);
+        return result;
+    }
+
+    private static boolean addHistoryCandidates(Set<String> passwords, List<CardSectorPasswordLogDO> history, int rowLimit) {
+        boolean truncated = history.size() > rowLimit;
+        for (int i = 0; i < Math.min(history.size(), rowLimit); i++) {
+            CardSectorPasswordLogDO entry = history.get(i);
+            truncated |= addCandidate(passwords, entry.getNewPassword());
+            truncated |= addCandidate(passwords, entry.getOldPassword());
+        }
+        return truncated;
+    }
+
+    /** Skip missing/malformed historical data rather than turning an unknown key into a default. */
+    private static boolean addCandidate(Set<String> passwords, String value) {
+        String key = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        if ("FFFFFFFFFFFFFFFF".equals(key)) key = CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD;
+        if (!key.matches("[0-9A-F]{12}") || passwords.contains(key)) return false;
+        if (passwords.size() >= MAX_CANDIDATE_KEYS) return true;
+        passwords.add(key);
+        return false;
+    }
+
+    private static int requirePhysicalCardSector(StoreDO store) {
+        if (CardWriteConfigUtil.resolveCardSector(store) != PHYSICAL_CARD_SECTOR) {
+            throw failure(10, "本功能只读取和修改第5扇区；当前门店写卡扇区不是5，请先核对门店配置");
+        }
+        return PHYSICAL_CARD_SECTOR;
     }
 
     /** Called inside the store update transaction after holding its row lock. */
@@ -102,16 +189,13 @@ public class CardSectorPasswordService {
     @Transactional(rollbackFor = Exception.class)
     public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
         StoreDO store = lockStore(req.getStoreId());
+        int sector = requirePhysicalCardSector(store);
         WriteCardDO reader = resolveReader(req);
         String oldPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
         String newPassword = CardWriteConfigUtil.resolveCardSectorPwd(store);
         if (oldPassword.equals(newPassword)) throw failure(9, "卡片旧密码与门店最新密码相同，无需修改");
-        int sector = CardWriteConfigUtil.resolveCardSector(store);
         String commandId = String.format(Locale.ROOT, "%08X", RANDOM.nextInt());
-        String cardNumber = requireHex(req.getCardNumber(), 12);
-        if ("000000000000".equals(cardNumber) || "FFFFFFFFFFFF".equals(cardNumber)) {
-            throw failure(7, "未读取到有效实体卡UID，请重新放卡读卡");
-        }
+        String cardNumber = requireCardUid(req.getCardNumber());
         CardSectorPasswordLogDO entry = newEntry(store.getId(), reader.getId(), "CARD_KEY_A");
         entry.setDeviceMac(reader.getDeviceMac());
         entry.setOldPassword(oldPassword);
@@ -130,13 +214,13 @@ public class CardSectorPasswordService {
         result.setSector(sector);
         result.setOldPassword(oldPassword);
         result.setNewPassword(newPassword);
-        // USB documentation defines one CRC byte but no algorithm. The upgraded driver must append it.
+        // Companion HID driver appends the low byte of the sum over the complete B2 frame body.
         result.setCommandBodyHex("B2A20301" + commandId + String.format(Locale.ROOT, "%02X", sector)
                 + oldPassword + newPassword);
         return result;
     }
 
-    /** Structurally validate device evidence. CRC correctness remains the upgraded driver's responsibility. */
+    /** Validate device frame identity and checksum independently, then require the driver readback evidence. */
     @Transactional(rollbackFor = Exception.class)
     public WriteCardPasswordResultRespVO recordCardResult(WriteCardPasswordResultReqVO req) {
         requireStoreAccess(req.getStoreId());
@@ -160,6 +244,8 @@ public class CardSectorPasswordService {
             message = "A203回执长度或命令类型错误，未确认改密成功";
         } else if (!response.substring(8, 16).equals(entry.getCommandId())) {
             message = "A203回执命令ID不匹配，未确认改密成功";
+        } else if (!hasValidUsbChecksum(response)) {
+            message = "A203回执USB校验和无效，未确认改密成功";
         } else if (!Boolean.TRUE.equals(req.getDriverCrcVerified())) {
             message = "驱动未确认USB回执CRC有效，未确认改密成功";
         } else if (!"01".equals(response.substring(6, 8))) {
@@ -249,13 +335,29 @@ public class CardSectorPasswordService {
         String deviceMac = req.getDeviceMac() == null ? "" : req.getDeviceMac().trim().toUpperCase(Locale.ROOT);
         if (!deviceMac.isEmpty() && !deviceMac.matches("[0-9A-F]{12}")) throw failure(3, "发卡器MAC必须为12位HEX");
         if (reader == null && req.getId() == null && !deviceMac.isEmpty()) {
-            java.util.List<WriteCardDO> matches = writeCardMapper.selectListByStoreIdAndDeviceMac(req.getStoreId(), deviceMac);
+            List<WriteCardDO> matches = writeCardMapper.selectListByStoreIdAndDeviceMac(req.getStoreId(), deviceMac);
             if (matches != null && matches.size() == 1) reader = matches.get(0);
         }
         if (reader == null || (!deviceMac.isEmpty() && !deviceMac.equalsIgnoreCase(reader.getDeviceMac()))) {
             throw failure(3, "发卡器不存在、不属于该门店或与当前连接设备不一致，请同步设备后重试");
         }
         return reader;
+    }
+
+    private static String requireCardUid(String value) {
+        String uid = requireHex(value, 12);
+        if ("000000000000".equals(uid) || "FFFFFFFFFFFF".equals(uid)) {
+            throw failure(7, "未读取到有效实体卡UID，请重新放卡读卡");
+        }
+        return uid;
+    }
+
+    private static boolean hasValidUsbChecksum(String responseHex) {
+        int sum = 0;
+        for (int i = 0; i < responseHex.length() - 2; i += 2) {
+            sum = (sum + Integer.parseInt(responseHex.substring(i, i + 2), 16)) & 0xFF;
+        }
+        return sum == Integer.parseInt(responseHex.substring(responseHex.length() - 2), 16);
     }
 
     private static String requireHex(String value, int length) {

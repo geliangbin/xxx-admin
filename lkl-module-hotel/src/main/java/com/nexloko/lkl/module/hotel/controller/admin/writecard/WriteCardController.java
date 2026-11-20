@@ -49,6 +49,7 @@ public class WriteCardController {
     private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
 
     @PutMapping("/sector-password")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "从发卡器列表统一修改当前门店扇区密码并留存修改记录")
     @PreAuthorize("@ss.hasAnyPermissions('hotel:write-card:update','hotel:store:update') || @ss.hasAnyRoles('super_admin','platform_admin','platform_staff')")
     public CommonResult<Boolean> updateSectorPassword(@Valid @RequestBody WriteCardSectorPasswordReqVO reqVO) {
@@ -56,7 +57,22 @@ public class WriteCardController {
         return success(true);
     }
 
+    @GetMapping("/sector-password/read-context")
+    @Operation(summary = "获取第5扇区已知认证密码和门店最新目标密码")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
+    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
+            @RequestParam("storeId") @NotNull @Positive Long storeId,
+            @RequestParam(value = "cardNumber", required = false)
+            @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为6字节HEX") String cardNumber,
+            HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Pragma", "no-cache");
+        return success(sectorPasswordService.readContext(storeId, cardNumber));
+    }
+
     @PostMapping("/sector-password/prepare")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "按数据库最新密码生成实体卡KeyA修改参数")
     @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
     public CommonResult<WriteCardPasswordPrepareRespVO> prepareSectorPassword(@Valid @RequestBody WriteCardPasswordPrepareReqVO reqVO) {

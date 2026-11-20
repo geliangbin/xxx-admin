@@ -1,6 +1,8 @@
 package com.nexloko.lkl.module.hotel.service.sectorpassword;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
@@ -20,6 +22,8 @@ import com.nexloko.lkl.module.hotel.service.store.StoreServiceImpl;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
+import com.nexloko.lkl.module.system.service.dept.DeptService;
+import com.nexloko.lkl.module.system.dal.dataobject.dept.DeptDO;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +34,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -67,6 +72,7 @@ class CardSectorPasswordServiceTest {
         reader = new WriteCardDO(); reader.setId(9L); reader.setStoreId(7L); reader.setDeviceMac("112233445566");
         when(permissions.hasStorePermission(7L)).thenReturn(true);
         when(stores.selectCardConfigForUpdate(7L)).thenReturn(store);
+        when(stores.selectById(7L)).thenReturn(store);
         when(stores.updateById(any(StoreDO.class))).thenReturn(1);
         when(readers.selectByIdAndStoreId(9L, 7L)).thenReturn(reader);
         when(logs.insert(any(CardSectorPasswordLogDO.class))).thenAnswer(call -> {
@@ -84,6 +90,88 @@ class CardSectorPasswordServiceTest {
         for (String invalid : List.of("0123456789ABCDEF", "GG179401466986", "17:94:01:46:69:86", "not a password", "0x179401466986")) {
             assertThrows(ServiceException.class, () -> CardWriteConfigUtil.normalizeSectorPwd(invalid));
         }
+    }
+
+    @Test void readContextPrioritizesLatestAndKnownCardKeysIncludingUncertainOperations() {
+        CardSectorPasswordLogDO pending = history("abcdef123456", "123456789ABC");
+        pending.setStatus("PENDING");
+        CardSectorPasswordLogDO unknown = history("AABBCCDDEEFF", "112233445566");
+        unknown.setStatus("UNKNOWN");
+        when(logs.selectList(any(Wrapper.class))).thenReturn(List.of(pending), List.of(unknown,
+                history("GGGGGGGGGGGG", "FFFFFFFFFFFFFFFF"), history(null, "")));
+        WriteCardPasswordReadContextRespVO context = service.readContext(7L, "AABBCCDDEEFF");
+        assertEquals(7L, context.getStoreId());
+        assertEquals(5, context.getSector());
+        assertEquals("179401466986", context.getNewPassword());
+        assertEquals(List.of("179401466986", "FFFFFFFFFFFF", "ABCDEF123456", "123456789ABC",
+                "AABBCCDDEEFF", "112233445566"), context.getCandidatePasswords());
+        assertFalse(context.getHistoryTruncated());
+        assertFalse(context.toString().contains("ABCDEF123456"));
+        assertFalse(context.toString().contains("179401466986"));
+        verify(stores, never()).updateById(any(StoreDO.class));
+        verify(logs, never()).insert(any(CardSectorPasswordLogDO.class));
+    }
+
+    @Test void readContextHistoryQueriesRetainStoreAndCardBoundaries() {
+        when(logs.selectList(any(Wrapper.class))).thenReturn(List.of());
+        service.readContext(7L, "AABBCCDDEEFF");
+        ArgumentCaptor<Wrapper> queries = ArgumentCaptor.forClass(Wrapper.class);
+        verify(logs, times(2)).selectList(queries.capture());
+        LambdaQueryWrapper<?> cardQuery = (LambdaQueryWrapper<?>) queries.getAllValues().get(0);
+        LambdaQueryWrapper<?> storeQuery = (LambdaQueryWrapper<?>) queries.getAllValues().get(1);
+        String cardSql = cardQuery.getSqlSegment();
+        String storeSql = storeQuery.getSqlSegment();
+        assertTrue(cardSql.contains("store_id ="));
+        assertTrue(cardSql.contains("card_number ="));
+        assertTrue(cardSql.contains("sector ="));
+        assertTrue(cardSql.contains("LIMIT 251"));
+        assertTrue(storeSql.contains("store_id ="));
+        assertTrue(storeSql.contains("source IN"));
+        assertTrue(storeSql.contains("card_number IS NULL"));
+        assertTrue(storeSql.contains("card_number <>"));
+        assertFalse(cardSql.contains("status ="));
+        assertFalse(storeSql.contains("status ="));
+        assertTrue(cardQuery.getParamNameValuePairs().containsValue(7L));
+        assertTrue(cardQuery.getParamNameValuePairs().containsValue("AABBCCDDEEFF"));
+        assertTrue(storeQuery.getParamNameValuePairs().containsValue("STORE_CARD_CONFIG"));
+    }
+
+    @Test void readContextCapsUniqueKeysAndReportsTruncatedHistory() {
+        List<CardSectorPasswordLogDO> history = new ArrayList<>();
+        for (int i = 1; i <= 100; i++) history.add(history(String.format("%012X", i), null));
+        when(logs.selectList(any(Wrapper.class))).thenReturn(history);
+        WriteCardPasswordReadContextRespVO context = service.readContext(7L, null);
+        assertEquals(64, context.getCandidatePasswords().size());
+        assertTrue(context.getHistoryTruncated());
+        assertEquals("179401466986", context.getCandidatePasswords().get(0));
+        assertEquals("FFFFFFFFFFFF", context.getCandidatePasswords().get(1));
+    }
+
+    @Test void historySentinelReportsRowsNotLoadedEvenWhenKeysRepeat() {
+        List<CardSectorPasswordLogDO> history = new ArrayList<>();
+        for (int i = 0; i < 501; i++) history.add(history("FFFFFFFFFFFF", null));
+        when(logs.selectList(any(Wrapper.class))).thenReturn(history);
+        WriteCardPasswordReadContextRespVO context = service.readContext(7L, null);
+        assertEquals(2, context.getCandidatePasswords().size());
+        assertTrue(context.getHistoryTruncated());
+    }
+
+    @Test void readContextRequiresStoreAccessAndNonPlaceholderUid() {
+        when(permissions.hasStorePermission(7L)).thenReturn(false);
+        assertThrows(ServiceException.class, () -> service.readContext(7L, null));
+        verifyNoInteractions(stores, logs);
+        when(permissions.hasStorePermission(7L)).thenReturn(true);
+        for (String invalid : List.of("000000000000", "FFFFFFFFFFFF", "AABB", "GGGGGGGGGGGG")) {
+            assertThrows(ServiceException.class, () -> service.readContext(7L, invalid));
+        }
+        verifyNoInteractions(logs);
+    }
+
+    @Test void physicalReadAndPrepareRejectAnyConfiguredSectorOtherThanFive() {
+        store.setCardSector(6);
+        assertThrows(ServiceException.class, () -> service.readContext(7L, null));
+        assertThrows(ServiceException.class, () -> service.prepare(prepareRequest()));
+        verifyNoInteractions(logs, readers);
     }
 
     @Test void globalEntryUpdatesStoreAndAuditWithoutPerReaderConfiguration() {
@@ -183,9 +271,19 @@ class CardSectorPasswordServiceTest {
     @Test void hardwareFailureWithPlaceholderUidIsStillAConfirmedFailure() {
         service.prepare(prepareRequest());
         WriteCardPasswordResultReqVO req = resultRequest("0C");
-        req.setResponseHex("B3A2030C" + prepared.getCommandId() + "00000000000000" + "00".repeat(49));
+        req.setResponseHex(withUsbChecksum("B3A2030C" + prepared.getCommandId() + "00000000000000" + "00".repeat(48)));
         req.setNewPasswordReadVerified(false);
         assertEquals("FAILED", service.recordCardResult(req).getStatus());
+    }
+
+    @Test void corruptedChecksumCannotConfirmSuccessDespiteDriverFlags() {
+        service.prepare(prepareRequest());
+        WriteCardPasswordResultReqVO req = resultRequest("01");
+        String validFrame = req.getResponseHex();
+        String invalidChecksum = validFrame.endsWith("00") ? "01" : "00";
+        req.setResponseHex(validFrame.substring(0, 126) + invalidChecksum);
+        assertEquals("UNKNOWN", service.recordCardResult(req).getStatus());
+        assertTrue(prepared.getMessage().contains("校验和"));
     }
 
     @Test void unchangedCardPasswordDoesNotCreatePendingOperation() {
@@ -207,6 +305,7 @@ class CardSectorPasswordServiceTest {
         service.prepare(prepareRequest()); WriteCardPasswordResultReqVO req = resultRequest("01");
         store.setCardSector(6);
         assertEquals("SUCCESS_STALE_CONFIG", service.recordCardResult(req).getStatus());
+        store.setCardSector(5);
         service.prepare(prepareRequest()); req = resultRequest("01"); store.setCardSectorPwd("123456789ABC");
         assertEquals("SUCCESS_STALE_CONFIG", service.recordCardResult(req).getStatus());
     }
@@ -219,7 +318,7 @@ class CardSectorPasswordServiceTest {
 
     @Test void stalePendingLogIsDisplayedAsUnknownWithoutClaimingFailure() {
         service.prepare(prepareRequest()); prepared.setCreateTime(LocalDateTime.now().minusMinutes(11));
-        when(logs.selectPage(any(com.nexloko.lkl.framework.common.pojo.PageParam.class), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+        when(logs.selectPage(any(com.nexloko.lkl.framework.common.pojo.PageParam.class), any(Wrapper.class)))
                 .thenReturn(new PageResult<>(List.of(prepared), 1L));
         WriteCardPasswordLogPageReqVO req = new WriteCardPasswordLogPageReqVO(); req.setStoreId(7L);
         assertEquals("UNKNOWN", service.getLogPage(req).getList().get(0).getStatus());
@@ -255,6 +354,11 @@ class CardSectorPasswordServiceTest {
         StoreServiceImpl result = spy(new StoreServiceImpl());
         ReflectionTestUtils.setField(result, "storeMapper", stores);
         ReflectionTestUtils.setField(result, "cardSectorPasswordService", service);
+        DeptService departments = mock(DeptService.class);
+        DeptDO department = new DeptDO(); department.setId(18L);
+        store.setDeptId(18L);
+        when(departments.getDept(18L)).thenReturn(department);
+        ReflectionTestUtils.setField(result, "deptService", departments);
         doNothing().when(result).validateCurrentUserCanAccessStore(7L);
         BrandMapper brands = mock(BrandMapper.class); BrandDO brand = new BrandDO(); brand.setId(1); brand.setStatus(0);
         when(brands.selectById(1)).thenReturn(brand); ReflectionTestUtils.setField(result, "brandMapper", brands);
@@ -262,6 +366,16 @@ class CardSectorPasswordServiceTest {
         when(roles.hasAnyRoles(42L, "super_admin", "platform_admin", "platform_staff")).thenReturn(true);
         ReflectionTestUtils.setField(result, "permissionService", roles);
         return result;
+    }
+
+    private static CardSectorPasswordLogDO history(String target, String original) {
+        CardSectorPasswordLogDO row = new CardSectorPasswordLogDO();
+        row.setNewPassword(target); row.setOldPassword(original); return row;
+    }
+    private static String withUsbChecksum(String body) {
+        int checksum = 0;
+        for (int i = 0; i < body.length(); i += 2) checksum = (checksum + Integer.parseInt(body.substring(i, i + 2), 16)) & 0xFF;
+        return body + String.format("%02X", checksum);
     }
 
     private WriteCardSectorPasswordReqVO configChange(String expected, String target) {
@@ -276,8 +390,8 @@ class CardSectorPasswordServiceTest {
         WriteCardPasswordResultReqVO req = new WriteCardPasswordResultReqVO(); req.setStoreId(7L);
         req.setOperationId(prepared.getOperationId()); req.setDriverCrcVerified(true); req.setNewPasswordReadVerified(true);
         req.setVerifiedCardUid(prepared.getCardNumber()); req.setVerifiedSector(prepared.getSector());
-        req.setResponseHex("B3A203" + result + prepared.getCommandId() + prepared.getCardNumber()
-                + String.format("%02X", prepared.getSector()) + "00".repeat(49));
+        req.setResponseHex(withUsbChecksum("B3A203" + result + prepared.getCommandId() + prepared.getCardNumber()
+                + String.format("%02X", prepared.getSector()) + "00".repeat(48)));
         return req;
     }
 }

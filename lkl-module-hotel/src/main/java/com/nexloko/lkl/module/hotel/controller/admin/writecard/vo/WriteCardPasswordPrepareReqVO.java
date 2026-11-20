@@ -13,6 +13,7 @@ public class WriteCardPasswordPrepareReqVO {
     private String deviceMac;
     @NotNull private Long storeId;
     @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片旧密码必须为12位HEX")
+    @lombok.ToString.Exclude
     private String oldPassword;
     @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为协议定义的6字节HEX")
     private String cardNumber;

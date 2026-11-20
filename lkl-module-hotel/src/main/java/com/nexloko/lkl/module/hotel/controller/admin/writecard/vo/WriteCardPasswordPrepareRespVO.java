@@ -6,8 +6,11 @@ import lombok.Data;
 public class WriteCardPasswordPrepareRespVO {
     private String operationId;
     private String commandId;
+    @lombok.ToString.Exclude
     private String commandBodyHex;
     private Integer sector;
+    @lombok.ToString.Exclude
     private String oldPassword;
+    @lombok.ToString.Exclude
     private String newPassword;
 }
