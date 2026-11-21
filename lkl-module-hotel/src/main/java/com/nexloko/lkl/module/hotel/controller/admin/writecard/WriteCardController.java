@@ -60,7 +60,7 @@ public class WriteCardController {
     @GetMapping("/sector-password/read-context")
     @Operation(summary = "获取第5扇区已知认证密码和门店最新目标密码")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
-    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
             @RequestParam("storeId") @NotNull @Positive Long storeId,
             @RequestParam(value = "cardNumber", required = false)
@@ -74,14 +74,14 @@ public class WriteCardController {
     @PostMapping("/sector-password/prepare")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "按数据库最新密码生成实体卡KeyA修改参数")
-    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordPrepareRespVO> prepareSectorPassword(@Valid @RequestBody WriteCardPasswordPrepareReqVO reqVO) {
         return success(sectorPasswordService.prepare(reqVO));
     }
 
     @PostMapping("/sector-password/result")
     @Operation(summary = "保存实体卡KeyA改密真实回执和认证读回结果")
-    @PreAuthorize("@ss.hasPermission('hotel:write-card:update')")
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordResultRespVO> saveSectorPasswordCardResult(@Valid @RequestBody WriteCardPasswordResultReqVO reqVO) {
         return success(sectorPasswordService.recordCardResult(reqVO));
     }
