@@ -46,6 +46,10 @@ public class CardSectorPasswordService {
     private static final int PHYSICAL_CARD_SECTOR = 5;
     private static final int MAX_CANDIDATE_KEYS = 64;
     private static final int HISTORY_ROW_BUDGET = 500;
+    private static final String STRICT_EVIDENCE = "STRICT_CRC_V1";
+    private static final String LEGACY_EVIDENCE = "LEGACY_READBACK_V1";
+    @org.springframework.beans.factory.annotation.Value("${lkl.card-sector-password.legacy-readback-macs:F42D38117343}")
+    private String legacyReadbackMacs = "F42D38117343";
 
     public void requireStoreAccess(Long storeId) {
         if (storeId == null || !userStoreService.hasStorePermission(storeId)) {
@@ -191,6 +195,10 @@ public class CardSectorPasswordService {
         StoreDO store = lockStore(req.getStoreId());
         int sector = requirePhysicalCardSector(store);
         WriteCardDO reader = resolveReader(req);
+        String evidenceMode = normalizeEvidenceMode(req.getEvidenceMode());
+        if (LEGACY_EVIDENCE.equals(evidenceMode) && !isLegacyReaderEnabled(reader.getDeviceMac())) {
+            throw failure(11, "该已注册发卡器未启用兼容认证读回模式");
+        }
         String oldPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
         String newPassword = CardWriteConfigUtil.resolveCardSectorPwd(store);
         if (oldPassword.equals(newPassword)) throw failure(9, "卡片旧密码与门店最新密码相同，无需修改");
@@ -204,6 +212,7 @@ public class CardSectorPasswordService {
         entry.setCardNumber(cardNumber);
         entry.setOperationId(UUID.randomUUID().toString());
         entry.setCommandId(commandId);
+        entry.setEvidenceMode(evidenceMode);
         entry.setTargetDigest(digest(newPassword));
         entry.setStatus("PENDING");
         entry.setMessage("已生成改密参数，等待支持A203的本地驱动和实体卡回执");
@@ -211,10 +220,13 @@ public class CardSectorPasswordService {
         WriteCardPasswordPrepareRespVO result = new WriteCardPasswordPrepareRespVO();
         result.setOperationId(entry.getOperationId());
         result.setCommandId(commandId);
+        result.setEvidenceMode(evidenceMode);
+        result.setOldReadCommandId(deriveReadCommandId(commandId, 0x40000000L));
+        result.setNewReadCommandId(deriveReadCommandId(commandId, 0x80000000L));
         result.setSector(sector);
         result.setOldPassword(oldPassword);
         result.setNewPassword(newPassword);
-        // Companion HID driver appends the low byte of the sum over the complete B2 frame body.
+        // Transport framing is handled by the selected driver profile; this logical body has no checksum.
         result.setCommandBodyHex("B2A20301" + commandId + String.format(Locale.ROOT, "%02X", sector)
                 + oldPassword + newPassword);
         return result;
@@ -229,9 +241,21 @@ public class CardSectorPasswordService {
         if (!Objects.equals(entry.getOperatorId(), SecurityFrameworkUtils.getLoginUserId())) {
             throw failure(1, "只能上报本人发起的改密操作");
         }
-        String response = req.getResponseHex() == null ? "" : req.getResponseHex().trim().toUpperCase(Locale.ROOT);
-        String evidenceDigest = digest(response + ":" + Boolean.TRUE.equals(req.getDriverCrcVerified()) + ":" + Boolean.TRUE.equals(req.getNewPasswordReadVerified())
-                + ":" + req.getVerifiedCardUid() + ":" + req.getVerifiedSector());
+        String evidenceMode = normalizeEvidenceMode(entry.getEvidenceMode());
+        if (!evidenceMode.equals(normalizeEvidenceMode(req.getEvidenceMode()))) {
+            throw failure(12, "上报证据模式与本次准备操作不一致，禁止降级或覆盖");
+        }
+        String response = normalizeFrame(req.getResponseHex());
+        String issuerResponse = normalizeFrame(req.getIssuerResponseHex());
+        String oldReadResponse = normalizeFrame(req.getOldPasswordReadResponseHex());
+        String newReadResponse = normalizeFrame(req.getNewPasswordReadResponseHex());
+        // Preserve the exact v1 strict digest so already completed strict operations remain idempotent.
+        String evidenceDigest = STRICT_EVIDENCE.equals(evidenceMode)
+                ? digest(response + ":" + Boolean.TRUE.equals(req.getDriverCrcVerified()) + ":" + Boolean.TRUE.equals(req.getNewPasswordReadVerified())
+                        + ":" + req.getVerifiedCardUid() + ":" + req.getVerifiedSector())
+                : digest(response + ":" + req.getDriverCrcVerified() + ":" + Boolean.TRUE.equals(req.getNewPasswordReadVerified())
+                        + ":" + req.getVerifiedCardUid() + ":" + req.getVerifiedSector() + ":" + evidenceMode
+                        + ":" + issuerResponse + ":" + oldReadResponse + ":" + newReadResponse);
         if (!"PENDING".equals(entry.getStatus())) {
             if (Objects.equals(evidenceDigest, entry.getResponseDigest())) return resultOf(entry);
             throw failure(6, "该改密操作已完成，不允许覆盖原结果；请重新发起");
@@ -244,10 +268,14 @@ public class CardSectorPasswordService {
             message = "A203回执长度或命令类型错误，未确认改密成功";
         } else if (!response.substring(8, 16).equals(entry.getCommandId())) {
             message = "A203回执命令ID不匹配，未确认改密成功";
-        } else if (!hasValidUsbChecksum(response)) {
+        } else if (LEGACY_EVIDENCE.equals(evidenceMode) && !hasValidLegacyIssuer(entry, issuerResponse)) {
+            message = "兼容模式发卡器身份或固件档案不匹配，未确认改密成功";
+        } else if (STRICT_EVIDENCE.equals(evidenceMode) && !hasValidUsbChecksum(response)) {
             message = "A203回执USB校验和无效，未确认改密成功";
-        } else if (!Boolean.TRUE.equals(req.getDriverCrcVerified())) {
+        } else if (STRICT_EVIDENCE.equals(evidenceMode) && !Boolean.TRUE.equals(req.getDriverCrcVerified())) {
             message = "驱动未确认USB回执CRC有效，未确认改密成功";
+        } else if (LEGACY_EVIDENCE.equals(evidenceMode) && !Boolean.FALSE.equals(req.getDriverCrcVerified())) {
+            message = "兼容模式必须如实上报CRC规则未确认，未确认改密成功";
         } else if (!"01".equals(response.substring(6, 8))) {
             status = "FAILED";
             message = "实体卡改密失败，设备结果码=" + response.substring(6, 8);
@@ -258,9 +286,14 @@ public class CardSectorPasswordService {
                 || !entry.getCardNumber().equalsIgnoreCase(req.getVerifiedCardUid())
                 || !Objects.equals(entry.getSector(), req.getVerifiedSector())) {
             message = "驱动未完成对同一张卡同一扇区的新密码认证读回，未确认改密成功";
+        } else if (LEGACY_EVIDENCE.equals(evidenceMode)
+                && !hasValidLegacyReads(entry, oldReadResponse, newReadResponse)) {
+            message = "兼容模式旧新密码认证回包的命令ID、卡UID、扇区或48字节内容不一致，未确认改密成功";
         } else {
             status = "SUCCESS";
-            message = "驱动确认USB CRC有效，A203回执匹配且新密码认证读回同一张卡同一扇区成功";
+            message = LEGACY_EVIDENCE.equals(evidenceMode)
+                    ? "兼容认证读回验证通过：同设备同卡同扇区、旧新密码认证及48字节内容保持；当前固件CRC规则未确认"
+                    : "驱动确认USB CRC有效，A203回执匹配且新密码认证读回同一张卡同一扇区成功";
             StoreDO current = storeMapper.selectCardConfigForUpdate(entry.getStoreId());
             if (current == null || !Objects.equals(entry.getSector(), CardWriteConfigUtil.resolveCardSector(current))
                     || !Objects.equals(digest(CardWriteConfigUtil.resolveCardSectorPwd(current)), entry.getTargetDigest())) {
@@ -278,6 +311,7 @@ public class CardSectorPasswordService {
 
     private WriteCardPasswordResultRespVO resultOf(CardSectorPasswordLogDO entry) {
         WriteCardPasswordResultRespVO result = new WriteCardPasswordResultRespVO();
+        result.setEvidenceMode(normalizeEvidenceMode(entry.getEvidenceMode()));
         result.setStatus(entry.getStatus());
         result.setMessage(entry.getMessage());
         return result;
@@ -320,6 +354,7 @@ public class CardSectorPasswordService {
         entry.setStoreId(storeId);
         entry.setWriteCardId(readerId);
         entry.setSource(source);
+        entry.setEvidenceMode(STRICT_EVIDENCE);
         Long userId = SecurityFrameworkUtils.getLoginUserId();
         if (userId == null) throw failure(1, "登录状态失效，请重新登录");
         entry.setOperatorId(userId);
@@ -350,6 +385,51 @@ public class CardSectorPasswordService {
             throw failure(7, "未读取到有效实体卡UID，请重新放卡读卡");
         }
         return uid;
+    }
+
+    private static String normalizeEvidenceMode(String value) {
+        String mode = value == null || value.trim().isEmpty() ? STRICT_EVIDENCE : value.trim().toUpperCase(Locale.ROOT);
+        if (!STRICT_EVIDENCE.equals(mode) && !LEGACY_EVIDENCE.equals(mode)) {
+            throw failure(13, "未知的改密证据模式");
+        }
+        return mode;
+    }
+
+    private boolean isLegacyReaderEnabled(String mac) {
+        if (mac == null || legacyReadbackMacs == null) return false;
+        for (String allowed : legacyReadbackMacs.split("[,;\\s]+")) {
+            if (mac.trim().equalsIgnoreCase(allowed.trim())) return true;
+        }
+        return false;
+    }
+
+    private static String deriveReadCommandId(String commandId, long mask) {
+        return String.format(Locale.ROOT, "%08X", (Long.parseUnsignedLong(commandId, 16) ^ mask) & 0xFFFFFFFFL);
+    }
+
+    private static String normalizeFrame(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /** Explicit allowlisted profile; no checksum inference and no fallback from strict mode. */
+    private boolean hasValidLegacyIssuer(CardSectorPasswordLogDO entry, String frame) {
+        return isLegacyReaderEnabled(entry.getDeviceMac()) && frame.matches("[0-9A-F]{128}")
+                && frame.startsWith("B3A00101")
+                && frame.substring(16, 28).equalsIgnoreCase(entry.getDeviceMac())
+                && frame.substring(28, 32).equals("6008");
+    }
+
+    private static boolean hasValidLegacyRead(CardSectorPasswordLogDO entry, String frame, long mask) {
+        return frame.matches("[0-9A-F]{128}") && frame.startsWith("B3A20201")
+                && frame.substring(8, 16).equals(deriveReadCommandId(entry.getCommandId(), mask))
+                && frame.substring(16, 28).equals(entry.getCardNumber())
+                && frame.substring(28, 30).equals(String.format(Locale.ROOT, "%02X", entry.getSector()));
+    }
+
+    private static boolean hasValidLegacyReads(CardSectorPasswordLogDO entry, String before, String after) {
+        return hasValidLegacyRead(entry, before, 0x40000000L)
+                && hasValidLegacyRead(entry, after, 0x80000000L)
+                && before.substring(30, 126).equals(after.substring(30, 126));
     }
 
     private static boolean hasValidUsbChecksum(String responseHex) {

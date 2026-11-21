@@ -19,6 +19,7 @@ public class CardSectorPasswordLogDO extends BaseDO {
     private String cardNumber;
     private String operationId;
     private String commandId;
+    private String evidenceMode;
     private String status;
     private Long operatorId;
     private String operatorName;

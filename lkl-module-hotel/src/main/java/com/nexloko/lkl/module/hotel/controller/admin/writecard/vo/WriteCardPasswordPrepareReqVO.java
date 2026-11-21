@@ -9,6 +9,9 @@ import javax.validation.constraints.Pattern;
 public class WriteCardPasswordPrepareReqVO {
     /** Existing callers may pass id; room-status callers may instead pass deviceMac. */
     private Long id;
+    /** Absent means strict; compatibility requires an explicitly allowed registered reader. */
+    @Pattern(regexp = "STRICT_CRC_V1|LEGACY_READBACK_V1")
+    private String evidenceMode;
     @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "发卡器MAC必须为12位HEX")
     private String deviceMac;
     @NotNull private Long storeId;
