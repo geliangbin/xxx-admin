@@ -359,9 +359,9 @@ lkl:
       # 避免与设备 ClientID 冲突导致互踢。
       # ------------------------------------------------------
 
-      client-id: e6cf1296.789F38000088
-      username: 789F38000088&e6cf1296
-      password: 8743dbb93105216e917c4e2efc159790
+      client-id: e6cf1296.DC0D3080D2EA
+      username: DC0D3080D2EA&e6cf1296
+      password: 5d372619129201fe1cccedd44ae0d868
 
       # ======================================================
       # MQTT Session
