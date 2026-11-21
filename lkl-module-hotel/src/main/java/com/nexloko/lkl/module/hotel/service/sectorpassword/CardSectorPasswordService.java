@@ -17,6 +17,7 @@ import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.system.api.user.AdminUserApi;
 import com.nexloko.lkl.module.system.api.user.dto.AdminUserRespDTO;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +39,7 @@ import java.time.LocalDateTime;
 @Service
 public class CardSectorPasswordService {
     @Resource private StoreMapper storeMapper;
+    @Resource private CardSectorPasswordPermission passwordPermission;
     @Resource private WriteCardMapper writeCardMapper;
     @Resource private CardSectorPasswordLogMapper cardSectorPasswordLogMapper;
     @Resource private UserStoreService userStoreService;
@@ -66,6 +68,22 @@ public class CardSectorPasswordService {
         return store;
     }
 
+    private StoreDO getAccessibleStore(Long storeId) {
+        requireStoreAccess(storeId);
+        StoreDO store = storeMapper.selectById(storeId);
+        if (store == null) throw failure(2, "门店不存在");
+        return store;
+    }
+
+    public WriteCardSectorPasswordConfigRespVO getUnifiedConfig(Long storeId) {
+        StoreDO store = getAccessibleStore(storeId);
+        WriteCardSectorPasswordConfigRespVO config = new WriteCardSectorPasswordConfigRespVO();
+        config.setStoreId(store.getId());
+        config.setCardSector(CardWriteConfigUtil.resolveCardSector(store));
+        config.setCardSectorPwd(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        return config;
+    }
+
     /**
      * Return only keys already known to this store. The reader must authenticate each candidate
      * with A20203 against the same UID before reporting a current password. The 48-byte USB
@@ -74,9 +92,7 @@ public class CardSectorPasswordService {
      */
     @Transactional(readOnly = true)
     public WriteCardPasswordReadContextRespVO readContext(Long storeId, String cardNumber) {
-        requireStoreAccess(storeId);
-        StoreDO store = storeMapper.selectById(storeId);
-        if (store == null) throw failure(2, "门店不存在");
+        StoreDO store = getAccessibleStore(storeId);
         requirePhysicalCardSector(store);
         String cardUid = cardNumber == null || cardNumber.trim().isEmpty() ? null : requireCardUid(cardNumber);
         Set<String> passwords = new LinkedHashSet<>();
@@ -166,11 +182,15 @@ public class CardSectorPasswordService {
         OperateLogRequestContext.describe("SUCCESS", "修改门店唯一扇区密码并记录修改历史（操作日志不含密码）");
     }
 
-    public void verifyExpectedPassword(StoreDO store, String newPassword, String expected) {
+    /** 门店综合表单可以省略密码或回传原值，仅对实际改密校验按钮授权和并发版本。 */
+    public void validateStorePasswordChange(StoreDO store, String newPassword, String expected) {
         if (newPassword == null) return;
         String current = CardWriteConfigUtil.resolveCardSectorPwd(store);
-        if (!current.equals(CardWriteConfigUtil.normalizeSectorPwd(newPassword))
-                && (expected == null || !current.equals(CardWriteConfigUtil.normalizeSectorPwd(expected)))) {
+        if (current.equals(CardWriteConfigUtil.normalizeSectorPwd(newPassword))) return;
+        if (!passwordPermission.canManageUnifiedPassword()) {
+            throw new AccessDeniedException("当前账号无权修改门店统一扇区密码");
+        }
+        if (expected == null || !current.equals(CardWriteConfigUtil.normalizeSectorPwd(expected))) {
             throw failure(4, "门店扇区密码已被修改或缺少原配置，请刷新表单后重试");
         }
     }

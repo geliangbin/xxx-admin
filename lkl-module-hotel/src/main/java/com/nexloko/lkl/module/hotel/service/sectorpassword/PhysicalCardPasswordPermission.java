@@ -1,9 +1,5 @@
 package com.nexloko.lkl.module.hotel.service.sectorpassword;
 
-import com.nexloko.lkl.framework.common.biz.system.permission.PermissionCommonApi;
-import com.nexloko.lkl.framework.security.core.LoginUser;
-import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
-import com.nexloko.lkl.framework.tenant.core.util.TenantUtils;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -11,22 +7,13 @@ public class PhysicalCardPasswordPermission {
 
     private static final String PERMISSION = "hotel:write-card:sector-password";
 
-    private final PermissionCommonApi permissionApi;
+    private final CardSectorPasswordPermission permissions;
 
-    public PhysicalCardPasswordPermission(PermissionCommonApi permissionApi) {
-        this.permissionApi = permissionApi;
+    public PhysicalCardPasswordPermission(CardSectorPasswordPermission permissions) {
+        this.permissions = permissions;
     }
 
     public boolean isGranted() {
-        LoginUser user = SecurityFrameworkUtils.getLoginUser();
-        if (user == null || user.getId() == null) {
-            return false;
-        }
-        // 跨物业访问时，按钮授权仍取自登录账号所属物业。后续门店检查使用目标物业。
-        if (SecurityFrameworkUtils.skipPermissionCheck()) {
-            return user.getTenantId() != null && TenantUtils.execute(user.getTenantId(),
-                    () -> permissionApi.hasAnyPermissions(user.getId(), PERMISSION));
-        }
-        return permissionApi.hasAnyPermissions(user.getId(), PERMISSION);
+        return permissions.hasPermission(PERMISSION);
     }
 }

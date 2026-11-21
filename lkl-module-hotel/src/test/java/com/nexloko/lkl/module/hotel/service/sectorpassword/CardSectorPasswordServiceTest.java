@@ -4,9 +4,13 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.nexloko.lkl.framework.common.biz.system.permission.PermissionCommonApi;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.LoginUser;
+import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.framework.tenant.core.context.TenantContextHolder;
+import com.nexloko.lkl.framework.tenant.core.util.TenantUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreCardConfigSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreSaveReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.*;
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -47,6 +52,7 @@ class CardSectorPasswordServiceTest {
     private WriteCardMapper readers;
     private CardSectorPasswordLogMapper logs;
     private UserStoreService permissions;
+    private CardSectorPasswordPermission passwordPermission;
     private StoreDO store;
     private WriteCardDO reader;
     private CardSectorPasswordLogDO prepared;
@@ -61,6 +67,9 @@ class CardSectorPasswordServiceTest {
         service = new CardSectorPasswordService(); stores = mock(StoreMapper.class);
         readers = mock(WriteCardMapper.class); logs = mock(CardSectorPasswordLogMapper.class);
         permissions = mock(UserStoreService.class);
+        passwordPermission = mock(CardSectorPasswordPermission.class);
+        when(passwordPermission.canManageUnifiedPassword()).thenReturn(true);
+        ReflectionTestUtils.setField(service, "passwordPermission", passwordPermission);
         ReflectionTestUtils.setField(service, "storeMapper", stores);
         ReflectionTestUtils.setField(service, "writeCardMapper", readers);
         ReflectionTestUtils.setField(service, "cardSectorPasswordLogMapper", logs);
@@ -325,6 +334,23 @@ class CardSectorPasswordServiceTest {
         verify(logs, never()).updateById(any(CardSectorPasswordLogDO.class));
     }
 
+    @Test void theUnifiedGrantIsCheckedInTheLoginTenantAndDoesNotGrantPhysicalCardAccess() {
+        PermissionCommonApi api = mock(PermissionCommonApi.class);
+        CardSectorPasswordPermission unified = new CardSectorPasswordPermission(api);
+        PhysicalCardPasswordPermission physical = new PhysicalCardPasswordPermission(unified);
+        LoginUser user = SecurityFrameworkUtils.getLoginUser();
+        user.setTenantId(3L);
+        user.setVisitTenantId(9L);
+        when(api.hasAnyPermissions(42L, "hotel:write-card:unified-sector-password"))
+                .thenAnswer(call -> Long.valueOf(3L).equals(TenantContextHolder.getTenantId()));
+
+        TenantUtils.execute(9L, () -> {
+            assertTrue(unified.canManageUnifiedPassword());
+            assertFalse(physical.isGranted());
+            assertEquals(Long.valueOf(9L), TenantContextHolder.getTenantId());
+        });
+    }
+
     @Test void bothStoreSavePathsUseSharedStoreAndAudit() {
         StoreServiceImpl storeService = storeService();
         StoreCardConfigSaveReqVO config = new StoreCardConfigSaveReqVO(); config.setStoreId(7L); config.setCardSector(5);
@@ -337,6 +363,52 @@ class CardSectorPasswordServiceTest {
         assertEquals("STORE_CONFIG", prepared.getSource());
         verifyNoInteractions(readers);
         verify(logs, times(2)).insert(any(CardSectorPasswordLogDO.class));
+    }
+
+    @Test void ordinaryStoreUpdatesCannotChangeThePasswordWithoutTheButtonGrant() {
+        when(passwordPermission.canManageUnifiedPassword()).thenReturn(false);
+        StoreServiceImpl storeService = storeService();
+        StoreCardConfigSaveReqVO config = new StoreCardConfigSaveReqVO();
+        config.setStoreId(7L);
+        config.setCardSectorPwd("123456789ABC");
+        config.setExpectedCardSectorPwd(store.getCardSectorPwd());
+        assertThrows(AccessDeniedException.class, () -> storeService.updateStoreCardConfig(config));
+
+        StoreSaveReqVO form = new StoreSaveReqVO();
+        form.setId(7L);
+        form.setCardSectorPwd(config.getCardSectorPwd());
+        form.setExpectedCardSectorPwd(store.getCardSectorPwd());
+        assertThrows(AccessDeniedException.class, () -> storeService.updateStore(form));
+        verify(stores, never()).updateById(any(StoreDO.class));
+        verifyNoInteractions(logs);
+    }
+
+    @Test void unchangedOrOmittedPasswordsAllowOtherStoreEditsWithoutTheButtonGrant() {
+        when(passwordPermission.canManageUnifiedPassword()).thenReturn(false);
+        StoreServiceImpl storeService = storeService();
+        StoreCardConfigSaveReqVO config = new StoreCardConfigSaveReqVO();
+        config.setStoreId(7L);
+        config.setCardSector(6);
+        storeService.updateStoreCardConfig(config);
+
+        StoreSaveReqVO form = new StoreSaveReqVO();
+        form.setId(7L);
+        form.setBrandId(1);
+        form.setName("test");
+        form.setCardSectorPwd(store.getCardSectorPwd());
+        storeService.updateStore(form);
+        verify(stores, times(2)).updateById(any(StoreDO.class));
+        verifyNoInteractions(logs);
+    }
+
+    @Test void unifiedConfigReadsOnlyTheAccessibleStoreAndSupportsItsConfiguredSector() {
+        store.setCardSector(4);
+        WriteCardSectorPasswordConfigRespVO config = service.getUnifiedConfig(7L);
+        assertEquals(7L, config.getStoreId().longValue());
+        assertEquals(4, config.getCardSector().intValue());
+        assertEquals(store.getCardSectorPwd(), config.getCardSectorPwd());
+        assertThrows(ServiceException.class, () -> service.getUnifiedConfig(8L));
+        verify(stores, never()).selectById(8L);
     }
 
     @Test void staleStoreFormsCannotRevertUpdatedKey() {

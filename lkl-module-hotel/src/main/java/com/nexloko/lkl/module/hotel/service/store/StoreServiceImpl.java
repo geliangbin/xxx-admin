@@ -205,6 +205,8 @@ public class StoreServiceImpl implements StoreService {
     public void updateStore(StoreSaveReqVO updateReqVO) {
         validateCurrentUserCanAccessStore(updateReqVO.getId());
         StoreDO oldStore = cardSectorPasswordService.lockStore(updateReqVO.getId());
+        cardSectorPasswordService.validateStorePasswordChange(oldStore, updateReqVO.getCardSectorPwd(),
+                updateReqVO.getExpectedCardSectorPwd());
         // 已关联的停用品牌允许继续保留；不允许改为其它停用品牌。
         boolean unchangedBrand = Objects.equals(oldStore.getBrandId(), updateReqVO.getBrandId());
         validateStoreBrand(updateReqVO.getBrandId(), unchangedBrand);
@@ -212,8 +214,6 @@ public class StoreServiceImpl implements StoreService {
         normalizeAndValidateStoreName(updateReqVO);
         normalizeAndValidateHotelImageLimit(updateReqVO);
         prepareCardWriteConfigForUpdate(updateReqVO, oldStore);
-        cardSectorPasswordService.verifyExpectedPassword(oldStore, updateReqVO.getCardSectorPwd(),
-                updateReqVO.getExpectedCardSectorPwd());
         validateStoreNameUnique(updateReqVO.getName(), updateReqVO.getId());
 
         buildStoreAddress(updateReqVO);
@@ -482,10 +482,10 @@ public class StoreServiceImpl implements StoreService {
 
         validateCurrentUserCanAccessStore(reqVO.getStoreId());
         StoreDO store = cardSectorPasswordService.lockStore(reqVO.getStoreId());
+        cardSectorPasswordService.validateStorePasswordChange(store, reqVO.getCardSectorPwd(),
+                reqVO.getExpectedCardSectorPwd());
         String requestedPassword = reqVO.getCardSectorPwd() == null
                 ? CardWriteConfigUtil.resolveCardSectorPwd(store) : reqVO.getCardSectorPwd();
-        cardSectorPasswordService.verifyExpectedPassword(store, requestedPassword,
-                reqVO.getExpectedCardSectorPwd());
 
         StoreDO updateObj = new StoreDO();
         updateObj.setId(store.getId());

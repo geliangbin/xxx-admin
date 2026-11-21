@@ -48,10 +48,20 @@ public class WriteCardController {
     @Resource
     private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
 
+    @GetMapping("/sector-password")
+    @Operation(summary = "读取当前门店的统一扇区密码配置")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<WriteCardSectorPasswordConfigRespVO> getUnifiedSectorPassword(
+            @RequestParam("storeId") @NotNull @Positive Long storeId, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(sectorPasswordService.getUnifiedConfig(storeId));
+    }
+
     @PutMapping("/sector-password")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "从发卡器列表统一修改当前门店扇区密码并留存修改记录")
-    @PreAuthorize("@ss.hasAnyPermissions('hotel:write-card:update','hotel:store:update') || @ss.hasAnyRoles('super_admin','platform_admin','platform_staff')")
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
     public CommonResult<Boolean> updateSectorPassword(@Valid @RequestBody WriteCardSectorPasswordReqVO reqVO) {
         sectorPasswordService.updateFromReader(reqVO);
         return success(true);
@@ -88,9 +98,11 @@ public class WriteCardController {
 
     @GetMapping("/sector-password/log-page")
     @Operation(summary = "分页查询门店扇区密码配置和实体卡改密历史")
-    @PreAuthorize("@ss.hasAnyPermissions('hotel:write-card:update','hotel:store:update') || @ss.hasAnyRoles('super_admin','platform_admin','platform_staff')")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
     public CommonResult<PageResult<com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO>> getSectorPasswordLogPage(
-            @Valid @ParameterObject WriteCardPasswordLogPageReqVO reqVO) {
+            @Valid @ParameterObject WriteCardPasswordLogPageReqVO reqVO, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return success(sectorPasswordService.getLogPage(reqVO));
     }
 
