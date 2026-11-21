@@ -35,9 +35,9 @@ spring:
             multi-statement-allow: true
     dynamic: # 多数据源配置
       druid: # Druid 【连接池】相关的全局配置
-        initial-size: 5 # 初始连接数
-        min-idle: 10 # 最小连接池数量
-        max-active: 20 # 最大连接池数量
+        initial-size: 10 # 初始连接数
+        min-idle: 20 # 最小连接池数量
+        max-active: 40 # 最大连接池数量
         max-wait: 60000 # 配置获取连接等待超时的时间，单位：毫秒（1 分钟）
         time-between-eviction-runs-millis: 60000 # 配置间隔多久才进行一次检测，检测需要关闭的空闲连接，单位：毫秒（1 分钟）
         min-evictable-idle-time-millis: 600000 # 配置一个连接在池中最小生存的时间，单位：毫秒（10 分钟）
@@ -308,9 +308,9 @@ lkl:
       # 后台服务客户端身份必须与真实在线网关身份分开。建议在 EMQX 单独创建 lkl-server-* 账号。
       # 下面支持环境变量覆盖，避免更换测试网关后仍然使用旧三元组导致 BAD_USER_NAME_OR_PASSWORD。
       # 切勿把一个“当前正在在线的物理网关”的 clientId 同时配置给 lkl-server，否则会触发 ClientID 冲突互踢。
-      client-id: e6cf1296.DC0D3080D2EA
-      username: DC0D3080D2EA&e6cf1296
-      password: 5d372619129201fe1cccedd44ae0d868
+      client-id: e6cf1296.789F3800BCEB
+      username: 789F3800BCEB&e6cf1296
+      password: d50b2ddb1a32a8d6fefa49893994a9ad
 
       # 连接与会话：clean-start=false + 会话过期时间，用于重连后尽量恢复会话。
       keep-alive-seconds: 60

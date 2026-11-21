@@ -45,6 +45,67 @@ public class WriteCardController {
     @Resource
     private WriteCardService writeCardService;
 
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
+
+    @GetMapping("/sector-password")
+    @Operation(summary = "读取当前门店的统一扇区密码配置")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<WriteCardSectorPasswordConfigRespVO> getUnifiedSectorPassword(
+            @RequestParam("storeId") @NotNull @Positive Long storeId, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(sectorPasswordService.getUnifiedConfig(storeId));
+    }
+
+    @PutMapping("/sector-password")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    @Operation(summary = "从发卡器列表统一修改当前门店扇区密码并留存修改记录")
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<Boolean> updateSectorPassword(@Valid @RequestBody WriteCardSectorPasswordReqVO reqVO) {
+        sectorPasswordService.updateFromReader(reqVO);
+        return success(true);
+    }
+
+    @GetMapping("/sector-password/read-context")
+    @Operation(summary = "获取第5扇区已知认证密码和门店最新目标密码")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
+    public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
+            @RequestParam("storeId") @NotNull @Positive Long storeId,
+            @RequestParam(value = "cardNumber", required = false)
+            @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为6字节HEX") String cardNumber,
+            HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Pragma", "no-cache");
+        return success(sectorPasswordService.readContext(storeId, cardNumber));
+    }
+
+    @PostMapping("/sector-password/prepare")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    @Operation(summary = "按数据库最新密码生成实体卡KeyA修改参数")
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
+    public CommonResult<WriteCardPasswordPrepareRespVO> prepareSectorPassword(@Valid @RequestBody WriteCardPasswordPrepareReqVO reqVO) {
+        return success(sectorPasswordService.prepare(reqVO));
+    }
+
+    @PostMapping("/sector-password/result")
+    @Operation(summary = "保存实体卡KeyA改密真实回执和认证读回结果")
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
+    public CommonResult<WriteCardPasswordResultRespVO> saveSectorPasswordCardResult(@Valid @RequestBody WriteCardPasswordResultReqVO reqVO) {
+        return success(sectorPasswordService.recordCardResult(reqVO));
+    }
+
+    @GetMapping("/sector-password/log-page")
+    @Operation(summary = "分页查询门店扇区密码配置和实体卡改密历史")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<PageResult<com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO>> getSectorPasswordLogPage(
+            @Valid @ParameterObject WriteCardPasswordLogPageReqVO reqVO, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(sectorPasswordService.getLogPage(reqVO));
+    }
+
         /**
          * 添加写卡器
          *
