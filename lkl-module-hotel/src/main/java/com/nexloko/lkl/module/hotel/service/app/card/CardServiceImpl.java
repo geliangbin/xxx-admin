@@ -1472,4 +1472,16 @@ public class CardServiceImpl implements CardService {
 
         return baseId;
     }
+
+    /**
+     * 将门店配置的扇区密码规范化为 MIFARE 6 字节密钥（12 位 HEX）。
+     * 历史配置可能是 16 位（发卡器 KeyA+KeyB 表示），统一取前 12 位，
+     * 与前端 nfcKeyConfig.normalizeKeyHex 口径保持一致；非法或空值回退默认密钥。
+     */
+    private String normalizeMifareKeyHex(String pwd) {
+        String hex = CardWriteConfigUtil.cleanHex(pwd);
+        return hex.length() >= 12
+                ? hex.substring(0, 12)
+                : CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD.substring(0, 12);
+    }
 }
