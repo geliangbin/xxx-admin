@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Pattern;
 import java.time.LocalDateTime;
@@ -39,11 +38,9 @@ public class RoomCheckInReqVO {
     private LocalDateTime liveOutAt;
 
     @Schema(description = "入住人姓名")
-    @NotBlank(message = "入住人姓名不能为空")
     private String name;
 
-    @Schema(description = "手机号", requiredMode = Schema.RequiredMode.REQUIRED, example = "13800138000")
-    @NotBlank(message = "手机号不能为空")
+    @Schema(description = "手机号", example = "13800138000")
     private String phone;
 
     public void setPhone(String phone) {

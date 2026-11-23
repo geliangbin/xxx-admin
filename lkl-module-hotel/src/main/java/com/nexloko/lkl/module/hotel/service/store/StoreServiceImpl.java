@@ -16,6 +16,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.brand.BrandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.storeproduct.StoreProductMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
@@ -67,6 +68,9 @@ public class StoreServiceImpl implements StoreService {
 
     @Resource
     private UserStoreMapper userStoreMapper;
+
+    @Resource
+    private StoreProductMapper storeProductMapper;
 
     /**
      * 用户门店权限统一服务。
@@ -240,6 +244,8 @@ public class StoreServiceImpl implements StoreService {
         }
 
         userStoreMapper.deletePhysicalByStoreIds(Collections.singletonList(id));
+        // 同步清理门店的硬件产品分配关系（中间表）
+        storeProductMapper.deletePhysicalByStoreId(id);
         deleteStoreDeptIfNecessary(store);
 
         log.info("[deleteStore][门店删除成功并同步删除部门，storeId={}, storeName={}, deptId={}]",
@@ -272,6 +278,8 @@ public class StoreServiceImpl implements StoreService {
         }
 
         userStoreMapper.deletePhysicalByStoreIds(ids);
+        // 同步清理批量删除门店的硬件产品分配关系（中间表）
+        storeProductMapper.deletePhysicalByStoreIds(ids);
         for (StoreDO store : storeList) {
             deleteStoreDeptIfNecessary(store);
         }

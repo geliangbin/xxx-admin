@@ -4,8 +4,11 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
+import com.nexloko.lkl.module.hotel.dal.mysql.storeproduct.StoreProductMapper;
+import com.nexloko.lkl.module.hotel.service.iot.manage.IotProductManagementService;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,6 +34,12 @@ public class AppStoreServiceImpl implements AppStoreService {
     @Resource
     private UserStoreService userStoreService;
 
+    @Resource
+    private StoreProductMapper storeProductMapper;
+
+    @Resource
+    private IotProductManagementService iotProductManagementService;
+
 
     @Override
     public List<StoreDO> getStoreList(String name) {
@@ -55,6 +64,25 @@ public class AppStoreServiceImpl implements AppStoreService {
         queryWrapper.orderByDesc(StoreDO::getId);
 
         return storeMapper.selectList(queryWrapper);
+    }
+
+    @Override
+    public List<IotProductRespVO> getStoreProducts(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+        // app 端门店级数据权限：当前用户必须被授权访问该门店
+        if (!userStoreService.hasStorePermission(storeId)) {
+            log.warn("[getStoreProducts][用户无权访问该门店][userId={}, storeId={}]",
+                    SecurityFrameworkUtils.getLoginUserId(), storeId);
+            return Collections.emptyList();
+        }
+        // 查门店已分配的产品 ID，再取其中启用的产品详情
+        List<Long> productIds = storeProductMapper.selectProductIdsByStoreId(storeId);
+        if (CollUtil.isEmpty(productIds)) {
+            return Collections.emptyList();
+        }
+        return iotProductManagementService.listEnabledByIds(productIds);
     }
 
     public List<Long> getCurrentUserVisibleStoreIds() {

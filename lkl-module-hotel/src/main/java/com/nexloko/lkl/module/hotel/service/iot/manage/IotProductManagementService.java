@@ -115,6 +115,31 @@ public class IotProductManagementService {
         return respVO;
     }
 
+    /**
+     * 按 ID 集合查询启用的产品列表（供小程序门店已分配硬件等场景复用）。
+     * 只返回 status=1（启用）且未删除的产品，字段结构与产品管理页一致。
+     *
+     * @param ids 产品 ID 集合
+     * @return 启用的产品 VO 列表；ids 为空时返回空列表
+     */
+    public List<IotProductRespVO> listEnabledByIds(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotProductDO> products = productMapper.selectBatchIds(ids);
+        if (products == null || products.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotProductRespVO> list = products.stream()
+                .filter(p -> p != null && !Boolean.TRUE.equals(p.getDeleted()))
+                .filter(p -> Integer.valueOf(1).equals(p.getStatus()))
+                .map(this::toResp)
+                .collect(Collectors.toList());
+        fillDeviceTypeNames(list);
+        fillDeviceCounts(list);
+        return list;
+    }
+
     /** 获取启用产品简单列表；connectType 参数为兼容现有接口保留。 */
     public List<IotProductRespVO> getSimpleList(Integer connectType) {
         List<IotProductRespVO> list = productMapper.selectEnabledList(connectType)

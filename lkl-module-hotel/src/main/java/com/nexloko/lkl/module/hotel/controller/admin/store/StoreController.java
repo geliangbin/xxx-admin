@@ -9,8 +9,12 @@ import com.nexloko.lkl.framework.excel.core.util.ExcelUtils;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.store.vo.*;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductPageReqVO;
+import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
+import com.nexloko.lkl.module.hotel.service.storeproduct.StoreProductService;
+import com.nexloko.lkl.module.hotel.service.iot.manage.IotProductManagementService;
 import com.nexloko.lkl.module.system.dal.dataobject.permission.RoleDO;
 import com.nexloko.lkl.module.system.service.permission.PermissionService;
 import com.nexloko.lkl.module.system.service.permission.RoleService;
@@ -61,6 +65,12 @@ public class StoreController {
     private StoreService storeService;
 
     @Resource
+    private StoreProductService storeProductService;
+
+    @Resource
+    private IotProductManagementService iotProductManagementService;
+
+    @Resource
     private PermissionService permissionService;
 
     @Resource
@@ -109,6 +119,33 @@ public class StoreController {
         maskStoreCodeIfNecessary(respVO);
         maskStoreCardConfigIfNecessary(respVO);
         return success(respVO);
+    }
+
+    @GetMapping("/assignable-product/page")
+    @Operation(summary = "获得门店可分配的硬件产品分页（产品页字段）")
+    @PreAuthorize("@ss.hasPermission('hotel:store:assign-hardware')")
+    public CommonResult<PageResult<IotProductRespVO>> getAssignableProductPage(@Valid IotProductPageReqVO reqVO) {
+        // 产品 status：1=启用、0=停用（与 CommonStatusEnum 相反）。只展示启用产品。
+        if (reqVO.getStatus() == null) {
+            reqVO.setStatus(1);
+        }
+        return success(iotProductManagementService.getPage(reqVO));
+    }
+
+    @GetMapping("/assign-product/list")
+    @Operation(summary = "获得门店已分配的硬件产品 ID 列表")
+    @Parameter(name = "storeId", description = "门店编号", required = true)
+    @PreAuthorize("@ss.hasPermission('hotel:store:assign-hardware')")
+    public CommonResult<List<Long>> getAssignedProductList(@RequestParam("storeId") Long storeId) {
+        return success(storeProductService.getAssignedProductIds(storeId));
+    }
+
+    @PutMapping("/assign-product")
+    @Operation(summary = "分配硬件产品给门店（全量替换）")
+    @PreAuthorize("@ss.hasPermission('hotel:store:assign-hardware')")
+    public CommonResult<Boolean> assignProduct(@Valid @RequestBody StoreProductAssignReqVO reqVO) {
+        storeProductService.assign(reqVO.getStoreId(), reqVO.getProductIds());
+        return success(true);
     }
 
     @GetMapping("/list")

@@ -2455,13 +2455,9 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             throw exception(ErrorCodeConstants.ROOM_CHECK_OUT_TIME_INVALID);
         }
 
-        if (StrUtil.isBlank(reqVO.getName())) {
-            throw exception(ErrorCodeConstants.ROOM_CHECK_IN_NAME_REQUIRED);
-        }
-
-        if (StrUtil.isBlank(reqVO.getPhone())) {
-            throw exception(ErrorCodeConstants.ROOM_CHECK_IN_PHONE_REQUIRED);
-        }
+        // 【允许空手机号/空姓名】姓名、手机号均为非必填，此处不再拦截。
+        // 空值可正常入库：h_guests.name/phone 均为 NULL DEFAULT NULL；
+        // 判重与离店恢复遇空手机号自动跳过；脱敏、统计、离店关单均基于 guestId+status，不依赖手机号。
 
         // 身份证号如果业务不是强制，可以继续不校验
         // if (StrUtil.isBlank(reqVO.getIdNumber())) {

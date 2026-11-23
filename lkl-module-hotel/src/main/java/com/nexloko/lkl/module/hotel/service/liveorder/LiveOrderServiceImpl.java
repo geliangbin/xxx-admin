@@ -2369,12 +2369,10 @@ public class LiveOrderServiceImpl implements LiveOrderService {
         String requestIdNumber = StrUtil.blankToDefault(StrUtil.trim(reqVO.getIdNumber()), null);
         String requestRemark = StrUtil.blankToDefault(StrUtil.trim(reqVO.getRemark()), null);
 
-        if (StrUtil.isBlank(name)) {
-            throw exception(LIVE_ORDER_GUEST_NAME_REQUIRED);
-        }
-        if (StrUtil.isBlank(phone)) {
-            throw exception(LIVE_ORDER_GUEST_PHONE_REQUIRED);
-        }
+        // 【允许空手机号/空姓名】姓名、手机号均为非必填，此处不再拦截。
+        // 空值可正常入库：h_guests.name/phone 均为 NULL DEFAULT NULL；
+        // 判重（validateGuestDuplicate）与离店恢复遇空手机号自动跳过；
+        // maskPhone、人数统计、离店关单均不依赖手机号。
 
         LocalDateTime now = LocalDateTime.now();
         String operator = SecurityFrameworkUtils.getLoginUsername();
