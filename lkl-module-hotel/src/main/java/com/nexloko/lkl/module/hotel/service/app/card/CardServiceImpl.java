@@ -158,7 +158,6 @@ public class CardServiceImpl implements CardService {
             String floor = trimToNull(roomExtension.getFloor());
             String reqBaseId = trimToNull(roomExtension.getBaseId());
             Integer validSeconds = roomExtension.getValidSeconds();
-            String sector = trimToNull(roomExtension.getSector());
 
             boolean isRoomCard = cardType == null || "ROOM_CARD".equals(cardType);
             boolean isFloorCard = "FLOOR_CARD".equals(cardType);
@@ -289,7 +288,6 @@ public class CardServiceImpl implements CardService {
             }
 
             String actualFunctionMode = determineFunctionMode(cardType, functionMode);
-            String cardUuidForPwd = normalizeCardUuidForPassword(rawCardNumber);
 
             String actualBaseId = reqBaseId;
             if (actualBaseId == null) {
@@ -380,19 +378,12 @@ public class CardServiceImpl implements CardService {
             String crcStr = String.format("%02X", crc & 0xFF);
             String cmd = header + body + pwd + crcStr;
 
-            // 计算扇区新密码：MD5(店标识 + 卡UUID)，取最后6字节
-            String sectorPassword = "FFFFFFFFFFFF"; // 默认出厂密码 (12位)
-            try {
-                String storeCode = normalizeHex(store.getCode());
-                if (cardUuidForPwd != null && storeCode != null) {
-                    // TODO: 前端NFC写卡暂不支持动态密码，固定使用默认密码FFFFFFFFFFFF
-                    // sectorPassword = LockUtil2.calcSectorKey(storeCode, cardUuidForPwd);
-                    // log.info("[开卡][{}] 扇区新密码计算完成 storeCode={}, sectorPassword={}", traceId,
-                    // storeCode, sectorPassword);
-                }
-            } catch (Exception e) {
-                log.warn("[开卡][{}] 扇区新密码计算失败，使用默认密码FFFFFFFFFFFF", traceId, e);
-            }
+            // 扇区与扇区密码按门店配置动态读取，与写卡日志（buildCardContent）、删卡指令同源；
+            // 门店未配置时由 CardWriteConfigUtil 回退默认值（5 / FFFFFFFFFFFF）。
+            int cardSector = CardWriteConfigUtil.resolveCardSector(store);
+            String sectorPassword = normalizeMifareKeyHex(CardWriteConfigUtil.resolveCardSectorPwd(store));
+            log.info("[开卡][{}] 门店写卡配置 sector={}, sectorPassword={}, storeId={}",
+                    traceId, cardSector, sectorPassword, storeId);
 
             log.info(
                     "[开卡][{}] 指令生成完成 cardType={}, functionMode={}, extensionId={}, orderId={}, roomId={}, storeId={}, roomName={}, messageId={}, timeUTC={}, validTime={}, baseId={}, mac={}, hotelUuid={}, building={}, floor={}, body={}, pwd={}, crc={}, cmd={}, cmdLength={}",
@@ -427,7 +418,7 @@ public class CardServiceImpl implements CardService {
             }
 
             WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
-            sectorDataVO.setSector(sector != null ? Integer.parseInt(sector) : 5);
+            sectorDataVO.setSector(cardSector);
             sectorDataVO.setData(blockDataList);
             sectorDataVO.setSectorPwd(sectorPassword);
 
