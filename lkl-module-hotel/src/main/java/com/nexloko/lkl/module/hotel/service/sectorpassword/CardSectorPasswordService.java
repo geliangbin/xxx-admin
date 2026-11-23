@@ -280,6 +280,7 @@ public class CardSectorPasswordService {
             if (Objects.equals(evidenceDigest, entry.getResponseDigest())) return resultOf(entry);
             throw failure(6, "该改密操作已完成，不允许覆盖原结果；请重新发起");
         }
+        boolean firmware10Readback = LEGACY_EVIDENCE.equals(evidenceMode) && issuerResponse.startsWith("600A", 28);
         String status = "UNKNOWN";
         String message;
         if (response.isEmpty()) {
@@ -296,6 +297,13 @@ public class CardSectorPasswordService {
             message = "驱动未确认USB回执CRC有效，未确认改密成功";
         } else if (LEGACY_EVIDENCE.equals(evidenceMode) && !Boolean.FALSE.equals(req.getDriverCrcVerified())) {
             message = "兼容模式必须如实上报CRC规则未确认，未确认改密成功";
+        } else if (firmware10Readback && !"01".equals(response.substring(6, 8))
+                && (!hasValidLegacyRead(entry, oldReadResponse, 0x40000000L)
+                    || !response.substring(28, 30).equals(String.format(Locale.ROOT, "%02X", entry.getSector()))
+                    || namesDifferentCard(response.substring(16, 28), entry.getCardNumber())
+                    || hasValidLegacyRead(entry, newReadResponse, 0x80000000L)
+                    || Boolean.TRUE.equals(req.getNewPasswordReadVerified()))) {
+            message = "A203失败回执和读回证据不一致，未确认实体卡改密结果";
         } else if (!"01".equals(response.substring(6, 8))) {
             status = "FAILED";
             message = "实体卡改密失败，设备结果码=" + response.substring(6, 8);
@@ -309,6 +317,9 @@ public class CardSectorPasswordService {
         } else if (LEGACY_EVIDENCE.equals(evidenceMode)
                 && !hasValidLegacyReads(entry, oldReadResponse, newReadResponse)) {
             message = "兼容模式旧新密码认证回包的命令ID、卡UID、扇区或48字节内容不一致，未确认改密成功";
+        } else if (firmware10Readback
+                && !response.regionMatches(30, oldReadResponse, 30, 96)) {
+            message = "A203回执中的48字节卡内容与改密前后读回不一致，未确认改密成功";
         } else {
             status = "SUCCESS";
             message = LEGACY_EVIDENCE.equals(evidenceMode)
@@ -436,7 +447,12 @@ public class CardSectorPasswordService {
         return isLegacyReaderEnabled(entry.getDeviceMac()) && frame.matches("[0-9A-F]{128}")
                 && frame.startsWith("B3A00101")
                 && frame.substring(16, 28).equalsIgnoreCase(entry.getDeviceMac())
-                && frame.substring(28, 32).equals("6008");
+                && (frame.startsWith("6008", 28) || frame.startsWith("600A", 28));
+    }
+
+    /** Failure replies may use an all-zero/all-FF placeholder when no card UID is available. */
+    private static boolean namesDifferentCard(String uid, String expected) {
+        return !uid.equals(expected) && !"000000000000".equals(uid) && !"FFFFFFFFFFFF".equals(uid);
     }
 
     private static boolean hasValidLegacyRead(CardSectorPasswordLogDO entry, String frame, long mask) {
