@@ -1061,9 +1061,20 @@ public class CardServiceImpl implements CardService {
             JSONObject jsonObject = new JSONObject();
             jsonObject.put("type", "writecard");
 
+            // 写卡日志中的扇区与扇区密码按门店配置动态读取，与发卡接口下发值保持一致；
+            // 门店不存在或未配置时回退到 CardWriteConfigUtil 默认值，避免日志与真实写卡不一致。
+            int cardSector = CardWriteConfigUtil.DEFAULT_CARD_SECTOR;
+            String sectorPwd = normalizeMifareKeyHex(CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD);
+            Long storeId = cardRecord.getStoreId();
+            if (storeId != null) {
+                StoreDO store = storeMapper.selectById(storeId);
+                cardSector = CardWriteConfigUtil.resolveCardSector(store);
+                sectorPwd = normalizeMifareKeyHex(CardWriteConfigUtil.resolveCardSectorPwd(store));
+            }
+
             JSONArray dataArray = new JSONArray();
             JSONObject sectorObject = new JSONObject();
-            sectorObject.put("sector", 5);
+            sectorObject.put("sector", cardSector);
 
             JSONArray cmdDataArray = new JSONArray();
             String cmd = cardRecord.getCmd();
@@ -1074,7 +1085,7 @@ public class CardServiceImpl implements CardService {
             cmdDataArray.add(cmd.substring(Math.min(64, cmdLen), Math.min(96, cmdLen)));
 
             sectorObject.put("data", cmdDataArray);
-            sectorObject.put("sector_pwd", "FFFFFFFFFFFF");
+            sectorObject.put("sector_pwd", sectorPwd);
 
             dataArray.add(sectorObject);
             jsonObject.put("data", dataArray);
