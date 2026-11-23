@@ -228,11 +228,11 @@ public interface ErrorCodeConstants {
 
     // ---------- 卡片分析参数校验 ----------
 
-    ErrorCode CARD_ANALYSIS_CARD_NUMBER_REQUIRED = new ErrorCode(1_002_009_020, "卡号不能为空");
+    ErrorCode CARD_ANALYSIS_CARD_NUMBER_REQUIRED = new ErrorCode(1_002_009_020, "未读到卡号，请将卡片放稳后重新分析");
 
-    ErrorCode CARD_ANALYSIS_CMD_REQUIRED = new ErrorCode(1_002_009_021, "cmd 不能为空");
+    ErrorCode CARD_ANALYSIS_CMD_REQUIRED = new ErrorCode(1_002_009_021, "未收到门锁刷卡日志数据，请将卡片放稳后重新分析");
 
-    ErrorCode CARD_ANALYSIS_CMD1_REQUIRED = new ErrorCode(1_002_009_022, "cmd1 不能为空");
+    ErrorCode CARD_ANALYSIS_CMD1_REQUIRED = new ErrorCode(1_002_009_022, "未收到卡片的门锁数据，请将卡片放稳后重新分析");
 
     ErrorCode CARD_ANALYSIS_CMD_FORMAT_ERROR = new ErrorCode(1_002_009_023, "cmd 格式不正确");
 

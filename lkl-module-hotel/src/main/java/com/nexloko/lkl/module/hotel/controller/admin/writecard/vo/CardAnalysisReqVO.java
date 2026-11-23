@@ -20,15 +20,15 @@ public class CardAnalysisReqVO {
     private Long storeId;
 
     @Schema(description = "卡号", requiredMode = Schema.RequiredMode.REQUIRED, example = "123456")
-    @NotBlank(message = "卡号不能为空")
+    @NotBlank(message = "未读到卡号，请将卡片放稳后重新分析")
     private String cardNumber;
 
     @Schema(description = "门锁返回指令 cmd", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "cmd不能为空")
+    @NotBlank(message = "未收到门锁刷卡日志数据，请将卡片放稳后重新分析")
     private String cmd;
 
     @Schema(description = "卡片内容指令 cmd1", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "cmd1不能为空")
+    @NotBlank(message = "未收到卡片的门锁数据，请将卡片放稳后重新分析")
     private String cmd1;
 
 }
