@@ -49,4 +49,16 @@ public class AppUnifiedLockLogController {
     public CommonResult<PageResult<UnifiedLockLogRespVO>> page(@Valid UnifiedLockLogPageReqVO request) {
         return success(lockLogs.page(request, 0));
     }
+
+    /**
+     * 小程序 - 门锁日志（统一日志，收发配对/广播）。
+     *
+     * <p>与 /unified-page 复用同一套查询与配对逻辑，数据口径与 PC 端 /system/locklog 完全一致。
+     * 门店隔离仍由 UnifiedLockLogService.prepareSearch 内的 hasStorePermission 完成，
+     * </p>
+     */
+    @GetMapping("/app-page")
+    public CommonResult<PageResult<UnifiedLockLogRespVO>> appPage(@Valid UnifiedLockLogPageReqVO request) {
+        return success(lockLogs.page(request, 0));
+    }
 }
