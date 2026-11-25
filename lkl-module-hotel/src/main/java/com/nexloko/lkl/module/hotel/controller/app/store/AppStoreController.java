@@ -2,7 +2,6 @@ package com.nexloko.lkl.module.hotel.controller.app.store;
 
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreSimpleRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.service.app.store.AppStoreService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -43,7 +42,9 @@ public class AppStoreController {
 
     @GetMapping("/store-products")
     @Operation(summary = "获取门店已分配且启用的硬件产品列表")
-    public CommonResult<List<IotProductRespVO>> getStoreProducts(@RequestParam("storeId") Long storeId) {
-        return success(appStoreService.getStoreProducts(storeId));
+    public CommonResult<List<IotProductRespVO>> getStoreProducts(
+            @RequestParam("storeId") Long storeId,
+            @RequestParam(value = "roomId", required = false) Long roomId) {
+        return success(appStoreService.getStoreProducts(storeId, roomId));
     }
 }

@@ -5,7 +5,9 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
+import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.storeproduct.StoreProductMapper;
 import com.nexloko.lkl.module.hotel.service.iot.manage.IotProductManagementService;
@@ -15,7 +17,9 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 小程序门店 Service 实现
@@ -39,6 +43,9 @@ public class AppStoreServiceImpl implements AppStoreService {
 
     @Resource
     private IotProductManagementService iotProductManagementService;
+
+    @Resource
+    private RoomDeviceBindMapper roomDeviceBindMapper;
 
 
     @Override
@@ -67,7 +74,7 @@ public class AppStoreServiceImpl implements AppStoreService {
     }
 
     @Override
-    public List<IotProductRespVO> getStoreProducts(Long storeId) {
+    public List<IotProductRespVO> getStoreProducts(Long storeId, Long roomId) {
         if (storeId == null) {
             return Collections.emptyList();
         }
@@ -82,7 +89,53 @@ public class AppStoreServiceImpl implements AppStoreService {
         if (CollUtil.isEmpty(productIds)) {
             return Collections.emptyList();
         }
-        return iotProductManagementService.listEnabledByIds(productIds);
+        List<IotProductRespVO> products = iotProductManagementService.listEnabledByIds(productIds);
+        if (roomId != null && products != null && !products.isEmpty()) {
+            fillBoundMac(storeId, roomId, products);
+        }
+        return products;
+    }
+
+    /**
+     * 按房间当前有效绑定记录给产品回填 MAC。
+     * 同一型号可能有多条绑定（如多个网关），只取排序最靠前的一条；
+     * 优先按 modelId 精确匹配，历史绑定没有 modelId 时按 deviceType 兜底。
+     */
+    private void fillBoundMac(Long storeId, Long roomId, List<IotProductRespVO> products) {
+        List<RoomDeviceBindDO> binds = roomDeviceBindMapper.selectActiveListByRoomId(storeId, roomId);
+        if (CollUtil.isEmpty(binds)) {
+            return;
+        }
+        Map<Long, String> macByModelId = new HashMap<>();
+        Map<Integer, String> macByDeviceType = new HashMap<>();
+        for (RoomDeviceBindDO bind : binds) {
+            String mac = normalizeBoundMac(bind.getDeviceMac());
+            if (StrUtil.isBlank(mac)) {
+                continue;
+            }
+            if (bind.getModelId() != null && !macByModelId.containsKey(bind.getModelId())) {
+                macByModelId.put(bind.getModelId(), mac);
+            }
+            if (bind.getDeviceType() != null && !macByDeviceType.containsKey(bind.getDeviceType())) {
+                macByDeviceType.put(bind.getDeviceType(), mac);
+            }
+        }
+        for (IotProductRespVO product : products) {
+            String mac = product.getModelId() == null ? null : macByModelId.get(product.getModelId());
+            if (StrUtil.isBlank(mac) && product.getBusinessDeviceType() != null) {
+                mac = macByDeviceType.get(product.getBusinessDeviceType());
+            }
+            if (StrUtil.isNotBlank(mac)) {
+                product.setBoundMac(mac);
+            }
+        }
+    }
+
+    private String normalizeBoundMac(String mac) {
+        if (StrUtil.isBlank(mac)) {
+            return null;
+        }
+        return mac.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase();
     }
 
     public List<Long> getCurrentUserVisibleStoreIds() {

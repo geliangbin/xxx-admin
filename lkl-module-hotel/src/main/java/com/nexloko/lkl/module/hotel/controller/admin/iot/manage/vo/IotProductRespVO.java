@@ -42,5 +42,7 @@ public class IotProductRespVO {
     private String serializeType;
     /** 当前产品型号下的设备总数，实时从 h_device 按 model_id 统计。 */
     private Long deviceCount;
+    /** 当前房间已绑定该型号设备的 MAC；仅 store-products 传 roomId 时回填。 */
+    private String boundMac;
     private LocalDateTime createTime;
 }
