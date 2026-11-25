@@ -252,7 +252,6 @@
     <!-- MyBatis / MyBatis-Plus -->
     <logger name="org.mybatis" level="WARN"/>
     <logger name="com.baomidou.mybatisplus" level="WARN"/>
-    <logger name="com.nexloko.lkl.module.hotel.dal.mysql.store.CardLogConfigMapper" level="OFF"/>
 
     <!-- Netty / Redisson 等底层日志建议不要太吵 -->
     <logger name="io.netty" level="WARN"/>

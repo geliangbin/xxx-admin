@@ -13,7 +13,6 @@ import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.brand.BrandDO;
 import com.nexloko.lkl.module.hotel.dal.mysql.build.BuildMapper;
-import com.nexloko.lkl.module.hotel.dal.mysql.store.CardLogConfigMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.brand.BrandMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.userstore.UserStoreMapper;
@@ -61,9 +60,6 @@ public class StoreServiceImpl implements StoreService {
 
     @Resource
     private StoreMapper storeMapper;
-
-    @Resource
-    private CardLogConfigMapper cardLogConfigMapper;
 
     @Resource
     private CardSectorPasswordService cardSectorPasswordService;
@@ -227,7 +223,6 @@ public class StoreServiceImpl implements StoreService {
         buildStoreAddress(updateReqVO);
 
         StoreDO updateObj = BeanUtils.toBean(updateReqVO, StoreDO.class);
-        validateWriteSectorChange(oldStore, updateObj.getCardSector());
 
         int updateCount = storeMapper.updateById(updateObj);
         if (updateCount <= 0) {
@@ -503,7 +498,6 @@ public class StoreServiceImpl implements StoreService {
         StoreDO updateObj = new StoreDO();
         updateObj.setId(store.getId());
         updateObj.setCardSector(CardWriteConfigUtil.normalizeCardSector(reqVO.getCardSector()));
-        validateWriteSectorChange(store, updateObj.getCardSector());
         updateObj.setCardSectorPwd(CardWriteConfigUtil.normalizeSectorPwd(requestedPassword));
         updateObj.setBaseIdGeneral(normalizeOrGenerateBaseId(reqVO.getBaseIdGeneral(), store.getBaseIdGeneral()));
         updateObj.setBaseIdCustomer(normalizeOrGenerateBaseId(reqVO.getBaseIdCustomer(), store.getBaseIdCustomer()));
@@ -521,16 +515,6 @@ public class StoreServiceImpl implements StoreService {
         log.info("[updateStoreCardConfig][门店写卡配置更新成功 storeId={}, cardSector={}, baseIdGeneral={}, baseIdCustomer={}, baseIdFloor={}, baseIdBuild={}]",
                 store.getId(), updateObj.getCardSector(), updateObj.getBaseIdGeneral(), updateObj.getBaseIdCustomer(),
                 updateObj.getBaseIdFloor(), updateObj.getBaseIdBuild());
-    }
-
-    private void validateWriteSectorChange(StoreDO store, Integer newSector) {
-        // 两个修改入口已持有门店行锁，与独立日志配置保存互斥。
-        Integer previousSector = store.getCardSector() == null
-                ? CardWriteConfigUtil.DEFAULT_CARD_SECTOR : store.getCardSector();
-        if (newSector != null && !newSector.equals(previousSector)
-                && newSector.equals(cardLogConfigMapper.selectSectorForUpdate(store.getId()))) {
-            throw exception(STORE_CARD_LOG_SECTOR_CONFLICT);
-        }
     }
 
     @Override

@@ -141,12 +141,6 @@ public interface ErrorCodeConstants {
 
     ErrorCode STORE_BRAND_DISABLED = new ErrorCode(1_002_005_016, "所属品牌已停用，不能新建或切换到该品牌");
 
-    ErrorCode STORE_CARD_LOG_CONFIG_INCOMPLETE = new ErrorCode(1_002_005_017, "开锁日志扇区和密码应同时填写或同时清除");
-
-    ErrorCode STORE_CARD_LOG_CONFIG_STALE = new ErrorCode(1_002_005_018, "开锁日志配置已变更，请重新读取后保存");
-
-    ErrorCode STORE_CARD_LOG_SECTOR_CONFLICT = new ErrorCode(1_002_005_019, "开锁日志扇区不能与门店写卡扇区相同");
-
     // ========== 楼栋 1-014-001-000 ==========
     ErrorCode BUILD_STORE_ID_REQUIRED = new ErrorCode(1_014_001_000, "请选择所属门店");
 
