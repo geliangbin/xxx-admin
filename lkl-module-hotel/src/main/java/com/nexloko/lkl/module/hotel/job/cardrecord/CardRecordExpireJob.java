@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.job.cardrecord;
 import com.nexloko.lkl.framework.quartz.core.handler.JobHandler;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
 import com.nexloko.lkl.module.hotel.service.cardrecord.CardRecordService;
+import com.nexloko.lkl.module.hotel.util.CardExpiryTime;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -37,7 +38,7 @@ public class CardRecordExpireJob implements JobHandler {
     @Override
     @TenantIgnore
     public String execute(String param) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = CardExpiryTime.now();
         int updated = cardRecordService.expireEffectiveCards(now);
         String result = String.format("卡片过期状态刷新完成：已更新 %s 张卡，截止时间=%s", updated, now);
         log.info("[CardRecordExpireJob]{}", result);

@@ -2106,7 +2106,8 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
                 pageDeviceVersions = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
                                 .select(DeviceDO::getDeviceMac,
                                         DeviceDO::getHardwareVersion,
-                                        DeviceDO::getFirmwareVersion)
+                                        DeviceDO::getFirmwareVersion,
+                                        DeviceDO::getLastBroadcastTime)
                                 .in(DeviceDO::getDeviceMac, deviceMacs)
                                 .eq(DeviceDO::getDeleted, false))
                         .stream()
@@ -2156,6 +2157,7 @@ public class RoomServiceImpl extends ServiceImpl<RoomMapper, RoomDO> implements 
             DeviceDO pageDevice = masterLock == null ? null : pageDeviceVersions.get(masterLock.getDeviceMac());
             respVO.setHardwareVersion(pageDevice != null ? pageDevice.getHardwareVersion() : item.getHardwareVersion());
             respVO.setFirmwareVersion(pageDevice != null ? pageDevice.getFirmwareVersion() : item.getFirmwareVersion());
+            respVO.setLastBroadcastTime(pageDevice == null ? null : pageDevice.getLastBroadcastTime());
 
             // ---------------------------
             // 入住人数

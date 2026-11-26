@@ -15,6 +15,11 @@ public class WriteCardPasswordPrepareReqVO {
     @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "发卡器MAC必须为12位HEX")
     private String deviceMac;
     @NotNull private Long storeId;
+    /** Absent retains the original sector-5 behavior. */
+    private Integer sector;
+    @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "目标密码必须为12位HEX")
+    @lombok.ToString.Exclude
+    private String expectedNewPassword;
     @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片旧密码必须为12位HEX")
     @lombok.ToString.Exclude
     private String oldPassword;

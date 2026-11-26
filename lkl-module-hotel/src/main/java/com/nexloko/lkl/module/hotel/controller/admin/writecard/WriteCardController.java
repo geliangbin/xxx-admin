@@ -68,17 +68,19 @@ public class WriteCardController {
     }
 
     @GetMapping("/sector-password/read-context")
-    @Operation(summary = "获取第5扇区已知认证密码和门店最新目标密码")
+    @Operation(summary = "获取第5或第6扇区已知认证密码和门店最新目标密码")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
     @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
             @RequestParam("storeId") @NotNull @Positive Long storeId,
             @RequestParam(value = "cardNumber", required = false)
             @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为6字节HEX") String cardNumber,
+            @RequestParam(value = "sector", defaultValue = "5") Integer sector,
+            @RequestParam(value = "latestOnly", defaultValue = "false") boolean latestOnly,
             HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Pragma", "no-cache");
-        return success(sectorPasswordService.readContext(storeId, cardNumber));
+        return success(sectorPasswordService.readContext(storeId, cardNumber, sector, latestOnly));
     }
 
     @PostMapping("/sector-password/prepare")
@@ -210,6 +212,7 @@ public class WriteCardController {
     @Operation(summary = "卡片分析")
     //@PreAuthorize("@ss.hasPermission('hotel:write-card:query')")
     public CommonResult<CardAnalysisRespVO> analysisCard(@Valid CardAnalysisReqVO reqVO) {
+        sectorPasswordService.requireStoreAccess(reqVO.getStoreId());
         return success(writeCardService.analysisCard(reqVO));
     }
 
@@ -221,8 +224,10 @@ public class WriteCardController {
      */
     @GetMapping("/general")
     @Operation(summary = "制作通用卡", description = "支持楼层卡、楼栋卡、全通卡")
+    @ApiAccessLog(responseEnable = false)
    //  @PreAuthorize("@ss.hasPermission('hotel:write-card:general')")
-    public CommonResult<JSONObject> generalCard(@Valid GeneralCardReqVO reqVO) {
+    public CommonResult<JSONObject> generalCard(@Valid GeneralCardReqVO reqVO, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return success(writeCardService.generalCard(reqVO));
     }
 
@@ -271,8 +276,11 @@ public class WriteCardController {
      */
     @PostMapping("/production")
     @Operation(summary = "制卡 - 普通房卡-应急卡")
+    @ApiAccessLog(responseEnable = false)
     //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
-    public CommonResult<JSONObject> productionCard(@Valid @RequestBody ProductionCardReqVO reqVO) {
+    public CommonResult<JSONObject> productionCard(@Valid @RequestBody ProductionCardReqVO reqVO,
+                                                  HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return success(writeCardService.productionCard(reqVO));
     }
 

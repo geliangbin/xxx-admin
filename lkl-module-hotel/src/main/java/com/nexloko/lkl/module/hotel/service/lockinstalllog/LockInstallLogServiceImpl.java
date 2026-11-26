@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusJoinRespVO;
@@ -11,11 +12,13 @@ import com.nexloko.lkl.module.hotel.controller.admin.room.vo.RoomStatusPageReqVO
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLatestRespVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallLogReqVO;
 import com.nexloko.lkl.module.hotel.controller.app.lock.vo.LockInstallSummaryRespVO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.device.DeviceDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.lockinstalllog.LockInstallLogDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.roomdevicebind.RoomDeviceBindDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.lockinstalllog.LockInstallLogMongoRepository;
+import com.nexloko.lkl.module.hotel.dal.mysql.device.DeviceMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.roomdevicebind.RoomDeviceBindMapper;
 import com.nexloko.lkl.module.hotel.service.store.StoreService;
@@ -33,6 +36,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -55,6 +59,9 @@ public class LockInstallLogServiceImpl implements LockInstallLogService {
 
     @Resource
     private RoomDeviceBindMapper roomDeviceBindMapper;
+
+    @Resource
+    private DeviceMapper deviceMapper;
 
     /**
      * 各调试页签预期测试项条数，需与小程序端 lockInstallDebugConfig.js 的 TABS 保持一致。
@@ -219,6 +226,26 @@ public class LockInstallLogServiceImpl implements LockInstallLogService {
         pageReqVO.setPageSize(pageSize);
         PageResult<RoomStatusJoinRespVO> joinPage = roomMapper.selectRoomStatusPage(pageReqVO);
 
+        // 版本字段由 RoomMapper.selectRoomStatusPage 刻意不选（避免分页/COUNT 额外关联设备表），
+        // 这里按当前页主门锁 MAC 批量查设备表补齐，口径与房态页 RoomServiceImpl 一致。
+        Map<String, DeviceDO> pageDeviceVersions = Collections.emptyMap();
+        Set<String> pageDeviceMacs = joinPage.getList().stream()
+                .map(item -> masterLockMap.get(item.getRoomId()))
+                .filter(bind -> bind != null)
+                .map(RoomDeviceBindDO::getDeviceMac)
+                .filter(StrUtil::isNotBlank)
+                .collect(Collectors.toSet());
+        if (!pageDeviceMacs.isEmpty()) {
+            pageDeviceVersions = deviceMapper.selectList(new LambdaQueryWrapper<DeviceDO>()
+                            .select(DeviceDO::getDeviceMac,
+                                    DeviceDO::getHardwareVersion,
+                                    DeviceDO::getFirmwareVersion)
+                            .in(DeviceDO::getDeviceMac, pageDeviceMacs)
+                            .eq(DeviceDO::getDeleted, false))
+                    .stream()
+                    .collect(Collectors.toMap(DeviceDO::getDeviceMac, device -> device, (a, b) -> a));
+        }
+
         List<LockInstallSummaryRespVO.RoomInstallStatusVO> list = new ArrayList<>();
         for (RoomStatusJoinRespVO item : joinPage.getList()) {
             LockInstallSummaryRespVO.RoomInstallStatusVO vo = new LockInstallSummaryRespVO.RoomInstallStatusVO();
@@ -232,8 +259,12 @@ public class LockInstallLogServiceImpl implements LockInstallLogService {
             vo.setStatus(item.getStatus());
             vo.setLiveStatus(item.getLiveStatus());
             vo.setCleanState(item.getCleanState());
-            vo.setHardwareVersion(item.getHardwareVersion());
-            vo.setFirmwareVersion(item.getFirmwareVersion());
+            // 版本优先取设备表按 MAC 批量查到的值，查不到再回退分页查询结果。
+            RoomDeviceBindDO versionBind = masterLockMap.get(item.getRoomId());
+            String versionMac = versionBind == null ? null : normalizeMac(versionBind.getDeviceMac());
+            DeviceDO pageDevice = versionMac == null ? null : pageDeviceVersions.get(versionMac);
+            vo.setHardwareVersion(pageDevice != null ? pageDevice.getHardwareVersion() : item.getHardwareVersion());
+            vo.setFirmwareVersion(pageDevice != null ? pageDevice.getFirmwareVersion() : item.getFirmwareVersion());
             vo.setPowerLevel(parsePower(item.getPower()));
 
             RoomDeviceBindDO bind = masterLockMap.get(item.getRoomId());

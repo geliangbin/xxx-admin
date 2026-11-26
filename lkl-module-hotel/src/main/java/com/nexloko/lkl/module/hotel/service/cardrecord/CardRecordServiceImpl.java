@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.common.util.object.BeanUtils;
+import com.nexloko.lkl.module.hotel.constant.CardRecordStatusConstants;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordPageReqVO;
 import com.nexloko.lkl.module.hotel.controller.admin.cardrecord.vo.CardRecordSaveReqVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.build.BuildDO;
@@ -19,6 +20,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.floor.FloorMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.liveorder.LiveOrderMapper;
 import com.nexloko.lkl.module.hotel.dal.mysql.room.RoomMapper;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
+import com.nexloko.lkl.module.hotel.util.CardExpiryTime;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -62,7 +64,7 @@ public class CardRecordServiceImpl implements CardRecordService {
 
     @Override
     public int expireEffectiveCards(LocalDateTime now) {
-        LocalDateTime executeTime = now == null ? LocalDateTime.now() : now;
+        LocalDateTime executeTime = now == null ? CardExpiryTime.now() : now;
         return cardRecordMapper.expireEffectiveCards(executeTime, "system");
     }
 
@@ -139,7 +141,7 @@ public class CardRecordServiceImpl implements CardRecordService {
     @Override
     public CardRecordDO getCardRecord(Long id) {
         CardRecordDO cardRecord = getAuthorizedRecord(id);
-        fillDisplayFields(Collections.singletonList(cardRecord));
+        fillDisplayFields(Collections.singletonList(cardRecord), CardExpiryTime.now());
         return cardRecord;
     }
 
@@ -161,7 +163,7 @@ public class CardRecordServiceImpl implements CardRecordService {
         }
         List<CardRecordDO> list = new ArrayList<>();
         list.add(cardRecord);
-        fillDisplayFields(list);
+        fillDisplayFields(list, CardExpiryTime.now());
         return CollUtil.isEmpty(list) ? new CardRecordDO() : list.get(0);
     }
 
@@ -170,27 +172,25 @@ public class CardRecordServiceImpl implements CardRecordService {
         // 查询条件由 Mapper 在同一条 SQL 中统一组合。
         // 不再先使用 like 查询订单/房间并转换成 ID 集合，避免模糊匹配扩大结果范围，
         // 也避免“预查询结果”和最终分页 SQL 的条件口径不一致。
-        PageResult<CardRecordDO> pageResult;
+        List<Long> storeIds = null;
         if (pageReqVO.getStoreId() != null) {
             requireStorePermission(pageReqVO.getStoreId());
-            pageResult = cardRecordMapper.selectPage(pageReqVO);
-        } else if (userStoreService.hasGlobalStoreAccess()) {
-            pageResult = cardRecordMapper.selectPage(pageReqVO);
-        } else {
-            List<Long> storeIds = userStoreService.getLoginAuthorizedStoreIds();
+        } else if (!userStoreService.hasGlobalStoreAccess()) {
+            storeIds = userStoreService.getLoginAuthorizedStoreIds();
             if (CollUtil.isEmpty(storeIds)) {
                 return PageResult.empty();
             }
-            pageResult = cardRecordMapper.selectPageInStores(pageReqVO, storeIds);
         }
-        fillDisplayFields(pageResult.getList());
+        LocalDateTime now = CardExpiryTime.now();
+        PageResult<CardRecordDO> pageResult = cardRecordMapper.selectPageInStores(pageReqVO, storeIds, now);
+        fillDisplayFields(pageResult.getList(), now);
         return pageResult;
     }
 
     /**
      * 补充列表展示字段：订单号、真实房间号、房间名称。
      */
-    private void fillDisplayFields(List<CardRecordDO> list) {
+    private void fillDisplayFields(List<CardRecordDO> list, LocalDateTime now) {
         if (CollUtil.isEmpty(list)) {
             return;
         }
@@ -205,6 +205,11 @@ public class CardRecordServiceImpl implements CardRecordService {
         for (CardRecordDO record : list) {
             if (record == null) {
                 continue;
+            }
+
+            if (CardRecordStatusConstants.EFFECTIVE.equals(record.getStatus())
+                    && record.getValidTime() != null && !record.getValidTime().isAfter(now)) {
+                record.setStatus(CardRecordStatusConstants.EXPIRED);
             }
 
             String floorArr = record.getFloorArr();

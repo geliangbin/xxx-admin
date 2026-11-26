@@ -2,8 +2,6 @@ package com.nexloko.lkl.module.hotel.service.app.store;
 
 
 import com.nexloko.lkl.module.hotel.controller.admin.iot.manage.vo.IotProductRespVO;
-import com.nexloko.lkl.module.hotel.controller.admin.store.vo.StoreSimpleRespVO;
-import com.nexloko.lkl.module.hotel.controller.app.store.vo.AppStoreSimpleRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
 
 import java.util.List;
@@ -24,8 +22,9 @@ public interface AppStoreService {
      * 获取门店已分配且启用的硬件产品列表（供小程序按门店展示硬件）。
      *
      * @param storeId 门店 ID
+     * @param roomId  房间 ID（可选，传入时按房间绑定记录回填 boundMac）
      * @return 已分配且 status=1 的产品 VO 列表；无权限或为空时返回空列表
      */
-    List<IotProductRespVO> getStoreProducts(Long storeId);
+    List<IotProductRespVO> getStoreProducts(Long storeId, Long roomId);
 
 }

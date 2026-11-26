@@ -227,6 +227,13 @@ public class StoreDO extends BaseDO {
     private String cardSectorPwd;
 
     /**
+     * 上一次的写卡扇区密码（改密时保留旧密码，供旧卡重制认证候选使用）。
+     * 仅在新旧密码不同时更新；密码未变时保持原值。
+     */
+    @TableField("preCardSectorPwd")
+    private String preCardSectorPwd;
+
+    /**
      * 通卡基准id
      */
     @TableField("baseIdGeneral")

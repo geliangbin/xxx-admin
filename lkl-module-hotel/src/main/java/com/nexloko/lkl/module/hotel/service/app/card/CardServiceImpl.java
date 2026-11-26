@@ -421,6 +421,13 @@ public class CardServiceImpl implements CardService {
             sectorDataVO.setSector(cardSector);
             sectorDataVO.setData(blockDataList);
             sectorDataVO.setSectorPwd(sectorPassword);
+            // 门店改密前保留的旧密码下发给小程序，加入扇区认证候选，用于覆盖旧密码制作的卡片。
+            // 门店未改过密码（preCardSectorPwd 为空）时，回退用当前扇区密码 cardSectorPwd 作为旧密码下发。
+            String preSectorPwdRaw = store == null ? null : store.getPreCardSectorPwd();
+            String preSectorPwd = StrUtil.isBlank(preSectorPwdRaw)
+                    ? sectorPassword
+                    : normalizeMifareKeyHex(preSectorPwdRaw);
+            sectorDataVO.setPreSectorPwd(preSectorPwd);
 
             DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
             respVO.setType("writecard");

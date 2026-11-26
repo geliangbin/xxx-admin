@@ -223,6 +223,8 @@ public class StoreServiceImpl implements StoreService {
         buildStoreAddress(updateReqVO);
 
         StoreDO updateObj = BeanUtils.toBean(updateReqVO, StoreDO.class);
+        // 改密时保留旧密码：新旧不同才写 preCardSectorPwd，未改则保持原值
+        cardSectorPasswordService.applyPrePasswordIfChanged(oldStore, updateObj, updateObj.getCardSectorPwd());
 
         int updateCount = storeMapper.updateById(updateObj);
         if (updateCount <= 0) {
@@ -503,6 +505,8 @@ public class StoreServiceImpl implements StoreService {
         updateObj.setBaseIdCustomer(normalizeOrGenerateBaseId(reqVO.getBaseIdCustomer(), store.getBaseIdCustomer()));
         updateObj.setBaseIdFloor(normalizeOrGenerateBaseId(reqVO.getBaseIdFloor(), store.getBaseIdFloor()));
         updateObj.setBaseIdBuild(normalizeOrGenerateBaseId(reqVO.getBaseIdBuild(), store.getBaseIdBuild()));
+        // 改密时保留旧密码：新旧不同才写 preCardSectorPwd，未改则保持原值
+        cardSectorPasswordService.applyPrePasswordIfChanged(store, updateObj, reqVO.getCardSectorPwd());
 
         int rows = storeMapper.updateById(updateObj);
         if (rows <= 0) {

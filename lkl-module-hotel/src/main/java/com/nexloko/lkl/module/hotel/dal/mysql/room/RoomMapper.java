@@ -684,6 +684,7 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
         Long storeId = reqVO.getStoreId();
         String keyword = StrUtil.trim(reqVO.getKeyword());
         Integer liveStatus = reqVO.getLiveStatus();
+        Integer bindStatus = reqVO.getBindStatus();
         List<Long> buildIds = CollUtil.isNotEmpty(reqVO.getBuildIds())
                 ? reqVO.getBuildIds()
                 : (reqVO.getBuildId() == null ? Collections.emptyList() : Collections.singletonList(reqVO.getBuildId()));
@@ -792,6 +793,19 @@ public interface RoomMapper extends BaseMapperX<RoomDO> {
                 wrapper.isNotNull(LiveOrderDO::getId);
             } else {
                 wrapper.isNull(LiveOrderDO::getId);
+            }
+        }
+
+        // 主门锁绑定筛选：与 deviceId/hasMasterLock 的补全口径一致（bindRole=MASTER_LOCK 且 deleted=0）。
+        // 用 IN/NOT IN 子查询在 DB 端过滤，避免 JOIN 一对多导致分页 total 膨胀；
+        // 列用 lambda 引用交给 MPJ 拼正确别名，子查询显式排除 NULL 防止 NOT IN 语义失效。
+        if (bindStatus != null) {
+            String masterLockRoomSql = "SELECT room_id FROM h_room_device_bind " +
+                    "WHERE deleted = 0 AND bind_role = 'MASTER_LOCK' AND room_id IS NOT NULL";
+            if (Integer.valueOf(1).equals(bindStatus)) {
+                wrapper.inSql(true, RoomDO::getId, masterLockRoomSql);
+            } else if (Integer.valueOf(2).equals(bindStatus)) {
+                wrapper.notInSql(true, RoomDO::getId, masterLockRoomSql);
             }
         }
 

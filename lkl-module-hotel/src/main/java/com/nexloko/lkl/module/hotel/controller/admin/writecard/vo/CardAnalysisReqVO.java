@@ -23,8 +23,7 @@ public class CardAnalysisReqVO {
     @NotBlank(message = "未读到卡号，请将卡片放稳后重新分析")
     private String cardNumber;
 
-    @Schema(description = "门锁返回指令 cmd", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "未收到门锁刷卡日志数据，请将卡片放稳后重新分析")
+    @Schema(description = "门锁刷卡日志 cmd。日志扇区读取失败时可省略")
     private String cmd;
 
     @Schema(description = "卡片内容指令 cmd1", requiredMode = Schema.RequiredMode.REQUIRED)

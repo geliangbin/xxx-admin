@@ -15,6 +15,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.room.vo.CardRecordCountByOr
 import com.nexloko.lkl.module.hotel.dal.dataobject.cardrecord.CardRecordDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.liveorder.LiveOrderDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.room.RoomDO;
+import com.nexloko.lkl.module.hotel.util.CardExpiryTime;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDateTime;
@@ -458,6 +459,11 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
 
     /** Scope is supplied by the service, never by HTTP-bound request fields. */
     default PageResult<CardRecordDO> selectPageInStores(CardRecordPageReqVO reqVO, Collection<Long> storeIds) {
+        return selectPageInStores(reqVO, storeIds, CardExpiryTime.now());
+    }
+
+    default PageResult<CardRecordDO> selectPageInStores(CardRecordPageReqVO reqVO,
+                                                       Collection<Long> storeIds, LocalDateTime now) {
         if (storeIds != null && storeIds.isEmpty()) {
             return PageResult.empty();
         }
@@ -555,8 +561,16 @@ public interface CardRecordMapper extends BaseMapperX<CardRecordDO> {
             wrapper.eq(CardRecordDO::getCmd, cmd);
         }
 
-        if (reqVO.getStatus() != null) {
-            wrapper.eq(CardRecordDO::getStatus, reqVO.getStatus());
+        Integer status = reqVO.getStatus();
+        if (CardRecordStatusConstants.EFFECTIVE.equals(status)) {
+            wrapper.eq(CardRecordDO::getStatus, status)
+                    .and(q -> q.isNull(CardRecordDO::getValidTime).or().gt(CardRecordDO::getValidTime, now));
+        } else if (CardRecordStatusConstants.EXPIRED.equals(status)) {
+            wrapper.and(q -> q.eq(CardRecordDO::getStatus, status)
+                    .or(expired -> expired.eq(CardRecordDO::getStatus, CardRecordStatusConstants.EFFECTIVE)
+                            .le(CardRecordDO::getValidTime, now)));
+        } else if (status != null) {
+            wrapper.eq(CardRecordDO::getStatus, status);
         }
 
         String updater = normalizeExactText(reqVO.getUpdater());

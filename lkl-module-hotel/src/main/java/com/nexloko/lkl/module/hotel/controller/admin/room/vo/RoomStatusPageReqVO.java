@@ -48,4 +48,7 @@ public class RoomStatusPageReqVO extends PageParam {
 
     @Schema(description = "清洁状态：干净房 / 脏房", example = "脏房")
     private String cleanState;
+
+    @Schema(description = "主门锁绑定筛选：1=已绑定主门锁，2=未绑定主门锁，不传=不限", example = "1")
+    private Integer bindStatus;
 }
