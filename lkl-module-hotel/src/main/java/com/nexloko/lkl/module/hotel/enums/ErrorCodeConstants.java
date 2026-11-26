@@ -677,6 +677,7 @@ public interface ErrorCodeConstants {
             "卡片有效时间格式错误，正确格式为 yyyy-MM-dd HH:mm:ss");
 
     ErrorCode CARD_RECORD_VALID_TIME_EXPIRED = new ErrorCode(1_002_025_051, "卡片有效期必须晚于当前北京时间");
+    ErrorCode CARD_RECORD_LOG_SECTOR_RESERVED = new ErrorCode(1_002_025_052, "第6扇区用于门锁日志，请核对门店制卡扇区配置");
 
     ErrorCode CARD_RECORD_UNSUPPORTED_CARD_TYPE = new ErrorCode(1_002_025_013, "暂不支持该卡类型");
 

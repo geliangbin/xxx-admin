@@ -16,6 +16,9 @@ import javax.validation.constraints.NotNull;
 @Schema(description = "管理后台 - 制房卡真实写卡结果 Request VO")
 public class ProductionCardWriteResultReqVO {
 
+    @Schema(description = "本次制卡流水ID，由制卡接口返回。旧客户端可省略", example = "20001")
+    private Long recordId;
+
     @Schema(description = "门店ID", requiredMode = Schema.RequiredMode.REQUIRED, example = "36")
     @NotNull(message = "门店ID不能为空")
     private Long storeId;

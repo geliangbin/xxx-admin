@@ -224,8 +224,10 @@ public class WriteCardController {
      */
     @GetMapping("/general")
     @Operation(summary = "制作通用卡", description = "支持楼层卡、楼栋卡、全通卡")
+    @ApiAccessLog(responseEnable = false)
    //  @PreAuthorize("@ss.hasPermission('hotel:write-card:general')")
-    public CommonResult<JSONObject> generalCard(@Valid GeneralCardReqVO reqVO) {
+    public CommonResult<JSONObject> generalCard(@Valid GeneralCardReqVO reqVO, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return success(writeCardService.generalCard(reqVO));
     }
 
@@ -274,8 +276,11 @@ public class WriteCardController {
      */
     @PostMapping("/production")
     @Operation(summary = "制卡 - 普通房卡-应急卡")
+    @ApiAccessLog(responseEnable = false)
     //@PreAuthorize("@ss.hasPermission('hotel:write-card:production')")
-    public CommonResult<JSONObject> productionCard(@Valid @RequestBody ProductionCardReqVO reqVO) {
+    public CommonResult<JSONObject> productionCard(@Valid @RequestBody ProductionCardReqVO reqVO,
+                                                  HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return success(writeCardService.productionCard(reqVO));
     }
 
