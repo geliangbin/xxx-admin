@@ -68,17 +68,18 @@ public class WriteCardController {
     }
 
     @GetMapping("/sector-password/read-context")
-    @Operation(summary = "获取第5扇区已知认证密码和门店最新目标密码")
+    @Operation(summary = "获取第5或第6扇区已知认证密码和门店最新目标密码")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
     @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
             @RequestParam("storeId") @NotNull @Positive Long storeId,
             @RequestParam(value = "cardNumber", required = false)
             @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为6字节HEX") String cardNumber,
+            @RequestParam(value = "sector", defaultValue = "5") Integer sector,
             HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Pragma", "no-cache");
-        return success(sectorPasswordService.readContext(storeId, cardNumber));
+        return success(sectorPasswordService.readContext(storeId, cardNumber, sector));
     }
 
     @PostMapping("/sector-password/prepare")
@@ -210,6 +211,7 @@ public class WriteCardController {
     @Operation(summary = "卡片分析")
     //@PreAuthorize("@ss.hasPermission('hotel:write-card:query')")
     public CommonResult<CardAnalysisRespVO> analysisCard(@Valid CardAnalysisReqVO reqVO) {
+        sectorPasswordService.requireStoreAccess(reqVO.getStoreId());
         return success(writeCardService.analysisCard(reqVO));
     }
 

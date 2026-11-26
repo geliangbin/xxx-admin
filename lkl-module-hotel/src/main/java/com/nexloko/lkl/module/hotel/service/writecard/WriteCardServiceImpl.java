@@ -1758,9 +1758,6 @@ public class WriteCardServiceImpl implements WriteCardService {
         if (reqVO.getStoreId() == null) {
             throw exception(STORE_ID_REQUIRED);
         }
-        if (StrUtil.isBlank(reqVO.getCmd())) {
-            throw exception(CARD_ANALYSIS_CMD_REQUIRED);
-        }
         if (StrUtil.isBlank(reqVO.getCmd1())) {
             throw exception(CARD_ANALYSIS_CMD1_REQUIRED);
         }
@@ -1769,7 +1766,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         String cmd1 = normalizeAnalysisHexField(reqVO.getCmd1());
         String cardNumber = StrUtil.trim(reqVO.getCardNumber());
 
-        validateAnalysisHexField("门锁刷卡日志", cmd, 50, CARD_ANALYSIS_CMD_FORMAT_ERROR);
+        if (!cmd.isEmpty()) {
+            validateAnalysisHexField("门锁刷卡日志", cmd, 50, CARD_ANALYSIS_CMD_FORMAT_ERROR);
+        }
         validateAnalysisHexField("卡片门锁数据", cmd1, 32, CARD_ANALYSIS_CMD1_FORMAT_ERROR);
         if (cmd1.matches("F+")) {
             throw ServiceExceptionUtil.exception0(CARD_ANALYSIS_PARSE_FAILED.getCode(),
@@ -1815,8 +1814,8 @@ public class WriteCardServiceImpl implements WriteCardService {
         dto.setFunctionMode(safeSubstring(cmd1, 30, 32));
         dto.setCreator(SecurityFrameworkUtils.getLoginUsername());
         dto.setUpdater(SecurityFrameworkUtils.getLoginUsername());
-        // 协议定义全 FF 为空；全零数据也没有可识别的刷卡时间、结果或门锁。
-        if (cmd.matches("F+|0+") || isDuplicateDoorData(reqVO)) {
+        // 日志未读到、为空或重复返回卡片数据时，仍可解析实体卡内容。
+        if (cmd.isEmpty() || cmd.matches("F+|0+") || isDuplicateDoorData(reqVO)) {
             return dto;
         }
         String utcTimeStr = cmd.substring(0, 8);
@@ -1865,8 +1864,12 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         respVO.setCardNumber(reqVO.getCardNumber());
         respVO.setCardUtcTime(cardUtcTime);
-        if (isDuplicateDoorData(reqVO)) {
+        if (reqVO.getCmd().isEmpty()) {
+            respVO.setAnalysisWarning("未读取到门锁刷卡日志，刷卡时间、结果和门锁信息暂不可用");
+        } else if (isDuplicateDoorData(reqVO)) {
             respVO.setAnalysisWarning("两次读卡返回了相同的门锁数据，无法判断最近一次刷卡的结果。请核对门店的读卡扇区");
+        } else if (raw.getUtcTimeStr() == null) {
+            respVO.setAnalysisWarning("卡片中暂无可解析的门锁刷卡日志");
         }
         if (raw.getUtcTimeStr() != null) {
             String utcTime = LockUtil5.reverseTimeConverter(raw.getUtcTimeStr());
