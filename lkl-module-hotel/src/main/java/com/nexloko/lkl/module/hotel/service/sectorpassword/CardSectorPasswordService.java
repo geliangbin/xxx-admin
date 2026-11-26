@@ -204,6 +204,26 @@ public class CardSectorPasswordService {
         }
     }
 
+    /**
+     * 门店改密时保留旧密码：新旧密码不同才把旧密码写入 preCardSectorPwd；
+     * 密码未变时不在 updateObj 中设置该字段，MyBatis-Plus updateById 不会更新该列，保持原值。
+     * 统一供三个改密入口（门店综合修改 / 写卡配置修改 / 发卡器改密）调用。
+     *
+     * @param oldStore 改密前的门店（含旧密码）
+     * @param updateObj 待写库的更新对象
+     * @param newPassword 本次提交的新密码（未提交传 null，视为未改密）
+     */
+    public void applyPrePasswordIfChanged(StoreDO oldStore, StoreDO updateObj, String newPassword) {
+        if (oldStore == null || updateObj == null || newPassword == null) {
+            return;
+        }
+        String oldPwd = CardWriteConfigUtil.resolveCardSectorPwd(oldStore);
+        String newPwd = CardWriteConfigUtil.normalizeSectorPwd(newPassword);
+        if (!oldPwd.equals(newPwd)) {
+            updateObj.setPreCardSectorPwd(oldPwd);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void updateFromReader(WriteCardSectorPasswordReqVO req) {
         StoreDO store = lockStore(req.getStoreId());
@@ -215,6 +235,7 @@ public class CardSectorPasswordService {
         StoreDO update = new StoreDO();
         update.setId(store.getId());
         update.setCardSectorPwd(password);
+        applyPrePasswordIfChanged(store, update, password);
         if (storeMapper.updateById(update) <= 0) throw failure(8, "门店扇区密码保存失败");
         synchronizeStorePassword(store, password, store.getCardSector(), "READER_CONFIG", null);
     }

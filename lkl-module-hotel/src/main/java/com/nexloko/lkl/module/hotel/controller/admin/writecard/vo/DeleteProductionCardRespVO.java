@@ -20,7 +20,8 @@ import java.util.List;
  *         "00000000000000000000000000000000",
  *         "00000000000000000000000000000000"
  *       ],
- *       "sector_pwd": "FFFFFFFFFFFFFFFF"
+ *       "sector_pwd": "FFFFFFFFFFFFFFFF",
+ *       "pre_sector_pwd": "123456789012"
  *     }
  *   ]
  * }

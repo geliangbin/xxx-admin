@@ -28,4 +28,12 @@ public class WriteCardSectorDataVO {
     @Schema(description = "扇区密码", example = "FFFFFFFFFFFF")
     private String sectorPwd;
 
+    /**
+     * 上一次的扇区密码（门店改密前的值）。小程序制卡时把它加入扇区认证候选，
+     * 用于认证并覆盖用旧密码制作的卡片；门店未改过密码时回退返回当前扇区密码。
+     */
+    @JsonProperty("pre_sector_pwd")
+    @Schema(description = "上一次的扇区密码（改密前，用于旧卡认证候选）", example = "FFFFFFFFFFFF")
+    private String preSectorPwd;
+
 }
