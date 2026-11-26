@@ -98,12 +98,29 @@ public class CardSectorPasswordService {
      */
     @Transactional(readOnly = true)
     public WriteCardPasswordReadContextRespVO readContext(Long storeId, String cardNumber, Integer requestedSector) {
+        return readContext(storeId, cardNumber, requestedSector, false);
+    }
+
+    @Transactional(readOnly = true)
+    public WriteCardPasswordReadContextRespVO readContext(Long storeId, String cardNumber, Integer requestedSector,
+                                                         boolean latestOnly) {
         StoreDO store = getAccessibleStore(storeId);
         int sector = requirePhysicalCardSector(store, requestedSector);
         String cardUid = cardNumber == null || cardNumber.trim().isEmpty() ? null : requireCardUid(cardNumber);
+        String latest = CardWriteConfigUtil.resolveCardSectorPwd(store);
+        WriteCardPasswordReadContextRespVO result = new WriteCardPasswordReadContextRespVO();
+        result.setStoreId(storeId);
+        result.setSector(sector);
+        result.setNewPassword(latest);
         Set<String> passwords = new LinkedHashSet<>();
-        passwords.add(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        passwords.add(latest);
         passwords.add(CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD);
+        if (latestOnly) {
+            // Configuration snapshots do not need card or store password history.
+            result.setCandidatePasswords(new ArrayList<>(passwords));
+            result.setHistoryTruncated(false);
+            return result;
+        }
         boolean truncated = false;
         int remainingRows = HISTORY_ROW_BUDGET;
         if (cardUid != null) {
@@ -131,10 +148,6 @@ public class CardSectorPasswordService {
         }
         List<CardSectorPasswordLogDO> storeHistory = cardSectorPasswordLogMapper.selectList(query.last("LIMIT " + (remainingRows + 1)));
         truncated |= addHistoryCandidates(passwords, storeHistory, remainingRows);
-        WriteCardPasswordReadContextRespVO result = new WriteCardPasswordReadContextRespVO();
-        result.setStoreId(storeId);
-        result.setSector(sector);
-        result.setNewPassword(CardWriteConfigUtil.resolveCardSectorPwd(store));
         result.setCandidatePasswords(new ArrayList<>(passwords));
         result.setHistoryTruncated(truncated);
         return result;

@@ -76,10 +76,11 @@ public class WriteCardController {
             @RequestParam(value = "cardNumber", required = false)
             @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为6字节HEX") String cardNumber,
             @RequestParam(value = "sector", defaultValue = "5") Integer sector,
+            @RequestParam(value = "latestOnly", defaultValue = "false") boolean latestOnly,
             HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Pragma", "no-cache");
-        return success(sectorPasswordService.readContext(storeId, cardNumber, sector));
+        return success(sectorPasswordService.readContext(storeId, cardNumber, sector, latestOnly));
     }
 
     @PostMapping("/sector-password/prepare")
