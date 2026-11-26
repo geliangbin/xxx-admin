@@ -37,6 +37,7 @@ import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.OpenApiConstants;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
+import com.nexloko.lkl.module.hotel.util.CardExpiryTime;
 import com.nexloko.lkl.module.hotel.util.CardWriteConfigUtil;
 import com.nexloko.lkl.module.hotel.util.LockUtil2;
 import com.nexloko.lkl.module.hotel.util.LockUtil5;
@@ -52,6 +53,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -68,6 +70,8 @@ public class WriteCardServiceImpl implements WriteCardService {
 
     private static final DateTimeFormatter LIVE_OUT_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final DateTimeFormatter CARD_EXPIRY_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
 
     /**
@@ -801,7 +805,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         /*
          * 8. 建议校验离店时间不能小于当前时间
          */
-        if (!order.getLiveOutAt().isAfter(LocalDateTime.now())) {
+        if (!order.getLiveOutAt().withNano(0).isAfter(CardExpiryTime.now())) {
             log.warn("[制卡失败][订单离店时间已过期][storeId={}, orderId={}, liveOutAt={}]",
                     storeId, orderId, order.getLiveOutAt());
             throw exception(PRODUCTION_CARD_LIVE_OUT_TIME_EXPIRED);
@@ -951,7 +955,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         /*
          * 普通房卡有效期以订单离店时间为准。
          */
-        newRecord.setValidTime(order.getLiveOutAt());
+        newRecord.setValidTime(order.getLiveOutAt().withNano(0));
 
         newRecord.setBaseId(baseId);
         newRecord.setCmd(cmdStr);
@@ -1269,13 +1273,7 @@ public class WriteCardServiceImpl implements WriteCardService {
                 throw exception(PRODUCTION_CARD_LIVE_OUT_TIME_EMPTY);
             }
 
-            /*
-             * 固定中国时区，避免服务器系统时区不同导致 timeUTC 不一致。
-             */
-            Date liveOutDate = Date.from(liveOutAt.atZone(ZoneId.of("Asia/Shanghai")).toInstant());
-
-            String dateTime = formatDateTime(liveOutDate);
-            String timeUTC = getUTCDateTime(dateTime);
+            String timeUTC = CardExpiryTime.toHex(liveOutAt);
 
             if (StrUtil.isBlank(timeUTC) || timeUTC.length() != 8) {
                 log.warn("[生成制卡指令失败][timeUTC非法][storeId={}, roomId={}, liveOutAt={}, timeUTC={}]",
@@ -1484,13 +1482,6 @@ public class WriteCardServiceImpl implements WriteCardService {
 
 
     /**
-     * Date 格式化为 yyyy-MM-dd HH:mm:ss
-     */
-    private String formatDateTime(Date date) {
-        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(date);
-    }
-
-    /**
      * 将 yyyy-MM-dd HH:mm:ss 转为 8 位 UTC 时间戳 HEX。
      *
      * 例如：
@@ -1605,7 +1596,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             respVO.setEndTime("/");
 
             fillCardPermission(respVO, cardRecord);
-            refreshCardStatus(respVO, cardRecord, raw, false);
+            fillPhysicalCardStatus(respVO, cardRecord, raw);
             fillAnalysisConsistency(respVO);
 
             log.info("[卡片分析] 卡片分析完成：房间不存在 storeId={}, cardNumber={}, cardRecordId={}, cardTypeCode={}, cardType1={}, status={}",
@@ -1637,7 +1628,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         fillRoomNameAndEndTime(respVO, room, cardRecord, liveOrder);
 
         // 12. 卡片状态判断
-        refreshCardStatus(respVO, cardRecord, raw, true);
+        fillPhysicalCardStatus(respVO, cardRecord, raw);
         fillAnalysisConsistency(respVO);
 
         log.info("[卡片分析] 卡片分析完成 storeId={}, cardNumber={}, cardRecordId={}, roomId={}, cardTypeCode={}, cardType1={}, status={}",
@@ -1860,16 +1851,13 @@ public class WriteCardServiceImpl implements WriteCardService {
                                                      CardRecordDO cardRecord) {
         CardAnalysisRespVO respVO = new CardAnalysisRespVO();
 
-        String cardUtcTime = LockUtil5.reverseTimeConverter(raw.getCardUtcTimeStr());
-
         respVO.setCardNumber(reqVO.getCardNumber());
-        respVO.setCardUtcTime(cardUtcTime);
         if (reqVO.getCmd().isEmpty()) {
-            respVO.setAnalysisWarning("未读取到门锁刷卡日志，刷卡时间、结果和门锁信息暂不可用");
+            respVO.setLogAnalysisWarning("未读取到门锁刷卡日志，刷卡时间、结果和门锁信息暂不可用");
         } else if (isDuplicateDoorData(reqVO)) {
-            respVO.setAnalysisWarning("两次读卡返回了相同的门锁数据，无法判断最近一次刷卡的结果。请核对门店的读卡扇区");
+            respVO.setLogAnalysisWarning("两次读卡返回了相同的门锁数据，无法判断最近一次刷卡的结果。请核对门店的读卡扇区");
         } else if (raw.getUtcTimeStr() == null) {
-            respVO.setAnalysisWarning("卡片中暂无可解析的门锁刷卡日志");
+            respVO.setLogAnalysisWarning("卡片中暂无可解析的门锁刷卡日志");
         }
         if (raw.getUtcTimeStr() != null) {
             String utcTime = LockUtil5.reverseTimeConverter(raw.getUtcTimeStr());
@@ -2264,7 +2252,14 @@ public class WriteCardServiceImpl implements WriteCardService {
             warnings.add("门锁日志房号与后台设备绑定房间不一致，请检查门锁初始化/设备绑定关系");
         }
 
-        respVO.setAnalysisWarning(warnings.isEmpty() ? null : String.join("；", warnings));
+        if (!warnings.isEmpty()) {
+            appendAnalysisWarning(respVO, String.join("；", warnings));
+        }
+    }
+
+    private void appendAnalysisWarning(CardAnalysisRespVO respVO, String warning) {
+        String existing = respVO.getAnalysisWarning();
+        respVO.setAnalysisWarning(StrUtil.isBlank(existing) ? warning : existing + "；" + warning);
     }
 
     private boolean isComparableMismatch(String left, String right) {
@@ -2919,49 +2914,32 @@ public class WriteCardServiceImpl implements WriteCardService {
                 .collect(Collectors.joining(","));
     }
 
-    private void refreshCardStatus(CardAnalysisRespVO respVO, CardRecordDO cardRecord,
-                                   CardRawParseDTO raw, boolean hasRoom) {
-        // 卡上读到的有效期可能来自之前的制卡，不能用来确认本次写卡结果。
-        if (Objects.equals(cardRecord.getStatus(), CARD_STATUS_PENDING_WRITE)
-                || Objects.equals(cardRecord.getStatus(), CARD_STATUS_FAILED)) {
-            respVO.setStatus(cardRecord.getStatus());
-            return;
-        }
-        if (isAfterNow(respVO.getCardUtcTime())) {
-            respVO.setStatus(cardRecord.getStatus());
-            return;
-        }
-        boolean emptyTime = "00000000".equals(raw.getCardUtcTimeStr());
-        int status = !hasRoom || emptyTime ? CardRecordStatusConstants.INVALID : CardRecordStatusConstants.EXPIRED;
-        if (hasRoom && emptyTime) {
+    private void fillPhysicalCardStatus(CardAnalysisRespVO respVO, CardRecordDO cardRecord,
+                                        CardRawParseDTO raw) {
+        Integer recordStatus = cardRecord.getStatus();
+        respVO.setStatus(recordStatus);
+        boolean effectiveRecord = Objects.equals(recordStatus, CARD_STATUS_EFFECTIVE);
+        // 实体卡可能保留旧制卡数据，分析结果只体现在本次响应中。
+        if ("00000000".equals(raw.getCardUtcTimeStr())) {
             respVO.setCardUtcTime("FF");
-        }
-        respVO.setStatus(status);
-        cardRecordMapper.updateCardStatus(cardRecord.getId(), status);
-    }
-
-    /**
-     * 保留你原来的 DateUtils.isAfterNow(String) 判断习惯。
-     *
-     * 如果你的项目中 DateUtils.isAfterNow(String) 仍然存在，可以直接替换成：
-     * return DateUtils.isAfterNow(timeText);
-     */
-    private boolean isAfterNow(String timeText) {
-        if (StrUtil.isBlank(timeText) || "/".equals(timeText) || "FF".equalsIgnoreCase(timeText)) {
-            return false;
-        }
-
-        try {
-            LocalDateTime time = LocalDateTime.parse(timeText, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-            return time.isAfter(LocalDateTime.now());
-        } catch (Exception ex) {
-            try {
-                LocalDateTime time = LocalDateTime.parse(timeText, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-                return time.isAfter(LocalDateTime.now());
-            } catch (Exception ignore) {
-                log.warn("[卡片分析] 有效期解析失败 timeText={}", timeText);
-                return false;
+            if (effectiveRecord) {
+                respVO.setStatus(CardRecordStatusConstants.INVALID);
             }
+            appendAnalysisWarning(respVO, "实体卡未写入有效期");
+            return;
+        }
+
+        LocalDateTime physicalExpiry = CardExpiryTime.fromHex(raw.getCardUtcTimeStr());
+        respVO.setCardUtcTime(physicalExpiry.format(CARD_EXPIRY_TIME_FORMATTER));
+        if (!physicalExpiry.isAfter(CardExpiryTime.now())) {
+            if (effectiveRecord) {
+                respVO.setStatus(CardRecordStatusConstants.EXPIRED);
+            }
+            appendAnalysisWarning(respVO, "实体卡写入的有效期已过，请选择未来有效期后重新制卡");
+        }
+        LocalDateTime recordExpiry = cardRecord.getValidTime();
+        if (recordExpiry != null && !physicalExpiry.equals(recordExpiry.withNano(0))) {
+            appendAnalysisWarning(respVO, "实体卡的有效期与最新发卡记录不一致，请核对卡片和最近一次写卡结果");
         }
     }
 
@@ -3212,6 +3190,9 @@ public class WriteCardServiceImpl implements WriteCardService {
         );
 
         LocalDateTime validTime = parseValidTime(validTimeStr);
+        if (!validTime.isAfter(CardExpiryTime.now())) {
+            throw exception(CARD_RECORD_VALID_TIME_EXPIRED);
+        }
 
         log.info(
                 "[制通卡][{}][有效期解析成功] storeId={}, cardNumber={}, validTime={}",
@@ -3549,7 +3530,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         String cmdStr = buildCommand(
                 baseId,
-                reqVO.getValidTimeStr(),
+                record.getValidTime(),
                 buildNum,
                 floorNum,
                 functionMode,
@@ -3819,7 +3800,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         String cmdStr = buildCommand(
                 baseId,
-                reqVO.getValidTimeStr(),
+                record.getValidTime(),
                 buildNum,
                 floorNum,
                 functionMode,
@@ -3857,7 +3838,7 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         String cmdStr = buildCommand(
                 baseId,
-                reqVO.getValidTimeStr(),
+                record.getValidTime(),
                 buildNum,
                 floorNum,
                 functionMode,
@@ -3890,7 +3871,7 @@ public class WriteCardServiceImpl implements WriteCardService {
      * 3. 这里统一捕获后转业务异常。
      */
     private String buildCommand(String baseId,
-                                String validTimeStr,
+                                LocalDateTime validTime,
                                 String buildNum,
                                 String floorNum,
                                 String functionMode,
@@ -3899,7 +3880,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         try {
             String header = COMMAND_HEADER;
 
-            String timeUTC = getUTCDateTime(validTimeStr);
+            String timeUTC = CardExpiryTime.toHex(validTime);
 
             if (StrUtil.isBlank(baseId) || baseId.length() < 3) {
                 log.info("[制通卡][指令生成失败] baseId非法 baseId={}", baseId);
@@ -3936,9 +3917,9 @@ public class WriteCardServiceImpl implements WriteCardService {
 
             return cmd;
         } catch (Exception e) {
-            log.info("[制通卡][指令生成异常] baseId={}, validTimeStr={}, buildNum={}, floorNum={}, functionMode={}, cardNumber={}, hotelCode={}",
+            log.info("[制通卡][指令生成异常] baseId={}, validTime={}, buildNum={}, floorNum={}, functionMode={}, cardNumber={}, hotelCode={}",
                     baseId,
-                    validTimeStr,
+                    validTime,
                     buildNum,
                     floorNum,
                     functionMode,
@@ -4329,20 +4310,21 @@ public class WriteCardServiceImpl implements WriteCardService {
             // 例如：2026-03-28
             // 默认设置为当天 23:59:59
             if (value.matches("\\d{4}-\\d{2}-\\d{2}$")) {
-                LocalDate localDate = LocalDate.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd"));
+                LocalDate localDate = LocalDate.parse(value);
                 return LocalDateTime.of(localDate, LocalTime.of(23, 59, 59));
             }
 
             // 2. 标准日期时间：yyyy-MM-dd HH:mm:ss
             // 例如：2026-03-28 00:00:00
             if (value.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$")) {
-                return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                return LocalDateTime.parse(value.replace(' ', 'T'));
             }
 
             // 3. 带毫秒：yyyy-MM-dd HH:mm:ss.SSS
             // 例如：2026-03-28 00:00:00.000
             if (value.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}$")) {
-                return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"));
+                // A4 的有效期字段只有秒精度，发卡记录使用同一个值。
+                return LocalDateTime.parse(value.replace(' ', 'T')).withNano(0);
             }
 
             // 4. ISO 格式：yyyy-MM-ddTHH:mm:ss
@@ -4351,12 +4333,10 @@ public class WriteCardServiceImpl implements WriteCardService {
                 return LocalDateTime.parse(value);
             }
 
-            log.info("[制通卡][时间格式错误] validTimeStr={}", validTimeStr);
-            throw exception(CARD_RECORD_VALID_TIME_FORMAT_ERROR);
-        } catch (Exception e) {
+        } catch (DateTimeParseException e) {
             log.info("[制通卡][时间解析失败] validTimeStr={}", validTimeStr, e);
-            throw exception(CARD_RECORD_VALID_TIME_FORMAT_ERROR);
         }
+        throw exception(CARD_RECORD_VALID_TIME_FORMAT_ERROR);
     }
 
 
@@ -4366,44 +4346,6 @@ public class WriteCardServiceImpl implements WriteCardService {
      */
     private String formatNow() {
         return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
-    }
-
-    /**
-     * 转 UTC 时间戳 HEX
-     *
-     * 说明：
-     * 1. 输入 dateTime 按北京时间理解；
-     * 2. 转成 Unix 秒级时间戳；
-     * 3. 输出 4 字节 8 位大写 HEX；
-     *
-     * 示例：
-     * 2026-05-11 22:52:23 -> 6A01ED27
-     */
-    private String getUTCDateTime(String dateTime) {
-        if (StrUtil.isBlank(dateTime)) {
-            log.warn("[制卡][UTC时间转换失败][原因=时间为空]");
-            throw exception(CARD_RECORD_VALID_TIME_FORMAT_ERROR);
-        }
-
-        try {
-            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
-            LocalDateTime localDateTime = LocalDateTime.parse(dateTime, formatter);
-
-            /*
-             * 重点：
-             * 这里明确告诉程序：传进来的 dateTime 是北京时间。
-             * 不依赖服务器默认时区。
-             */
-            long seconds = localDateTime
-                    .atZone(ZoneId.of("Asia/Shanghai"))
-                    .toEpochSecond();
-
-            return String.format("%08X", seconds);
-        } catch (Exception e) {
-            log.warn("[制卡][UTC时间转换失败][dateTime={}]", dateTime, e);
-            throw exception(CARD_RECORD_VALID_TIME_FORMAT_ERROR);
-        }
     }
 
     /**
