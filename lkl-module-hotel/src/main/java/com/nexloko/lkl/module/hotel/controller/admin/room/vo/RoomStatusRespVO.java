@@ -66,6 +66,9 @@ public class RoomStatusRespVO {
     @Schema(description = "软件版本")
     private String firmwareVersion;
 
+    @Schema(description = "主门锁最后一次广播电量更新时间")
+    private java.time.LocalDateTime lastBroadcastTime;
+
     @Schema(description = "门店信息")
     private StoreSimpleVO storeVO;
 
