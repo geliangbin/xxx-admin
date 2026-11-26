@@ -3,6 +3,7 @@ package com.nexloko.lkl.module.hotel.controller.admin.notice;
 import com.nexloko.lkl.framework.common.pojo.CommonResult;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.module.hotel.notice.BusinessNoticeService;
+import com.nexloko.lkl.module.hotel.notice.StaffNotificationDetailLink;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -27,9 +28,11 @@ import static com.nexloko.lkl.module.hotel.notice.BusinessNoticeModels.*;
 @RequestMapping("/hotel/business-notice")
 public class BusinessNoticeController {
     private final BusinessNoticeService service;
+    private final StaffNotificationDetailLink staffNotificationDetailLink;
 
-    public BusinessNoticeController(BusinessNoticeService service) {
+    public BusinessNoticeController(BusinessNoticeService service, StaffNotificationDetailLink staffNotificationDetailLink) {
         this.service = service;
+        this.staffNotificationDetailLink = staffNotificationDetailLink;
     }
 
     @GetMapping("/event/page")
@@ -41,7 +44,9 @@ public class BusinessNoticeController {
     @GetMapping("/event/get")
     @PreAuthorize("@ss.hasPermission('hotel:alert-event:query')")
     public CommonResult<EventView> event(@RequestParam("storeId") @Positive long storeId,
-                                         @RequestParam("id") @Positive long id) {
+            @RequestParam("id") @Positive long id,
+            @RequestParam(value = "notificationProfile", required = false) String notificationProfile) {
+        staffNotificationDetailLink.requireSameProfile(notificationProfile);
         return success(service.event(storeId, id));
     }
 

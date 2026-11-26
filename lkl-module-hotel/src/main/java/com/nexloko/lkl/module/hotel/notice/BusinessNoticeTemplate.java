@@ -4,12 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexloko.lkl.module.hotel.dal.dataobject.store.StoreDO;
-import lombok.extern.slf4j.Slf4j;
 import me.chanjar.weixin.mp.bean.template.WxMpTemplateData;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
 import java.text.Normalizer;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -19,7 +17,6 @@ import java.util.regex.Pattern;
 
 import static com.nexloko.lkl.module.hotel.notice.BusinessNoticeModels.Event;
 
-@Slf4j
 @Component
 class BusinessNoticeTemplate {
     private static final Pattern TEMPLATE_ID = Pattern.compile("[A-Za-z0-9_-]{10,128}");
@@ -32,15 +29,14 @@ class BusinessNoticeTemplate {
 
     private final ObjectMapper json;
     private final String templateId;
-    private final URI detailRoute;
+    private final StaffNotificationDetailLink detailLink;
 
-    BusinessNoticeTemplate(ObjectMapper json,
-                           @Value("${lkl.business-notice.template-id:SQpjVE1eiJFSgFqXxKdaM-stYLDIdSZHC9PMAUVIE2w}") String configuredId,
-                           @Value("${lkl.business-notice.detail-url:}") String route) {
+    BusinessNoticeTemplate(ObjectMapper json, StaffNotificationDetailLink detailLink,
+                           @Value("${lkl.business-notice.template-id:SQpjVE1eiJFSgFqXxKdaM-stYLDIdSZHC9PMAUVIE2w}") String configuredId) {
         this.json = json;
+        this.detailLink = detailLink;
         String trimmedId = configuredId.trim();
         templateId = TEMPLATE_ID.matcher(trimmedId).matches() ? trimmedId : null;
-        detailRoute = parseRoute(route.trim());
     }
 
     String id() {
@@ -48,7 +44,7 @@ class BusinessNoticeTemplate {
     }
 
     boolean hasDetailRoute() {
-        return detailRoute != null;
+        return detailLink.isAvailable();
     }
 
     Map<String, String> fields() {
@@ -85,8 +81,7 @@ class BusinessNoticeTemplate {
     }
 
     String detailUrl(Event event) {
-        return detailRoute == null ? null : detailRoute.toASCIIString()
-                + "?noticeStoreId=" + event.storeId() + "&noticeEventId=" + event.id();
+        return detailLink.business(event.storeId(), event.id());
     }
 
     String location(Event event) {
@@ -144,21 +139,4 @@ class BusinessNoticeTemplate {
         return count <= limit ? value : value.substring(0, value.offsetByCodePoints(0, limit));
     }
 
-    private static URI parseRoute(String value) {
-        if (value.isEmpty()) {
-            return null;
-        }
-        try {
-            URI uri = URI.create(value);
-            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
-                    && uri.getUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null
-                    && uri.getPath() != null && uri.getPath().length() > 1) {
-                return uri;
-            }
-        } catch (IllegalArgumentException ignored) {
-            // A malformed link must not prevent sending messages.
-        }
-        log.warn("业务通知详情链接配置无效");
-        return null;
-    }
 }
