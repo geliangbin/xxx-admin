@@ -51,6 +51,9 @@ public class AppRoomDeviceController {
     @Resource
     private VersionService versionService;
 
+    @Resource
+    private com.nexloko.lkl.module.hotel.service.device.DeviceBatchBindService deviceBatchBindService;
+
     @GetMapping("/lock/detail")
     @Operation(summary = "获取门锁详情")
     public CommonResult<AppLockDetailRespVO> getLockDetail(@Valid AppLockDetailReqVO reqVO) {
@@ -69,6 +72,20 @@ public class AppRoomDeviceController {
     public CommonResult<Boolean> bindDevice(@Valid @RequestBody RoomBindDeviceReqVO reqVO) {
         roomService.bindDeviceNew(reqVO);
         return success(true);
+    }
+
+    @PostMapping("/batch-bind/check")
+    @Operation(summary = "小程序拍照批量绑定前检查MAC状态（含换绑权限）")
+    public CommonResult<DeviceBatchBindRespVO> checkBatchBindDevice(
+            @Valid @RequestBody DeviceBatchBindReqVO reqVO) {
+        return success(deviceBatchBindService.checkBind(reqVO));
+    }
+
+    @PostMapping("/batch-bind")
+    @Operation(summary = "小程序拍照识别MAC批量绑定（已绑定且有权限时允许确认后换绑）")
+    public CommonResult<DeviceBatchBindRespVO> batchBindDevice(
+            @Valid @RequestBody DeviceBatchBindReqVO reqVO) {
+        return success(deviceBatchBindService.batchBind(reqVO));
     }
 
     @PostMapping("/unbind")
