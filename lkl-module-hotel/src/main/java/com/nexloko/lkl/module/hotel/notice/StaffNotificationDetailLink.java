@@ -1,4 +1,4 @@
-  package com.nexloko.lkl.module.hotel.notice;
+package com.nexloko.lkl.module.hotel.notice;
 
 import cn.hutool.crypto.SecureUtil;
 import lombok.extern.slf4j.Slf4j;
