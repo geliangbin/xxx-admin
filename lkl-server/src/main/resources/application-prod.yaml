@@ -531,7 +531,10 @@ lkl:
 
   flyroom:
     mock-scan-enabled: false
+    # 启用微信服务号真实扫码绑定。
     wx-bind-qrcode-enabled: true
+    wx-callback:
+      environment: prod
 
   beancomm:
     open:

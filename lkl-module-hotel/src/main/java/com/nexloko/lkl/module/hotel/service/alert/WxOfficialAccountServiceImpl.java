@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.nexloko.lkl.framework.common.enums.CommonStatusEnum;
+import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
 import com.nexloko.lkl.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.nexloko.lkl.module.hotel.service.userstore.UserStoreService;
@@ -94,25 +95,26 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
     @Resource
     private FlyRoomAccessGuard flyRoomAccessGuard;
-    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.mock-scan-enabled:false}")
-    private boolean mockScanEnabled;
-
-    /** 同一公众号 AppID 只能将扫码事件发送到平台当前配置的一处回调；非主环境可关闭真实二维码。 */
-    @org.springframework.beans.factory.annotation.Value("${lkl.flyroom.wx-bind-qrcode-enabled:true}")
-    private boolean wxBindQrcodeEnabled;
+    @Resource
+    private FlyRoomProperties flyRoomProperties;
+    @Resource
+    private WxMpCallbackRelay wxMpCallbackRelay;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WxBindQrCodeDO createBindQrCode(WxBindQrCreateReqVO reqVO) throws WxErrorException {
-        if (!wxBindQrcodeEnabled) {
+        if (!flyRoomProperties.isWxBindQrcodeEnabled()) {
             throw exception(WX_BIND_QR_CALLBACK_NOT_ACTIVE);
+        }
+        if (!wxMpCallbackRelay.isReady()) {
+            throw exception(WX_BIND_QR_RELAY_NOT_CONFIGURED);
         }
         // Store + target must be explicitly selected and within the issuer's management scope.
         if (reqVO.getUserId() == null) throw FlyRoomAccessGuard.forbidden();
         flyRoomAccessGuard.assertQrIssuer(reqVO.getStoreId(), reqVO.getUserId());
         WxBindUserRespVO user = validateAndGetBindableUser(reqVO.getStoreId(), reqVO.getUserId(), reqVO.getPhone());
 
-        String sceneStr = buildScene(reqVO.getStoreId(), user.getUserId());
+        String sceneStr = wxMpCallbackRelay.tagScene(buildScene(reqVO.getStoreId(), user.getUserId()));
         WxMpQrCodeTicket ticket;
         try {
             ticket = wxMpService.getQrcodeService().qrCodeCreateTmpTicket(sceneStr, QR_EXPIRE_SECONDS);
@@ -195,11 +197,11 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WxUserBindDO simulateScan(WxMockScanReqVO reqVO) {
-        if (!mockScanEnabled) throw FlyRoomAccessGuard.forbidden();
+        if (!flyRoomProperties.isMockScanEnabled()) throw FlyRoomAccessGuard.forbidden();
         if (SecurityFrameworkUtils.getLoginUserId() == null) {
             throw exception(WX_BIND_ACCESS_FORBIDDEN);
         }
-        WxBindQrCodeDO qr = wxBindQrCodeMapper.selectBySceneStr(normalizeScene(reqVO.getSceneStr()));
+        WxBindQrCodeDO qr = wxBindQrCodeMapper.selectBySceneStr(WxMpCallbackRelay.normalizeScene(reqVO.getSceneStr()));
         if (qr != null) {
             assertActorStorePermission(qr.getStoreId());
             WxBindUserRespVO target = validateAndGetBindableUser(qr.getStoreId(), qr.getUserId(), qr.getPhone());
@@ -232,7 +234,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
             return null;
         }
         openid = StrUtil.trim(openid);
-        String scene = normalizeScene(eventKey);
+        String scene = WxMpCallbackRelay.normalizeScene(eventKey);
 
         /*
          * 直接搜索公众号并关注时，微信只会给出 openid，不会给出手机号。
@@ -275,7 +277,7 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
         WxBindUserRespVO user;
         try {
             user = validateAndGetBindableUser(qrCode.getStoreId(), qrCode.getUserId(), qrCode.getPhone());
-        } catch (Exception ex) {
+        } catch (ServiceException ex) {
             log.warn("[handleSubscribeOrScan][手机号/用户未匹配，不写入绑定 openid={} scene={} storeId={} userId={} phone={} reason={}]",
                     openid, scene, qrCode.getStoreId(), qrCode.getUserId(), qrCode.getPhone(), ex.getMessage());
             return null;
@@ -884,17 +886,6 @@ public class WxOfficialAccountServiceImpl implements WxOfficialAccountService {
 
     private String buildScene(Long storeId, Long userId) {
         return "B" + storeId + "_" + (userId == null ? 0 : userId) + "_" + IdUtil.fastSimpleUUID().substring(0, 8);
-    }
-
-    private String normalizeScene(String eventKey) {
-        if (StrUtil.isBlank(eventKey)) {
-            return null;
-        }
-        String scene = eventKey.trim();
-        if (scene.startsWith("qrscene_")) {
-            scene = scene.substring("qrscene_".length());
-        }
-        return scene;
     }
 
     private String cleanPhone(String phone) {

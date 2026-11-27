@@ -407,4 +407,7 @@ lkl:
 
   flyroom:
     mock-scan-enabled: true
-    wx-bind-qrcode-enabled: false
+    # 启用微信服务号真实扫码绑定。
+    wx-bind-qrcode-enabled: true
+    wx-callback:
+      environment: dev
