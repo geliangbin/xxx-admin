@@ -34,10 +34,11 @@ public interface WxBindQrCodeMapper extends BaseMapperX<WxBindQrCodeDO> {
     }
 
     default WxBindQrCodeDO lockBySceneStr(String sceneStr) {
+        // Keep only the lock clause: the SQL interceptor moves LIMIT after FOR UPDATE on MySQL.
         return selectOne(new LambdaQueryWrapper<WxBindQrCodeDO>()
                 .eq(WxBindQrCodeDO::getSceneStr, sceneStr)
                 .eq(WxBindQrCodeDO::getDeleted, false)
-                .last("LIMIT 1 FOR UPDATE"));
+                .last("FOR UPDATE"));
     }
 
     // An older invitation cannot restore a previous WeChat identity after a newer QR has been accepted.
