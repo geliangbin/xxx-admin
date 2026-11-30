@@ -1,7 +1,11 @@
 package com.nexloko.lkl.module.hotel.controller.admin.open;
 
 import cn.hutool.core.util.StrUtil;
+import com.nexloko.lkl.framework.apilog.core.annotation.ApiAccessLog;
 import com.nexloko.lkl.framework.tenant.core.aop.TenantIgnore;
+import com.nexloko.lkl.module.hotel.service.alert.FlyRoomProperties.Environment;
+import com.nexloko.lkl.module.hotel.service.alert.WxMpCallbackRelay;
+import com.nexloko.lkl.module.hotel.service.alert.WxMpCallbackRelay.RelayEvent;
 import com.nexloko.lkl.module.hotel.service.alert.WxOfficialAccountService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -9,6 +13,7 @@ import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.message.WxMpXmlMessage;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -29,11 +34,13 @@ public class WxMpPortalController {
     private WxMpService wxMpService;
     @Resource
     private WxOfficialAccountService wxOfficialAccountService;
+    @Resource
+    private WxMpCallbackRelay wxMpCallbackRelay;
 
     /** 微信验签结果必须是原始 echostr，不允许包装为 CommonResult。 */
     private static final String PLAIN = "text/plain;charset=utf-8";
     /** 仅用于确认线上真实部署版本；不包含任何微信密钥信息。 */
-    private static final String CALLBACK_REVISION = "20261106-callback-v2";
+    private static final String CALLBACK_REVISION = "20261127-callback-v3";
     private static final String REVISION_HEADER = "X-Nexloko-Wx-Callback-Revision";
 
     private ResponseEntity.BodyBuilder plainResponse(HttpStatus status) {
@@ -57,6 +64,8 @@ public class WxMpPortalController {
                 CALLBACK_REVISION, activeProfile, StrUtil.isNotBlank(config.getAppId()),
                 StrUtil.isNotBlank(config.getToken()),
                 config.getAesKey() != null && config.getAesKey().length() == 43);
+        log.info("[wx-mp-callback][STARTUP] environment={} primary={} routeConfigured={}",
+                wxMpCallbackRelay.getEnvironment(), wxMpCallbackRelay.isPrimary(), wxMpCallbackRelay.isReady());
     }
 
     @org.springframework.beans.factory.annotation.Value("${spring.profiles.active:unknown}")
@@ -72,6 +81,9 @@ public class WxMpPortalController {
                                           @RequestParam(value = "timestamp", required = false) String timestamp,
                                           @RequestParam(value = "nonce", required = false) String nonce,
                                           @RequestParam(value = "echostr", required = false) String echostr) {
+        if (!wxMpCallbackRelay.isPrimary()) {
+            return plainResponse(HttpStatus.FORBIDDEN).body("use primary callback endpoint");
+        }
         long startedAt = System.nanoTime();
         // 缺少参数时，Spring MVC 原先直接抛出 MissingServletRequestParameterException，
         // 返回通用 JSON 异常体，且不会进入 Controller 日志。改为纯文本错误并记录参数到达情况。
@@ -111,6 +123,9 @@ public class WxMpPortalController {
                                        @RequestParam("nonce") String nonce,
                                        @RequestParam(value = "encrypt_type", required = false) String encryptType,
                                        @RequestParam(value = "msg_signature", required = false) String msgSignature) {
+        if (!wxMpCallbackRelay.isPrimary()) {
+            return plainResponse(HttpStatus.FORBIDDEN).body("use primary callback endpoint");
+        }
         long startedAt = System.nanoTime();
         if (StrUtil.isBlank(requestBody)) {
             log.warn("[wx-mp-callback][POST][空消息体]");
@@ -143,6 +158,28 @@ public class WxMpPortalController {
         }
     }
 
+    @ApiAccessLog(enable = false)
+    @PostMapping(path = "/relay", consumes = MediaType.APPLICATION_JSON_VALUE, produces = PLAIN)
+    public ResponseEntity<String> relay(
+            @RequestHeader(value = WxMpCallbackRelay.RELAY_TOKEN_HEADER, required = false) String token,
+            @RequestBody RelayEvent event) {
+        if (!wxMpCallbackRelay.acceptsRelay(token, event)) {
+            return plainResponse(HttpStatus.FORBIDDEN).body("relay not authorized");
+        }
+        if (!isBindingEvent(event.event()) || StrUtil.isBlank(event.openid())
+                || !wxMpCallbackRelay.canReceive(WxMpCallbackRelay.environmentOf(event.eventKey()))) {
+            return plainResponse(HttpStatus.BAD_REQUEST).body("invalid relay event");
+        }
+        try {
+            wxOfficialAccountService.handleSubscribeOrScan(event.openid(), event.eventKey(), event.createTime());
+            return plainResponse(HttpStatus.OK).body("success");
+        } catch (Exception ex) {
+            log.error("[wx-mp-callback][RELAY][绑定处理失败 event={} errorType={}]",
+                    event.event(), ex.getClass().getSimpleName());
+            return plainResponse(HttpStatus.INTERNAL_SERVER_ERROR).body("processing failed");
+        }
+    }
+
     private long elapsedMs(long startedAt) {
         return (System.nanoTime() - startedAt) / 1_000_000;
     }
@@ -164,12 +201,22 @@ public class WxMpPortalController {
         }
         String event = message.getEvent();
         String openid = message.getFromUser();
-        if (StrUtil.equalsIgnoreCase(event, "subscribe") || StrUtil.equalsIgnoreCase(event, "SCAN")) {
-            wxOfficialAccountService.handleSubscribeOrScan(openid, message.getEventKey());
+        if (isBindingEvent(event)) {
+            String eventKey = message.getEventKey();
+            Environment target = WxMpCallbackRelay.environmentOf(eventKey);
+            if (target != Environment.PROD) {
+                wxMpCallbackRelay.forward(target, new RelayEvent(event, openid, eventKey, message.getCreateTime()));
+                return;
+            }
+            wxOfficialAccountService.handleSubscribeOrScan(openid, eventKey, message.getCreateTime());
             return;
         }
         if (StrUtil.equalsIgnoreCase(event, "unsubscribe")) {
             wxOfficialAccountService.markUnsubscribe(openid);
         }
+    }
+
+    private boolean isBindingEvent(String event) {
+        return StrUtil.equalsIgnoreCase(event, "subscribe") || StrUtil.equalsIgnoreCase(event, "SCAN");
     }
 }

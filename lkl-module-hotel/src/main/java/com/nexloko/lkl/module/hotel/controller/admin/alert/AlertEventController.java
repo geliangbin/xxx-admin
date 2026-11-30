@@ -9,6 +9,7 @@ import com.nexloko.lkl.module.hotel.controller.admin.alert.vo.AlertEventRespVO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.alert.AlertEventDO;
 import com.nexloko.lkl.module.hotel.dal.dataobject.log.LogDO;
 import com.nexloko.lkl.module.hotel.dal.mongo.log.LogMongoRepository;
+import com.nexloko.lkl.module.hotel.notice.StaffNotificationDetailLink;
 import com.nexloko.lkl.module.hotel.service.alert.AlertEventService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -35,6 +36,8 @@ public class AlertEventController {
 
     @Resource
     private com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard flyRoomAccessGuard;
+    @Resource
+    private StaffNotificationDetailLink staffNotificationDetailLink;
 
     @GetMapping("/page")
     @Operation(summary = "获得告警事件分页")
@@ -48,8 +51,14 @@ public class AlertEventController {
     @Operation(summary = "获得告警事件详情")
     @Parameter(name = "id", description = "告警事件ID", required = true)
     @PreAuthorize("@ss.hasPermission('hotel:alert-event:query')")
-    public CommonResult<AlertEventRespVO> getEvent(@RequestParam("id") Long id) {
+    public CommonResult<AlertEventRespVO> getEvent(@RequestParam("id") Long id,
+            @RequestParam(value = "storeId", required = false) Long storeId,
+            @RequestParam(value = "notificationProfile", required = false) String notificationProfile) {
+        staffNotificationDetailLink.requireSameProfile(notificationProfile);
         AlertEventDO event = alertEventService.getEvent(id);
+        if (storeId != null && (event == null || !storeId.equals(event.getStoreId()))) {
+            throw com.nexloko.lkl.module.hotel.service.alert.FlyRoomAccessGuard.forbidden();
+        }
         return success(BeanUtils.toBean(event, AlertEventRespVO.class));
     }
 

@@ -1246,7 +1246,8 @@ public interface ErrorCodeConstants {
     ErrorCode WX_BIND_OPENID_CONFLICT = new ErrorCode(1_002_096_009, "该微信 OpenID 已关联其他后台账号，请核对人员身份或解除旧绑定");
     ErrorCode WX_BIND_ACCESS_FORBIDDEN = new ErrorCode(1_002_096_010, "当前账号无权访问或操作服务号门店绑定");
     ErrorCode WX_BIND_QR_CREATE_FAILED = new ErrorCode(1_002_096_011, "生成微信服务号绑定二维码失败，请稍后重试");
-    ErrorCode WX_BIND_QR_CALLBACK_NOT_ACTIVE = new ErrorCode(1_002_096_012, "本环境未启用微信服务号扫码事件接收，请到当前回调环境生成绑定二维码");
+    ErrorCode WX_BIND_QR_CALLBACK_NOT_ACTIVE = new ErrorCode(1_002_096_012, "当前环境未启用微信服务号绑定二维码，请检查该环境的开关配置");
+    ErrorCode WX_BIND_QR_RELAY_NOT_CONFIGURED = new ErrorCode(1_002_096_013, "当前环境的微信扫码回调配置不完整，请检查回调地址和公众号配置");
 
     // =====================================================================================
     // 120 飞房预警规则与告警接收人 1_002_120_xxx

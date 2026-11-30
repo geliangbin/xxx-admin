@@ -18,6 +18,7 @@ import com.nexloko.lkl.module.hotel.dal.mysql.store.StoreMapper;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertEventTypeEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.AlertStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.alert.NotifyStatusEnum;
+import com.nexloko.lkl.module.hotel.notice.StaffNotificationDetailLink;
 import lombok.extern.slf4j.Slf4j;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
@@ -54,6 +55,8 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
     private AlertEventMapper alertEventMapper;
     @Resource
     private AlertRuleMapper alertRuleMapper;
+    @Resource
+    private StaffNotificationDetailLink staffNotificationDetailLink;
 
     @Resource
     private FlyRoomAccessGuard flyRoomAccessGuard;
@@ -404,7 +407,7 @@ public class NotifyRecordServiceImpl implements NotifyRecordService {
             WxMpTemplateMessage message = WxMpTemplateMessage.builder()
                     .toUser(record.getOpenid())
                     .templateId(templateId)
-                    .url(ruleDO == null ? null : ruleDO.getDetailUrl())
+                    .url(staffNotificationDetailLink.alert(eventDO.getStoreId(), eventDO.getId()))
                     .data(buildTemplateData(eventDO))
                     .build();
             wxMpService.getTemplateMsgService().sendTemplateMsg(message);
