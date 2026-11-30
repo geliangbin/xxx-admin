@@ -1513,6 +1513,44 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         Long storeId = reqVO.getStoreId();
 
+        // 2. 根据卡号 + 门店ID 查询最新制卡记录
+        CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumberAndStoreId(
+                reqVO.getCardNumber(),
+                storeId
+        );
+
+        boolean recordOnly = reqVO.getCmd1() == null;
+        if (cardRecord == null) {
+            if (recordOnly) {
+                return buildRecordAnalysis(reqVO, null, null);
+            }
+            log.warn("[卡片分析] 未查询到当前门店的制卡记录 storeId={}, cardNumber={}",
+                    storeId,
+                    reqVO.getCardNumber());
+            throw ServiceExceptionUtil.exception0(CARD_RECORD_NOT_EXISTS.getCode(),
+                    "当前门店没有这张卡的制卡记录，请核对所选门店和卡片");
+        }
+
+        // 3. 二次校验，防止历史脏数据或者 Mapper 写错
+        if (cardRecord.getStoreId() == null || !Objects.equals(cardRecord.getStoreId(), storeId)) {
+            log.warn("[卡片分析] 制卡记录门店不匹配 requestStoreId={}, recordStoreId={}, cardRecordId={}, cardNumber={}",
+                    storeId,
+                    cardRecord.getStoreId(),
+                    cardRecord.getId(),
+                    reqVO.getCardNumber());
+            throw exception(CARD_RECORD_STORE_NOT_MATCH);
+        }
+
+        // 4. 查询房间，必须 roomId + storeId
+        RoomDO room = null;
+        if (cardRecord.getRoomId() != null) {
+            room = roomMapper.selectByIdAndStoreId(cardRecord.getRoomId(), storeId);
+        }
+
+        if (recordOnly) {
+            return buildRecordAnalysis(reqVO, cardRecord, room);
+        }
+
         CardRawParseDTO raw = parseRawCardCommand(reqVO);
 
         log.info("[卡片分析] 开始分析卡片 storeId={}, cardNumber={}, roomMac={}, buildCode={}, floorCode={}, roomCode={}, cardTypeCode={}",
@@ -1538,36 +1576,6 @@ public class WriteCardServiceImpl implements WriteCardService {
                     raw.getRoomMac(),
                     raw.getPowerDecimal(),
                     updatePowerCount);
-        }
-
-        // 2. 根据卡号 + 门店ID 查询最新制卡记录
-        CardRecordDO cardRecord = cardRecordMapper.selectLatestByCardNumberAndStoreId(
-                reqVO.getCardNumber(),
-                storeId
-        );
-
-        if (cardRecord == null) {
-            log.warn("[卡片分析] 未查询到当前门店的制卡记录 storeId={}, cardNumber={}",
-                    storeId,
-                    reqVO.getCardNumber());
-            throw ServiceExceptionUtil.exception0(CARD_RECORD_NOT_EXISTS.getCode(),
-                    "当前门店没有这张卡的制卡记录，请核对所选门店和卡片");
-        }
-
-        // 3. 二次校验，防止历史脏数据或者 Mapper 写错
-        if (cardRecord.getStoreId() == null || !Objects.equals(cardRecord.getStoreId(), storeId)) {
-            log.warn("[卡片分析] 制卡记录门店不匹配 requestStoreId={}, recordStoreId={}, cardRecordId={}, cardNumber={}",
-                    storeId,
-                    cardRecord.getStoreId(),
-                    cardRecord.getId(),
-                    reqVO.getCardNumber());
-            throw exception(CARD_RECORD_STORE_NOT_MATCH);
-        }
-
-        // 4. 查询房间，必须 roomId + storeId
-        RoomDO room = null;
-        if (cardRecord.getRoomId() != null) {
-            room = roomMapper.selectByIdAndStoreId(cardRecord.getRoomId(), storeId);
         }
 
         // 5. 组装公共字段
@@ -1604,22 +1612,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             return respVO;
         }
 
-        // 9. 房间存在：查询订单，必须 orderId + storeId
-        LiveOrderDO liveOrder = null;
-        if (cardRecord.getOrderId() != null) {
-            liveOrder = liveOrderMapper.selectByIdAndStoreId(cardRecord.getOrderId(), storeId);
-        }
-
-        // 10. 查询房间关联的楼栋 / 楼层，必须 roomId + storeId
-        RoomAnalysisContextDTO roomContext = roomMapper.selectRoomAnalysisContext(
-                cardRecord.getRoomId(),
-                storeId
-        );
-
-        fillRoomCardInfo(respVO, roomContext);
-
-        // 11. 房间名称和退房时间
-        fillRoomNameAndEndTime(respVO, room, cardRecord, liveOrder);
+        fillAnalysisRoomInfo(respVO, room, cardRecord);
 
         // 12. 卡片状态判断
         fillPhysicalCardStatus(respVO, cardRecord, raw);
@@ -1721,6 +1714,40 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
     }
 
+    private CardAnalysisRespVO buildRecordAnalysis(CardAnalysisReqVO request, CardRecordDO record, RoomDO room) {
+        CardAnalysisRespVO result = new CardAnalysisRespVO();
+        result.setAnalysisSource("ISSUANCE_RECORD");
+        result.setStoreId(request.getStoreId());
+        result.setCardNumber(request.getCardNumber());
+        result.setRecordFound(record != null);
+        if (record == null) {
+            return result;
+        }
+        result.setCardType(record.getCardType());
+        result.setPermission(record.getPermission());
+        result.setStatus(record.getStatus());
+        result.setCreator(record.getCreator());
+        result.setUpdater(record.getUpdater());
+        result.setCreateTime(record.getCreateTime());
+        if (record.getValidTime() != null) {
+            result.setCardUtcTime(record.getValidTime().format(CARD_EXPIRY_TIME_FORMATTER));
+        }
+        if (room == null) {
+            fillCardPermission(result, record);
+        } else {
+            fillAnalysisRoomInfo(result, room, record);
+        }
+        return result;
+    }
+
+    private void fillAnalysisRoomInfo(CardAnalysisRespVO result, RoomDO room, CardRecordDO record) {
+        Long storeId = record.getStoreId();
+        LiveOrderDO order = record.getOrderId() == null ? null
+                : liveOrderMapper.selectByIdAndStoreId(record.getOrderId(), storeId);
+        fillRoomCardInfo(result, roomMapper.selectRoomAnalysisContext(record.getRoomId(), storeId));
+        fillRoomNameAndEndTime(result, room, record, order);
+    }
+
     private void validateCardAnalysisReq(CardAnalysisReqVO reqVO) {
         if (reqVO == null) {
             throw exception(CARD_ANALYSIS_REQ_REQUIRED);
@@ -1730,6 +1757,15 @@ public class WriteCardServiceImpl implements WriteCardService {
         }
         if (reqVO.getStoreId() == null) {
             throw exception(STORE_ID_REQUIRED);
+        }
+        if (reqVO.getCmd() == null && reqVO.getCmd1() == null) {
+            String uid = StrUtil.trim(reqVO.getCardNumber()).toUpperCase(Locale.ROOT);
+            if (!uid.matches("[0-9A-F]{12}") || "000000000000".equals(uid) || "FFFFFFFFFFFF".equals(uid)) {
+                throw ServiceExceptionUtil.exception0(CARD_ANALYSIS_CARD_NUMBER_REQUIRED.getCode(),
+                        "读卡器未返回有效的卡号，请重新放卡读卡");
+            }
+            reqVO.setCardNumber(uid);
+            return;
         }
         if (StrUtil.isBlank(reqVO.getCmd1())) {
             throw exception(CARD_ANALYSIS_CMD1_REQUIRED);
@@ -2776,7 +2812,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             return;
         }
 
-        if (cardType.contains("全通卡")) {
+        if ("通卡".equals(normalizeRecordCardType(cardType))) {
             respVO.setCardFloor("所有楼层权限");
             respVO.setCardBuild("所有楼栋权限");
             return;
@@ -2819,11 +2855,13 @@ public class WriteCardServiceImpl implements WriteCardService {
             return;
         }
 
-        Map<Long, BuildDO> buildMap = buildMapper.selectBatchIds(buildIds)
+        Map<Long, BuildDO> buildMap = buildMapper.selectListByIdsAndStoreId(buildIds, cardRecord.getStoreId())
                 .stream()
                 .collect(Collectors.toMap(BuildDO::getId, item -> item, (a, b) -> a));
 
-        Map<Long, FloorDO> floorMap = floorMapper.selectBatchIds(floorIds)
+        Map<Long, FloorDO> floorMap = floorMapper.selectList(new LambdaQueryWrapperX<FloorDO>()
+                .eq(FloorDO::getStoreId, cardRecord.getStoreId())
+                .in(FloorDO::getId, floorIds))
                 .stream()
                 .collect(Collectors.toMap(FloorDO::getId, item -> item, (a, b) -> a));
 
@@ -2840,7 +2878,8 @@ public class WriteCardServiceImpl implements WriteCardService {
                     buildNames.add(buildName);
                 }
             }
-            if (floor != null && floor.getFloorNumber() != null) {
+            if (build != null && floor != null && Objects.equals(floor.getBuildId(), build.getId())
+                    && floor.getFloorNumber() != null) {
                 floorNumberList.add(floor.getFloorNumber());
             }
         }
@@ -2866,7 +2905,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             return;
         }
 
-        Map<Long, BuildDO> buildMap = buildMapper.selectBatchIds(buildIds)
+        Map<Long, BuildDO> buildMap = buildMapper.selectListByIdsAndStoreId(buildIds, cardRecord.getStoreId())
                 .stream()
                 .collect(Collectors.toMap(BuildDO::getId, item -> item, (a, b) -> a));
 
