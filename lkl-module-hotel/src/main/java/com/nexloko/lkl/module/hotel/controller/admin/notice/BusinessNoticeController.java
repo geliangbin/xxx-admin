@@ -76,6 +76,27 @@ public class BusinessNoticeController {
         return success(true);
     }
 
+    @GetMapping("/receiver/preference-page")
+    @PreAuthorize("@ss.hasPermission('hotel:alert-receiver:query')")
+    public CommonResult<PageResult<PreferenceView>> preferencePage(@Valid ReceiverPreferenceQuery query) {
+        return success(service.preferencePage(query));
+    }
+
+    @PutMapping("/receiver/preferences")
+    @PreAuthorize("@ss.hasPermission('hotel:alert-receiver:create') || @ss.hasPermission('hotel:alert-receiver:update')")
+    public CommonResult<Boolean> savePreferences(@Valid @RequestBody PreferenceChange change) {
+        service.savePreferences(change);
+        return success(true);
+    }
+
+    @DeleteMapping("/receiver/preferences")
+    @PreAuthorize("@ss.hasPermission('hotel:alert-receiver:delete')")
+    public CommonResult<Boolean> deletePreferences(@RequestParam("storeId") @Positive long storeId,
+                                                  @RequestParam("userId") @Positive long userId) {
+        service.deletePreferences(storeId, userId);
+        return success(true);
+    }
+
     @DeleteMapping("/receiver/delete")
     @PreAuthorize("@ss.hasPermission('hotel:alert-receiver:delete')")
     public CommonResult<Boolean> deleteReceiver(@RequestParam("storeId") @Positive long storeId,

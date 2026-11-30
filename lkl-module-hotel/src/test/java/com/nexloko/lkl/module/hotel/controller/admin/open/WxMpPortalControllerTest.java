@@ -31,6 +31,7 @@ class WxMpPortalControllerTest {
     private static final String RELAY_AUTH = "fake-relay-authorization";
     private static final String SIGNATURE = "fake-signature";
     private static final String TIMESTAMP = "1760000000";
+    private static final long EVENT_TIME = 1759999999L;
     private static final String NONCE = "fake-nonce";
 
     private final WxMpService wxMpService = mock(WxMpService.class);
@@ -57,7 +58,7 @@ class WxMpPortalControllerTest {
     void primaryProcessesProductionScenesLocally(String event, String eventKey) {
         assertSuccess(post(event, eventKey));
 
-        verify(bindingService).handleSubscribeOrScan(OPEN_ID, eventKey);
+        verify(bindingService).handleSubscribeOrScan(OPEN_ID, eventKey, EVENT_TIME);
         verify(relay, never()).forward(any(), any());
     }
 
@@ -71,7 +72,7 @@ class WxMpPortalControllerTest {
     void primaryForwardsMatchingEnvironmentWithoutWritingLocally(Environment target, String event, String eventKey) {
         assertSuccess(post(event, eventKey));
 
-        verify(relay).forward(target, new RelayEvent(event, OPEN_ID, eventKey));
+        verify(relay).forward(target, new RelayEvent(event, OPEN_ID, eventKey, EVENT_TIME));
         verifyNoInteractions(bindingService);
     }
 
@@ -80,7 +81,7 @@ class WxMpPortalControllerTest {
         assertSuccess(post("subscribe", null));
         assertSuccess(post("unsubscribe", null));
 
-        verify(bindingService).handleSubscribeOrScan(OPEN_ID, null);
+        verify(bindingService).handleSubscribeOrScan(OPEN_ID, null, EVENT_TIME);
         verify(bindingService).markUnsubscribe(OPEN_ID);
         verify(relay, never()).forward(any(), any());
     }
@@ -97,7 +98,7 @@ class WxMpPortalControllerTest {
     @ParameterizedTest
     @CsvSource({"TEST, T_B1_2_aabbccdd", "DEV, D_B1_2_aabbccdd"})
     void primaryReturnsFailureWhenReceiverDoesNotAcknowledge(Environment target, String eventKey) {
-        RelayEvent event = new RelayEvent("SCAN", OPEN_ID, eventKey);
+        RelayEvent event = new RelayEvent("SCAN", OPEN_ID, eventKey, EVENT_TIME);
         doThrow(new IllegalStateException("relay unavailable")).when(relay).forward(target, event);
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, post(event.event(), event.eventKey()).getStatusCode());
@@ -126,11 +127,11 @@ class WxMpPortalControllerTest {
     @CsvSource({"TEST, qrscene_T_B1_2_aabbccdd", "DEV, qrscene_D_B1_2_aabbccdd"})
     void relayProcessesAuthorizedSceneForItsEnvironment(Environment receiver, String eventKey) {
         configureRelayReceiver(receiver);
-        RelayEvent event = new RelayEvent("subscribe", OPEN_ID, eventKey);
+        RelayEvent event = new RelayEvent("subscribe", OPEN_ID, eventKey, EVENT_TIME);
         when(relay.acceptsRelay(RELAY_AUTH, event)).thenReturn(true);
 
         assertSuccess(controller.relay(RELAY_AUTH, event));
-        verify(bindingService).handleSubscribeOrScan(OPEN_ID, eventKey);
+        verify(bindingService).handleSubscribeOrScan(OPEN_ID, eventKey, EVENT_TIME);
     }
 
     @Test
@@ -141,14 +142,14 @@ class WxMpPortalControllerTest {
         when(relay.canReceive(Environment.DEV)).thenReturn(true);
 
         assertSuccess(controller.relay(RELAY_AUTH, event));
-        verify(bindingService).handleSubscribeOrScan(OPEN_ID, DEV_SCENE);
+        verify(bindingService).handleSubscribeOrScan(OPEN_ID, DEV_SCENE, null);
     }
 
     @ParameterizedTest
     @CsvSource({"TEST, D_B1_2_aabbccdd", "DEV, T_B1_2_aabbccdd", "TEST, B1_2_aabbccdd", "DEV, B1_2_aabbccdd"})
     void relayRejectsAuthorizedSceneForAnotherEnvironment(Environment receiver, String eventKey) {
         configureRelayReceiver(receiver);
-        RelayEvent event = new RelayEvent("SCAN", OPEN_ID, eventKey);
+        RelayEvent event = new RelayEvent("SCAN", OPEN_ID, eventKey, EVENT_TIME);
         when(relay.acceptsRelay(RELAY_AUTH, event)).thenReturn(true);
 
         assertEquals(HttpStatus.BAD_REQUEST, controller.relay(RELAY_AUTH, event).getStatusCode());
@@ -173,12 +174,12 @@ class WxMpPortalControllerTest {
                 <xml>
                   <ToUserName><![CDATA[fake-official-account]]></ToUserName>
                   <FromUserName><![CDATA[%s]]></FromUserName>
-                  <CreateTime>1760000000</CreateTime>
+                  <CreateTime>%d</CreateTime>
                   <MsgType><![CDATA[event]]></MsgType>
                   <Event><![CDATA[%s]]></Event>
                   %s
                 </xml>
-                """.formatted(OPEN_ID, event, eventKeyXml);
+                """.formatted(OPEN_ID, EVENT_TIME, event, eventKeyXml);
         return controller.post(body, SIGNATURE, TIMESTAMP, NONCE, null, null);
     }
 

@@ -171,7 +171,7 @@ public class WxMpPortalController {
             return plainResponse(HttpStatus.BAD_REQUEST).body("invalid relay event");
         }
         try {
-            wxOfficialAccountService.handleSubscribeOrScan(event.openid(), event.eventKey());
+            wxOfficialAccountService.handleSubscribeOrScan(event.openid(), event.eventKey(), event.createTime());
             return plainResponse(HttpStatus.OK).body("success");
         } catch (Exception ex) {
             log.error("[wx-mp-callback][RELAY][绑定处理失败 event={} errorType={}]",
@@ -205,10 +205,10 @@ public class WxMpPortalController {
             String eventKey = message.getEventKey();
             Environment target = WxMpCallbackRelay.environmentOf(eventKey);
             if (target != Environment.PROD) {
-                wxMpCallbackRelay.forward(target, new RelayEvent(event, openid, eventKey));
+                wxMpCallbackRelay.forward(target, new RelayEvent(event, openid, eventKey, message.getCreateTime()));
                 return;
             }
-            wxOfficialAccountService.handleSubscribeOrScan(openid, eventKey);
+            wxOfficialAccountService.handleSubscribeOrScan(openid, eventKey, message.getCreateTime());
             return;
         }
         if (StrUtil.equalsIgnoreCase(event, "unsubscribe")) {

@@ -30,10 +30,11 @@ public class BusinessNoticeService {
     private final AdminUserMapper users;
     private final WxUserBindMapper binds;
     private final SecurityFrameworkService security;
+    private final BusinessNoticeReceiverSync receiverSync;
 
     BusinessNoticeService(BusinessNoticeRepository repo, BusinessNoticeTemplate template, FlyRoomAccessGuard guard,
                           StoreMapper storeMapper, AdminUserMapper users, WxUserBindMapper binds,
-                          SecurityFrameworkService security) {
+                          SecurityFrameworkService security, BusinessNoticeReceiverSync receiverSync) {
         this.repo = repo;
         this.template = template;
         this.guard = guard;
@@ -41,6 +42,7 @@ public class BusinessNoticeService {
         this.users = users;
         this.binds = binds;
         this.security = security;
+        this.receiverSync = receiverSync;
     }
 
     public List<RuleView> rules(long storeId) {
@@ -89,18 +91,48 @@ public class BusinessNoticeService {
             AdminUserDO user = users.selectById(receiver.userId());
             return new ReceiverView(id(receiver.id()), id(scope.storeId()), id(receiver.userId()),
                     user == null ? null : user.getNickname(), receiver.eventType(), receiver.enabled(),
-                    guard.isUserCurrentlyInStore(receiver.userId(), scope.storeId())
-                            && activeOpenid(scope.storeId(), receiver.userId()) != null);
+                    hasActiveBinding(scope, receiver.userId()));
         }).toList();
         return new PageResult<>(views, receivers.getTotal());
+    }
+
+    public PageResult<PreferenceView> preferencePage(ReceiverPreferenceQuery query) {
+        StoreScope scope = scope(query.getStoreId());
+        PageResult<PreferenceRow> page = repo.preferencePage(scope, query);
+        List<PreferenceView> views = page.getList().stream().map(row -> {
+            AdminUserDO user = users.selectById(row.userId());
+            return new PreferenceView(id(scope.storeId()), id(row.userId()), user == null ? null : user.getNickname(),
+                    row.eventTypes(), hasActiveBinding(scope, row.userId()), row.bindTime());
+        }).toList();
+        return new PageResult<>(views, page.getTotal());
+    }
+
+    private boolean hasActiveBinding(StoreScope scope, long userId) {
+        return guard.isUserCurrentlyInStore(userId, scope.storeId()) && activeOpenid(scope.storeId(), userId) != null;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void savePreferences(PreferenceChange change) {
+        StoreScope scope = scope(change.storeId());
+        List<Receiver> existing = lockEditableReceivers(scope, change.userId());
+        requirePermission(existing.isEmpty() ? "hotel:alert-receiver:create" : "hotel:alert-receiver:update");
+        repo.savePreferences(scope, change, guard.requireActor(), existing);
+    }
+
+    private List<Receiver> lockEditableReceivers(StoreScope scope, long userId) {
+        guard.assertQrIssuer(scope.storeId(), userId);
+        if (!receiverSync.lockUser(userId)) {
+            throw FlyRoomAccessGuard.forbidden();
+        }
+        return repo.userReceiversForUpdate(scope, userId);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void saveReceiver(ReceiverChange change) {
         StoreScope scope = scope(change.storeId());
-        guard.assertQrIssuer(scope.storeId(), change.userId());
+        List<Receiver> existing = lockEditableReceivers(scope, change.userId());
         long actor = guard.requireActor();
-        Receiver current = repo.receiver(scope, change.userId(), change.eventType());
+        Receiver current = existing.stream().filter(row -> row.eventType() == change.eventType()).findFirst().orElse(null);
         if (current == null) {
             requirePermission("hotel:alert-receiver:create");
             repo.insertReceiver(scope, change, actor);
@@ -110,17 +142,33 @@ public class BusinessNoticeService {
         }
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void deleteReceiver(long storeId, long id) {
         StoreScope scope = scope(storeId);
-        guard.assertBindingAdministrator();
         Receiver receiver = repo.receiverById(scope, id);
         if (receiver == null) {
             throw FlyRoomAccessGuard.forbidden();
         }
-        if (guard.isUserCurrentlyInStore(receiver.userId(), storeId)) {
-            guard.assertQrIssuer(storeId, receiver.userId());
-        }
+        lockForReceiverDeletion(scope, receiver.userId());
         repo.deleteReceiver(scope, id);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deletePreferences(long storeId, long userId) {
+        StoreScope scope = scope(storeId);
+        lockForReceiverDeletion(scope, userId);
+        if (repo.deletePreferences(scope, userId) == 0) {
+            throw FlyRoomAccessGuard.forbidden();
+        }
+    }
+
+    private void lockForReceiverDeletion(StoreScope scope, long userId) {
+        guard.assertBindingAdministrator();
+        if (guard.isUserCurrentlyInStore(userId, scope.storeId())) {
+            guard.assertQrIssuer(scope.storeId(), userId);
+        }
+        // Departed employees can still have recipient settings awaiting removal.
+        receiverSync.lockUser(userId);
     }
 
     public PageResult<DeliveryView> deliveries(PageQuery query) {

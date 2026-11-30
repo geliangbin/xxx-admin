@@ -23,6 +23,8 @@ public interface WxOfficialAccountService {
 
     WxUserBindDO handleSubscribeOrScan(String openid, String eventKey);
 
+    WxUserBindDO handleSubscribeOrScan(String openid, String eventKey, Long eventEpochSecond);
+
     void markUnsubscribe(String openid);
 
     /**

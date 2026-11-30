@@ -9,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -85,6 +86,60 @@ class BusinessNoticeRepository {
                 SELECT id,user_id,event_type,enabled FROM h_business_notice_receiver
                 WHERE tenant_id=? AND store_id=? AND event_type=? AND enabled=1 ORDER BY id
                 """, RECEIVER, scope.tenantId(), scope.storeId(), type.name());
+    }
+
+    PageResult<PreferenceRow> preferencePage(StoreScope scope, ReceiverPreferenceQuery query) {
+        List<Object> args = new ArrayList<>(List.of(scope.tenantId(), scope.storeId()));
+        String grouped = """
+                SELECT store_id, user_id,
+                       GROUP_CONCAT(CASE WHEN enabled=1 THEN event_type END ORDER BY event_type) AS selected_types
+                FROM h_business_notice_receiver WHERE tenant_id=? AND store_id=?
+                """;
+        if (query.getUserId() != null) {
+            grouped += " AND user_id=?";
+            args.add(query.getUserId());
+        }
+        grouped += " GROUP BY store_id,user_id";
+        if (query.getEventType() != null) {
+            grouped += " HAVING MAX(CASE WHEN event_type=? AND enabled=1 THEN 1 ELSE 0 END)=1";
+            args.add(query.getEventType().name());
+        }
+        String columns = """
+                p.user_id,p.selected_types,(SELECT MAX(w.bind_time) FROM h_wx_user_bind w
+                    WHERE w.store_id=p.store_id AND w.user_id=p.user_id AND w.deleted=0) AS bind_time
+                """;
+        return page(columns, " FROM (" + grouped + ") p", "bind_time DESC,p.user_id DESC", (rs, row) -> {
+            String selected = rs.getString("selected_types");
+            List<BusinessNoticeType> types = selected == null ? List.of() : Arrays.stream(selected.split(","))
+                    .map(BusinessNoticeType::valueOf).sorted().toList();
+            return new PreferenceRow(rs.getLong("user_id"), types, time(rs, "bind_time"));
+        }, query, args);
+    }
+
+    List<Receiver> userReceiversForUpdate(StoreScope scope, long userId) {
+        return jdbc.query("""
+                SELECT id,user_id,event_type,enabled FROM h_business_notice_receiver
+                WHERE tenant_id=? AND store_id=? AND user_id=? ORDER BY id FOR UPDATE
+                """, RECEIVER, scope.tenantId(), scope.storeId(), userId);
+    }
+
+    void savePreferences(StoreScope scope, PreferenceChange change, long actor, List<Receiver> existing) {
+        Map<BusinessNoticeType, Receiver> current = new EnumMap<>(BusinessNoticeType.class);
+        existing.forEach(row -> current.put(row.eventType(), row));
+        for (BusinessNoticeType type : BusinessNoticeType.values()) {
+            boolean enabled = change.eventTypes().contains(type);
+            Receiver row = current.get(type);
+            if (row == null) {
+                insertReceiver(scope, new ReceiverChange(change.storeId(), change.userId(), type, enabled), actor);
+            } else if (row.enabled() != enabled) {
+                updateReceiver(scope, row.id(), enabled, actor);
+            }
+        }
+    }
+
+    int deletePreferences(StoreScope scope, long userId) {
+        return jdbc.update("DELETE FROM h_business_notice_receiver WHERE tenant_id=? AND store_id=? AND user_id=?",
+                scope.tenantId(), scope.storeId(), userId);
     }
 
     Map<BusinessNoticeType, Long> enabledReceiverCounts(StoreScope scope) {

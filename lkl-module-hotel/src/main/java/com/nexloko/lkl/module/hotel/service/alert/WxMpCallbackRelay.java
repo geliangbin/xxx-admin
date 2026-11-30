@@ -230,6 +230,10 @@ public class WxMpCallbackRelay {
             updateSignature(mac, event.event());
             updateSignature(mac, event.openid());
             updateSignature(mac, event.eventKey());
+            // Omit the optional field for callbacks forwarded by an older primary.
+            if (event.createTime() != null) {
+                updateSignature(mac, event.createTime().toString());
+            }
             return mac.doFinal();
         } catch (GeneralSecurityException exception) {
             throw new IllegalStateException("无法签名微信回调转发");
@@ -246,7 +250,10 @@ public class WxMpCallbackRelay {
         }
     }
 
-    public record RelayEvent(String event, String openid, String eventKey) {
+    public record RelayEvent(String event, String openid, String eventKey, Long createTime) {
+        public RelayEvent(String event, String openid, String eventKey) {
+            this(event, openid, eventKey, null);
+        }
     }
 
     private record RelayRoute(Environment receiver, URI url) {

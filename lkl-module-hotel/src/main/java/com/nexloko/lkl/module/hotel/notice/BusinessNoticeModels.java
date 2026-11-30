@@ -9,7 +9,9 @@ import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Positive;
 import javax.validation.constraints.Size;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class BusinessNoticeModels {
     private BusinessNoticeModels() {
@@ -39,6 +41,24 @@ public final class BusinessNoticeModels {
 
     public record ReceiverChange(@NotNull @Positive Long storeId, @NotNull @Positive Long userId,
                                  @NotNull BusinessNoticeType eventType, @NotNull Boolean enabled) {
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = true)
+    public static class ReceiverPreferenceQuery extends PageQuery {
+        @Positive
+        private Long userId;
+    }
+
+    public record PreferenceChange(@NotNull @Positive Long storeId, @NotNull @Positive Long userId,
+                                   @NotNull Set<@NotNull BusinessNoticeType> eventTypes) {
+    }
+
+    public record PreferenceView(String storeId, String userId, String userName,
+                                 List<BusinessNoticeType> eventTypes, boolean activeBind, LocalDateTime bindTime) {
+    }
+
+    record PreferenceRow(long userId, List<BusinessNoticeType> eventTypes, LocalDateTime bindTime) {
     }
 
     public record RuleView(BusinessNoticeType eventType, String eventName, boolean enabled,
