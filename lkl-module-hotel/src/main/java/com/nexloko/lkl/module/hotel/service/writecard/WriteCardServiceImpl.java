@@ -1597,7 +1597,8 @@ public class WriteCardServiceImpl implements WriteCardService {
             respVO.setRoomNo("/");
             respVO.setEndTime("/");
 
-            fillCardPermission(respVO, cardRecord);
+            // 实卡详情仅将原记录明确标注的全通卡展开为全部楼栋、楼层。
+            fillCardPermission(respVO, cardRecord, StrUtil.contains(cardRecord.getCardType(), "全通卡"));
             fillPhysicalCardStatus(respVO, cardRecord, raw);
             fillAnalysisConsistency(respVO);
 
@@ -1733,7 +1734,7 @@ public class WriteCardServiceImpl implements WriteCardService {
             result.setCardUtcTime(record.getValidTime().format(CARD_EXPIRY_TIME_FORMATTER));
         }
         if (room == null) {
-            fillCardPermission(result, record);
+            fillCardPermission(result, record, "通卡".equals(normalizeRecordCardType(record.getCardType())));
         } else {
             fillAnalysisRoomInfo(result, room, record);
         }
@@ -2806,13 +2807,13 @@ public class WriteCardServiceImpl implements WriteCardService {
     /**
      * 房间不存在时，旧逻辑会额外根据卡片类型解析权限。
      */
-    private void fillCardPermission(CardAnalysisRespVO respVO, CardRecordDO cardRecord) {
+    private void fillCardPermission(CardAnalysisRespVO respVO, CardRecordDO cardRecord, boolean allBuildingsAndFloors) {
         String cardType = cardRecord.getCardType();
         if (StrUtil.isBlank(cardType)) {
             return;
         }
 
-        if ("通卡".equals(normalizeRecordCardType(cardType))) {
+        if (allBuildingsAndFloors) {
             respVO.setCardFloor("所有楼层权限");
             respVO.setCardBuild("所有楼栋权限");
             return;
