@@ -9,7 +9,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import static com.nexloko.lkl.module.hotel.notice.BusinessNoticeModels.*;
 
@@ -83,6 +85,19 @@ class BusinessNoticeRepository {
                 SELECT id,user_id,event_type,enabled FROM h_business_notice_receiver
                 WHERE tenant_id=? AND store_id=? AND event_type=? AND enabled=1 ORDER BY id
                 """, RECEIVER, scope.tenantId(), scope.storeId(), type.name());
+    }
+
+    Map<BusinessNoticeType, Long> enabledReceiverCounts(StoreScope scope) {
+        return jdbc.query("""
+                SELECT event_type, COUNT(*) FROM h_business_notice_receiver
+                WHERE tenant_id=? AND store_id=? AND enabled=1 GROUP BY event_type
+                """, rs -> {
+            Map<BusinessNoticeType, Long> counts = new EnumMap<>(BusinessNoticeType.class);
+            while (rs.next()) {
+                counts.put(BusinessNoticeType.valueOf(rs.getString(1)), rs.getLong(2));
+            }
+            return counts;
+        }, scope.tenantId(), scope.storeId());
     }
 
     Receiver receiver(StoreScope scope, long userId, BusinessNoticeType type) {

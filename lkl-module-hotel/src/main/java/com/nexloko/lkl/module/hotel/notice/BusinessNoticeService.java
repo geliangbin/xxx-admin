@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static com.nexloko.lkl.module.hotel.notice.BusinessNoticeModels.*;
@@ -43,10 +44,13 @@ public class BusinessNoticeService {
     }
 
     public List<RuleView> rules(long storeId) {
-        List<BusinessNoticeType> enabled = repo.enabledTypes(scope(storeId));
+        StoreScope scope = scope(storeId);
+        List<BusinessNoticeType> enabled = repo.enabledTypes(scope);
+        boolean canViewReceivers = security.hasPermission("hotel:alert-receiver:query");
+        Map<BusinessNoticeType, Long> counts = canViewReceivers ? repo.enabledReceiverCounts(scope) : Map.of();
         return Arrays.stream(BusinessNoticeType.values()).map(type -> new RuleView(type, type.label(),
                 enabled.contains(type), template.id(), "57293", template.id() != null, template.fields(), false,
-                template.hasDetailRoute())).toList();
+                template.hasDetailRoute(), canViewReceivers ? counts.getOrDefault(type, 0L) : null)).toList();
     }
 
     public void changeRule(RuleChange change) {

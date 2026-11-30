@@ -43,7 +43,8 @@ public final class BusinessNoticeModels {
 
     public record RuleView(BusinessNoticeType eventType, String eventName, boolean enabled,
                            String templateId, String templateNumber, boolean templateConfigured,
-                           Map<String, String> templateFields, boolean canConfigureTemplate, boolean detailConfigured) {
+                           Map<String, String> templateFields, boolean canConfigureTemplate, boolean detailConfigured,
+                           Long enabledReceiverCount) {
     }
 
     public record EventView(String id, String storeId, BusinessNoticeType eventType, String eventName,
