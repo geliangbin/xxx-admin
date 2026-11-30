@@ -16,6 +16,9 @@ public class StoreCardConfigRespVO {
     @Schema(description = "写卡扇区密码", example = "FFFFFFFFFFFF")
     private String cardSectorPwd;
 
+    @Schema(description = "指定卡 UID 时返回相邻日志扇区的认证密码")
+    private String logSectorPwd;
+
     @Schema(description = "通卡基准id", example = "78ABCDEF")
     private String baseIdGeneral;
 

@@ -7,6 +7,11 @@ import javax.validation.constraints.Pattern;
 
 @Data
 public class WriteCardPasswordPrepareReqVO {
+    /** Default to the current card's saved target. MANUAL is an explicit override for this operation. */
+    @Pattern(regexp = "CONFIG|MANUAL")
+    private String targetMode;
+    @javax.validation.constraints.Positive private Long configId;
+
     /** Existing callers may pass id; room-status callers may instead pass deviceMac. */
     private Long id;
     /** Absent means strict; compatibility requires an explicitly allowed registered reader. */

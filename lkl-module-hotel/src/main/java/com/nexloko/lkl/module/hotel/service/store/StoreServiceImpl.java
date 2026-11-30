@@ -473,12 +473,18 @@ public class StoreServiceImpl implements StoreService {
 
 
     @Override
-    public StoreCardConfigRespVO getStoreCardConfig(Long storeId) {
-        //assertCanManageStoreCardConfig();
-
+    public StoreCardConfigRespVO getStoreCardConfig(Long storeId, String cardNumber) {
         StoreDO store = validateStoreExists(storeId);
         validateCurrentUserCanAccessStore(storeId);
-        return buildStoreCardConfigRespVO(store);
+        StoreCardConfigRespVO config = buildStoreCardConfigRespVO(store);
+        if (cardNumber != null) {
+            int sector = config.getCardSector();
+            config.setCardSectorPwd(cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, sector));
+            if (sector < 15) {
+                config.setLogSectorPwd(cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, sector + 1));
+            }
+        }
+        return config;
     }
 
     @Override

@@ -10,8 +10,11 @@ import java.time.LocalDateTime;
 
 @Data
 public class WriteCardPasswordLogPageReqVO extends PageParam {
+    @Pattern(regexp = "(?i)[0-9a-f]{12}")
+    private String cardNumber;
+
     @NotNull private Long storeId;
-    @Pattern(regexp = "|STORE_CONFIG|STORE_CARD_CONFIG|READER_CONFIG|CARD_KEY_A")
+    @Pattern(regexp = "|STORE_CONFIG|STORE_CARD_CONFIG|READER_CONFIG|CARD_KEY_A|CARD_CONFIG_KEY_A|CARD_MANUAL_KEY_A|CARD_HISTORY_KEY_A|CARD_VERIFY")
     private String source;
     private Long operatorId;
     @Size(max = 100) private String operatorName;

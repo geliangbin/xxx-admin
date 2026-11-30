@@ -186,10 +186,13 @@ public class StoreController {
 
 
     @GetMapping("/card-config")
+    @ApiAccessLog(responseEnable = false)
     @Operation(summary = "获得门店写卡配置")
     @PreAuthorize("@ss.hasPermission('hotel:store:query') || @ss.hasAnyRoles('super_admin', 'platform_admin', 'platform_staff')")
-    public CommonResult<StoreCardConfigRespVO> getStoreCardConfig(@RequestParam("storeId") Long storeId) {
-        return success(storeService.getStoreCardConfig(storeId));
+    public CommonResult<StoreCardConfigRespVO> getStoreCardConfig(@RequestParam("storeId") Long storeId,
+            @RequestParam(value = "cardNumber", required = false) String cardNumber, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(storeService.getStoreCardConfig(storeId, cardNumber));
     }
 
     @PutMapping("/card-config")

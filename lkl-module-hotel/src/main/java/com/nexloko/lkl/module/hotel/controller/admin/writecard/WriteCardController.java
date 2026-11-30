@@ -35,6 +35,8 @@ import static com.nexloko.lkl.framework.apilog.core.enums.OperateTypeEnum.*;
 import com.nexloko.lkl.module.hotel.controller.admin.writecard.vo.*;
 import com.nexloko.lkl.module.hotel.dal.dataobject.writecard.WriteCardDO;
 import com.nexloko.lkl.module.hotel.service.writecard.WriteCardService;
+import com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.SingleCardPasswordConfigDO;
+import com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO;
 
 @Tag(name = "管理后台 - 酒店写卡器")
 @RestController
@@ -49,18 +51,21 @@ public class WriteCardController {
     private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
 
     @GetMapping("/sector-password")
-    @Operation(summary = "读取当前门店的统一扇区密码配置")
+    @Operation(summary = "读取门店默认配置或指定卡片的目标扇区密码")
     @ApiAccessLog(responseEnable = false)
     @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
     public CommonResult<WriteCardSectorPasswordConfigRespVO> getUnifiedSectorPassword(
-            @RequestParam("storeId") @NotNull @Positive Long storeId, HttpServletResponse response) {
+            @RequestParam("storeId") @NotNull @Positive Long storeId,
+            @RequestParam(value = "cardNumber", required = false)
+            @Pattern(regexp = "(?i)[0-9a-f]{12}") String cardNumber, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        return success(sectorPasswordService.getUnifiedConfig(storeId));
+        return success(cardNumber == null ? sectorPasswordService.getUnifiedConfig(storeId)
+                : sectorPasswordService.getCardConfig(storeId, cardNumber));
     }
 
     @PutMapping("/sector-password")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
-    @Operation(summary = "从发卡器列表统一修改当前门店扇区密码并留存修改记录")
+    @Operation(summary = "保存指定卡片的目标扇区密码并留存修改记录")
     @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
     public CommonResult<Boolean> updateSectorPassword(@Valid @RequestBody WriteCardSectorPasswordReqVO reqVO) {
         sectorPasswordService.updateFromReader(reqVO);
@@ -68,7 +73,7 @@ public class WriteCardController {
     }
 
     @GetMapping("/sector-password/read-context")
-    @Operation(summary = "获取第5或第6扇区已知认证密码和门店最新目标密码")
+    @Operation(summary = "获取本卡指定扇区的候选认证密码和配置目标")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"newPassword", "candidatePasswords"})
     @PreAuthorize("@physicalCardPasswordPermission.isGranted()")
     public CommonResult<WriteCardPasswordReadContextRespVO> getSectorPasswordReadContext(
@@ -98,11 +103,29 @@ public class WriteCardController {
         return success(sectorPasswordService.recordCardResult(reqVO));
     }
 
+    @GetMapping("/sector-password/card-config-page")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<PageResult<SingleCardPasswordConfigDO>> getCardConfigPage(
+            @Valid @ParameterObject WriteCardPasswordLogPageReqVO req, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(sectorPasswordService.getCardConfigPage(req));
+    }
+
+    @GetMapping("/sector-password/card-result-page")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@physicalCardPasswordPermission.isGranted() or @cardSectorPasswordPermission.canManageUnifiedPassword()")
+    public CommonResult<PageResult<CardSectorPasswordLogDO>> getCardResultPage(
+            @Valid @ParameterObject WriteCardPasswordLogPageReqVO req, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return success(sectorPasswordService.getCardResultPage(req));
+    }
+
     @GetMapping("/sector-password/log-page")
     @Operation(summary = "分页查询门店扇区密码配置和实体卡改密历史")
     @ApiAccessLog(responseEnable = false)
     @PreAuthorize("@cardSectorPasswordPermission.canManageUnifiedPassword()")
-    public CommonResult<PageResult<com.nexloko.lkl.module.hotel.dal.dataobject.sectorpassword.CardSectorPasswordLogDO>> getSectorPasswordLogPage(
+    public CommonResult<PageResult<CardSectorPasswordLogDO>> getSectorPasswordLogPage(
             @Valid @ParameterObject WriteCardPasswordLogPageReqVO reqVO, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         return success(sectorPasswordService.getLogPage(reqVO));

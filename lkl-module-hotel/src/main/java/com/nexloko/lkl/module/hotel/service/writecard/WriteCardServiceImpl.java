@@ -36,6 +36,7 @@ import com.nexloko.lkl.module.hotel.enums.CardRecordStatusEnum;
 import com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants;
 import com.nexloko.lkl.module.hotel.enums.LockExecuteResultEnum;
 import com.nexloko.lkl.module.hotel.enums.OpenApiConstants;
+import com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.CardRawParseDTO;
 import com.nexloko.lkl.module.hotel.service.writecard.dto.RoomAnalysisContextDTO;
 import com.nexloko.lkl.module.hotel.util.CardExpiryTime;
@@ -155,6 +156,9 @@ public class WriteCardServiceImpl implements WriteCardService {
 
     @Resource
     private WriteCardMapper writeCardMapper;
+
+    @Resource
+    private CardSectorPasswordService cardSectorPasswordService;
 
     @Resource
     private CardRecordMapper cardRecordMapper;
@@ -279,7 +283,7 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 真正操作发卡器的动作由前端或本地写卡器服务完成。
          */
         StoreDO store = getStoreForWriteCardConfig(storeId);
-        DeleteProductionCardRespVO respVO = buildDeleteProductionCardCommand(store);
+        DeleteProductionCardRespVO respVO = buildDeleteProductionCardCommand(store, cardNumber);
 
         log.info("[deleteProductionCard][删卡指令生成完成，storeId={}, cardNumber={}, respType={}, sector={}]",
                 storeId, cardNumber, respVO.getType(), CardWriteConfigUtil.resolveCardSector(store));
@@ -326,12 +330,12 @@ public class WriteCardServiceImpl implements WriteCardService {
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000"
      *       ],
-     *       "sector_pwd": h_store.cardSectorPwd
+     *       "sector_pwd": 当前卡该扇区的已验证密码，未单独改密时使用门店配置
      *     }
      *   ]
      * }
      */
-    private DeleteProductionCardRespVO buildDeleteProductionCardCommand(StoreDO store) {
+    private DeleteProductionCardRespVO buildDeleteProductionCardCommand(StoreDO store, String cardNumber) {
         List<String> cmdList = new ArrayList<>();
         cmdList.add(EMPTY_CARD_DATA);
         cmdList.add(EMPTY_CARD_DATA);
@@ -340,7 +344,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         WriteCardSectorDataVO sectorDataVO = new WriteCardSectorDataVO();
         sectorDataVO.setSector(CardWriteConfigUtil.resolveCardSector(store));
         sectorDataVO.setData(cmdList);
-        sectorDataVO.setSectorPwd(CardWriteConfigUtil.resolveCardSectorPwd(store));
+        sectorDataVO.setSectorPwd(cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, sectorDataVO.getSector()));
 
         DeleteProductionCardRespVO respVO = new DeleteProductionCardRespVO();
         respVO.setType(WRITE_CARD_TYPE);
@@ -849,7 +853,7 @@ public class WriteCardServiceImpl implements WriteCardService {
          * 2. cmdStr[32, end) + 固定补位
          * 3. 300000...
          */
-        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store, dataSector);
+        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store, dataSector, reqVO.getCardNumber());
 
         /*
          * 13. 保存制卡记录
@@ -3003,13 +3007,9 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         // 7. 生成删卡写卡指令
         StoreDO store = getStoreForWriteCardConfig(storeId);
-        JSONObject result = buildDeleteCardCommand(store);
+        JSONObject result = buildDeleteCardCommand(store, cardNumber);
 
-        log.info("[deleteProductionCard][删卡指令生成完成，storeId={}, cardNumber={}, result={}]",
-                storeId,
-                cardNumber,
-                result
-        );
+        log.info("[deleteProductionCard][删卡指令生成完成，storeId={}, cardNumber={}]", storeId, cardNumber);
 
         return result;
     }
@@ -3029,23 +3029,24 @@ public class WriteCardServiceImpl implements WriteCardService {
      *         "00000000000000000000000000000000",
      *         "00000000000000000000000000000000"
      *       ],
-     *       "sector_pwd": h_store.cardSectorPwd
+     *       "sector_pwd": 当前卡该扇区的已验证密码，未单独改密时使用门店配置
      *     }
      *   ]
      * }
      *
      * @return 写卡器指令 JSON
      */
-    private JSONObject buildDeleteCardCommand(StoreDO store) {
+    private JSONObject buildDeleteCardCommand(StoreDO store, String cardNumber) {
         List<String> cmdList = new ArrayList<>();
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
         cmdList.add(DELETE_CARD_EMPTY_BLOCK);
 
         JSONObject sectorObject = new JSONObject();
-        sectorObject.put("sector", CardWriteConfigUtil.resolveCardSector(store));
+        int sector = CardWriteConfigUtil.resolveCardSector(store);
+        sectorObject.put("sector", sector);
         sectorObject.put("data", cmdList);
-        sectorObject.put("sector_pwd", CardWriteConfigUtil.resolveCardSectorPwd(store));
+        sectorObject.put("sector_pwd", cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, sector));
 
         JSONArray dataArray = new JSONArray();
         dataArray.add(sectorObject);
@@ -3322,7 +3323,7 @@ public class WriteCardServiceImpl implements WriteCardService {
                 maskCardNumber(cardNumber)
         );
 
-        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store, dataSector);
+        JSONObject writeCardJson = buildWriteCardJson(cmdStr, store, dataSector, reqVO.getCardNumber());
 
         // 7. 保存制卡记录
         log.info(
@@ -3906,7 +3907,7 @@ public class WriteCardServiceImpl implements WriteCardService {
     }
 
     /** 按现有 A4 布局组装门锁数据扇区的三个数据块。 */
-    private JSONObject buildWriteCardJson(String cmdStr, StoreDO store, int dataSector) {
+    private JSONObject buildWriteCardJson(String cmdStr, StoreDO store, int dataSector, String cardNumber) {
         if (StrUtil.isBlank(cmdStr)) {
             throw exception(PRODUCTION_CARD_CMD_BUILD_ERROR);
         }
@@ -3933,7 +3934,7 @@ public class WriteCardServiceImpl implements WriteCardService {
         JSONObject sectorJson = new JSONObject();
         sectorJson.put("sector", dataSector);
         sectorJson.put("data", cmdList);
-        sectorJson.put("sector_pwd", CardWriteConfigUtil.resolveCardSectorPwd(store));
+        sectorJson.put("sector_pwd", cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, dataSector));
 
         JSONArray jsonArray = new JSONArray();
         jsonArray.add(sectorJson);
