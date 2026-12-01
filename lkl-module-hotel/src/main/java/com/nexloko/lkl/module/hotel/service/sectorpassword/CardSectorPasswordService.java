@@ -3,7 +3,6 @@ package com.nexloko.lkl.module.hotel.service.sectorpassword;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.nexloko.lkl.framework.common.biz.system.logger.OperateLogRequestContext;
 import com.nexloko.lkl.framework.common.exception.ErrorCode;
-import cn.hutool.core.util.StrUtil;
 import com.nexloko.lkl.framework.common.exception.ServiceException;
 import com.nexloko.lkl.framework.common.pojo.PageResult;
 import com.nexloko.lkl.framework.security.core.util.SecurityFrameworkUtils;
@@ -43,12 +42,10 @@ import java.time.LocalDateTime;
 /** Tracks store defaults, per-card targets and individually evidenced physical sector changes. */
 @Service
 public class CardSectorPasswordService {
-    static final String LATEST_MODE = "LATEST";
-    private static final String AUTO_WRITE = "CARD_AUTO_KEY_A";
     private static final String CONFIG_WRITE = "CARD_CONFIG_KEY_A";
     private static final String MANUAL_WRITE = "CARD_MANUAL_KEY_A";
     private static final String HISTORY_WRITE = "CARD_HISTORY_KEY_A";
-    private static final List<String> PHYSICAL_SOURCES = Arrays.asList("CARD_KEY_A", AUTO_WRITE, CONFIG_WRITE, MANUAL_WRITE, HISTORY_WRITE, "CARD_VERIFY");
+    private static final List<String> PHYSICAL_SOURCES = Arrays.asList("CARD_KEY_A", CONFIG_WRITE, MANUAL_WRITE, HISTORY_WRITE, "CARD_VERIFY");
 
     @Resource private SingleCardPasswordConfigMapper cardConfigMapper;
     @Resource private StoreMapper storeMapper;
@@ -76,15 +73,11 @@ public class CardSectorPasswordService {
     // All card-key writers lock the store before inspecting history. READ_COMMITTED lets a waiting
     // writer see the preceding commit even if the permission check already read from the database.
     public StoreDO lockStore(Long storeId) {
-        StoreDO store = lockCardStore(storeId);
-        CardWriteConfigUtil.resolveCardSectorPwd(store);
-        return store;
-    }
-
-    StoreDO lockCardStore(Long storeId) {
         requireStoreAccess(storeId);
         StoreDO store = storeMapper.selectCardConfigForUpdate(storeId);
         if (store == null) throw failure(2, "门店不存在");
+        // Never pass an invalid database key to a reader.
+        CardWriteConfigUtil.resolveCardSectorPwd(store);
         return store;
     }
 
@@ -185,13 +178,7 @@ public class CardSectorPasswordService {
         StoreDO store = getAccessibleStore(storeId);
         int sector = requirePhysicalCardSector(store, requestedSector);
         String cardUid = cardNumber == null || cardNumber.trim().isEmpty() ? null : requireCardUid(cardNumber);
-        if (latestOnly && cardUid == null) throw failure(4, "请先读取要更新的卡号");
-        SingleCardPasswordConfigDO latest = null;
-        if (cardUid != null) {
-            LambdaQueryWrapper<SingleCardPasswordConfigDO> query = cardConfigs(storeId, cardUid);
-            if (latestOnly) query.select(SingleCardPasswordConfigDO::getId, SingleCardPasswordConfigDO::getNewPassword);
-            latest = cardConfigMapper.selectOne(query.last("LIMIT 1"));
-        }
+        SingleCardPasswordConfigDO latest = cardUid == null ? null : latestConfig(storeId, cardUid);
         WriteCardPasswordReadContextRespVO result = new WriteCardPasswordReadContextRespVO();
         result.setStoreId(storeId);
         result.setSector(sector);
@@ -199,14 +186,6 @@ public class CardSectorPasswordService {
         if (latest != null) {
             result.setNewPassword(latest.getNewPassword());
             result.setConfigId(latest.getId());
-        }
-        if (latestOnly) {
-            result.setLatestConfigOnly(true);
-            result.setHistoryTruncated(false);
-            result.setNeedsTargetVerification(latest != null);
-            result.setCandidatePasswords(latest == null ? java.util.Collections.emptyList()
-                    : java.util.Collections.singletonList(latest.getNewPassword()));
-            return result;
         }
         if (cardUid != null) {
             CardSectorPasswordLogDO operation = latestPhysicalOperation(storeId, cardUid, sector);
@@ -225,6 +204,12 @@ public class CardSectorPasswordService {
         passwords.add(CardWriteConfigUtil.resolveCardSectorPwd(store));
         addCandidate(passwords, store.getPreCardSectorPwd());
         passwords.add(CardWriteConfigUtil.DEFAULT_CARD_SECTOR_PWD);
+        if (latestOnly) {
+            // Configuration snapshots do not need card or store password history.
+            result.setCandidatePasswords(new ArrayList<>(passwords));
+            result.setHistoryTruncated(false);
+            return result;
+        }
         boolean truncated = false;
         int remainingRows = HISTORY_ROW_BUDGET;
         if (cardUid != null) {
@@ -257,37 +242,6 @@ public class CardSectorPasswordService {
         result.setCandidatePasswords(new ArrayList<>(passwords));
         result.setHistoryTruncated(truncated);
         return result;
-    }
-
-    /** One prior credential for this exact sector. A pending/ambiguous result must never start another write. */
-    private static String transitionKey(SingleCardPasswordConfigDO config, CardSectorPasswordLogDO operation) {
-        String old;
-        if (operation == null) {
-            old = config.getOldPassword();
-        } else if ("SUCCESS".equals(operation.getStatus()) || "SUCCESS_STALE_CONFIG".equals(operation.getStatus())) {
-            old = operation.getNewPassword();
-        } else if (AUTO_WRITE.equals(operation.getSource()) && "CANCELLED".equals(operation.getStatus())) {
-            // No physical command was dispatched. The next session must still authenticate the old key.
-            old = operation.getOldPassword();
-        } else if ("FAILED".equals(operation.getStatus()) && AUTO_WRITE.equals(operation.getSource())
-                && configVersionDigest(config).equals(operation.getTargetDigest())) {
-            // A definitive rejection of this version's write permits retry with that same credential only.
-            old = operation.getOldPassword();
-        } else {
-            if ("PENDING".equals(operation.getStatus()) && (operation.getCreateTime() == null
-                    || operation.getCreateTime().isAfter(LocalDateTime.now().minusMinutes(10)))) {
-                throw failure(4, "该扇区正在改密，请先完成结果回传");
-            }
-            if ("UNKNOWN".equals(operation.getStatus()) || "PENDING".equals(operation.getStatus())) {
-                throw failure(4, "上次改密结果待核对，请先确认该扇区的写入结果");
-            }
-            return null;
-        }
-        return old != null && old.matches("(?i)[0-9a-f]{12}") ? old.toUpperCase(Locale.ROOT) : null;
-    }
-
-    private static String configVersionDigest(SingleCardPasswordConfigDO config) {
-        return digest(config.getId() + ":" + config.getNewPassword());
     }
 
     private static boolean addHistoryCandidates(Set<String> passwords, List<CardSectorPasswordLogDO> history, int rowLimit) {
@@ -399,22 +353,17 @@ public class CardSectorPasswordService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
-        boolean latestOnly = LATEST_MODE.equals(req.getTargetMode());
-        StoreDO store = latestOnly ? lockCardStore(req.getStoreId()) : lockStore(req.getStoreId());
+        StoreDO store = lockStore(req.getStoreId());
         int sector = requirePhysicalCardSector(store, req.getSector());
         WriteCardDO reader = resolveReader(req);
         String evidenceMode = normalizeEvidenceMode(req.getEvidenceMode());
         if (LEGACY_EVIDENCE.equals(evidenceMode) && !isLegacyReaderEnabled(reader.getDeviceMac())) {
             throw failure(11, "该已注册发卡器未启用兼容认证读回模式");
         }
+        String oldPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
         String cardNumber = requireCardUid(req.getCardNumber());
         String source;
         String newPassword;
-        if (!latestOnly && (req.getOldPassword() == null || req.getOldPassword().trim().isEmpty())) {
-            throw failure(4, "请提供本次改密的旧密码");
-        }
-        String oldPassword = latestOnly ? null : CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
-        String versionDigest = null;
         if ("MANUAL".equals(req.getTargetMode())) {
             if (req.getConfigId() != null || req.getExpectedNewPassword() == null) {
                 throw failure(4, "请明确输入本次手动目标密码");
@@ -422,7 +371,7 @@ public class CardSectorPasswordService {
             source = MANUAL_WRITE;
             newPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedNewPassword());
         } else {
-            SingleCardPasswordConfigDO config = latestOnly || req.getConfigId() == null
+            SingleCardPasswordConfigDO config = req.getConfigId() == null
                     ? latestConfig(store.getId(), cardNumber)
                     : cardConfigMapper.selectOne(cardConfigs(store.getId(), cardNumber)
                             .eq(SingleCardPasswordConfigDO::getId, req.getConfigId()));
@@ -432,20 +381,6 @@ public class CardSectorPasswordService {
             if (req.getExpectedNewPassword() == null
                     || !newPassword.equals(CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedNewPassword()))) {
                 throw failure(4, "当前卡片目标密码已变化，请重新读卡后重试");
-            }
-            if (latestOnly) {
-                if (req.getConfigId() == null || !req.getConfigId().equals(config.getId())) {
-                    throw failure(4, "本卡配置版本已变化，请重新读卡");
-                }
-                oldPassword = transitionKey(config, latestPhysicalOperation(store.getId(), cardNumber, sector));
-                if (oldPassword == null || oldPassword.equalsIgnoreCase(newPassword)) {
-                    throw failure(14, "最新目标密码未通过认证，当前卡片没有可用于此扇区的已知旧密码");
-                }
-                if (req.getOldPassword() != null && !oldPassword.equalsIgnoreCase(req.getOldPassword())) {
-                    throw failure(4, "本次提交的旧密码与当前扇区记录不符，请重新读卡");
-                }
-                source = AUTO_WRITE;
-                versionDigest = configVersionDigest(config);
             }
         }
         if (oldPassword.equals(newPassword)) throw failure(9, "当前扇区已经使用目标密码");
@@ -469,7 +404,7 @@ public class CardSectorPasswordService {
         entry.setOperationId(UUID.randomUUID().toString());
         entry.setCommandId(commandId);
         entry.setEvidenceMode(evidenceMode);
-        entry.setTargetDigest(versionDigest == null ? digest(newPassword) : versionDigest);
+        entry.setTargetDigest(digest(newPassword));
         entry.setStatus("PENDING");
         entry.setMessage("已生成改密参数，等待支持A203的本地驱动和实体卡回执");
         cardSectorPasswordLogMapper.insert(entry);
@@ -491,18 +426,15 @@ public class CardSectorPasswordService {
     /** Validate device frame identity and checksum independently, then require the driver readback evidence. */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WriteCardPasswordResultRespVO recordCardResult(WriteCardPasswordResultReqVO req) {
-        StoreDO current = lockCardStore(req.getStoreId());
+        StoreDO current = lockStore(req.getStoreId());
         CardSectorPasswordLogDO entry = cardSectorPasswordLogMapper.selectOperationForUpdate(req.getStoreId(), req.getOperationId());
-        if (entry == null || !Arrays.asList("CARD_KEY_A", AUTO_WRITE, CONFIG_WRITE, HISTORY_WRITE, MANUAL_WRITE).contains(entry.getSource())) throw failure(5, "改密操作不存在，请重新发起");
+        if (entry == null || !Arrays.asList("CARD_KEY_A", CONFIG_WRITE, HISTORY_WRITE, MANUAL_WRITE).contains(entry.getSource())) throw failure(5, "改密操作不存在，请重新发起");
         if (!Objects.equals(entry.getOperatorId(), SecurityFrameworkUtils.getLoginUserId())) {
             throw failure(1, "只能上报本人发起的改密操作");
         }
         String evidenceMode = normalizeEvidenceMode(entry.getEvidenceMode());
         if (!evidenceMode.equals(normalizeEvidenceMode(req.getEvidenceMode()))) {
             throw failure(12, "上报证据模式与本次准备操作不一致，禁止降级或覆盖");
-        }
-        if (Boolean.TRUE.equals(req.getCancelledBeforeDispatch())) {
-            return cancelUndispatched(entry, req);
         }
         String response = normalizeFrame(req.getResponseHex());
         String issuerResponse = normalizeFrame(req.getIssuerResponseHex());
@@ -565,10 +497,9 @@ public class CardSectorPasswordService {
                     ? "兼容认证读回验证通过：同设备同卡同扇区、旧新密码认证及48字节内容保持；当前固件CRC规则未确认"
                     : "驱动确认USB CRC有效，A203回执匹配且新密码认证读回同一张卡同一扇区成功";
             boolean stale = false;
-            if (AUTO_WRITE.equals(entry.getSource()) || CONFIG_WRITE.equals(entry.getSource())) {
+            if (CONFIG_WRITE.equals(entry.getSource())) {
                 SingleCardPasswordConfigDO config = latestConfig(entry.getStoreId(), entry.getCardNumber());
-                stale = config == null || !Objects.equals(entry.getTargetDigest(),
-                        AUTO_WRITE.equals(entry.getSource()) ? configVersionDigest(config) : digest(config.getNewPassword()));
+                stale = config == null || !Objects.equals(entry.getTargetDigest(), digest(config.getNewPassword()));
             } else if ("CARD_KEY_A".equals(entry.getSource())) {
                 // A legacy operation started before the upgrade used the store default as its target.
                 stale = !Objects.equals(entry.getTargetDigest(), digest(CardWriteConfigUtil.resolveCardSectorPwd(current)));
@@ -583,27 +514,6 @@ public class CardSectorPasswordService {
         entry.setResponseDigest(evidenceDigest);
         cardSectorPasswordLogMapper.updateById(entry);
         OperateLogRequestContext.describe(status, message);
-        return resultOf(entry);
-    }
-
-    private WriteCardPasswordResultRespVO cancelUndispatched(CardSectorPasswordLogDO entry, WriteCardPasswordResultReqVO req) {
-        if (!AUTO_WRITE.equals(entry.getSource()) || StrUtil.isNotBlank(req.getResponseHex())
-                || StrUtil.isNotBlank(req.getIssuerResponseHex()) || StrUtil.isNotBlank(req.getOldPasswordReadResponseHex())
-                || StrUtil.isNotBlank(req.getNewPasswordReadResponseHex()) || StrUtil.isNotBlank(req.getVerifiedCardUid())
-                || req.getVerifiedSector() != null || Boolean.TRUE.equals(req.getDriverCrcVerified())
-                || Boolean.TRUE.equals(req.getNewPasswordReadVerified())) {
-            throw failure(6, "只有尚未发送给发卡器且无设备回执的自动改密才能取消");
-        }
-        String receipt = digest(entry.getOperationId() + ":CANCELLED_BEFORE_DISPATCH");
-        if ("CANCELLED".equals(entry.getStatus()) && receipt.equals(entry.getResponseDigest())) return resultOf(entry);
-        if (!"PENDING".equals(entry.getStatus()) || StrUtil.isNotBlank(entry.getResponseDigest())) {
-            throw failure(6, "操作已有结果，不能取消");
-        }
-        entry.setStatus("CANCELLED");
-        entry.setMessage("客户端在发送改密指令前已取消");
-        entry.setResponseDigest(receipt);
-        if (cardSectorPasswordLogMapper.updateById(entry) != 1) throw failure(8, "保存取消结果失败");
-        OperateLogRequestContext.describe(entry.getStatus(), entry.getMessage());
         return resultOf(entry);
     }
 
@@ -636,7 +546,7 @@ public class CardSectorPasswordService {
             if (req.getCardNumber() != null) query.eq(CardSectorPasswordLogDO::getCardNumber, requireCardUid(req.getCardNumber()));
         } else {
             // Retain the store audit view, including its existing legacy physical records.
-            query.notIn(CardSectorPasswordLogDO::getSource, AUTO_WRITE, CONFIG_WRITE, HISTORY_WRITE, MANUAL_WRITE, "CARD_VERIFY", "CARD_VERIFY_PROBE");
+            query.notIn(CardSectorPasswordLogDO::getSource, CONFIG_WRITE, HISTORY_WRITE, MANUAL_WRITE, "CARD_VERIFY", "CARD_VERIFY_PROBE");
         }
         // Match the displayed timeout state when filtering for UNKNOWN/PENDING.
         LocalDateTime cutoff = LocalDateTime.now().minusMinutes(10);

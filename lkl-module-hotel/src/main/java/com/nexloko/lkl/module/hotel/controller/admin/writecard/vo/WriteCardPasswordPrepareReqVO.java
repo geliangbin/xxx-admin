@@ -7,8 +7,8 @@ import javax.validation.constraints.Pattern;
 
 @Data
 public class WriteCardPasswordPrepareReqVO {
-    /** LATEST requires the current configId for automatic verification and writes. */
-    @Pattern(regexp = "CONFIG|MANUAL|LATEST")
+    /** Default to the current card's saved target. MANUAL is an explicit override for this operation. */
+    @Pattern(regexp = "CONFIG|MANUAL")
     private String targetMode;
     @javax.validation.constraints.Positive private Long configId;
 
@@ -25,15 +25,9 @@ public class WriteCardPasswordPrepareReqVO {
     @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "目标密码必须为12位HEX")
     @lombok.ToString.Exclude
     private String expectedNewPassword;
-    @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片旧密码必须为12位HEX")
+    @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片旧密码必须为12位HEX")
     @lombok.ToString.Exclude
     private String oldPassword;
     @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为协议定义的6字节HEX")
     private String cardNumber;
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    @javax.validation.constraints.AssertTrue(message = "请提供本次改密的旧密码")
-    public boolean isOldPasswordProvided() {
-        return "LATEST".equals(targetMode) || (oldPassword != null && !oldPassword.trim().isEmpty());
-    }
 }

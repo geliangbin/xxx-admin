@@ -33,7 +33,7 @@ class CardKeyVerificationServiceTest {
         StoreDO store = new StoreDO();
         store.setId(9L);
         store.setCardSector(5);
-        when(passwords.lockCardStore(9L)).thenReturn(store);
+        when(passwords.lockStore(9L)).thenReturn(store);
         config.setId(11L);
         config.setNewPassword(KEY);
         when(passwords.latestConfig(9L, UID)).thenReturn(config);
@@ -108,26 +108,5 @@ class CardKeyVerificationServiceTest {
         int sum = 0;
         for (int i = 0; i < 126; i += 2) sum += Integer.parseInt(body.substring(i, i + 2), 16);
         return body.toString() + String.format(Locale.ROOT, "%02X", sum & 255);
-    }
-
-    @Test void automaticCheckAlwaysChallengesEvenPreviouslyConfirmedSameTarget() {
-        CardSectorPasswordLogDO confirmed = new CardSectorPasswordLogDO();
-        confirmed.setId(222L);
-        confirmed.setStatus("SUCCESS");
-        confirmed.setNewPassword(KEY);
-        when(passwords.latestPhysicalOperation(9L, UID, 5)).thenReturn(confirmed);
-        WriteCardPasswordPrepareReqVO req = new WriteCardPasswordPrepareReqVO();
-        req.setStoreId(9L);
-        req.setSector(5);
-        req.setCardNumber(UID);
-        req.setTargetMode("LATEST");
-        req.setConfigId(10L);
-        req.setExpectedNewPassword(KEY);
-        assertThrows(ServiceException.class, () -> service.prepare(req));
-        req.setConfigId(config.getId());
-        WriteCardPasswordPrepareRespVO fresh = service.prepare(req);
-        assertNotNull(fresh.getCommandId());
-        assertNotNull(fresh.getOperationId());
-        assertNotEquals(receipt.getOperationId(), fresh.getOperationId());
     }
 }

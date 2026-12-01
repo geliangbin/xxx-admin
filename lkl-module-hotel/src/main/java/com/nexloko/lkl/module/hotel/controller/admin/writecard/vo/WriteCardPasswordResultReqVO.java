@@ -7,8 +7,6 @@ import javax.validation.constraints.Size;
 
 @Data
 public class WriteCardPasswordResultReqVO {
-    /** The requesting client discarded a prepared operation before invoking the reader. */
-    private Boolean cancelledBeforeDispatch;
     @NotNull private Long storeId;
     @NotBlank @Size(max = 36) private String operationId;
     @Size(max = 128) private String responseHex;

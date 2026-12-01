@@ -32,7 +32,7 @@ public class CardKeyVerificationService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
-        StoreDO store = passwords.lockCardStore(req.getStoreId());
+        StoreDO store = passwords.lockStore(req.getStoreId());
         String uid = requireCardUid(req.getCardNumber());
         int sector = requirePhysicalCardSector(store, req.getSector());
         WriteCardDO reader = passwords.resolveReader(req);
@@ -41,9 +41,7 @@ public class CardKeyVerificationService {
             throw failure(11, "该发卡器未启用兼容核验模式");
         }
         SingleCardPasswordConfigDO config = passwords.latestConfig(store.getId(), uid);
-        boolean latestOnly = LATEST_MODE.equals(req.getTargetMode());
-        if (config == null || !config.getNewPassword().equalsIgnoreCase(req.getExpectedNewPassword())
-                || (latestOnly && (req.getConfigId() == null || !req.getConfigId().equals(config.getId())))) {
+        if (config == null || !config.getNewPassword().equalsIgnoreCase(req.getExpectedNewPassword())) {
             throw failure(4, "当前卡片的目标配置已变化，请重新读卡");
         }
         CardSectorPasswordLogDO latest = passwords.latestPhysicalOperation(store.getId(), uid, sector);
@@ -56,7 +54,7 @@ public class CardKeyVerificationService {
                     latest.getCreateTime().isAfter(LocalDateTime.now().minusMinutes(10)))) {
                 throw failure(4, "当前扇区有改密操作在进行，请先完成结果回传");
             }
-            if (!latestOnly && ("SUCCESS".equals(latest.getStatus()) || "SUCCESS_STALE_CONFIG".equals(latest.getStatus())) &&
+            if (("SUCCESS".equals(latest.getStatus()) || "SUCCESS_STALE_CONFIG".equals(latest.getStatus())) &&
                     config.getNewPassword().equals(latest.getNewPassword())) {
                 return result;
             }
@@ -86,7 +84,7 @@ public class CardKeyVerificationService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean confirm(WriteCardPasswordResultReqVO req) {
-        StoreDO store = passwords.lockCardStore(req.getStoreId());
+        StoreDO store = passwords.lockStore(req.getStoreId());
         CardSectorPasswordLogDO entry = logs.selectOperationForUpdate(store.getId(), req.getOperationId());
         if (entry == null || (!PROBE.equals(entry.getSource()) && !VERIFIED.equals(entry.getSource())) ||
                 !Objects.equals(entry.getOperatorId(), SecurityFrameworkUtils.getLoginUserId())) {
