@@ -26,7 +26,8 @@ public class CardAnalysisReqVO {
     @Schema(description = "门锁刷卡日志 cmd。日志扇区读取失败时可省略")
     private String cmd;
 
-    @Schema(description = "实体卡分析时提供卡片内容 cmd1。仅按卡号查询门店制卡记录时省略 cmd 和 cmd1")
+    @Schema(description = "卡片内容指令 cmd1", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank(message = "未收到卡片的门锁数据，请将卡片放稳后重新分析")
     private String cmd1;
 
 }

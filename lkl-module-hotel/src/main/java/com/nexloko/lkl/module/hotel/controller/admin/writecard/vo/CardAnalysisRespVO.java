@@ -12,15 +12,6 @@ import java.time.LocalDateTime;
 @Data
 public class CardAnalysisRespVO {
 
-    @Schema(description = "分析来源。ISSUANCE_RECORD 表示读卡器识别卡号后查询门店制卡记录")
-    private String analysisSource;
-
-    @Schema(description = "按卡号查询时，当前门店是否存在制卡记录")
-    private Boolean recordFound;
-
-    @Schema(description = "制卡记录登记的开门权限")
-    private String permission;
-
     @Schema(description = "门店ID", example = "36")
     private Long storeId;
 
