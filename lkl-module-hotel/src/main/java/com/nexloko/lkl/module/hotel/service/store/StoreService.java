@@ -82,11 +82,7 @@ public interface StoreService {
     /**
      * 获得门店写卡配置。
      */
-    default StoreCardConfigRespVO getStoreCardConfig(Long storeId) {
-        return getStoreCardConfig(storeId, null);
-    }
-
-    StoreCardConfigRespVO getStoreCardConfig(Long storeId, String cardNumber);
+    StoreCardConfigRespVO getStoreCardConfig(Long storeId);
 
     /**
      * 更新门店写卡配置。
