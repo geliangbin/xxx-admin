@@ -14,11 +14,11 @@ public class WriteCardPasswordLogPageReqVO extends PageParam {
     private String cardNumber;
 
     @NotNull private Long storeId;
-    @Pattern(regexp = "|STORE_CONFIG|STORE_CARD_CONFIG|READER_CONFIG|CARD_KEY_A|CARD_CONFIG_KEY_A|CARD_MANUAL_KEY_A|CARD_HISTORY_KEY_A|CARD_VERIFY")
+    @Pattern(regexp = "|STORE_CONFIG|STORE_CARD_CONFIG|READER_CONFIG|CARD_KEY_A|CARD_CONFIG_KEY_A|CARD_MANUAL_KEY_A|CARD_HISTORY_KEY_A|CARD_AUTO_KEY_A|CARD_VERIFY")
     private String source;
     private Long operatorId;
     @Size(max = 100) private String operatorName;
-    @Pattern(regexp = "|SUCCESS|PENDING|FAILED|UNKNOWN|SUCCESS_STALE_CONFIG")
+    @Pattern(regexp = "|SUCCESS|PENDING|FAILED|UNKNOWN|CANCELLED|SUCCESS_STALE_CONFIG")
     private String status;
     @Size(max = 2)
     @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")

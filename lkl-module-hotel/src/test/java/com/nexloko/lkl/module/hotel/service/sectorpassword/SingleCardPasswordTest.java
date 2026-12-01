@@ -40,6 +40,7 @@ class SingleCardPasswordTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "unit-test");
         assistant.setCurrentNamespace("card-password-unit-test");
         TableInfoHelper.initTableInfo(assistant, CardSectorPasswordLogDO.class);
+        TableInfoHelper.initTableInfo(assistant, SingleCardPasswordConfigDO.class);
     }
 
     @BeforeEach
@@ -165,5 +166,144 @@ class SingleCardPasswordTest {
         assertThrows(ServiceException.class, () -> service.updateFromReader(configRequest()));
         assertThrows(ServiceException.class, () -> service.getCardConfig(1L, UID));
         verifyNoInteractions(configs, physical, stores);
+    }
+
+    private SingleCardPasswordConfigDO latestConfig(String old) {
+        SingleCardPasswordConfigDO config = new SingleCardPasswordConfigDO();
+        config.setId(19L);
+        config.setNewPassword(TARGET);
+        config.setOldPassword(old);
+        when(configs.selectOne(any())).thenReturn(config);
+        return config;
+    }
+
+    private WriteCardPasswordPrepareReqVO automaticRequest() {
+        WriteCardPasswordPrepareReqVO req = writeRequest();
+        req.setTargetMode("LATEST");
+        req.setOldPassword(null);
+        req.setConfigId(19L);
+        return req;
+    }
+
+    @Test
+    void latestContextReturnsOnlyTheLatestTargetAndNeverReadsPhysicalOrConfigHistory() {
+        latestConfig("101010101010");
+        WriteCardPasswordReadContextRespVO context = service.readContext(1L, UID, 5, true);
+        assertEquals(Boolean.TRUE, context.getLatestConfigOnly());
+        assertEquals(java.util.List.of(TARGET), context.getCandidatePasswords());
+        assertEquals(19L, context.getConfigId());
+        verify(configs, never()).selectList(any());
+        verifyNoInteractions(physical);
+    }
+
+    @Test
+    void missingOldKeyAmbiguousWriteAndActiveReservationCannotStartAnotherWrite() {
+        SingleCardPasswordConfigDO config = latestConfig(null);
+        WriteCardPasswordPrepareReqVO req = automaticRequest();
+        assertEquals(1_002_098_614, assertThrows(ServiceException.class, () -> service.prepare(req)).getCode());
+        config.setOldPassword("101010101010");
+        CardSectorPasswordLogDO last = new CardSectorPasswordLogDO();
+        last.setStatus("UNKNOWN");
+        when(physical.selectOne(any())).thenReturn(last);
+        assertNotEquals(1_002_098_614, assertThrows(ServiceException.class, () -> service.prepare(req)).getCode());
+        last.setStatus("PENDING");
+        last.setCreateTime(java.time.LocalDateTime.now());
+        assertThrows(ServiceException.class, () -> service.prepare(req));
+        last.setCreateTime(java.time.LocalDateTime.now().minusDays(1));
+        assertThrows(ServiceException.class, () -> service.prepare(req));
+        verify(physical, never()).insert(any(CardSectorPasswordLogDO.class));
+    }
+
+    @Test
+    void definitiveFailureOnlyReusesTheCredentialApprovedForThisExactVersion() {
+        latestConfig("111111111111");
+        CardSectorPasswordLogDO last = new CardSectorPasswordLogDO();
+        last.setSource("CARD_AUTO_KEY_A");
+        last.setStatus("FAILED");
+        last.setOldPassword("121212121212");
+        last.setTargetDigest(CardSectorPasswordService.digest("19:" + TARGET));
+        when(physical.selectOne(any())).thenReturn(last, null);
+        assertEquals(last.getOldPassword(), service.prepare(automaticRequest()).getOldPassword());
+        last.setTargetDigest(CardSectorPasswordService.digest("18:" + TARGET));
+        when(physical.selectOne(any())).thenReturn(last);
+        assertThrows(ServiceException.class, () -> service.prepare(automaticRequest()));
+    }
+
+    @Test
+    void automaticPrepareUsesTheLastConfirmedKeyForThatSectorBeforeTheConfigRowsOldKey() {
+        latestConfig("101010101010");
+        CardSectorPasswordLogDO last = new CardSectorPasswordLogDO();
+        last.setStatus("SUCCESS_STALE_CONFIG");
+        last.setNewPassword("121212121212");
+        when(physical.selectOne(any())).thenReturn(last, null);
+        assertEquals(last.getNewPassword(), service.prepare(automaticRequest()).getOldPassword());
+        last.setNewPassword(TARGET);
+        when(physical.selectOne(any())).thenReturn(last);
+        assertThrows(ServiceException.class, () -> service.prepare(automaticRequest()));
+    }
+
+    @Test
+    void cancellationIsIdempotentOnlyForThePreparingOperatorBeforeDispatch() {
+        latestConfig("101010101010");
+        WriteCardPasswordPrepareRespVO prepared = service.prepare(automaticRequest());
+        ArgumentCaptor<CardSectorPasswordLogDO> logged = ArgumentCaptor.forClass(CardSectorPasswordLogDO.class);
+        verify(physical).insert(logged.capture());
+        CardSectorPasswordLogDO entry = logged.getValue();
+        when(physical.selectOperationForUpdate(1L, prepared.getOperationId())).thenReturn(entry);
+        when(physical.updateById(entry)).thenReturn(1);
+        WriteCardPasswordResultReqVO req = new WriteCardPasswordResultReqVO();
+        req.setStoreId(1L);
+        req.setOperationId(prepared.getOperationId());
+        req.setCancelledBeforeDispatch(true);
+        entry.setOperatorId(8L);
+        assertThrows(ServiceException.class, () -> service.recordCardResult(req));
+        entry.setOperatorId(7L);
+        req.setResponseHex("01");
+        assertThrows(ServiceException.class, () -> service.recordCardResult(req));
+        req.setResponseHex(null);
+        entry.setStatus("UNKNOWN");
+        assertThrows(ServiceException.class, () -> service.recordCardResult(req));
+        entry.setStatus("PENDING");
+        assertEquals("CANCELLED", service.recordCardResult(req).getStatus());
+        assertEquals("CANCELLED", service.recordCardResult(req).getStatus());
+        verify(physical, times(1)).updateById(entry);
+        req.setCancelledBeforeDispatch(false);
+        assertThrows(ServiceException.class, () -> service.recordCardResult(req));
+        when(physical.selectOne(any())).thenReturn(entry, null);
+        assertEquals(prepared.getOldPassword(), service.prepare(automaticRequest()).getOldPassword());
+    }
+
+    @Test
+    void missingOldKeyInLegacyRequestNeverDefaultsToAFactoryPassword() {
+        WriteCardPasswordPrepareReqVO req = writeRequest();
+        req.setOldPassword(null);
+        assertFalse(req.isOldPasswordProvided());
+        assertThrows(ServiceException.class, () -> service.prepare(req));
+        verify(physical, never()).insert(any(CardSectorPasswordLogDO.class));
+    }
+
+    @Test
+    void automaticPrepareRechecksLatestVersionAndTransitionKeyUnderLock() {
+        String old = "101010101010";
+        store.setCardSectorPwd("invalid-unrelated-store-default");
+        SingleCardPasswordConfigDO config = latestConfig(old);
+        WriteCardPasswordPrepareReqVO req = writeRequest();
+        req.setTargetMode("LATEST");
+        req.setOldPassword(old);
+        req.setConfigId(18L);
+        assertThrows(ServiceException.class, () -> service.prepare(req));
+        req.setConfigId(config.getId());
+        req.setOldPassword("121212121212");
+        assertThrows(ServiceException.class, () -> service.prepare(req));
+        verify(physical, never()).insert(any(CardSectorPasswordLogDO.class));
+        req.setOldPassword(null);
+        WriteCardPasswordPrepareRespVO command = service.prepare(req);
+        assertEquals(old, command.getOldPassword());
+        assertEquals(TARGET, command.getNewPassword());
+        ArgumentCaptor<CardSectorPasswordLogDO> logged = ArgumentCaptor.forClass(CardSectorPasswordLogDO.class);
+        verify(physical).insert(logged.capture());
+        assertEquals(CardSectorPasswordService.digest("19:" + TARGET), logged.getValue().getTargetDigest());
+        assertEquals("CARD_AUTO_KEY_A", logged.getValue().getSource());
+        assertEquals("PENDING", logged.getValue().getStatus());
     }
 }
