@@ -8,7 +8,8 @@ import javax.validation.constraints.Pattern;
 @Data
 public class WriteCardPasswordPrepareReqVO {
     /** LATEST requires the current configId for automatic verification and writes. */
-    private String targetMode = "LATEST";
+    @Pattern(regexp = "CONFIG|MANUAL|LATEST")
+    private String targetMode;
     @javax.validation.constraints.Positive private Long configId;
 
     /** Existing callers may pass id; room-status callers may instead pass deviceMac. */
@@ -30,4 +31,9 @@ public class WriteCardPasswordPrepareReqVO {
     @NotBlank @Pattern(regexp = "(?i)[0-9a-f]{12}", message = "卡片UID必须为协议定义的6字节HEX")
     private String cardNumber;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @javax.validation.constraints.AssertTrue(message = "请提供本次改密的旧密码")
+    public boolean isOldPasswordProvided() {
+        return "LATEST".equals(targetMode) || (oldPassword != null && !oldPassword.trim().isEmpty());
+    }
 }

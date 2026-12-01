@@ -376,7 +376,7 @@ public class CardSectorPasswordService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void updateFromReader(WriteCardSectorPasswordReqVO req) {
-        StoreDO store = lockCardStore(req.getStoreId());
+        StoreDO store = lockStore(req.getStoreId());
         requirePhysicalCardSector(store, CARD_DATA_SECTOR);
         String uid = requireCardUid(req.getCardNumber());
         SingleCardPasswordConfigDO previous = latestConfig(store.getId(), uid);
@@ -399,8 +399,8 @@ public class CardSectorPasswordService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
-        requireLatestMode(req);
-        StoreDO store = lockCardStore(req.getStoreId());
+        boolean latestOnly = LATEST_MODE.equals(req.getTargetMode());
+        StoreDO store = latestOnly ? lockCardStore(req.getStoreId()) : lockStore(req.getStoreId());
         int sector = requirePhysicalCardSector(store, req.getSector());
         WriteCardDO reader = resolveReader(req);
         String evidenceMode = normalizeEvidenceMode(req.getEvidenceMode());
@@ -408,22 +408,47 @@ public class CardSectorPasswordService {
             throw failure(11, "该已注册发卡器未启用兼容认证读回模式");
         }
         String cardNumber = requireCardUid(req.getCardNumber());
-        SingleCardPasswordConfigDO config = latestConfig(store.getId(), cardNumber);
-        if (config == null) throw failure(4, "当前卡片没有对应的目标密码配置");
-        String newPassword = config.getNewPassword();
-        if (!Objects.equals(req.getConfigId(), config.getId()) || req.getExpectedNewPassword() == null
-                || !newPassword.equals(CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedNewPassword()))) {
-            throw failure(4, "本卡最新目标配置已变化，请重新读卡后重试");
+        String source;
+        String newPassword;
+        if (!latestOnly && (req.getOldPassword() == null || req.getOldPassword().trim().isEmpty())) {
+            throw failure(4, "请提供本次改密的旧密码");
         }
-        String oldPassword = transitionKey(config, latestPhysicalOperation(store.getId(), cardNumber, sector));
-        if (oldPassword == null || oldPassword.equalsIgnoreCase(newPassword)) {
-            throw failure(14, "最新目标密码未通过认证，当前卡片没有可用于此扇区的已知旧密码");
+        String oldPassword = latestOnly ? null : CardWriteConfigUtil.normalizeSectorPwd(req.getOldPassword());
+        String versionDigest = null;
+        if ("MANUAL".equals(req.getTargetMode())) {
+            if (req.getConfigId() != null || req.getExpectedNewPassword() == null) {
+                throw failure(4, "请明确输入本次手动目标密码");
+            }
+            source = MANUAL_WRITE;
+            newPassword = CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedNewPassword());
+        } else {
+            SingleCardPasswordConfigDO config = latestOnly || req.getConfigId() == null
+                    ? latestConfig(store.getId(), cardNumber)
+                    : cardConfigMapper.selectOne(cardConfigs(store.getId(), cardNumber)
+                            .eq(SingleCardPasswordConfigDO::getId, req.getConfigId()));
+            if (config == null) throw failure(4, "当前卡片没有对应的目标密码配置");
+            newPassword = config.getNewPassword();
+            source = req.getConfigId() == null ? CONFIG_WRITE : HISTORY_WRITE;
+            if (req.getExpectedNewPassword() == null
+                    || !newPassword.equals(CardWriteConfigUtil.normalizeSectorPwd(req.getExpectedNewPassword()))) {
+                throw failure(4, "当前卡片目标密码已变化，请重新读卡后重试");
+            }
+            if (latestOnly) {
+                if (req.getConfigId() == null || !req.getConfigId().equals(config.getId())) {
+                    throw failure(4, "本卡配置版本已变化，请重新读卡");
+                }
+                oldPassword = transitionKey(config, latestPhysicalOperation(store.getId(), cardNumber, sector));
+                if (oldPassword == null || oldPassword.equalsIgnoreCase(newPassword)) {
+                    throw failure(14, "最新目标密码未通过认证，当前卡片没有可用于此扇区的已知旧密码");
+                }
+                if (req.getOldPassword() != null && !oldPassword.equalsIgnoreCase(req.getOldPassword())) {
+                    throw failure(4, "本次提交的旧密码与当前扇区记录不符，请重新读卡");
+                }
+                source = AUTO_WRITE;
+                versionDigest = configVersionDigest(config);
+            }
         }
-        if (req.getOldPassword() != null && !oldPassword.equalsIgnoreCase(req.getOldPassword())) {
-            throw failure(4, "本次提交的旧密码与当前扇区记录不符，请重新读卡");
-        }
-        String source = AUTO_WRITE;
-        String versionDigest = configVersionDigest(config);
+        if (oldPassword.equals(newPassword)) throw failure(9, "当前扇区已经使用目标密码");
         CardSectorPasswordLogDO active = cardSectorPasswordLogMapper.selectOne(new LambdaQueryWrapper<CardSectorPasswordLogDO>()
                 .select(CardSectorPasswordLogDO::getId)
                 .eq(CardSectorPasswordLogDO::getStoreId, store.getId())
@@ -444,7 +469,7 @@ public class CardSectorPasswordService {
         entry.setOperationId(UUID.randomUUID().toString());
         entry.setCommandId(commandId);
         entry.setEvidenceMode(evidenceMode);
-        entry.setTargetDigest(versionDigest);
+        entry.setTargetDigest(versionDigest == null ? digest(newPassword) : versionDigest);
         entry.setStatus("PENDING");
         entry.setMessage("已生成改密参数，等待支持A203的本地驱动和实体卡回执");
         cardSectorPasswordLogMapper.insert(entry);
@@ -681,14 +706,6 @@ public class CardSectorPasswordService {
             throw failure(7, "未读取到有效实体卡UID，请重新放卡读卡");
         }
         return uid;
-    }
-
-    /** New sessions can never use manually supplied targets or a historical config row. */
-    static void requireLatestMode(WriteCardPasswordPrepareReqVO req) {
-        if (req.getTargetMode() != null && !req.getTargetMode().isEmpty() && !LATEST_MODE.equals(req.getTargetMode())) {
-            throw new ServiceException(com.nexloko.lkl.module.hotel.enums.ErrorCodeConstants.CARD_PASSWORD_LATEST_REQUIRED);
-        }
-        req.setTargetMode(LATEST_MODE);
     }
 
     static String normalizeEvidenceMode(String value) {

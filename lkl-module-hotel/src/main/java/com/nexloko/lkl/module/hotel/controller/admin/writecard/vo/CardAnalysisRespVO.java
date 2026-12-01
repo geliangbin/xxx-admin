@@ -72,14 +72,8 @@ public class CardAnalysisRespVO {
     @Schema(description = "卡片分析综合提示")
     private String analysisWarning;
 
-    @Schema(description = "分析提示对应的统一业务码")
-    private Integer analysisWarningCode;
-
     @Schema(description = "门锁刷卡日志缺失或无法解析的提示")
     private String logAnalysisWarning;
-
-    @Schema(description = "日志提示对应的统一业务码")
-    private Integer logAnalysisWarningCode;
 
     @Schema(description = "退房时间")
     private String endTime;

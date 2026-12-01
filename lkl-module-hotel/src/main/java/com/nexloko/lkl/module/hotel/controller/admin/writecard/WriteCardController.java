@@ -50,17 +50,6 @@ public class WriteCardController {
     @Resource
     private com.nexloko.lkl.module.hotel.service.sectorpassword.CardSectorPasswordService sectorPasswordService;
 
-    @Resource
-    private com.nexloko.lkl.module.hotel.service.writecard.CardClientDiagnosticService diagnosticService;
-
-    @PostMapping("/client-diagnostic")
-    @Operation(summary = "将本地发卡器原因码转换为后台统一业务码和提示")
-    public CommonResult<CardClientDiagnosticRespVO> clientDiagnostic(@Valid @RequestBody CardClientDiagnosticReqVO reqVO) {
-        CardClientDiagnosticRespVO diagnostic = diagnosticService.resolve(reqVO);
-        // 与其他业务异常一致使用顶层 code/msg；页面通过静默请求决定提示位置。
-        return CommonResult.error(diagnostic.getCode(), diagnostic.getMessage());
-    }
-
     @GetMapping("/sector-password")
     @Operation(summary = "读取门店默认配置或指定卡片的目标扇区密码")
     @ApiAccessLog(responseEnable = false)
