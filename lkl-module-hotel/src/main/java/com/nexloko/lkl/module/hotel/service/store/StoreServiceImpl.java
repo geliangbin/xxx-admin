@@ -478,6 +478,8 @@ public class StoreServiceImpl implements StoreService {
         validateCurrentUserCanAccessStore(storeId);
         StoreCardConfigRespVO config = buildStoreCardConfigRespVO(store);
         if (cardNumber != null) {
+            // 保留本次查询的门店默认密码，再填入该卡各扇区的认证密码。
+            config.setStoreSectorPwd(config.getCardSectorPwd());
             int sector = config.getCardSector();
             config.setCardSectorPwd(cardSectorPasswordService.resolveAppliedPassword(store, cardNumber, sector));
             if (sector < 15) {
