@@ -52,6 +52,7 @@ class CardKeyVerificationServiceTest {
         request.setCardNumber(UID);
         request.setDeviceMac(MAC);
         request.setExpectedNewPassword(KEY);
+        request.setConfigId(config.getId());
         WriteCardPasswordPrepareRespVO session = service.prepare(request);
         when(logs.selectOperationForUpdate(9L, session.getOperationId())).thenReturn(probe);
         when(logs.updateById(probe)).thenReturn(1);

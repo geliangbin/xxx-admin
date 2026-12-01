@@ -32,6 +32,7 @@ public class CardKeyVerificationService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WriteCardPasswordPrepareRespVO prepare(WriteCardPasswordPrepareReqVO req) {
+        requireLatestMode(req);
         StoreDO store = passwords.lockCardStore(req.getStoreId());
         String uid = requireCardUid(req.getCardNumber());
         int sector = requirePhysicalCardSector(store, req.getSector());

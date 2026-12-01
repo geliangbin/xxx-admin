@@ -91,6 +91,8 @@ class SingleCardPasswordTest {
 
     @Test
     void firstConfigCreatesOnlyCardHistory() {
+        // 单卡目标保存不依赖、也不修正无关的门店默认密码。
+        store.setCardSectorPwd("invalid-unrelated-store-default");
         service.updateFromReader(configRequest());
         ArgumentCaptor<SingleCardPasswordConfigDO> record = ArgumentCaptor.forClass(SingleCardPasswordConfigDO.class);
         verify(configs).insert(record.capture());
@@ -122,19 +124,29 @@ class SingleCardPasswordTest {
     }
 
     @Test
-    void manualWriteRecordsOnlyRequestedSectorWithoutChangingConfiguredTarget() {
+    void manualAndHistoricalTargetsCannotCreateNewPhysicalWrites() {
         WriteCardPasswordPrepareReqVO req = writeRequest();
-        req.setTargetMode("MANUAL");
-        WriteCardPasswordPrepareRespVO prepared = service.prepare(req);
-        assertEquals(TARGET, prepared.getNewPassword());
-        ArgumentCaptor<CardSectorPasswordLogDO> record = ArgumentCaptor.forClass(CardSectorPasswordLogDO.class);
-        verify(physical).insert(record.capture());
-        assertEquals("CARD_MANUAL_KEY_A", record.getValue().getSource());
-        assertEquals("PENDING", record.getValue().getStatus());
-        assertEquals(UID, record.getValue().getCardNumber());
-        assertEquals(6, record.getValue().getSector());
-        verifyNoInteractions(configs);
-        verify(stores, never()).updateById(any(StoreDO.class));
+        for (String mode : java.util.List.of("MANUAL", "CONFIG", "HISTORY")) {
+            req.setTargetMode(mode);
+            assertEquals(1_002_098_615, assertThrows(ServiceException.class, () -> service.prepare(req)).getCode());
+        }
+        verifyNoInteractions(configs, physical, stores);
+    }
+
+    @Test
+    void legacyOperationCanStillReturnItsResultAfterNewManualWritesAreDisabled() {
+        CardSectorPasswordLogDO entry = new CardSectorPasswordLogDO();
+        entry.setSource("CARD_MANUAL_KEY_A");
+        entry.setOperatorId(7L);
+        entry.setOperationId("legacy-operation");
+        entry.setStatus("PENDING");
+        when(physical.selectOperationForUpdate(1L, "legacy-operation")).thenReturn(entry);
+        WriteCardPasswordResultReqVO result = new WriteCardPasswordResultReqVO();
+        result.setStoreId(1L);
+        result.setOperationId("legacy-operation");
+        assertEquals("UNKNOWN", service.recordCardResult(result).getStatus());
+        assertEquals("UNKNOWN", service.recordCardResult(result).getStatus());
+        verify(physical, times(1)).updateById(entry);
     }
 
     @Test
@@ -274,12 +286,17 @@ class SingleCardPasswordTest {
     }
 
     @Test
-    void missingOldKeyInLegacyRequestNeverDefaultsToAFactoryPassword() {
+    void omittedModeUsesLatestConfigurationAndNeverDefaultsToAFactoryPassword() {
         WriteCardPasswordPrepareReqVO req = writeRequest();
+        req.setTargetMode(null);
         req.setOldPassword(null);
-        assertFalse(req.isOldPasswordProvided());
+        latestConfig(null);
+        req.setConfigId(19L);
         assertThrows(ServiceException.class, () -> service.prepare(req));
         verify(physical, never()).insert(any(CardSectorPasswordLogDO.class));
+        latestConfig("101010101010");
+        assertEquals("101010101010", service.prepare(req).getOldPassword());
+        assertEquals("LATEST", req.getTargetMode());
     }
 
     @Test

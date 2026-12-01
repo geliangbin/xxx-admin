@@ -69,26 +69,37 @@ class CardPasswordQuerySqlTest {
     }
 
     @Test
-    void preparingAHistoricalVersionChecksItsIdAndPendingWritesUnderTheStoreLock() {
+    void preparingLatestVersionIgnoresHistoricalSelectionAndChecksPendingWritesUnderStoreLock() {
         StoreDO store = new StoreDO();
         store.setId(1L);
         store.setCardSector(5);
-        doReturn(store).when(service).lockStore(1L);
+        doReturn(store).when(service).lockCardStore(1L);
         doReturn(new WriteCardDO()).when(service).resolveReader(any());
         String target = "123456ABCDEF";
         SingleCardPasswordConfigDO version = new SingleCardPasswordConfigDO();
+        version.setId(7L);
         version.setNewPassword(target);
         when(configs.selectOne(any())).thenAnswer(call -> {
             String sql = render(SingleCardPasswordConfigMapper.class, call.getArgument(0));
-            assertTrue(sql.contains("AND id = ?"), sql);
+            assertFalse(sql.contains("AND id = ?"), sql);
+            assertTrue(sql.contains("store_id = ?") && sql.contains("card_number = ?"), sql);
+            assertTrue(sql.endsWith("ORDER BY id DESC LIMIT 1"), sql);
             assertFalse(sql.contains("FOR UPDATE"), sql);
             return version;
         });
+        java.util.concurrent.atomic.AtomicInteger lookups = new java.util.concurrent.atomic.AtomicInteger();
         when(logs.selectOne(any())).thenAnswer(call -> {
             String sql = render(CardSectorPasswordLogMapper.class, call.getArgument(0));
-            assertTrue(sql.contains("status = ?"), sql);
             assertTrue(sql.endsWith("LIMIT 1"), sql);
             assertFalse(sql.contains("FOR UPDATE"), sql);
+            if (lookups.getAndIncrement() == 0) {
+                assertTrue(sql.endsWith("ORDER BY id DESC LIMIT 1"), sql);
+                CardSectorPasswordLogDO confirmed = new CardSectorPasswordLogDO();
+                confirmed.setStatus("SUCCESS");
+                confirmed.setNewPassword("FFFFFFFFFFFF");
+                return confirmed;
+            }
+            assertTrue(sql.contains("status = ?"), sql);
             return new CardSectorPasswordLogDO();
         });
         WriteCardPasswordPrepareReqVO request = new WriteCardPasswordPrepareReqVO();
@@ -98,8 +109,12 @@ class CardPasswordQuerySqlTest {
         request.setCardNumber(UID);
         request.setOldPassword("FFFFFFFFFFFF");
         request.setExpectedNewPassword(target);
-        assertThrows(ServiceException.class, () -> service.prepare(request));
+        assertEquals(1_002_098_604, assertThrows(ServiceException.class, () -> service.prepare(request)).getCode());
         verify(configs).selectOne(any());
-        verify(logs).selectOne(any());
+        verify(logs, times(2)).selectOne(any());
+        org.mockito.InOrder order = inOrder(service, configs, logs);
+        order.verify(service).lockCardStore(1L);
+        order.verify(configs).selectOne(any());
+        order.verify(logs, times(2)).selectOne(any());
     }
 }

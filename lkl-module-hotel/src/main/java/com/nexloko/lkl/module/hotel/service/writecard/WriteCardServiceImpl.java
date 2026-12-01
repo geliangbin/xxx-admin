@@ -1509,6 +1509,63 @@ public class WriteCardServiceImpl implements WriteCardService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public CardAnalysisRespVO analysisCard(CardAnalysisReqVO reqVO) {
+        validateAnalysisIdentity(reqVO);
+        CardAnalysisRespVO result;
+        try {
+            result = analyzeCardDetails(reqVO);
+        } catch (ServiceException error) {
+            // 可读但为空/格式异常的卡仍展示分析框，不能把历史发卡记录冒充实卡内容。
+            if (!Arrays.asList(CARD_ANALYSIS_CMD_FORMAT_ERROR.getCode(), CARD_ANALYSIS_CMD1_FORMAT_ERROR.getCode(),
+                    CARD_ANALYSIS_CMD1_REQUIRED.getCode(), CARD_ANALYSIS_PARSE_FAILED.getCode(),
+                    CARD_ANALYSIS_EMPTY_DATA.getCode(), CARD_ANALYSIS_UNSUPPORTED_DATA.getCode()).contains(error.getCode())) {
+                throw error;
+            }
+            CardRecordDO record = cardRecordMapper.selectLatestByCardNumberAndStoreId(reqVO.getCardNumber(), reqVO.getStoreId());
+            if (record != null && !Objects.equals(record.getStoreId(), reqVO.getStoreId())) throw exception(CARD_RECORD_STORE_NOT_MATCH);
+            RoomDO room = record == null || record.getRoomId() == null ? null
+                    : roomMapper.selectByIdAndStoreId(record.getRoomId(), reqVO.getStoreId());
+            result = buildRecordAnalysis(reqVO, record, room);
+            result.setAnalysisWarningCode(error.getCode());
+            result.setAnalysisWarning(error.getMessage());
+        }
+        if (result.getAnalysisSource() == null) result.setAnalysisSource("PHYSICAL_CARD");
+        if (result.getAnalysisWarningCode() == null && StrUtil.isNotBlank(result.getAnalysisWarning())) {
+            result.setAnalysisWarningCode(CARD_ANALYSIS_DATA_WARNING.getCode());
+        }
+        if (reqVO.getLogReadIssue() != null) {
+            result.setLogAnalysisWarningCode(CARD_ANALYSIS_LOG_UNAVAILABLE.getCode());
+            result.setLogAnalysisWarning(CARD_ANALYSIS_LOG_UNAVAILABLE.getMsg());
+        } else if (StrUtil.isNotBlank(result.getLogAnalysisWarning())) {
+            result.setLogAnalysisWarningCode(CARD_ANALYSIS_LOG_UNAVAILABLE.getCode());
+        }
+        return result;
+    }
+
+    private void validateAnalysisIdentity(CardAnalysisReqVO reqVO) {
+        if (reqVO == null) throw exception(CARD_ANALYSIS_REQ_REQUIRED);
+        if (reqVO.getStoreId() == null) throw exception(STORE_ID_REQUIRED);
+        String uid = StrUtil.trimToEmpty(reqVO.getCardNumber()).toUpperCase(Locale.ROOT);
+        if (!uid.matches("[0-9A-F]{12}") || "000000000000".equals(uid) || "FFFFFFFFFFFF".equals(uid)) {
+            throw exception(CARD_ANALYSIS_CARD_NUMBER_REQUIRED);
+        }
+        reqVO.setCardNumber(uid);
+        if (reqVO.getFinalCardNumber() != null && !uid.equalsIgnoreCase(reqVO.getFinalCardNumber().trim())) {
+            throw exception(CARD_ANALYSIS_CARD_CHANGED);
+        }
+        if (reqVO.getLogReadIssue() != null && !"CARD_ANALYSIS_LOG_UNAVAILABLE".equals(reqVO.getLogReadIssue())) {
+            throw exception(CARD_DIAGNOSTIC_INVALID);
+        }
+        List<Integer> mismatches = reqVO.getMismatchedSectors();
+        if (mismatches != null && !mismatches.isEmpty()) {
+            if (mismatches.size() > 2 || mismatches.stream().anyMatch(s -> s == null || (s != 5 && s != 6))) {
+                throw exception(CARD_DIAGNOSTIC_INVALID);
+            }
+            String sectors = mismatches.stream().distinct().sorted().map(String::valueOf).collect(Collectors.joining("、"));
+            throw exception(CARD_ANALYSIS_SECTOR_PASSWORD_MISMATCH, sectors);
+        }
+    }
+
+    private CardAnalysisRespVO analyzeCardDetails(CardAnalysisReqVO reqVO) {
         validateCardAnalysisReq(reqVO);
 
         Long storeId = reqVO.getStoreId();
@@ -1521,14 +1578,10 @@ public class WriteCardServiceImpl implements WriteCardService {
 
         boolean recordOnly = reqVO.getCmd1() == null;
         if (cardRecord == null) {
-            if (recordOnly) {
-                return buildRecordAnalysis(reqVO, null, null);
-            }
-            log.warn("[卡片分析] 未查询到当前门店的制卡记录 storeId={}, cardNumber={}",
-                    storeId,
-                    reqVO.getCardNumber());
-            throw ServiceExceptionUtil.exception0(CARD_RECORD_NOT_EXISTS.getCode(),
-                    "当前门店没有这张卡的制卡记录，请核对所选门店和卡片");
+            CardAnalysisRespVO result = buildRecordAnalysis(reqVO, null, null);
+            result.setAnalysisWarningCode(CARD_ANALYSIS_NO_ISSUANCE_RECORD.getCode());
+            result.setAnalysisWarning(CARD_ANALYSIS_NO_ISSUANCE_RECORD.getMsg());
+            return result;
         }
 
         // 3. 二次校验，防止历史脏数据或者 Mapper 写错
@@ -1776,14 +1829,13 @@ public class WriteCardServiceImpl implements WriteCardService {
         String cmd1 = normalizeAnalysisHexField(reqVO.getCmd1());
         String cardNumber = StrUtil.trim(reqVO.getCardNumber());
 
-        if (!cmd.isEmpty()) {
-            validateAnalysisHexField("门锁刷卡日志", cmd, 50, CARD_ANALYSIS_CMD_FORMAT_ERROR);
+        if (!cmd.isEmpty() && (!cmd.matches("[0-9A-F]+") || cmd.length() % 2 != 0 || cmd.length() < 50)) {
+            cmd = "";
+            reqVO.setLogReadIssue("CARD_ANALYSIS_LOG_UNAVAILABLE");
         }
         validateAnalysisHexField("卡片门锁数据", cmd1, 32, CARD_ANALYSIS_CMD1_FORMAT_ERROR);
-        if (cmd1.matches("F+")) {
-            throw ServiceExceptionUtil.exception0(CARD_ANALYSIS_PARSE_FAILED.getCode(),
-                    "卡片的门锁数据区为空，请核对卡片和门店的读卡扇区");
-        }
+        if (cmd1.matches("F+|0+")) throw exception(CARD_ANALYSIS_EMPTY_DATA);
+        if (!cmd1.startsWith(COMMAND_HEADER)) throw exception(CARD_ANALYSIS_UNSUPPORTED_DATA);
 
         reqVO.setCmd(cmd);
         reqVO.setCmd1(cmd1);

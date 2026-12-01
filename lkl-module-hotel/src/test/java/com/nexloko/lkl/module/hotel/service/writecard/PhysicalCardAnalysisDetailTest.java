@@ -132,14 +132,57 @@ class PhysicalCardAnalysisDetailTest {
     }
 
     @Test
-    void wrongStoreOrMissingRecordCannotPublishPhysicalDetails() {
+    void wrongStoreCannotPublishDetailsAndMissingRecordStillOpensAnHonestAnalysis() {
         request.setCmd(swipe("01", CARD_BASE));
         record.setStoreId(STORE + 1);
         assertEquals(CARD_RECORD_STORE_NOT_MATCH.getCode(),
                 assertThrows(ServiceException.class, () -> service.analysisCard(request)).getCode());
         when(records.selectLatestByCardNumberAndStoreId(UID, STORE)).thenReturn(null);
-        assertEquals(CARD_RECORD_NOT_EXISTS.getCode(),
-                assertThrows(ServiceException.class, () -> service.analysisCard(request)).getCode());
+        CardAnalysisRespVO result = service.analysisCard(request);
+        assertFalse(result.getRecordFound());
+        assertEquals("ISSUANCE_RECORD", result.getAnalysisSource());
+        assertEquals(CARD_ANALYSIS_NO_ISSUANCE_RECORD.getCode(), result.getAnalysisWarningCode());
+        assertNull(result.getRoomNo());
+        verifyNoInteractions(rooms);
+    }
+
+    @Test
+    void finalCardIdentityAndPasswordMismatchesFailBeforeReadingRecords() {
+        request.setFinalCardNumber("001122334456");
+        assertEquals(CARD_ANALYSIS_CARD_CHANGED.getCode(), assertThrows(ServiceException.class,
+                () -> service.analysisCard(request)).getCode());
+        request.setFinalCardNumber(UID);
+        request.setMismatchedSectors(java.util.List.of(5, 6));
+        ServiceException mismatch = assertThrows(ServiceException.class, () -> service.analysisCard(request));
+        assertEquals(CARD_ANALYSIS_SECTOR_PASSWORD_MISMATCH.getCode(), mismatch.getCode());
+        assertTrue(mismatch.getMessage().contains("5、6"));
+        request.setMismatchedSectors(java.util.List.of(7));
+        assertEquals(CARD_DIAGNOSTIC_INVALID.getCode(), assertThrows(ServiceException.class,
+                () -> service.analysisCard(request)).getCode());
+        verifyNoInteractions(records, rooms);
+    }
+
+    @Test
+    void emptyOrUnknownCardDataReturnsCodedWarningWithoutPretendingRecordIsPhysical() {
+        for (String content : new String[] {"FF".repeat(48), "00".repeat(48), "12".repeat(48), "A4"}) {
+            request.setCmd1(content);
+            CardAnalysisRespVO result = service.analysisCard(request);
+            assertEquals("ISSUANCE_RECORD", result.getAnalysisSource());
+            assertNotNull(result.getAnalysisWarningCode());
+            assertNotNull(result.getAnalysisWarning());
+            assertNull(result.getFunctionMode());
+        }
+        verifyNoInteractions(rooms);
+    }
+
+    @Test
+    void malformedOrUnavailableLogKeepsPhysicalCardDataAndBackendWarning() {
+        request.setCmd("not hex");
+        CardAnalysisRespVO result = service.analysisCard(request);
+        assertEquals("PHYSICAL_CARD", result.getAnalysisSource());
+        assertEquals("0A", result.getFunctionMode());
+        assertEquals(CARD_ANALYSIS_LOG_UNAVAILABLE.getCode(), result.getLogAnalysisWarningCode());
+        assertEquals(CARD_ANALYSIS_LOG_UNAVAILABLE.getMsg(), result.getLogAnalysisWarning());
         verifyNoInteractions(rooms);
     }
 }

@@ -23,6 +23,15 @@ public class CardAnalysisReqVO {
     @NotBlank(message = "未读到卡号，请将卡片放稳后重新分析")
     private String cardNumber;
 
+    @Schema(description = "完成读取后再次识别的卡号，用于发现取卡或换卡；旧客户端可省略")
+    private String finalCardNumber;
+
+    @Schema(description = "已确认与当前门店密码不一致的扇区，仅支持5、6")
+    private java.util.List<Integer> mismatchedSectors;
+
+    @Schema(description = "日志读取诊断原因码，由后端生成提示")
+    private String logReadIssue;
+
     @Schema(description = "门锁刷卡日志 cmd。日志扇区读取失败时可省略")
     private String cmd;
 

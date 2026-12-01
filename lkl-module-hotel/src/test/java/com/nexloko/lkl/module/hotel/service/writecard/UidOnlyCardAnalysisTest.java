@@ -81,14 +81,14 @@ class UidOnlyCardAnalysisTest {
     }
 
     @Test
-    void rejectsIncompleteLegacyPayload() {
+    void incompletePayloadReturnsCodedWarningSoTheAnalysisDialogCanOpen() {
         request.setCmd1("");
-        assertThrows(ServiceException.class, () -> service.analysisCard(request));
+        assertNotNull(service.analysisCard(request).getAnalysisWarningCode());
 
         request.setCmd1(null);
         request.setCmd("0011");
-        assertThrows(ServiceException.class, () -> service.analysisCard(request));
-        verifyNoInteractions(records);
+        assertNotNull(service.analysisCard(request).getAnalysisWarningCode());
+        verifyNoInteractions(rooms);
     }
 
     @Test
