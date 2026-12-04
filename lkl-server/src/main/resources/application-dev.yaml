@@ -309,9 +309,9 @@ lkl:
       # 后台服务客户端身份必须与真实在线网关身份分开。建议在 EMQX 单独创建 lkl-server-* 账号。
       # 下面支持环境变量覆盖，避免更换测试网关后仍然使用旧三元组导致 BAD_USER_NAME_OR_PASSWORD。
       # 切勿把一个“当前正在在线的物理网关”的 clientId 同时配置给 lkl-server，否则会触发 ClientID 冲突互踢。
-      client-id: e6cf1296.9A443D6E0096
-      username: 9A443D6E0096&e6cf1296
-      password: 1962f14fdc5d6aba14fd3989ab605e47
+      client-id: e6cf1296.789F3800BCA5
+      username: 789F3800BCA5&e6cf1296
+      password: 68364ef536aa1fbeb8733a651c94479c
 
       # 连接与会话：clean-start=false + 会话过期时间，用于重连后尽量恢复会话。
       keep-alive-seconds: 60

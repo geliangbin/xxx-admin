@@ -189,6 +189,23 @@ public class DashboardServiceImpl implements DashboardService {
                 .orderByAsc(RoomDeviceBindDO::getPositionNo));
     }
 
+    private boolean isGatewayBind(RoomDeviceBindDO bind, DeviceDO device) {
+        if (!Objects.equals(bind.getDeviceType(), DeviceTypeEnum.GATEWAY.getType())) {
+            return false;
+        }
+        String beancommType = bind.getBeancommDeviceType();
+        // 兼容历史上误标为网关的翼数取电设备；有原始类型时以翼数原始类型为准。
+        if (beancommType != null && !beancommType.isBlank() && !"gateway".equalsIgnoreCase(beancommType.trim())) {
+            return false;
+        }
+        if (bind.getDeviceId() == null) {
+            // 早期翼数同步只写门店绑定和翼数 MAC，没有创建设备档案。
+            return firstNotBlank(bind.getBeancommMac()) != null;
+        }
+        return device != null && !Boolean.TRUE.equals(device.getDeleted())
+                && Objects.equals(device.getDeviceType(), DeviceTypeEnum.GATEWAY.getType());
+    }
+
     private Map<Long, DeviceDO> selectDeviceMap(List<RoomDeviceBindDO> binds) {
         Set<Long> deviceIds = binds.stream()
                 .map(RoomDeviceBindDO::getDeviceId)
@@ -351,8 +368,12 @@ public class DashboardServiceImpl implements DashboardService {
 
         for (RoomDeviceBindDO bind : binds) {
             Integer deviceType = bind.getDeviceType();
-            if (Objects.equals(deviceType, DeviceTypeEnum.GATEWAY.getType())) {
+            DeviceDO device = deviceMap.get(bind.getDeviceId());
+            if (isGatewayBind(bind, device)) {
                 gateway++;
+                if (bind.getDeviceId() != null && !Objects.equals(bind.getBindSource(), 2)) {
+                    selfGateway++;
+                }
             }
             if (Objects.equals(deviceType, DeviceTypeEnum.DOOR_LOCK.getType())) {
                 lock++;
@@ -363,11 +384,7 @@ public class DashboardServiceImpl implements DashboardService {
             if (Objects.equals(bind.getBindSource(), 2) || "BEANCOMM".equalsIgnoreCase(bind.getControlChannel())) {
                 beancomm++;
             }
-            if (Objects.equals(deviceType, DeviceTypeEnum.GATEWAY.getType()) && !Objects.equals(bind.getBindSource(), 2)) {
-                selfGateway++;
-            }
-
-            Integer status = resolveOnlineStatus(statusMap.get(bind.getDeviceId()), bind, deviceMap.get(bind.getDeviceId()));
+            Integer status = resolveOnlineStatus(statusMap.get(bind.getDeviceId()), bind, device);
             if (Objects.equals(status, 1)) {
                 online++;
             } else if (Objects.equals(status, 0)) {
@@ -377,6 +394,11 @@ public class DashboardServiceImpl implements DashboardService {
             }
         }
 
+        // 无绑定网关时，设备档案中的离线状态不作为首页离线告警。
+        if (gateway == 0) {
+            unknown += offline;
+            offline = 0;
+        }
         vo.setBoundDevices(total);
         vo.setOnlineDevices(online);
         vo.setOfflineDevices(offline);
@@ -559,6 +581,10 @@ public class DashboardServiceImpl implements DashboardService {
                 }
             } else {
                 Map<Long, DeviceDO> devices = selectDeviceMap(binds);
+                if ("OFFLINE".equals(type)
+                        && binds.stream().noneMatch(bind -> isGatewayBind(bind, devices.get(bind.getDeviceId())))) {
+                    return result;
+                }
                 Map<Long, SelfIotDeviceStatusDO> statuses = selectStatusMap(binds);
                 Set<Long> usedRoomIds = new HashSet<>();
                 for (RoomDeviceBindDO bind : binds) {
@@ -912,6 +938,7 @@ public class DashboardServiceImpl implements DashboardService {
                                   Map<Long, SelfIotDeviceStatusDO> statusMap,
                                   List<RoomDO> rooms,
                                   Map<String, String> routeMap) {
+        boolean gatewayBound = resp.getDeviceSummary().getGatewayCount() > 0;
         Map<Long, RoomDO> roomMap = rooms.stream()
                 .filter(item -> item.getId() != null)
                 .collect(Collectors.toMap(RoomDO::getId, Function.identity(), (a, b) -> a));
@@ -924,6 +951,9 @@ public class DashboardServiceImpl implements DashboardService {
             SelfIotDeviceStatusDO status = statusMap.get(bind.getDeviceId());
             RoomDO room = roomMap.get(bind.getRoomId());
             Integer onlineStatus = resolveOnlineStatus(status, bind, device);
+            if (!gatewayBound && Objects.equals(onlineStatus, 0)) {
+                onlineStatus = null;
+            }
             Integer power = resolvePower(status, device, room);
             String reason = null;
             if (Objects.equals(onlineStatus, 0)) {
