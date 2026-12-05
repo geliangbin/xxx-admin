@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.nexloko</groupId>
+        <artifactId>lkl-framework</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>lkl-mqtt5-spring-boot-starter</artifactId>
+    <packaging>jar</packaging>
+    <name>${project.artifactId}</name>
+    <description>LKL MQTT 5.0 HiveMQ Client Starter</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.nexloko</groupId>
+            <artifactId>lkl-iot-topic-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- HiveMQ MQTT Client 主包：同时支持 MQTT 3.1.1 / MQTT 5.0。 -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client</artifactId>
+        </dependency>
+        <!-- WebSocket 传输：EMQX ws/wss 端口联调时启用 lkl.iot.mqtt5.web-socket-enabled=true。 -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client-websocket</artifactId>
+            <type>pom</type>
+        </dependency>
+        <!-- Proxy 传输：企业网络、内网跳板、代理联调时使用。 -->
+        <dependency>
+            <groupId>com.hivemq</groupId>
+            <artifactId>hivemq-mqtt-client-proxy</artifactId>
+            <type>pom</type>
+        </dependency>
+    </dependencies>
+</project>

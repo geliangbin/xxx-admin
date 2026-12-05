@@ -1,0 +1,21 @@
+### 获取物业编号 /admin-api/system/get-id-by-name
+GET {{baseUrl}}/system/tenant/get-id-by-name?name={{tenantLookupName}}
+
+### 创建物业 /admin-api/system/tenant/create
+POST {{baseUrl}}/system/tenant/create
+Content-Type: application/json
+Authorization: Bearer {{token}}
+tenant-id: {{adminTenantId}}
+
+{
+  "name": "{{tenantCreateName}}",
+  "contactName": "{{tenantContactName}}",
+  "contactMobile": "{{tenantContactMobile}}",
+  "status": 0,
+  "domain": "{{tenantDomain}}",
+  "packageId": 110,
+  "expireTime": 1699545600000,
+  "accountCount": 20,
+  "username": "{{tenantUsername}}",
+  "password": "{{tenantPassword}}"
+}

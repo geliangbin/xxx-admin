@@ -1,0 +1,3 @@
+com.nexloko.lkl.framework.datasource.config.LklDataSourceAutoConfiguration
+com.nexloko.lkl.framework.mybatis.config.LklMybatisAutoConfiguration
+com.nexloko.lkl.framework.translate.config.LklTranslateAutoConfiguration
