@@ -1,3 +1,0 @@
-com.nexloko.lkl.framework.security.config.LklSecurityAutoConfiguration
-com.nexloko.lkl.framework.security.config.LklWebSecurityConfigurerAdapter
-com.nexloko.lkl.framework.operatelog.config.LklOperateLogConfiguration

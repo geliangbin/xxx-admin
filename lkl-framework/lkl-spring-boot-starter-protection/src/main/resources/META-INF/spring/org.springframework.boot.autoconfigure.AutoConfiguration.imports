@@ -1,4 +1,0 @@
-com.nexloko.lkl.framework.idempotent.config.LklIdempotentConfiguration
-com.nexloko.lkl.framework.lock4j.config.LklLock4jConfiguration
-com.nexloko.lkl.framework.ratelimiter.config.LklRateLimiterConfiguration
-com.nexloko.lkl.framework.signature.config.LklApiSignatureAutoConfiguration

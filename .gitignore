@@ -36,3 +36,18 @@ out/
 *.swp
 *.tmp
 *~
+
+# Local configuration and credentials
+/.local/
+.env
+.env.*
+!.env.example
+http-client.private.env.json
+http-client.cookies
+.flattened-pom.xml
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore

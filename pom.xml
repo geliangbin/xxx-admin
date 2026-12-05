@@ -8,16 +8,16 @@
     <version>${revision}</version>
     <packaging>pom</packaging>
     <modules>
-        <module>lkl-dependencies</module>
-        <module>lkl-framework</module>
+        <module>xxdependencies</module>
+        <module>xx-framework</module>
         <!-- Server 主项目 -->
-        <module>lkl-server</module>
+        <module>xx-server</module>
         <!-- 各种 module 拓展 -->
-        <module>lkl-module-system</module>
-        <module>lkl-module-infra</module>
-        <module>lkl-module-hotel</module>
-        <module>lkl-module-erp</module>
-        <module>lkl-module-open-api</module>
+        <module>xx-module-system</module>
+        <module>xx-module-infra</module>
+        <module>xx-module-hotel</module>
+        <module>xx-module-erp</module>
+        <module>xx-module-open-api</module>
     </modules>
 
     <name>${project.artifactId}</name>
